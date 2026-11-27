@@ -794,12 +794,12 @@ defmodule AtlasRuntimeBackend.Generator.Targets.Rest do
       if input do
         quote do
           case unquote(input).new(Map.reject(values, fn {_k, v} -> is_nil(v) end)) do
-            {:ok, input} -> {:ok, input}
-            {:error, reasons} -> {:error, reasons}
+            {:ok, input} -> {:called, conn, unquote(call)}
+            {:error, reasons} -> {:error, conn, reasons}
           end
         end
       else
-        quote(do: {:ok, nil})
+        quote(do: {:called, conn, unquote(call)})
       end
 
     quote do
@@ -818,14 +818,7 @@ defmodule AtlasRuntimeBackend.Generator.Targets.Rest do
 
             _ = values
 
-            case unquote(build) do
-              {:ok, input} ->
-                _ = input
-                {:called, conn, unquote(call)}
-
-              {:error, reasons} ->
-                {:error, conn, reasons}
-            end
+            unquote(build)
           end
 
         case result do
@@ -1102,6 +1095,36 @@ defmodule AtlasRuntimeBackend.Generator.Targets.Rest do
         {status.status, status.type}
       end
 
+    response =
+      if status.by do
+        quote do
+          if code >= 400,
+            do:
+              send_json(
+                conn,
+                code,
+                "application/problem+json",
+                Runtime.problem(code, type, Plug.Conn.Status.reason_phrase(code), dumped)
+              ),
+            else: send_json(conn, code, "application/json", payload)
+        end
+      else
+        if status.status >= 400 do
+          quote do
+            send_json(
+              conn,
+              code,
+              "application/problem+json",
+              Runtime.problem(code, type, Plug.Conn.Status.reason_phrase(code), dumped)
+            )
+          end
+        else
+          quote do
+            send_json(conn, code, "application/json", payload)
+          end
+        end
+      end
+
     quote do
       defp respond(conn, %{__struct__: unquote(module)} = outcome) do
         dumped = unquote(module).dump(outcome)
@@ -1121,15 +1144,8 @@ defmodule AtlasRuntimeBackend.Generator.Targets.Rest do
               else: quote(do: dumped)
           )
 
-        if code >= 400,
-          do:
-            send_json(
-              conn,
-              code,
-              "application/problem+json",
-              Runtime.problem(code, type, Plug.Conn.Status.reason_phrase(code), dumped)
-            ),
-          else: send_json(conn, code, "application/json", payload)
+        _ = {type, payload}
+        unquote(response)
       end
     end
   end
