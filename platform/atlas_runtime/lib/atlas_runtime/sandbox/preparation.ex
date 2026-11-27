@@ -441,6 +441,7 @@ defmodule AtlasRuntime.Sandbox.Preparation do
     }
   end
 
+  @spec refuse_script(term(), term()) :: no_return()
   defp refuse_script(script, path),
     do:
       refuse(

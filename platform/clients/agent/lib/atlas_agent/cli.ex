@@ -274,14 +274,16 @@ defmodule AtlasAgent.CLI do
   defp show({:turn, context}, false) do
     first = if context["read_first"], do: context["read_first"] <> "\n\n", else: ""
 
-    IO.puts("Turn #{context["key"]} on #{context["on"]}\n\n" <> first <> text(context["item"])) &&
-      0
+    IO.puts("Turn #{context["key"]} on #{context["on"]}\n\n" <> first <> text(context["item"]))
+    0
   end
 
   defp show({:outcome, outcome}, true), do: json(outcome, 0)
 
-  defp show({:outcome, outcome}, false),
-    do: IO.puts("Outcome stored for #{outcome["turn"]}: #{outcome["outcome"]}") && 0
+  defp show({:outcome, outcome}, false) do
+    IO.puts("Outcome stored for #{outcome["turn"]}: #{outcome["outcome"]}")
+    0
+  end
 
   defp show({:facts, data}, _json), do: json(data, 0)
 
@@ -289,13 +291,31 @@ defmodule AtlasAgent.CLI do
   defp show({:list, rows}, true), do: json(rows, 0)
   defp show({:help, kinds, _usage?}, true), do: json(kinds, 0)
   defp show({:deleted, key}, true), do: json(%{"deleted" => key}, 0)
-  defp show({:deleted, key}, false), do: IO.puts("Deleted #{key}.") && 0
+  defp show({:deleted, key}, false) do
+    IO.puts("Deleted #{key}.")
+    0
+  end
   defp show({:tools, tools}, true), do: json(tools, 0)
   defp show({:plan, plan}, true), do: json(plan, 0)
-  defp show({:tools, tools}, false), do: IO.puts(tools_text(tools)) && 0
-  defp show({:plan, plan}, false), do: IO.puts(plan_text(plan)) && 0
-  defp show({:help, kinds, usage?}, false), do: IO.puts(help(kinds, usage?)) && 0
-  defp show({:item, item}, false), do: IO.puts(text(item)) && 0
+  defp show({:tools, tools}, false) do
+    IO.puts(tools_text(tools))
+    0
+  end
+
+  defp show({:plan, plan}, false) do
+    IO.puts(plan_text(plan))
+    0
+  end
+
+  defp show({:help, kinds, usage?}, false) do
+    IO.puts(help(kinds, usage?))
+    0
+  end
+
+  defp show({:item, item}, false) do
+    IO.puts(text(item))
+    0
+  end
 
   defp show({:list, rows}, false) do
     Enum.each(rows_text(rows, ""), &IO.puts/1)
@@ -304,8 +324,10 @@ defmodule AtlasAgent.CLI do
 
   defp show({:actions, actions}, true), do: json(actions, 0)
 
-  defp show({:actions, actions}, false),
-    do: IO.puts(Enum.map_join(actions, "\n", &Enum.join(entry(:action, &1, ""), "\n"))) && 0
+  defp show({:actions, actions}, false) do
+    IO.puts(Enum.map_join(actions, "\n", &Enum.join(entry(:action, &1, ""), "\n")))
+    0
+  end
 
   defp show({:page, page}, true), do: json(Map.take(page, ~w(path title blocks markup)), 0)
 
@@ -315,7 +337,8 @@ defmodule AtlasAgent.CLI do
           props = if(is_map(block["props"]), do: block["props"], else: %{}),
           do: [type <> ":" | lines(AtlasAgent.fields(type), props, "  ")]
 
-    IO.puts(Enum.join([page["title"] | List.flatten(blocks)], "\n")) && 0
+    IO.puts(Enum.join([page["title"] | List.flatten(blocks)], "\n"))
+    0
   end
 
   defp show({:refused, reasons}, json?) do

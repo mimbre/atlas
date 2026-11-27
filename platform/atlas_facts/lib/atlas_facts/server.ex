@@ -1715,7 +1715,9 @@ defmodule AtlasFacts.Server do
       case result do
         :made -> {:cont, {:ok, [{kind, part} | made]}}
         :stored -> {:cont, {:ok, made}}
-        other -> unmake_parts(state, made) && {:halt, other}
+        other ->
+          unmake_parts(state, made)
+          {:halt, other}
       end
     end)
   end

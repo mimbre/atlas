@@ -3183,7 +3183,7 @@ defmodule AtlasControl.Pages do
               id: fact["key"],
               label: label(k, fact),
               detail: join_detail(detail(k, fact), counted.(fact["key"])),
-              kind: k && k.label,
+              kind: k.label,
               icon: kind_icon(m, kind),
               to: path({:item, kind, fact["key"]}),
               links: links(k, fact),

@@ -54,7 +54,7 @@ defmodule AtlasLearn.Patterns do
     in_window = MapSet.new(inside, & &1.id)
 
     (inside ++ outside)
-    |> Enum.group_by(&root(&1, turns, MapSet.new()))
+    |> Enum.group_by(&root(&1, turns, MapSet.new([])))
     |> Enum.map(fn {start, members} -> {start, sort_turns(members)} end)
     |> Enum.filter(fn {start, members} ->
       (length(members) > 1 or not Map.has_key?(turns, start)) and
@@ -90,7 +90,7 @@ defmodule AtlasLearn.Patterns do
     end
   end
 
-  defp depth(turn, turns, seen \\ MapSet.new()) do
+  defp depth(turn, turns, seen \\ MapSet.new([])) do
     cond do
       is_nil(turn.source) or MapSet.member?(seen, turn.id) -> 0
       source = turns[turn.source] -> 1 + depth(source, turns, MapSet.put(seen, turn.id))

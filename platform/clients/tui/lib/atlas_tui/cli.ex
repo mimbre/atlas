@@ -86,6 +86,7 @@ defmodule AtlasTui.CLI do
     end
   end
 
+  @spec fail(String.t()) :: no_return()
   defp fail(text) do
     IO.puts(:stderr, text)
     System.halt(1)
