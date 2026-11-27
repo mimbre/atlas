@@ -369,12 +369,13 @@ defmodule AtlasBFF.Schema do
     wire_sources =
       Enum.reduce(operations, %{}, fn operation, sources ->
         wire = operation.descriptor
-        fail = &__fail__(operation.file, operation.line, &1)
 
         unless is_map(wire) and Map.has_key?(wire, :name),
-          do: fail.("wire descriptor must be a map with a name")
+          do: __fail__(operation.file, operation.line, "wire descriptor must be a map with a name")
 
-        if Map.has_key?(sources, wire.name), do: fail.("duplicate wire descriptor")
+        if Map.has_key?(sources, wire.name),
+          do: __fail__(operation.file, operation.line, "duplicate wire descriptor")
+
         Map.put(sources, wire.name, {operation.file, operation.line})
       end)
 
@@ -417,23 +418,33 @@ defmodule AtlasBFF.Schema do
     kinds = {names.(:model), names.(:block), names.(:markup)}
 
     Enum.reduce(entries, MapSet.new(), fn entry, seen ->
-      fail = &__fail__(entry.file, entry.line, &1)
-      unless snake?(entry.name), do: fail.("#{inspect(entry.name)} is not a snake_case atom")
-      if entry.name in seen, do: fail.("#{inspect(entry.name)} is defined twice")
+      unless snake?(entry.name),
+        do: __fail__(entry.file, entry.line, "#{inspect(entry.name)} is not a snake_case atom")
+
+      if entry.name in seen,
+        do: __fail__(entry.file, entry.line, "#{inspect(entry.name)} is defined twice")
 
       if entry.name in @primitives,
-        do: fail.("#{inspect(entry.name)} clashes with a primitive type")
+        do: __fail__(entry.file, entry.line, "#{inspect(entry.name)} clashes with a primitive type")
 
       Enum.reduce(entry.fields, MapSet.new(), fn field, names ->
-        fail = &__fail__(field.file, field.line, &1)
-
         unless snake?(field.name),
-          do: fail.("field #{inspect(field.name)} is not a snake_case atom")
+          do:
+            __fail__(
+              field.file,
+              field.line,
+              "field #{inspect(field.name)} is not a snake_case atom"
+            )
 
         if field.name in names,
-          do: fail.("#{inspect(entry.name)} has field #{inspect(field.name)} twice")
+          do:
+            __fail__(
+              field.file,
+              field.line,
+              "#{inspect(entry.name)} has field #{inspect(field.name)} twice"
+            )
 
-        check_type!(field.type, kinds, "#{entry.name}.#{field.name}", fail)
+        check_type!(field.type, kinds, "#{entry.name}.#{field.name}", field)
         MapSet.put(names, field.name)
       end)
 
@@ -446,16 +457,23 @@ defmodule AtlasBFF.Schema do
   defp validate_endpoints!(endpoints, known) do
     {endpoints, _seen} =
       Enum.map_reduce(endpoints, %{}, fn endpoint, seen ->
-        fail = &__fail__(endpoint.file, endpoint.line, &1)
         opts = endpoint.opts
         name = endpoint.name
 
-        unless snake?(name), do: fail.("endpoint #{inspect(name)} is not a snake_case atom")
+        unless snake?(name),
+          do:
+            __fail__(
+              endpoint.file,
+              endpoint.line,
+              "endpoint #{inspect(name)} is not a snake_case atom"
+            )
 
         unless Keyword.keyword?(opts) and
                  Keyword.keys(opts) -- [:call, :takes, :replies, :wire] == [],
                do:
-                 fail.(
+                 __fail__(
+                   endpoint.file,
+                   endpoint.line,
                    "endpoint #{inspect(name)}: the options are call:, takes:, replies: and wire:"
                  )
 
@@ -463,10 +481,18 @@ defmodule AtlasBFF.Schema do
 
         cond do
           is_nil(call) or not snake?(call) ->
-            fail.("endpoint #{inspect(name)} needs call: <a snake_case atom>")
+            __fail__(
+              endpoint.file,
+              endpoint.line,
+              "endpoint #{inspect(name)} needs call: <a snake_case atom>"
+            )
 
           call == :open ->
-            fail.("endpoint #{inspect(name)}: call :open is for pages; use defpage")
+            __fail__(
+              endpoint.file,
+              endpoint.line,
+              "endpoint #{inspect(name)}: call :open is for pages; use defpage"
+            )
 
           true ->
             :ok
@@ -474,7 +500,9 @@ defmodule AtlasBFF.Schema do
 
         unless is_nil(opts[:takes]) or opts[:takes] in known.takes,
           do:
-            fail.(
+            __fail__(
+              endpoint.file,
+              endpoint.line,
               "endpoint #{inspect(name)} takes #{inspect(opts[:takes])}, " <>
                 "which is no model and not :values"
             )
@@ -483,10 +511,17 @@ defmodule AtlasBFF.Schema do
 
         unless Keyword.keyword?(replies) and replies != [] and
                  Enum.all?(replies, fn {reply, _returns} -> snake?(reply) end),
-               do: fail.("endpoint #{inspect(name)} needs replies: [reply: what it returns]")
+               do:
+                 __fail__(
+                   endpoint.file,
+                   endpoint.line,
+                   "endpoint #{inspect(name)} needs replies: [reply: what it returns]"
+                 )
 
         for {reply, returns} <- replies, returns not in known.returns do
-          fail.(
+          __fail__(
+            endpoint.file,
+            endpoint.line,
             "endpoint #{inspect(name)} replies #{reply} with #{inspect(returns)}, " <>
               "which is no model, no block and not :view_model"
           )
@@ -496,7 +531,9 @@ defmodule AtlasBFF.Schema do
           case endpoint.path && AtlasBFF.Paths.parse(endpoint.path) do
             nil -> []
             {:ok, segments} -> segments
-            {:error, why} -> fail.("endpoint #{inspect(name)}: #{why}")
+
+            {:error, why} ->
+              __fail__(endpoint.file, endpoint.line, "endpoint #{inspect(name)}: #{why}")
           end
 
         # Endpoints without a path never clash by their paths; their names keep them apart.
@@ -504,10 +541,16 @@ defmodule AtlasBFF.Schema do
 
         cond do
           Map.has_key?(seen, {call, name}) ->
-            fail.("endpoint #{inspect(name)} (#{call}) is defined twice")
+            __fail__(
+              endpoint.file,
+              endpoint.line,
+              "endpoint #{inspect(name)} (#{call}) is defined twice"
+            )
 
           other = Enum.find_value(seen, fn {key, s} -> s == shape && key end) ->
-            fail.(
+            __fail__(
+              endpoint.file,
+              endpoint.line,
               "endpoints #{inspect(elem(other, 1))} and #{inspect(name)} match the same paths"
             )
 
@@ -536,21 +579,27 @@ defmodule AtlasBFF.Schema do
   defp validate_pages!(pages) do
     {pages, _seen} =
       Enum.map_reduce(pages, %{}, fn page, seen ->
-        fail = &__fail__(page.file, page.line, &1)
-        unless snake?(page.name), do: fail.("page #{inspect(page.name)} is not a snake_case atom")
-        if Map.has_key?(seen, page.name), do: fail.("page #{inspect(page.name)} is defined twice")
+        unless snake?(page.name),
+          do: __fail__(page.file, page.line, "page #{inspect(page.name)} is not a snake_case atom")
+
+        if Map.has_key?(seen, page.name),
+          do: __fail__(page.file, page.line, "page #{inspect(page.name)} is defined twice")
 
         segments =
           case AtlasBFF.Paths.parse(page.path) do
             {:ok, segments} -> segments
-            {:error, why} -> fail.("page #{inspect(page.name)}: #{why}")
+            {:error, why} -> __fail__(page.file, page.line, "page #{inspect(page.name)}: #{why}")
           end
 
         shape = AtlasBFF.Paths.shape(segments)
 
         case Enum.find(seen, fn {_name, other} -> other == shape end) do
           {other, _} ->
-            fail.("pages #{inspect(other)} and #{inspect(page.name)} match the same paths")
+            __fail__(
+              page.file,
+              page.line,
+              "pages #{inspect(other)} and #{inspect(page.name)} match the same paths"
+            )
 
           nil ->
             :ok
@@ -563,23 +612,43 @@ defmodule AtlasBFF.Schema do
     pages
   end
 
-  defp check_type!({:list, inner}, kinds, at, fail), do: check_type!(inner, kinds, at, fail)
+  defp check_type!({:list, inner}, kinds, at, field), do: check_type!(inner, kinds, at, field)
 
-  defp check_type!({:map, inner}, _kinds, at, fail) do
+  defp check_type!({:map, inner}, _kinds, at, field) do
     unless inner in @primitives,
-      do: fail.("#{at} is a map of #{inspect(inner)}; a map holds a primitive type")
+      do:
+        __fail__(
+          field.file,
+          field.line,
+          "#{at} is a map of #{inspect(inner)}; a map holds a primitive type"
+        )
 
     :ok
   end
 
-  defp check_type!(type, _kinds, _at, _fail) when type in @primitives, do: :ok
+  defp check_type!(type, _kinds, _at, _field) when type in @primitives, do: :ok
 
-  defp check_type!(type, {models, blocks, markup}, at, fail) do
+  defp check_type!(type, {models, blocks, markup}, at, field) do
     cond do
-      type in models -> :ok
-      type in blocks -> fail.("#{at} holds block #{inspect(type)}; blocks have no children")
-      type in markup -> fail.("#{at} holds markup #{inspect(type)}; markup covers blocks")
-      true -> fail.("#{at} has unknown type #{inspect(type)}")
+      type in models ->
+        :ok
+
+      type in blocks ->
+        __fail__(
+          field.file,
+          field.line,
+          "#{at} holds block #{inspect(type)}; blocks have no children"
+        )
+
+      type in markup ->
+        __fail__(
+          field.file,
+          field.line,
+          "#{at} holds markup #{inspect(type)}; markup covers blocks"
+        )
+
+      true ->
+        __fail__(field.file, field.line, "#{at} has unknown type #{inspect(type)}")
     end
   end
 

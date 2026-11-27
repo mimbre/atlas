@@ -13,6 +13,13 @@ defmodule AtlasBFF.Targets.Protocol do
 
     AtlasBFF.Wire.validate!(schema)
 
+    message =
+      if Map.get(schema, :protocol, []) == [] do
+        quote do: Map.put(payload(call, name, props), "op", Atom.to_string(endpoint.call))
+      else
+        quote do: request(endpoint.wire, payload(call, name, props))
+      end
+
     quote do
       @protocol_wires unquote(Macro.escape(Map.get(schema, :protocol, [])))
       @protocol_models unquote(Macro.escape(Map.new(schema.models, &{&1.name, &1.fields})))
@@ -109,11 +116,7 @@ defmodule AtlasBFF.Targets.Protocol do
         endpoint = AtlasBFF.Targets.Protocol.endpoint!(@protocol_endpoints, call, name)
         if endpoint.path, do: raise(ArgumentError, "path endpoint requires a transport envelope")
 
-        if @protocol_wires == [] do
-          Map.put(payload(call, name, props), "op", Atom.to_string(endpoint.call))
-        else
-          request(endpoint.wire, payload(call, name, props))
-        end
+        unquote(message)
       end
     end
   end
