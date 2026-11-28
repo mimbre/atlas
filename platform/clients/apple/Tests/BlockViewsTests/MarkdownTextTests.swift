@@ -67,15 +67,31 @@ final class MarkdownTextTests: XCTestCase {
     func testFormattingAndListsArePreserved() {
         let document = MarkdownDocument("A **bold** [link](https://example.com).\n\n- First\n- Second")
         XCTAssertTrue(document.parts.contains { $0.text.runs.contains { $0.link != nil } })
-        XCTAssertEqual(document.parts.filter { $0.prefix.contains("•") }.count, 2)
+        XCTAssertEqual(document.parts.filter(\.showsListMarker).map { String($0.text.characters) }, ["First", "Second"])
     }
 
     func testAngleBracketPlaceholdersDoNotDisableHeadingsOrLists() {
         let document = MarkdownDocument("## Notes\n\n- Scene SC-<code>-NN\n- Use case UC-<code>-NN")
         XCTAssertEqual(document.parts.compactMap(\.headingLevel), [2])
-        let items = document.parts.filter { $0.prefix == "• " }
+        let items = document.parts.filter(\.showsListMarker)
         XCTAssertEqual(items.map { String($0.text.characters) }, [
             "Scene SC-<code>-NN", "Use case UC-<code>-NN"
         ])
+    }
+
+    func testNestedListsUseTheirOwnMarkerKindAndDepth() {
+        let document = MarkdownDocument("1. Ordered\n   - Unordered child\n     1. Ordered grandchild\n2. Next")
+        let items = document.parts.compactMap(\.listItem)
+        XCTAssertEqual(items.map(\.ordinal), [1, nil, 1, 2])
+        XCTAssertEqual(items.map(\.depth), [1, 2, 3, 1])
+    }
+
+    func testListContinuationDoesNotRepeatMarkerAfterNestedList() {
+        let document = MarkdownDocument("- First **emphasis**\n\n  Continuation.\n\n  - Child\n\n  Back in parent.\n\n- Second")
+        XCTAssertEqual(document.parts.map { String($0.text.characters) }, [
+            "First emphasis", "Continuation.", "Child", "Back in parent.", "Second"
+        ])
+        XCTAssertEqual(document.parts.map(\.showsListMarker), [true, false, true, false, true])
+        XCTAssertEqual(document.parts.compactMap(\.listItem).map(\.depth), [1, 1, 2, 1, 1])
     }
 }
