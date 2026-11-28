@@ -6,6 +6,7 @@ defmodule AtlasBFFContract.FixturesTargetTest do
 
     [{"fixtures.json", json}, {"coverage.json", coverage_json}] =
       AtlasBFF.Targets.Fixtures.files(schema)
+
     fixtures = JSON.decode!(json)["fixtures"]
 
     assert Enum.map(fixtures["blocks"], & &1["name"]) ==

@@ -18,6 +18,7 @@ defmodule AtlasBFF.Targets.FixtureCoverage do
     entry =
       Enum.find(entries, &(to_string(&1.name) == to_string(name))) ||
         raise ArgumentError, "unknown #{kind} #{inspect(name)}"
+
     models = Map.new(schema.models, &{&1.name, &1.fields})
 
     entry.fields
@@ -88,6 +89,7 @@ defmodule AtlasBFF.Targets.FixtureCoverage do
   defp nested_values(type, models, stack) when is_map_key(models, type) do
     if type in stack,
       do: raise(ArgumentError, "recursive fixture path #{inspect([type | stack])}")
+
     objects(Map.fetch!(models, type), models, [type | stack])
   end
 
@@ -99,6 +101,7 @@ defmodule AtlasBFF.Targets.FixtureCoverage do
 
     if type in stack,
       do: raise(ArgumentError, "recursive fixture path #{inspect([type | stack])}")
+
     Enum.find(entry["variants"], &(&1["case"] == "required"))["props"]["value"]
   end
 end

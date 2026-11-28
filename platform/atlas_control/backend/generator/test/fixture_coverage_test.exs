@@ -15,6 +15,7 @@ defmodule AtlasBFF.FixtureCoverageTest do
         field.(:by, :string, false, %{})
       ]
     }
+
     leaf = %{
       name: :leaf,
       fields: [
