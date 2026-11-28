@@ -69,7 +69,8 @@ defmodule AtlasBFF.Targets.Swift do
       {sources <> "Messages.swift", messages_swift(messages)},
       {tests <> "ContractTests.swift", Tests.contract(schema, messages, package)},
       {tests <> "FixtureTests.swift", Tests.fixtures(messages, package)},
-      {"Tests/Fixtures/coverage.json", AtlasBFF.Targets.Fixtures.coverage(schema)}
+      {"Tests/Fixtures/coverage.json",
+       AtlasBFF.Targets.Fixtures.coverage(%{schema | blocks: [], markup: []})}
     ]
   end
 
