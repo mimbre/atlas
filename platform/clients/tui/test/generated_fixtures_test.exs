@@ -32,7 +32,12 @@ defmodule AtlasTui.GeneratedFixturesTest do
         |> FixtureCoverage.stream(:markup, markup.name)
         |> Enum.reduce(0, fn sample, count ->
           sample = sample |> JSON.encode!() |> JSON.decode!()
-          page = %{"blocks" => [%{"id" => "b1", "type" => "unknown", "props" => %{}}], "markup" => [sample]}
+
+          page = %{
+            "blocks" => [%{"id" => "b1", "type" => "unknown", "props" => %{}}],
+            "markup" => [sample]
+          }
+
           {_, _, [decoded]} = Blocks.view_model(page)
           assert plain(decoded["value"]) == sample["props"], inspect({markup.name, sample})
           count + 1
