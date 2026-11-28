@@ -6,7 +6,6 @@ defmodule ControlFixtures.Server do
 
   def run(scenario, port, path) do
     fixture = path |> File.read!() |> JSON.decode!()
-    if fixture["spec"] != AtlasControl.Blocks.version(), do: raise("fixture contract differs; regenerate it")
     :persistent_term.put({Scenarios, :pages}, Map.fetch!(fixture, "pages"))
     :persistent_term.put({Scenarios, :tabs}, Map.fetch!(fixture, "tabs"))
     :persistent_term.put({Scenarios, :boots}, Map.fetch!(fixture, "boots"))
@@ -43,22 +42,19 @@ defmodule ControlFixtures.Server do
     end
   end
 
-  defp handle(socket, %{"op" => "hello", "env" => "test", "client" => client, "spec" => spec} = request, %{hello: false} = state) when is_binary(client) and is_binary(spec) do
+  defp handle(socket, %{"op" => "hello", "env" => "test", "client" => client} = request, %{hello: false} = state) when is_binary(client) do
     surface = request["surface"]
-    version = AtlasControl.Blocks.version()
-    case {surface, Version.parse(spec), Version.parse(version)} do
-      {s, {:ok, client_version}, {:ok, server_version}} when s in [nil, "console"] ->
-        if Version.compare(client_version, server_version) == :lt do
-          close(socket, "Client contract is older than the fixture contract")
-        else
-          welcome = %{"op" => "welcome", "env" => "test", "spec" => version}
-          welcome = if s, do: Map.put(welcome, "surface", s), else: welcome
-          send_line(socket, welcome)
-          next = %{state | hello: true, surface: s}
-          send_page(socket, next, "open")
-          {:ok, next}
-        end
-      _ -> close(socket, "Unsupported surface or contract version")
+    spec = request["spec"]
+
+    if surface in [nil, "console"] and (is_nil(spec) or is_binary(spec)) do
+      welcome = %{"op" => "welcome", "env" => "test", "spec" => AtlasControl.Blocks.version()}
+      welcome = if surface, do: Map.put(welcome, "surface", surface), else: welcome
+      send_line(socket, welcome)
+      next = %{state | hello: true, surface: surface}
+      send_page(socket, next, "open")
+      {:ok, next}
+    else
+      close(socket, "Unsupported surface or malformed contract version")
     end
   end
   defp handle(socket, %{"op" => "boot"} = request, %{hello: true} = state) do

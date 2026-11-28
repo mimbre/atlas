@@ -124,6 +124,23 @@ No exponential cross-product is written eagerly, and finite texts, numeric value
 map keys and collection lengths do not exhaust values. Markdown-capable text includes
 explicit `plain` and `markdown` syntax as well as omission.
 
+The same command writes `platform/atlas_control/backend/targets/fixtures/coverage.json`
+for client decoder tests. For each block, markup and model it includes every presence
+mask at each reachable object, with each declared representative field value in every
+applicable local mask. Each nested object is embedded with its ancestors at their
+all-present defaults. For a nested collection, every generated member is placed in a
+one-member collection and independently in each position of a three-member collection;
+the other members use defaults. Empty collections are covered locally. Recursive model
+paths fail generation rather than being silently cut off.
+
+This is path-local coverage, not the Cartesian product of independent fields, ancestor
+and descendant masks, separate nested paths, or collection members. Full enumeration is
+intractable even for this finite representative set: the contract's `panel` alone has
+70,383,730,190,138,899,656,228,505,224,971,751,599,104,287,411,362,856,960
+specimens under `FixtureCombinations.stream/4` (multiplying field choices and using
+`1 + n + n³` for each collection). At one billion per second this exceeds $10^{39}$
+years. No prefixes of that stream are treated as exhaustive.
+
 The schema does not declare enum domains, action-key grammars, routable targets or other
 cross-field semantics, so these are structural specimens, not operational pages or
 real-server checks.
@@ -133,7 +150,8 @@ model and BFF, with a local in-process Bus and test FakeStore. It writes native 
 boot shells for replay; it does not use the structural specimens as production content.
 Neither generation nor replay starts a Control, Facts, Rela or Flow server or reads
 production environment configuration. Regenerate the product artifact after BFF,
-product model or fixture-data changes; the server rejects a different contract version.
+product model or fixture-data changes. Contract versions in the artifact and hello are
+provenance; a difference alone does not reject replay or a client.
 
 Choose `decision`, `scene`, `todo`, `lists`, or `empty`; the selected scenario is the
 initial page, and the fixture tabs link the other examples. Connect either client to
