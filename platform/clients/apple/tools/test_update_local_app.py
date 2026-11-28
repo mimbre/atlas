@@ -44,8 +44,10 @@ class UpdateTest(unittest.TestCase):
         subprocess.run(["codesign", "--force", "--sign", "-", str(self.app)], check=True)
 
     def invoke(self, *, is_running=False, tested=None, latest="b" * 40):
+        commands = []
         real_run = updater.run
         def fake_run(*args, **kwargs):
+            commands.append(args)
             if args[0] == "codesign":
                 return real_run(*args, **kwargs)
             return subprocess.CompletedProcess(args, 0)
@@ -65,6 +67,14 @@ class UpdateTest(unittest.TestCase):
              patch.object(updater, "running", return_value=is_running), \
              contextlib.redirect_stdout(io.StringIO()):
             updater.update(self.app)
+        return commands
+
+    def test_update_generates_fixtures_before_swift_tests(self):
+        commands = self.invoke()
+        generate = next(i for i, args in enumerate(commands) if args[0].endswith("/bin/generate"))
+        swift = next(i for i, args in enumerate(commands) if args[:2] == ("swift", "test"))
+        self.assertEqual(commands[generate][1:], ("atlas", "model"))
+        self.assertLess(generate, swift)
 
     def test_atomic_update_preserves_identity_endpoint_and_old_bundle(self):
         self.invoke()
