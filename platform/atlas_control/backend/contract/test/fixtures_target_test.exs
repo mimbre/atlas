@@ -3,7 +3,7 @@ defmodule AtlasBFFContract.FixturesTargetTest do
 
   test "the fixture target follows the full contract, including boot and page wire messages" do
     schema = AtlasBFFContract.Contract.__schema__()
-    [{"fixtures.json", json}] = AtlasBFF.Targets.Fixtures.files(schema)
+    [{"fixtures.json", json}, {"coverage.json", coverage_json}] = AtlasBFF.Targets.Fixtures.files(schema)
     fixtures = JSON.decode!(json)["fixtures"]
 
     assert Enum.map(fixtures["blocks"], & &1["name"]) ==
@@ -104,11 +104,41 @@ defmodule AtlasBFFContract.FixturesTargetTest do
 
     assert sizes == Enum.sort(sizes) and length(Enum.uniq(sizes)) == 3
     assert cases["value:text:long"]["text"] =~ "# "
+
+    coverage = JSON.decode!(coverage_json)["coverage"]
+
+    for {kind, definitions} <- [
+          {"blocks", schema.blocks},
+          {"markup", schema.markup},
+          {"models", schema.models}
+        ] do
+      assert Enum.map(coverage[kind], & &1["name"]) == Enum.map(definitions, &to_string(&1.name))
+
+      for {entry, generated} <- Enum.zip(fixtures[kind], coverage[kind]) do
+        samples =
+          MapSet.new(generated["samples"], fn sample ->
+            if kind == "models", do: sample, else: sample["props"]
+          end)
+
+        for mask <- AtlasBFF.Targets.FixtureVariants.combinations(entry) do
+          props = if kind == "models", do: mask["props"], else: mask["sample"]["props"]
+          assert MapSet.member?(samples, props), "#{kind}/#{entry["name"]}: missing mask"
+
+          for variant <- entry["variants"],
+              ["value", field, _case] <- [String.split(variant["case"], ":")],
+              Map.has_key?(props, field) do
+            variant_props = if kind == "models", do: variant["props"], else: variant["sample"]["props"]
+            expected = Map.put(props, field, Map.fetch!(variant_props, field))
+            assert MapSet.member?(samples, expected), "#{kind}/#{entry["name"]}: #{variant["case"]}"
+          end
+        end
+      end
+    end
   end
 
   test "every local optional-field combination remains contract-valid" do
     schema = AtlasBFFContract.Contract.__schema__()
-    [{"fixtures.json", json}] = AtlasBFF.Targets.Fixtures.files(schema)
+    [{"fixtures.json", json}, {"coverage.json", _}] = AtlasBFF.Targets.Fixtures.files(schema)
     fixtures = JSON.decode!(json)["fixtures"]
     models = Map.new(schema.models, &{&1.name, &1.fields})
 
