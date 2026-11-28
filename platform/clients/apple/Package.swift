@@ -5,8 +5,7 @@
 import Foundation
 import PackageDescription
 
-// The contract version this app speaks: `version` in
-// platform/atlas_control/backend/contract/lib/contract.ex (CI fails when they differ).
+// The published contract package this app builds against by default.
 let contractVersion: Version = "0.49.0"
 
 // ATLAS_SWIFT_PACKAGE, a folder, builds against that package instead of the published one:

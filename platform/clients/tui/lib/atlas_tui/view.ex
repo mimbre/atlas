@@ -2080,11 +2080,9 @@ defmodule AtlasTui.View do
 
   defp offline(_model), do: {"connecting to Control", false}
 
-  # Control on another contract than this build (D-0105): the two versions in plain words,
-  # and what happens: a newer Control is taken as a reason to update (bin/atlas restarts
-  # this TUI on a newer build); otherwise it still shows what it knows, the rest plainly.
+  # Different contract versions are informational; the session remains usable.
   @doc false
-  def versions(%Model{connected: true, control_spec: theirs, env: env} = model)
+  def versions(%Model{connected: true, control_spec: theirs, env: env})
       when is_binary(theirs) do
     ours = AtlasTui.Protocol.version()
 
@@ -2093,14 +2091,10 @@ defmodule AtlasTui.View do
         []
 
       AtlasTui.Console.newer?(theirs) ->
-        next =
-          case model.release do
-            :restart -> "updating"
-            {:not_updated, why} -> "not updated: #{why}; some parts may look plain"
-            nil -> "some parts may look plain; run atlas again to update"
-          end
-
-        [{:warning, " · #{env} speaks #{short(theirs)}, this TUI #{short(ours)} · #{next}"}]
+        [
+          {:warning,
+           " · #{env} speaks #{short(theirs)}, this TUI #{short(ours)} · some parts may look plain"}
+        ]
 
       true ->
         [{:warning, " · this TUI is newer than #{env} (#{short(ours)} vs #{short(theirs)})"}]
