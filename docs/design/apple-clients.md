@@ -483,11 +483,11 @@ Control's tests; `Tests/Fixtures/steer` from the agent's steer test harness). Th
 package does the same one level up: `SessionState` is fed inputs directly, and `Session`
 line sequences through a fake `LineConnector` and `SessionClock`, and both assert the
 state; views are tested through their models (`ShellViewModel`, `StatusViewModel`), not
-pixels. Recapture fixtures when the contract changes (a
-new version fails the fixture tests until they are), by
-running a session in a Control test (Gateway on port 0, `FakeStore`, the shop model) that
-writes every line it sent and received, then deleting that test. The steer fixtures are
-recaptured by hand, from a session of the agent's steer test harness.
+pixels. Recorded versions are provenance, not a compatibility gate: the generated tests
+decode and round-trip the actual messages. Recapture a fixture when its recorded structure
+no longer represents the behavior under test, by running a session in a Control test
+(Gateway on port 0, `FakeStore`, the shop model) that writes every line it sent and
+received, then deleting that test. The steer fixtures come from the agent's steer harness.
 
 **Integration against a real Control.** The e2e (`products/software_factory/e2e/`, `AtlasE2E.Instance`) starts a
 private test instance (rela, core and Control on free ports, through `atlas-ops` with
