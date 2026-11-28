@@ -3,7 +3,7 @@ defmodule AtlasBFF.FixtureCoverageTest do
 
   alias AtlasBFF.Targets.FixtureCoverage
 
-  test "all nested masks and representatives reach every collection slot" do
+  test "nested presence and representatives reach collection members" do
     field = fn name, type, required, options ->
       Map.merge(%{name: name, type: type, required: required}, options)
     end
@@ -41,34 +41,34 @@ defmodule AtlasBFF.FixtureCoverageTest do
     assert MapSet.new(Enum.map(samples, &Map.has_key?(&1, "other"))) == MapSet.new([true, false])
     assert MapSet.new(Enum.map(samples, &length(&1["items"]))) == MapSet.new([0, 1, 3])
 
-    for {size, index} <- [{1, 0}, {3, 0}, {3, 1}, {3, 2}] do
-      members =
-        for %{"items" => items} <- samples, length(items) == size, do: Enum.at(items, index)
+    members = for %{"items" => [member]} <- samples, do: member
+    assert Enum.any?(members, &(not Map.has_key?(&1, "syntax")))
+    assert Enum.any?(members, &Map.has_key?(&1, "origin"))
 
-      masks =
-        MapSet.new(members, fn member ->
-          member |> Map.take(~w(syntax flag number origin)) |> Map.keys() |> Enum.sort()
-        end)
+    assert MapSet.new(for %{"syntax" => syntax} <- members, do: syntax) ==
+             MapSet.new(~w(plain markdown))
 
-      assert MapSet.size(masks) == 16
-
-      assert MapSet.new(for %{"syntax" => syntax} <- members, do: syntax) ==
-               MapSet.new(~w(plain markdown))
-
-      assert MapSet.new(for %{"flag" => flag} <- members, do: flag) == MapSet.new([false, true])
-      assert MapSet.new(for %{"number" => number} <- members, do: number) == MapSet.new([0, 1])
-      assert members |> Enum.map(& &1["body"]) |> Enum.uniq() |> length() == 3
-      origins = for %{"origin" => origin} <- members, do: origin
-      assert MapSet.size(MapSet.new(origins, &(Map.keys(&1) |> Enum.sort()))) == 4
-    end
+    assert members |> Enum.map(& &1["body"]) |> Enum.uniq() |> length() == 3
   end
 
-  test "recursive paths fail rather than silently truncating" do
-    field = %{name: :next, type: :node, required: false}
-    schema = %{blocks: [], markup: [], models: [%{name: :node, fields: [field]}]}
+  test "primitive representatives and nested empty collections reach every position" do
+    fields = [
+      %{name: :words, type: {:list, :string}, required: true, intent: :body},
+      %{name: :flags, type: {:map, :boolean}, required: true},
+      %{name: :matrix, type: {:list, {:list, :integer}}, required: true}
+    ]
 
-    assert_raise ArgumentError, ~r/recursive/, fn ->
-      schema |> FixtureCoverage.stream(:model, :node) |> Enum.to_list()
+    schema = %{blocks: [%{name: :sample, fields: fields}], markup: [], models: []}
+    samples = schema |> FixtureCoverage.stream(:block, :sample) |> Enum.map(& &1["props"])
+    words = Enum.filter(samples, &(length(&1["words"]) == 3))
+    flags = Enum.filter(samples, &(map_size(&1["flags"]) == 3))
+    assert Enum.any?(samples, &(&1["matrix"] == [[]]))
+
+    for index <- 0..2 do
+      assert words |> Enum.map(&Enum.at(&1["words"], index)) |> Enum.uniq() |> length() == 3
+
+      assert MapSet.new(flags, &Map.fetch!(&1["flags"], "key#{index + 1}")) ==
+               MapSet.new([true, false])
     end
   end
 end

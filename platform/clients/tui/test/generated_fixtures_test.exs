@@ -1,61 +1,56 @@
 defmodule AtlasTui.GeneratedFixturesTest do
   use ExUnit.Case, async: true
 
-  alias AtlasBFF.Targets.FixtureCoverage
+  alias AtlasBFF.Targets.{Fixtures, FixtureVariants}
   alias AtlasTui.Blocks
 
-  test "every path-local generated block variant survives the TUI decoder" do
+  test "every generated block variant survives the TUI decoder" do
     schema = AtlasBFFContract.Contract.__schema__()
+    fixtures = fixtures(schema)
 
-    for block <- schema.blocks do
-      count =
-        schema
-        |> FixtureCoverage.stream(:block, block.name)
-        |> Enum.reduce(0, fn sample, count ->
-          sample = sample |> JSON.encode!() |> JSON.decode!()
-          decoded = Blocks.decode(sample)
-          refute match?(%Blocks.Fallback{}, decoded), inspect({block.name, sample})
-          assert plain(decoded) == sample["props"], inspect({block.name, sample})
-          count + 1
-        end)
+    assert Enum.map(fixtures["blocks"], & &1["name"]) ==
+             Enum.map(schema.blocks, &to_string(&1.name))
 
-      assert count > 0, "no fixtures for #{block.name}"
+    for block <- fixtures["blocks"], variant <- block["variants"] do
+      sample = variant["sample"]
+      decoded = Blocks.decode(sample)
+      refute match?(%Blocks.Fallback{}, decoded), inspect({block["name"], variant["case"]})
+      assert plain(decoded) == sample["props"], inspect({block["name"], variant["case"]})
     end
   end
 
   test "every generated markup variant survives the TUI page decoder" do
     schema = AtlasBFFContract.Contract.__schema__()
+    fixtures = fixtures(schema)
 
-    for markup <- schema.markup do
-      count =
-        schema
-        |> FixtureCoverage.stream(:markup, markup.name)
-        |> Enum.reduce(0, fn sample, count ->
-          sample = sample |> JSON.encode!() |> JSON.decode!()
+    assert Enum.map(fixtures["markup"], & &1["name"]) ==
+             Enum.map(schema.markup, &to_string(&1.name))
 
-          page = %{
-            "blocks" => [%{"id" => "b1", "type" => "unknown", "props" => %{}}],
-            "markup" => [sample]
-          }
+    for markup <- fixtures["markup"], variant <- markup["variants"] do
+      sample = variant["sample"]
 
-          {_, _, [decoded]} = Blocks.view_model(page)
-          assert plain(decoded["value"]) == sample["props"], inspect({markup.name, sample})
-          count + 1
-        end)
+      page = %{
+        "blocks" => [%{"id" => "b1", "type" => "unknown", "props" => %{}}],
+        "markup" => [sample]
+      }
 
-      assert count > 0, "no fixtures for #{markup.name}"
+      {_, _, [decoded]} = Blocks.view_model(page)
+
+      assert plain(decoded["value"]) == sample["props"],
+             inspect({markup["name"], variant["case"]})
     end
   end
 
   test "the actual TUI view renders generated Markdown and plain text specimens" do
-    [{"fixtures.json", body}, {"coverage.json", _}] =
-      AtlasBFF.Targets.Fixtures.files(AtlasBFFContract.Contract.__schema__())
-
-    text = Enum.find(JSON.decode!(body)["fixtures"]["blocks"], &(&1["name"] == "text"))
+    text =
+      Enum.find(
+        fixtures(AtlasBFFContract.Contract.__schema__())["blocks"],
+        &(&1["name"] == "text")
+      )
 
     for syntax <- ["plain", "markdown"] do
       sample =
-        AtlasBFF.Targets.FixtureVariants.combine(text, ["syntax"], %{
+        FixtureVariants.combine(text, ["syntax"], %{
           "syntax" => syntax,
           "text" => "long"
         })["sample"]
@@ -78,6 +73,11 @@ defmodule AtlasTui.GeneratedFixturesTest do
       assert screen =~ "An example heading"
       assert screen =~ "First item"
     end
+  end
+
+  defp fixtures(schema) do
+    [{"fixtures.json", body}] = Fixtures.files(schema)
+    JSON.decode!(body)["fixtures"]
   end
 
   defp plain(%_{} = struct) do
