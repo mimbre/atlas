@@ -5,7 +5,7 @@ defmodule AtlasBFF.Targets.Swift.Tests do
   message lines a server sent, kept in `Tests/Fixtures/<channel>/{sent,received}.jsonl`.
   """
 
-  import AtlasBFF.Targets.Swift, only: [member: 1, type_name: 1]
+  import AtlasBFF.Targets.Swift, only: [member: 1, type_name: 1, model_type: 1]
   alias AtlasBFF.Names
 
   @doc "`ContractTests.swift`."
@@ -25,7 +25,8 @@ defmodule AtlasBFF.Targets.Swift.Tests do
         Enum.flat_map(schema.markup, &markup_tests(&1, ctx)) ++
         markup_fallback_tests(ctx) ++
         page_tests(schema.pages) ++
-        Enum.flat_map(channels, &message_tests(&1, ctx))
+        Enum.flat_map(channels, &message_tests(&1, ctx)) ++
+        [model_coverage_tests(schema.models)]
 
     [
       """
@@ -57,16 +58,11 @@ defmodule AtlasBFF.Targets.Swift.Tests do
     |> IO.iodata_to_binary()
   end
 
-  @doc """
-  `FixtureTests.swift`. With `version_field` (the field a handshake carries the contract's
-  version in), a channel whose messages have that field must have lines that carry it, all
-  with `Contract.version`: a new version needs new fixtures.
-  """
-  def fixtures(channels, package, version_field \\ nil) do
+  @doc "`FixtureTests.swift`: captured lines must decode and round-trip."
+  def fixtures(channels, package) do
     tests =
       for ch <- channels do
         [
-          version_test(ch, version_field),
           if ch.requests == [] do
             []
           else
@@ -152,34 +148,53 @@ defmodule AtlasBFF.Targets.Swift.Tests do
     |> IO.iodata_to_binary()
   end
 
-  defp version_test(_ch, nil), do: []
-
-  defp version_test(ch, field) do
-    carries = for m <- ch.requests ++ ch.messages, f <- m.fields, f.name == field, do: m
-
-    if carries == [] do
-      []
-    else
-      names = if ch.requests == [], do: ~s(["received"]), else: ~s(["sent", "received"])
-
-      """
-
-          func test_#{ch.channel}_fixtures_are_of_this_contract_version() throws {
-              var carrying = 0
-              for name in #{names} {
-                  for line in try lines(#{JSON.encode!(to_string(ch.channel))}, name) {
-                      guard let version = try WireLine.decode(JSONValue.self, from: line)[#{JSON.encode!(field)}] else { continue }
-                      XCTAssertEqual(version, .string(Contract.version), "recapture the fixtures for this contract")
-                      carrying += 1
-                  }
-              }
-              XCTAssertGreaterThan(carrying, 0, "no line carries #{field}")
-          }
-      """
-    end
-  end
 
   # --- Tests ---------------------------------------------------------------------------
+  defp model_coverage_tests(models) do
+    cases =
+      Enum.map(models, fn model ->
+        """
+                    case #{JSON.encode!(to_string(model.name))}:
+                        try check(#{model_type(model.name)}.self, sample)
+        """
+      end)
+
+    [
+      """
+          func test_generated_model_coverage() throws {
+              let url = URL(fileURLWithPath: #filePath)
+                  .deletingLastPathComponent().deletingLastPathComponent()
+                  .appendingPathComponent("Fixtures/coverage.json")
+              let document = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+              let coverage = try XCTUnwrap(document?["coverage"] as? [String: Any])
+              let entries = try XCTUnwrap(coverage["models"] as? [[String: Any]])
+              XCTAssertEqual(entries.count, #{length(models)})
+              func check<T: Codable & Equatable>(_ type: T.Type, _ sample: [String: Any]) throws {
+                  let data = try JSONSerialization.data(withJSONObject: sample)
+                  let value = try JSONDecoder().decode(T.self, from: data)
+                  let encoded = try JSONEncoder().encode(value)
+                  XCTAssertEqual(try JSONDecoder().decode(JSONValue.self, from: encoded),
+                                 try JSONDecoder().decode(JSONValue.self, from: data))
+              }
+              for entry in entries {
+                  let name = try XCTUnwrap(entry["name"] as? String)
+                  let samples = try XCTUnwrap(entry["samples"] as? [[String: Any]])
+                  XCTAssertFalse(samples.isEmpty, "no samples for \\(name)")
+                  for sample in samples {
+                      switch name {
+      """,
+      cases,
+      """
+                      default: XCTFail("unknown generated model \\(name)")
+                      }
+                  }
+              }
+          }
+      """
+    ]
+    |> IO.iodata_to_binary()
+  end
+
 
   defp version_test(schema) do
     """

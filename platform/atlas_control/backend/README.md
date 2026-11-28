@@ -29,6 +29,10 @@ A contract compiles to one function, `__schema__/0`: plain data, documented in `
 
 Control and the TUI depend on the contract by path, and read it when they compile: changing the contract recompiles them, and no Elixir code is generated into files. Clients on Apple's platforms use the Swift package: `mix atlas.gen` writes it with `blocks.json`, CI builds and tests it on macOS (`swift build`, `swift test`) and builds it for iOS, and a release publishes it to github.com/mimbre/atlas-swift, tagged with the contract's version, which the Apple clients depend on. It holds generated code only, plus the message lines in `Tests/Fixtures/<channel>/{sent,received}.jsonl` that its tests decode and round-trip: lines a Control test session sent and received, on the neutral model of Control's tests. Those fixtures are the only files of `targets/` kept in git. A transport and the apps are hand-written and live elsewhere ([Apple clients](../../../docs/design/apple-clients.md)).
 
+The recorded handshake `spec` is capture provenance, not a compatibility check. Fixture
+tests decode and round-trip the recorded messages against the current generated types;
+they do not require the recorded version to equal the current contract version.
+
 A block in the contract:
 
 ```elixir
@@ -55,7 +59,7 @@ A mistake fails the build and points at its line:
 - in the contract: an unknown type, a name or field defined twice, a block that holds a block, a field that holds markup, a name that is not snake_case, invalid field options, a missing `version`;
 - in Control's code: a builder call (`Blocks.form(title: ..., ...)`) that leaves out a required prop or names one the block does not have. The builders are macros, so a caller writes `require AtlasControl.Blocks, as: Blocks`. A wrong value, or a required prop that is `nil` at run time, raises when the block is built.
 
-Change the contract and commit it. The targets are build output, not kept in git (`targets: [json: "../targets/json", swift: {"../targets/swift", package: "AtlasControlKit", version_field: "spec"}]` in `platform/atlas_control/backend/contract/config/config.exs`): `bin/generate atlas` (or `mix atlas.gen` here) writes them where a build needs them, and nothing compares them with earlier output. Every generated file starts with a header that says so and names the contract file; `mix atlas.gen` never overwrites a file without it, and removes a generated file no target writes any more. Then check the TUI still knows every block and kind of markup (`AtlasTui.View.known/0`; its tests fail otherwise).
+Change the contract and commit it. The targets are build output, not kept in git (`targets: [json: "../targets/json", swift: {"../targets/swift", package: "AtlasControlKit"}]` in `platform/atlas_control/backend/contract/config/config.exs`): `bin/generate atlas` (or `mix atlas.gen` here) writes them where a build needs them, and nothing compares them with earlier output. Every generated file starts with a header that says so and names the contract file; `mix atlas.gen` never overwrites a file without it, and removes a generated file no target writes any more. Then check the TUI still knows every block and kind of markup (`AtlasTui.View.known/0`; its tests fail otherwise).
 
 The DSL is plain macros, not Spark: a contract of a few blocks, models and kinds of markup needs only entries, typed fields and a handful of checks, and plain macros keep it without a dependency.
 

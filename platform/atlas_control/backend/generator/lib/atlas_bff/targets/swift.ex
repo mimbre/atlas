@@ -7,8 +7,7 @@ defmodule AtlasBFF.Targets.Swift do
       config :atlas_bff, targets: [swift: {"../targets/swift", package: "MyKit"}]
 
   It writes, in the folder, a package `package` (option, default `"ContractKit"`) with
-  one library product of that name and a test target. The option `version_field:` names
-  the field a handshake carries the contract's version in (see the fixture tests below).
+  one library product of that name and a test target.
 
   - `Package.swift`: macOS 14 and iOS 17, Swift 6 language mode.
   - `Contract.swift`: `Contract.version`, the contract's version.
@@ -35,9 +34,7 @@ defmodule AtlasBFF.Targets.Swift do
   - `Tests/<package>Tests/`: tests of all of it on samples made from the contract, and of
     the message lines kept in `Tests/Fixtures/<channel>/{sent,received}.jsonl` (kept by
     hand, captured from a server). A channel's fixtures must be there: a missing file
-    fails. With the option `version_field:` (the field a handshake carries the version
-    in), the lines that carry it must carry `Contract.version`, so a new version needs
-    new fixtures.
+    fails. Their recorded versions are provenance, not a compatibility gate.
   """
 
   alias AtlasBFF.Names
@@ -70,8 +67,8 @@ defmodule AtlasBFF.Targets.Swift do
       {sources <> "Pages.swift", pages_swift(schema)},
       {sources <> "Messages.swift", messages_swift(messages)},
       {tests <> "ContractTests.swift", Tests.contract(schema, messages, package)},
-      {tests <> "FixtureTests.swift",
-       Tests.fixtures(messages, package, Keyword.get(opts, :version_field))}
+      {tests <> "FixtureTests.swift", Tests.fixtures(messages, package)},
+      {"Tests/Fixtures/coverage.json", AtlasBFF.Targets.Fixtures.coverage(schema)}
     ]
   end
 

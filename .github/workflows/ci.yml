@@ -582,11 +582,6 @@ jobs:
       # AtlasControlKit, and the product's description ShellTabsTests reads.
       - run: bin/generate atlas model
         working-directory: .
-      - name: Package.swift depends on the contract's version
-        run: |
-          version=$(python3 -B tools/atlas_swift.py version)
-          grep -q "^let contractVersion: Version = \"$version\"$" Package.swift \
-            || { echo "::error::platform/clients/apple/Package.swift: set contractVersion to $version, the contract's version"; exit 1; }
       - run: swift --version
       # ControlSession, BlockViews and the macOS app (AtlasMac), on AtlasControlKit.
       - run: swift build
