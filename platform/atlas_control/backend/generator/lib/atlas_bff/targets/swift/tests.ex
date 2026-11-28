@@ -148,7 +148,6 @@ defmodule AtlasBFF.Targets.Swift.Tests do
     |> IO.iodata_to_binary()
   end
 
-
   # --- Tests ---------------------------------------------------------------------------
   defp model_coverage_tests(models) do
     cases =
@@ -194,7 +193,6 @@ defmodule AtlasBFF.Targets.Swift.Tests do
     ]
     |> IO.iodata_to_binary()
   end
-
 
   defp version_test(schema) do
     """

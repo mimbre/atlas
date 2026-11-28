@@ -206,7 +206,9 @@ defmodule AtlasBFF.Targets.SwiftTest do
 
     assert Swift.files(@schema)
            |> Enum.map(&elem(&1, 0))
-           |> Enum.all?(&(&1 in ["Package.swift", "Tests/Fixtures/coverage.json"] or &1 =~ "ContractKit"))
+           |> Enum.all?(
+             &(&1 in ["Package.swift", "Tests/Fixtures/coverage.json"] or &1 =~ "ContractKit")
+           )
 
     assert_raise ArgumentError, ~r/package/, fn -> Swift.files(@schema, package: "my kit") end
   end
@@ -446,6 +448,7 @@ defmodule AtlasBFF.Targets.SwiftTest do
     assert tests =~ "XCTAssertNil(props.title)"
     assert tests =~ "XCTAssertNil(message.name)"
     assert tests =~ "Fixtures/coverage.json"
+
     for model <- @schema.models do
       assert tests =~ ~s|case "#{model.name}":|
       assert tests =~ "try check(#{Swift.model_type(model.name)}.self, sample)"
@@ -498,5 +501,4 @@ defmodule AtlasBFF.Targets.SwiftTest do
 
     assert tests =~ "XCTAssertNil(message.size)"
   end
-
 end
