@@ -251,6 +251,12 @@ Rules:
   `bodysmall` font and line height as plain text, retaining bold and italic emphasis;
   code uses `monosmall`. Headings use `title4`–`title7` (levels 4–6 share `title7`),
   below the page title. Code is displayed as text, and only clicked HTTP(S) links can open.
+  Lists use a separate marker gutter: a 6-point disc or the source item's ordinal.
+  Wrapped lines and continuation paragraphs align with the item text; nested lists
+  indent another 24 points. Prism spacing tokens give headings 22 points before and
+  13 after, paragraphs/list boundaries 15, and consecutive list items 9 (no leading
+  gap before the first block). Prism 0.8 has no list component; this layout uses its
+  typography and spacing rather than an inline bullet glyph.
   Content with raw HTML is shown as
   literal source, not rendered or silently discarded.
 
