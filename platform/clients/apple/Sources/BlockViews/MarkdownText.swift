@@ -113,6 +113,7 @@ private struct LinkText: TextAttribute {}
 #endif
 
 struct MarkdownText: View {
+    @Environment(\.colorScheme) private var scheme
     let source: String
     var openLink: (URL) -> OpenURLAction.Result = { _ in .systemAction }
 
@@ -147,6 +148,7 @@ struct MarkdownText: View {
                 Text("\(ordinal).").prism(Prism.Typography.bodysmall)
             } else {
                 Circle()
+                    .fill(PrismDarkGap.icon(scheme))
                     .frame(width: Prism.Spacing.px6, height: Prism.Spacing.px6)
                     .frame(height: Prism.Typography.bodysmall.lineHeight)
                     .accessibilityLabel("Bullet")
