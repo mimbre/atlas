@@ -7,15 +7,21 @@ defmodule AtlasBFF.Targets.Fixtures do
   alias AtlasBFF.Samples
   alias AtlasBFF.Targets.FixtureCoverage
   alias AtlasBFF.Targets.FixtureVariants
+  alias AtlasBFF.Targets.Json
   alias AtlasBFF.Targets.Swift
 
   def files(schema, _opts \\ []) do
     ctx = Samples.context(schema)
 
     models = Map.new(schema.models, &{&1.name, &1.fields})
-    blocks = FixtureVariants.entries(schema.blocks, models) |> wrap("block")
-    markup = FixtureVariants.entries(schema.markup, models) |> wrap("markup")
-    model_examples = FixtureVariants.entries(schema.models, models)
+
+    blocks =
+      FixtureVariants.entries(schema.blocks, models) |> wrap("block") |> nested(schema, :block)
+
+    markup =
+      FixtureVariants.entries(schema.markup, models) |> wrap("markup") |> nested(schema, :markup)
+
+    model_examples = FixtureVariants.entries(schema.models, models) |> nested(schema, :model)
 
     channels =
       for channel <- Swift.messages(schema) do
@@ -34,31 +40,23 @@ defmodule AtlasBFF.Targets.Fixtures do
       "channels" => channels
     }
 
-    [
-      {"fixtures.json", AtlasBFF.Targets.Json.pretty(%{"fixtures" => body})},
-      {"coverage.json", coverage(schema)}
-    ]
+    [{"fixtures.json", Json.pretty(%{"fixtures" => body})}]
   end
 
-  @doc "JSON client decoder coverage generated from this schema."
-  def coverage(schema) do
-    coverage =
-      for {key, kind, entries} <- [
-            {"blocks", :block, schema.blocks},
-            {"markup", :markup, schema.markup},
-            {"models", :model, schema.models}
-          ],
-          into: %{} do
-        {key,
-         for entry <- entries do
-           %{
-             "name" => to_string(entry.name),
-             "samples" => Enum.to_list(FixtureCoverage.stream(schema, kind, entry.name))
-           }
-         end}
-      end
+  defp nested(entries, schema, kind) do
+    key = if kind == :model, do: "props", else: "sample"
 
-    AtlasBFF.Targets.Json.pretty(%{"coverage" => coverage})
+    Enum.map(entries, fn entry ->
+      cases =
+        schema
+        |> FixtureCoverage.stream(kind, entry["name"], nested_only: true)
+        |> Stream.with_index()
+        |> Enum.map(fn {sample, index} ->
+          %{"case" => "nested:#{index}", key => sample}
+        end)
+
+      Map.update!(entry, "variants", &(&1 ++ cases))
+    end)
   end
 
   defp wrap(entries, type) do

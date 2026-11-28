@@ -1,18 +1,14 @@
 defmodule AtlasBFF.Targets.FixtureCoverage do
   @moduledoc """
-  Deterministic path-local coverage for client decoders. Each object gets every
-  local optional-field mask and each generated field value in each applicable
-  mask. Each nested object is varied at its path with its ancestors otherwise
-  at their full defaults. Collection members vary independently in one- and
-  three-member containers; their Cartesian product is not enumerated.
-
-  Disjoint paths, ancestor/descendant masks and values of different fields are
-  not crossed. Recursive model paths raise instead of silently truncating.
+  Deterministic bounded nested examples for client decoders. Direct nested
+  models use required/full and their text, syntax and collection examples.
+  Collections include empty, one and three members. Cross-products and repeated
+  expansion of nested models through every ancestor are not enumerated.
   """
 
   alias AtlasBFF.Targets.FixtureVariants
 
-  def stream(schema, kind, name) when kind in [:block, :markup, :model] do
+  def stream(schema, kind, name, opts \\ []) when kind in [:block, :markup, :model] do
     entries = Map.fetch!(schema, %{block: :blocks, markup: :markup, model: :models}[kind])
 
     entry =
@@ -22,7 +18,7 @@ defmodule AtlasBFF.Targets.FixtureCoverage do
     models = Map.new(schema.models, &{&1.name, &1.fields})
 
     entry.fields
-    |> objects(models, [])
+    |> objects(models, not Keyword.get(opts, :nested_only, false))
     |> Stream.map(fn props ->
       case kind do
         :block ->
@@ -37,71 +33,70 @@ defmodule AtlasBFF.Targets.FixtureCoverage do
     end)
   end
 
-  defp objects(fields, models, stack) do
+  defp objects(fields, models, include_local) do
     [entry] = FixtureVariants.entries([%{name: :object, fields: fields}], models)
     full = Enum.find(entry["variants"], &(&1["case"] == "full"))["props"]
 
-    local =
-      entry
-      |> FixtureVariants.combinations()
-      |> Stream.flat_map(fn variant ->
-        props = variant["props"]
-
-        variants =
-          for field <- fields,
-              name = to_string(field.name),
-              Map.has_key?(props, name),
-              example <- entry["variants"],
-              String.starts_with?(example["case"], "value:#{name}:") do
-            Map.put(props, name, Map.fetch!(example["props"], name))
-          end
-
-        [props | variants]
-      end)
+    local = if include_local, do: Stream.map(entry["variants"], & &1["props"]), else: []
 
     nested =
       Stream.flat_map(fields, fn field ->
         name = to_string(field.name)
 
-        field.type
-        |> nested_values(models, stack)
-        |> Stream.map(&Map.put(full, name, &1))
+        if match?({kind, _} when kind in [:list, :map], field.type) or
+             Map.has_key?(models, field.type) do
+          field
+          |> nested_values(models)
+          |> Stream.map(&Map.put(full, name, &1))
+        else
+          []
+        end
       end)
 
     Stream.concat(local, nested)
   end
 
-  defp nested_values({container, inner}, models, stack) when container in [:list, :map] do
-    values = nested_values(inner, models, stack)
+  defp nested_values(%{type: {container, inner}} = field, models)
+       when container in [:list, :map] do
+    element = Map.put(field, :type, inner)
+    empty = if container == :list, do: [], else: %{}
 
-    Stream.flat_map(values, fn value ->
-      for size <- [1, 3], index <- 0..(size - 1) do
-        members =
-          List.duplicate(default(inner, models, stack), size) |> List.replace_at(index, value)
+    sizes =
+      if Map.has_key?(models, inner) or match?({kind, _} when kind in [:list, :map], inner),
+        do: [1],
+        else: [1, 3]
 
-        if container == :list,
-          do: members,
-          else: members |> Enum.with_index(1) |> Map.new(fn {v, i} -> {"key#{i}", v} end)
-      end
+    varied =
+      Stream.flat_map(nested_values(element, models), fn value ->
+        for size <- sizes do
+          collection(container, List.duplicate(value, size))
+        end
+      end)
+
+    Stream.concat([[empty], varied])
+  end
+
+  defp nested_values(%{type: type}, models) when is_map_key(models, type) do
+    fields = Map.fetch!(models, type)
+    [entry] = FixtureVariants.entries([%{name: type, fields: fields}], models)
+
+    representative =
+      for field <- fields,
+          field[:intent] in [:label, :title, :body] or field.name == :syntax or
+            match?({kind, _} when kind in [:list, :map], field.type),
+          do: "value:#{field.name}:"
+
+    entry["variants"]
+    |> Stream.filter(fn variant ->
+      variant["case"] in ["required", "full"] or
+        Enum.any?(representative, &String.starts_with?(variant["case"], &1))
     end)
+    |> Stream.map(& &1["props"])
   end
 
-  defp nested_values(type, models, stack) when is_map_key(models, type) do
-    if type in stack,
-      do: raise(ArgumentError, "recursive fixture path #{inspect([type | stack])}")
+  defp nested_values(field, _models), do: FixtureVariants.scalar_examples(field)
+  defp collection(:list, members), do: members
 
-    objects(Map.fetch!(models, type), models, [type | stack])
-  end
-
-  defp nested_values(_type, _models, _stack), do: []
-
-  defp default(type, models, stack) do
-    [field] = [%{name: :value, type: type, required: true}]
-    [entry] = FixtureVariants.entries([%{name: :default, fields: [field]}], models)
-
-    if type in stack,
-      do: raise(ArgumentError, "recursive fixture path #{inspect([type | stack])}")
-
-    Enum.find(entry["variants"], &(&1["case"] == "required"))["props"]["value"]
-  end
+  defp collection(:map, members),
+    do: members |> Enum.with_index(1) |> Map.new(fn {value, i} -> {"key#{i}", value} end)
 end
