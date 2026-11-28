@@ -1,9 +1,13 @@
 defmodule AtlasBFFContract.FixturesTargetTest do
   use ExUnit.Case, async: true
 
+  alias AtlasBFF.Targets.Fixtures
+
   test "the fixture target follows the full contract, including boot and page wire messages" do
     schema = AtlasBFFContract.Contract.__schema__()
-    [{"fixtures.json", json}] = AtlasBFF.Targets.Fixtures.files(schema)
+
+    [{"fixtures.json", json}] = Fixtures.files(schema)
+
     fixtures = JSON.decode!(json)["fixtures"]
 
     assert Enum.map(fixtures["blocks"], & &1["name"]) ==
@@ -108,7 +112,7 @@ defmodule AtlasBFFContract.FixturesTargetTest do
 
   test "every local optional-field combination remains contract-valid" do
     schema = AtlasBFFContract.Contract.__schema__()
-    [{"fixtures.json", json}] = AtlasBFF.Targets.Fixtures.files(schema)
+    [{"fixtures.json", json}] = Fixtures.files(schema)
     fixtures = JSON.decode!(json)["fixtures"]
     models = Map.new(schema.models, &{&1.name, &1.fields})
 

@@ -124,6 +124,12 @@ No exponential cross-product is written eagerly, and finite texts, numeric value
 map keys and collection lengths do not exhaust values. Markdown-capable text includes
 explicit `plain` and `markdown` syntax as well as omission.
 
+The same fixtures embed selected direct nested model examples (required/full, text,
+syntax and collection values), with other ancestor fields at their defaults. Nested
+collections include empty and one-member examples; three-member boundaries are supplied
+by the containing field's local cases. These bounded examples do not cover all optional
+combinations or recursively vary every ancestor and descendant together.
+
 The schema does not declare enum domains, action-key grammars, routable targets or other
 cross-field semantics, so these are structural specimens, not operational pages or
 real-server checks.
@@ -133,7 +139,8 @@ model and BFF, with a local in-process Bus and test FakeStore. It writes native 
 boot shells for replay; it does not use the structural specimens as production content.
 Neither generation nor replay starts a Control, Facts, Rela or Flow server or reads
 production environment configuration. Regenerate the product artifact after BFF,
-product model or fixture-data changes; the server rejects a different contract version.
+product model or fixture-data changes. Contract versions in the artifact and hello are
+provenance; a difference alone does not reject replay or a client.
 
 Choose `decision`, `scene`, `todo`, `lists`, or `empty`; the selected scenario is the
 initial page, and the fixture tabs link the other examples. Connect either client to

@@ -8,9 +8,6 @@ defmodule AtlasTui.App do
   - A link's key opens its web address in the browser (`AtlasTui.Browser`).
   - When the connection drops it says why, in its status line, retries every 2 seconds,
     and on return opens the page it was on.
-  - Welcomed by a Control on a newer contract, when it can take a newer build
-    (`release: :restart`), it ends: `run/3` returns `{:update, page, control spec}`, for
-    `AtlasTui.CLI` to hand to bin/atlas (IS-Atlas-76, D-0105).
   - The first `:` starts the agent (`atlas steer`, a Control client of its own) as a
     child process, and keeps it while the TUI runs. They talk in JSON lines on its stdin
     and stdout (`AtlasAgent.Steer`); its stderr goes to `steer.log` beside the
@@ -29,9 +26,7 @@ defmodule AtlasTui.App do
   @root Path.expand("../../../../..", __DIR__)
 
   @doc """
-  Runs until its user quits (`:ok`) or Control is on a newer contract and it can take a
-  newer build (`{:update, page, control spec}`). Options: `release` (see
-  `AtlasTui.Model`) and `to`, the page to open instead of Control's start page.
+  Runs until its user quits (`:ok`). Option `to` opens a page instead of Control's start page.
   """
   def run(env, settings, opts \\ []) do
     with {:error, reason} <- :shell.start_interactive({:noshell, :raw}) do
@@ -47,7 +42,7 @@ defmodule AtlasTui.App do
     reconcile = settings["reconcile_seconds"] || 5
     :timer.send_interval(reconcile * 1_000, :reconcile)
 
-    model = %{Model.new(env) | release: opts[:release]}
+    model = Model.new(env)
     model = put_in(model.console.start_to, opts[:to])
     model = put_in(model.console.truecolor, System.get_env("COLORTERM") in ["truecolor", "24bit"])
 
@@ -108,10 +103,7 @@ defmodule AtlasTui.App do
           {:ok, message} ->
             {model, effects} = Console.receive(state.model, message)
 
-            case List.keyfind(effects, :update, 0) do
-              nil -> loop(draw(effects(%{state | model: model}, effects)))
-              update -> stop(draw(%{state | model: model}), update)
-            end
+            loop(draw(effects(%{state | model: model}, effects)))
 
           _ ->
             loop(state)
@@ -253,7 +245,7 @@ defmodule AtlasTui.App do
     state = %{state | model: model}
 
     if :quit in effects do
-      stop(state, :ok)
+      stop(state)
     else
       state = effects(state, effects)
 
@@ -261,11 +253,11 @@ defmodule AtlasTui.App do
     end
   end
 
-  defp stop(state, outcome) do
+  defp stop(state) do
     stop_output(state)
     if state.socket, do: AtlasControlTransport.close(state.socket)
     if state.agent, do: Port.close(state.agent)
-    outcome
+    :ok
   end
 
   defp effects(state, effects) do
