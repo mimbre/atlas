@@ -3,7 +3,9 @@ defmodule AtlasBFFContract.FixturesTargetTest do
 
   test "the fixture target follows the full contract, including boot and page wire messages" do
     schema = AtlasBFFContract.Contract.__schema__()
-    [{"fixtures.json", json}, {"coverage.json", coverage_json}] = AtlasBFF.Targets.Fixtures.files(schema)
+
+    [{"fixtures.json", json}, {"coverage.json", coverage_json}] =
+      AtlasBFF.Targets.Fixtures.files(schema)
     fixtures = JSON.decode!(json)["fixtures"]
 
     assert Enum.map(fixtures["blocks"], & &1["name"]) ==
@@ -127,9 +129,13 @@ defmodule AtlasBFFContract.FixturesTargetTest do
           for variant <- entry["variants"],
               ["value", field, _case] <- [String.split(variant["case"], ":")],
               Map.has_key?(props, field) do
-            variant_props = if kind == "models", do: variant["props"], else: variant["sample"]["props"]
+            variant_props =
+              if kind == "models", do: variant["props"], else: variant["sample"]["props"]
+
             expected = Map.put(props, field, Map.fetch!(variant_props, field))
-            assert MapSet.member?(samples, expected), "#{kind}/#{entry["name"]}: #{variant["case"]}"
+
+            assert MapSet.member?(samples, expected),
+                   "#{kind}/#{entry["name"]}: #{variant["case"]}"
           end
         end
       end

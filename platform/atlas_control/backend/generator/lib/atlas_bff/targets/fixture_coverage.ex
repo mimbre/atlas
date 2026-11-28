@@ -14,17 +14,24 @@ defmodule AtlasBFF.Targets.FixtureCoverage do
 
   def stream(schema, kind, name) when kind in [:block, :markup, :model] do
     entries = Map.fetch!(schema, %{block: :blocks, markup: :markup, model: :models}[kind])
-    entry = Enum.find(entries, &(to_string(&1.name) == to_string(name))) ||
-      raise ArgumentError, "unknown #{kind} #{inspect(name)}"
+
+    entry =
+      Enum.find(entries, &(to_string(&1.name) == to_string(name))) ||
+        raise ArgumentError, "unknown #{kind} #{inspect(name)}"
     models = Map.new(schema.models, &{&1.name, &1.fields})
 
     entry.fields
     |> objects(models, [])
     |> Stream.map(fn props ->
       case kind do
-        :block -> %{"id" => "b1", "type" => to_string(entry.name), "props" => props}
-        :markup -> %{"kind" => to_string(entry.name), "start" => "b1", "end" => "b1", "props" => props}
-        :model -> props
+        :block ->
+          %{"id" => "b1", "type" => to_string(entry.name), "props" => props}
+
+        :markup ->
+          %{"kind" => to_string(entry.name), "start" => "b1", "end" => "b1", "props" => props}
+
+        :model ->
+          props
       end
     end)
   end
@@ -38,6 +45,7 @@ defmodule AtlasBFF.Targets.FixtureCoverage do
       |> FixtureVariants.combinations()
       |> Stream.flat_map(fn variant ->
         props = variant["props"]
+
         variants =
           for field <- fields,
               name = to_string(field.name),
@@ -53,6 +61,7 @@ defmodule AtlasBFF.Targets.FixtureCoverage do
     nested =
       Stream.flat_map(fields, fn field ->
         name = to_string(field.name)
+
         field.type
         |> nested_values(models, stack)
         |> Stream.map(&Map.put(full, name, &1))
@@ -66,14 +75,19 @@ defmodule AtlasBFF.Targets.FixtureCoverage do
 
     Stream.flat_map(values, fn value ->
       for size <- [1, 3], index <- 0..(size - 1) do
-        members = List.duplicate(default(inner, models, stack), size) |> List.replace_at(index, value)
-        if container == :list, do: members, else: members |> Enum.with_index(1) |> Map.new(fn {v, i} -> {"key#{i}", v} end)
+        members =
+          List.duplicate(default(inner, models, stack), size) |> List.replace_at(index, value)
+
+        if container == :list,
+          do: members,
+          else: members |> Enum.with_index(1) |> Map.new(fn {v, i} -> {"key#{i}", v} end)
       end
     end)
   end
 
   defp nested_values(type, models, stack) when is_map_key(models, type) do
-    if type in stack, do: raise(ArgumentError, "recursive fixture path #{inspect([type | stack])}")
+    if type in stack,
+      do: raise(ArgumentError, "recursive fixture path #{inspect([type | stack])}")
     objects(Map.fetch!(models, type), models, [type | stack])
   end
 
@@ -82,7 +96,9 @@ defmodule AtlasBFF.Targets.FixtureCoverage do
   defp default(type, models, stack) do
     [field] = [%{name: :value, type: type, required: true}]
     [entry] = FixtureVariants.entries([%{name: :default, fields: [field]}], models)
-    if type in stack, do: raise(ArgumentError, "recursive fixture path #{inspect([type | stack])}")
+
+    if type in stack,
+      do: raise(ArgumentError, "recursive fixture path #{inspect([type | stack])}")
     Enum.find(entry["variants"], &(&1["case"] == "required"))["props"]["value"]
   end
 end
