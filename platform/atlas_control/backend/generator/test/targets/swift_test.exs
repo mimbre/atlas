@@ -192,7 +192,7 @@ defmodule AtlasBFF.Targets.SwiftTest do
              "Sources/MyKit/Messages.swift",
              "Sources/MyKit/Models.swift",
              "Sources/MyKit/Pages.swift",
-             "Tests/Fixtures/coverage.json",
+             "Tests/Fixtures/generated.json",
              "Tests/MyKitTests/ContractTests.swift",
              "Tests/MyKitTests/FixtureTests.swift"
            ]
@@ -207,7 +207,7 @@ defmodule AtlasBFF.Targets.SwiftTest do
     assert Swift.files(@schema)
            |> Enum.map(&elem(&1, 0))
            |> Enum.all?(
-             &(&1 in ["Package.swift", "Tests/Fixtures/coverage.json"] or &1 =~ "ContractKit")
+             &(&1 in ["Package.swift", "Tests/Fixtures/generated.json"] or &1 =~ "ContractKit")
            )
 
     assert_raise ArgumentError, ~r/package/, fn -> Swift.files(@schema, package: "my kit") end
@@ -447,7 +447,7 @@ defmodule AtlasBFF.Targets.SwiftTest do
 
     assert tests =~ "XCTAssertNil(props.title)"
     assert tests =~ "XCTAssertNil(message.name)"
-    assert tests =~ "Fixtures/coverage.json"
+    assert tests =~ "Fixtures/generated.json"
 
     for model <- @schema.models do
       assert tests =~ ~s|case "#{model.name}":|

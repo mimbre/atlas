@@ -23,7 +23,7 @@ platform/atlas_*/tmp/
 !/platform/atlas_control/backend/targets/swift/Tests/
 /platform/atlas_control/backend/targets/swift/Tests/*
 !/platform/atlas_control/backend/targets/swift/Tests/Fixtures/
-/platform/atlas_control/backend/targets/swift/Tests/Fixtures/coverage.json
+/platform/atlas_control/backend/targets/swift/Tests/Fixtures/generated.json
 /platform/atlas_runtime/*/targets/*
 !/platform/atlas_runtime/backend/targets/.gitkeep
 /platform/atlas_code/boundary/targets/

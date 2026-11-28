@@ -163,10 +163,10 @@ defmodule AtlasBFF.Targets.Swift.Tests do
           func test_generated_model_coverage() throws {
               let url = URL(fileURLWithPath: #filePath)
                   .deletingLastPathComponent().deletingLastPathComponent()
-                  .appendingPathComponent("Fixtures/coverage.json")
+                  .appendingPathComponent("Fixtures/generated.json")
               let document = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
-              let coverage = try XCTUnwrap(document?["coverage"] as? [String: Any])
-              let entries = try XCTUnwrap(coverage["models"] as? [[String: Any]])
+              let fixtures = try XCTUnwrap(document?["fixtures"] as? [String: Any])
+              let entries = try XCTUnwrap(fixtures["models"] as? [[String: Any]])
               XCTAssertEqual(entries.count, #{length(models)})
               func check<T: Codable & Equatable>(_ type: T.Type, _ sample: [String: Any]) throws {
                   let data = try JSONSerialization.data(withJSONObject: sample)
@@ -177,9 +177,10 @@ defmodule AtlasBFF.Targets.Swift.Tests do
               }
               for entry in entries {
                   let name = try XCTUnwrap(entry["name"] as? String)
-                  let samples = try XCTUnwrap(entry["samples"] as? [[String: Any]])
-                  XCTAssertFalse(samples.isEmpty, "no samples for \\(name)")
-                  for sample in samples {
+                  let variants = try XCTUnwrap(entry["variants"] as? [[String: Any]])
+                  XCTAssertFalse(variants.isEmpty, "no samples for \\(name)")
+                  for variant in variants {
+                      let sample = try XCTUnwrap(variant["props"] as? [String: Any])
                       switch name {
       """,
       cases,

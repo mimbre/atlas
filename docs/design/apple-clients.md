@@ -125,12 +125,10 @@ Everything that can be tested without a window is in the package and runs in `sw
 CI's `apple` job (macos-latest) runs `swift build` and `swift test`, and builds
 `ControlSession` and `BlockViews` for the iOS Simulator.
 
-`Package.swift` depends on AtlasControlKit from github.com/mimbre/atlas-swift at exactly
-the contract's version (`contractVersion`; the `apple` job fails when it is not the
-contract's). A contract change in a branch has a version that is published only when it
-is released, so the `apple` job, and a local build of such a branch, build against the
-package generated from the tree instead: `ATLAS_SWIFT_PACKAGE`, a folder, replaces the
-published package.
+`Package.swift` depends on a pinned AtlasControlKit release from github.com/mimbre/atlas-swift
+(`contractVersion`). The `apple` job builds against the package generated from its tree:
+`ATLAS_SWIFT_PACKAGE`, a folder, replaces the published package. Fixture compatibility is
+checked by decoding, not by requiring the versions to match.
 
 ```
 swift build                                         # the published contract version
@@ -138,8 +136,8 @@ bin/generate atlas model                            # from the repository's root
 ATLAS_SWIFT_PACKAGE=../../atlas_control/backend/targets/swift swift build
 ```
 
-`swift test` needs the product's description (`ShellTabsTests` reads
-`products/software_factory/model/targets/rela/atlas.json`): run `bin/generate model` first.
+`swift test` needs the product description and generated BFF fixtures: run
+`bin/generate atlas model` from the repository root first.
 The release job `deploy-mac-app` builds against the published package, after
 `deploy-swift-package`, and reads the contract version from the contract's source.
 

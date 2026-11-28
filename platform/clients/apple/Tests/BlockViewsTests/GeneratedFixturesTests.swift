@@ -4,17 +4,13 @@ import Foundation
 import XCTest
 
 final class GeneratedFixturesTests: XCTestCase {
-    private func generated(_ name: String) throws -> [String: Any] {
+    private func fixtures() throws -> [String: Any] {
         let platform = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let path = platform.appendingPathComponent("atlas_control/backend/targets/fixtures/\(name).json")
+        let path = platform.appendingPathComponent("atlas_control/backend/targets/fixtures/fixtures.json")
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: path)) as? [String: Any])
-        return try XCTUnwrap(root[name] as? [String: Any])
-    }
-
-    private func fixtures() throws -> [String: Any] {
-        try generated("fixtures")
+        return try XCTUnwrap(root["fixtures"] as? [String: Any])
     }
 
     func testGeneratedBlocksDecodeWithoutFallback() throws {
@@ -43,33 +39,6 @@ final class GeneratedFixturesTests: XCTestCase {
                 let decoded = try JSONDecoder().decode(MarkupEntry.self, from: data)
                 if case .fallback(let reason) = decoded.content {
                     XCTFail("\(name) \(variant["case"] ?? "?"): \(reason)")
-                }
-            }
-        }
-    }
-
-    func testGeneratedNestedCoverageDecodesWithoutFallback() throws {
-        let coverage = try generated("coverage")
-        for key in ["blocks", "markup"] {
-            let entries = try XCTUnwrap(coverage[key] as? [[String: Any]])
-            XCTAssertFalse(entries.isEmpty, "no \(key) coverage")
-            for entry in entries {
-                let name = try XCTUnwrap(entry["name"] as? String)
-                let samples = try XCTUnwrap(entry["samples"] as? [[String: Any]])
-                XCTAssertFalse(samples.isEmpty, "no samples for \(name)")
-                for (index, sample) in samples.enumerated() {
-                    let data = try JSONSerialization.data(withJSONObject: sample)
-                    if key == "blocks" {
-                        let block = try JSONDecoder().decode(Block.self, from: data)
-                        if case .fallback(let reason) = block.content {
-                            XCTFail("\(name) sample \(index): \(reason)")
-                        }
-                    } else {
-                        let markup = try JSONDecoder().decode(MarkupEntry.self, from: data)
-                        if case .fallback(let reason) = markup.content {
-                            XCTFail("\(name) sample \(index): \(reason)")
-                        }
-                    }
                 }
             }
         }

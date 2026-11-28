@@ -35,10 +35,11 @@ defmodule AtlasBFF.Targets.Swift do
     the message lines kept in `Tests/Fixtures/<channel>/{sent,received}.jsonl` (kept by
     hand, captured from a server). A channel's fixtures must be there: a missing file
     fails. Their recorded versions are provenance, not a compatibility gate.
-    `Tests/Fixtures/coverage.json` is generated from the same schema for model decoding.
+    `Tests/Fixtures/generated.json` is generated from the same schema for model decoding.
   """
 
   alias AtlasBFF.Names
+  alias AtlasBFF.Targets.Fixtures
   alias AtlasBFF.Targets.Swift.{Support, Tests}
 
   @platforms ".macOS(.v14), .iOS(.v17)"
@@ -57,6 +58,8 @@ defmodule AtlasBFF.Targets.Swift do
     tests = "Tests/#{package}Tests/"
     messages = messages(schema)
 
+    {"fixtures.json", fixtures} = List.keyfind(Fixtures.files(schema), "fixtures.json", 0)
+
     [
       {"Package.swift", package_swift(package)},
       {sources <> "Contract.swift", contract_swift(schema)},
@@ -69,8 +72,7 @@ defmodule AtlasBFF.Targets.Swift do
       {sources <> "Messages.swift", messages_swift(messages)},
       {tests <> "ContractTests.swift", Tests.contract(schema, messages, package)},
       {tests <> "FixtureTests.swift", Tests.fixtures(messages, package)},
-      {"Tests/Fixtures/coverage.json",
-       AtlasBFF.Targets.Fixtures.coverage(%{schema | blocks: [], markup: []})}
+      {"Tests/Fixtures/generated.json", fixtures}
     ]
   end
 
