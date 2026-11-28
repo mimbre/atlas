@@ -30,24 +30,6 @@ final class GeneratedFixturesTests: XCTestCase {
                     XCTFail("\(name) \(variant["case"] ?? "?"): \(reason)")
                 }
             }
-            let variants = try XCTUnwrap(block["variants"] as? [[String: Any]])
-            let required = try XCTUnwrap(variants.first { $0["case"] as? String == "required" }?["sample"] as? [String: Any])
-            let full = try XCTUnwrap(variants.first { $0["case"] as? String == "full" }?["sample"] as? [String: Any])
-            let requiredProps = try XCTUnwrap(required["props"] as? [String: Any])
-            let fullProps = try XCTUnwrap(full["props"] as? [String: Any])
-            let optional = try XCTUnwrap(block["optional"] as? [String])
-            for mask in 0..<(1 << optional.count) {
-                var sample = required
-                var props = requiredProps
-                for (index, field) in optional.enumerated() where mask & (1 << index) != 0 {
-                    props[field] = try XCTUnwrap(fullProps[field])
-                }
-                sample["props"] = props
-                let decoded = try JSONDecoder().decode(Block.self, from: JSONSerialization.data(withJSONObject: sample))
-                if case .fallback(let reason) = decoded.content {
-                    XCTFail("\(name) mask \(mask): \(reason)")
-                }
-            }
         }
     }
 

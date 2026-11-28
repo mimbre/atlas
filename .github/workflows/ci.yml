@@ -931,7 +931,7 @@ jobs:
         working-directory: platform/clients/apple
     steps:
       - uses: actions/checkout@v4
-      # ShellTabsTests reads the product's description: generate it (with the pinned rela).
+      # ShellTabsTests and generated fixture tests need both targets.
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
@@ -940,7 +940,7 @@ jobs:
         with:
           path: ~/.cache/atlas
           key: rela-26.11.9-darwin_arm64
-      - run: bin/generate model
+      - run: bin/generate atlas model
         working-directory: .
       - run: swift --version
       # What is published is what was tested: the unit run and the packager's own tests.
