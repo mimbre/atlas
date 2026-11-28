@@ -420,6 +420,7 @@ defmodule AtlasBFF.Targets.SwiftTest do
 
     for name <- ~w(
           test_version
+          test_generated_model_coverage
           test_block_card_decodes_and_round_trips
           test_block_card_without_title_or_with_a_wrong_one_decodes_without_it
           test_block_rule_line_decodes_and_round_trips
@@ -444,6 +445,11 @@ defmodule AtlasBFF.Targets.SwiftTest do
 
     assert tests =~ "XCTAssertNil(props.title)"
     assert tests =~ "XCTAssertNil(message.name)"
+    assert tests =~ "Fixtures/coverage.json"
+    for model <- @schema.models do
+      assert tests =~ ~s|case "#{model.name}":|
+      assert tests =~ "try check(#{Swift.model_type(model.name)}.self, sample)"
+    end
 
     # drawn carries only a block, which never fails: no such test on side.
     refute tests =~ "test_side_message_drawn_without_a_field"

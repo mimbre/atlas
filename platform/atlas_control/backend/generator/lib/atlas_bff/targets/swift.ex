@@ -35,6 +35,7 @@ defmodule AtlasBFF.Targets.Swift do
     the message lines kept in `Tests/Fixtures/<channel>/{sent,received}.jsonl` (kept by
     hand, captured from a server). A channel's fixtures must be there: a missing file
     fails. Their recorded versions are provenance, not a compatibility gate.
+    `Tests/Fixtures/coverage.json` is generated from the same schema for model decoding.
   """
 
   alias AtlasBFF.Names
