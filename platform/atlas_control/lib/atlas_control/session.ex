@@ -1760,6 +1760,7 @@ defmodule AtlasControl.Session do
     read_inbox_page(state, route, message, set.row_keys)
   end
 
+  # Keep the last inbox while its item is open; its path-tagged hints update cached lists.
   defp read_inbox_page(state, route, message, row_keys) do
     scope = inbox_scope(route)
 
