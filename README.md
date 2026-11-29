@@ -142,8 +142,9 @@ production environment configuration. Regenerate the product artifact after BFF,
 product model or fixture-data changes. Contract versions in the artifact and hello are
 provenance; a difference alone does not reject replay or a client.
 
-Choose `decision`, `scene`, `todo`, `lists`, or `empty`; the selected scenario is the
-initial page, and the fixture tabs link the other examples. Connect either client to
+Choose `decision`, `scene`, `todo`, `lists`, `assigned`, or `empty`; the selected scenario is the
+initial page, and the fixture tabs link the other examples. `assigned` includes synthetic read
+and unread rows for Mac presentation work, not persisted inbox state. Connect either client to
 `127.0.0.1:4747` in the `test` environment. A Console-surface hello receives Control's
 actual Console action projection; a native hello receives the same unprojected content.
 The fixture implements hello, boot, open and refresh only. It explicitly rejects unknown

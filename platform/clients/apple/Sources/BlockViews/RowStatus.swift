@@ -47,6 +47,10 @@ public enum RowAge {
 /// whole list shares it).
 public enum RowCardText {
     public static let titleLines = 2
+    public static func readState(_ unread: Bool?) -> String? {
+        unread.map { $0 ? "Unread" : "Read" }
+    }
+
 
     /// The kind (in capitals, as small caps) and the key; whichever Control sends.
     public static func kindAndKey(kind: String?, id: String?) -> String? {
