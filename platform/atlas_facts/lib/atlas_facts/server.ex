@@ -356,7 +356,7 @@ defmodule AtlasFacts.Server do
         {:error, :forbidden}
       end
 
-    inbox_reply(envelope, result, viewer, state)
+    inbox_reply(envelope, result, state)
 
     {:noreply, state}
   end
@@ -435,13 +435,13 @@ defmodule AtlasFacts.Server do
 
   defp inbox_request(_, _, _), do: {:error, :invalid_request}
 
-  defp inbox_reply(envelope, result, viewer, state) do
+  defp inbox_reply(envelope, result, state) do
     case {envelope.class, result} do
       {"read", {:ok, entries}} ->
         reply(envelope, "answer", %{"entries" => entries}, nil)
 
       {"fact", {:ok, :marked}} ->
-        about = %{"op" => "mark", "by" => viewer}
+        about = %{"op" => "invalidate"}
         position = Ledger.stored(state.ledger, envelope.id, about)
         reply(envelope, "stored", about, position)
 

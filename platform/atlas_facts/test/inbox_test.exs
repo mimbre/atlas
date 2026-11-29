@@ -172,6 +172,59 @@ defmodule AtlasFacts.InboxTest do
     refute Enum.find(alice, &(&1["key"] == replacement["key"]))["read"]
   end
 
+  test "mark acknowledgement and listener invalidations contain no viewer identity", c do
+    assert {:ok, :changed} =
+             Inbox.reconcile(c.rela, [{"open", "widget", "W-private", nil}], "baseline")
+
+    start_supervised!({AtlasFacts.Server, rela: c.rela, data_dir: c.dir, model: Model})
+    :ok = AtlasBus.attach("control/session-marking")
+    assert {:ok, [entry]} = Inbox.active(c.rela, "alice")
+    parent = self()
+
+    listeners =
+      for endpoint <- ["runtime@listener", "control/session-listener"] do
+        Task.async(fn ->
+          :ok = AtlasBus.attach(endpoint)
+          :ok = AtlasBus.listen("_inbox")
+          send(parent, {:listening, endpoint})
+          assert_receive {:atlas_bus, %Envelope{class: "stored", kind: "_inbox"} = hint, body}
+          {hint, body}
+        end)
+      end
+
+    assert_receive {:listening, "runtime@listener"}
+    assert_receive {:listening, "control/session-listener"}
+
+    mark = %{
+      "op" => "mark",
+      "by" => "alice",
+      "kind" => "widget",
+      "key" => "W-private",
+      "occurrences" => [entry["key"]]
+    }
+
+    envelope = Envelope.new("fact", "_inbox")
+    :ok = AtlasBus.send(envelope, mark)
+    id = envelope.id
+
+    assert_receive {:atlas_bus, %Envelope{class: "stored", id: ^id},
+                    %{"op" => "invalidate"} = ack}
+
+    assert ack == %{"op" => "invalidate"}
+
+    for listener <- listeners do
+      assert {%Envelope{class: "stored", id: ^id}, %{"op" => "invalidate"} = hint} =
+               Task.await(listener)
+
+      assert hint == %{"op" => "invalidate"}
+    end
+
+    assert {"answer", %{"entries" => [marked]}} = request("read", "_inbox", %{"by" => "alice"})
+    assert marked["read"]
+    assert {"answer", %{"entries" => [other]}} = request("read", "_inbox", %{"by" => "bob"})
+    refute other["read"]
+  end
+
   test "Facts captures membership after a fact write without an inbox client", c do
     previous = Application.fetch_env(:atlas_facts, :inbox_membership)
     Application.put_env(:atlas_facts, :inbox_membership, Membership)

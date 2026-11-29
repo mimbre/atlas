@@ -186,6 +186,10 @@ Control decides the order of every list; a client shows rows in the order it get
 
 Capture and occurrence writes are not atomic. A failed or interrupted reconciliation, concurrent outside writes, or several transitions between observations can miss an occurrence or make arrival order and read state inaccurate. State remains readable when capture fails; it is not a second authority for membership. The current Console identity is the environment's configured TUI person, not a sign-in mechanism. `inbox_entries` returns that person's applicable occurrence identities; `inbox_viewed` marks the named occurrences of a subject without accepting a person from the client. The client is responsible for the two continuous visible seconds; a later content edit does not create a new occurrence.
 
+Inbox invalidation hints contain no viewer or subject identity; each Console refreshes
+its own session-scoped state. The originating session correlates the acknowledgement
+by request ID.
+
 Parent relation rows carry the target's title and directly stored state when Facts can
 read it, with its kind, icon, key and link. Facts resolves at most 64 distinct linked
 targets per page by exact key in the same snapshot; it applies the target's ordinary read
