@@ -48,6 +48,18 @@ defmodule AtlasBFFContract.Endpoints do
         takes: :boot_request,
         replies: [shell: :shell, error: :boot_error]
 
+      defendpoint :inbox_entries,
+        wire: :inbox_entries,
+        call: :inbox_entries,
+        takes: :inbox_entries_request,
+        replies: [result: :inbox_entries_result, error: :inbox_entries_error]
+
+      defendpoint :inbox_viewed,
+        wire: :inbox_viewed,
+        call: :inbox_viewed,
+        takes: :inbox_viewed_request,
+        replies: [result: :inbox_viewed_result]
+
       defendpoint :turn,
         wire: :turn,
         call: :turn,

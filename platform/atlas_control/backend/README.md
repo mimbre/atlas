@@ -190,6 +190,12 @@ Inbox invalidation hints contain no viewer or subject identity; each Console ref
 its own session-scoped state. The originating session correlates the acknowledgement
 by request ID.
 
+Contract 0.51.0 declares both operations. `inbox_entries` takes a client-generated
+`id`, echoed with either `entries` or `error` so overlapping reads can be correlated.
+Each entry names its occurrence `key`, `scope`, subject kind and key, arrival
+observation, origin and read state. `inbox_viewed` takes the subject and occurrence
+keys, and replies with `stored` or `refused`; it never takes the viewer's identity.
+
 Parent relation rows carry the target's title and directly stored state when Facts can
 read it, with its kind, icon, key and link. Facts resolves at most 64 distinct linked
 targets per page by exact key in the same snapshot; it applies the target's ordinary read

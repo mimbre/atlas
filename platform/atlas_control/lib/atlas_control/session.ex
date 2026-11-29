@@ -96,7 +96,7 @@ defmodule AtlasControl.Session do
        # Inbox reads are asynchronous: unavailable evidence never holds up page content.
        inbox_page: nil,
        inbox_read: nil,
-       inbox_entries_reads: MapSet.new(),
+       inbox_entries_reads: %{},
        inbox_writes: MapSet.new(),
        by: "agent",
        by_kind: nil,
@@ -213,17 +213,19 @@ defmodule AtlasControl.Session do
   end
 
   def handle_info({:atlas_bus, %Envelope{class: "answer", kind: "_inbox", id: id}, answer}, state) do
-    if MapSet.member?(state.inbox_entries_reads, id) do
-      reply =
-        case answer do
-          %{"entries" => entries} when is_list(entries) -> %{"entries" => entries}
-          _ -> %{"error" => "Inbox read state is unavailable."}
-        end
+    case Map.pop(state.inbox_entries_reads, id) do
+      {nil, _} ->
+        {:noreply, state}
 
-      send_client(state, Map.put(reply, "op", "inbox_entries"))
-      {:noreply, %{state | inbox_entries_reads: MapSet.delete(state.inbox_entries_reads, id)}}
-    else
-      {:noreply, state}
+      {client_id, pending} ->
+        reply =
+          case answer do
+            %{"entries" => entries} when is_list(entries) -> %{"entries" => entries}
+            _ -> %{"error" => "Inbox read state is unavailable."}
+          end
+
+        send_client(state, reply |> Map.put("op", "inbox_entries") |> Map.put("id", client_id))
+        {:noreply, %{state | inbox_entries_reads: pending}}
     end
   end
 
@@ -458,29 +460,24 @@ defmodule AtlasControl.Session do
   defp handle_op(_op, _message, %{hello: false} = state),
     do: {:noreply, notice(state, "error", "Say hello first.")}
 
-  defp handle_op("inbox_entries", _message, state) do
+  defp handle_op("inbox_entries", %{"id" => id}, state) when is_binary(id) do
     if inbox_viewer?(state) do
       envelope = Envelope.new("read", "_inbox")
 
       case AtlasBus.send(envelope, %{"by" => state.by}) do
         :ok ->
-          {:noreply,
-           %{state | inbox_entries_reads: MapSet.put(state.inbox_entries_reads, envelope.id)}}
+          {:noreply, put_in(state.inbox_entries_reads[envelope.id], id)}
 
         _ ->
-          send_client(state, %{
-            "op" => "inbox_entries",
-            "error" => "Inbox read state is unavailable."
-          })
-
-          {:noreply, state}
+          inbox_entries_error(state, id)
       end
     else
-      send_client(state, %{"op" => "inbox_entries", "error" => "Inbox read state is unavailable."})
-
-      {:noreply, state}
+      inbox_entries_error(state, id)
     end
   end
+
+  defp handle_op("inbox_entries", _message, state),
+    do: {:noreply, notice(state, "error", "Inbox read needs an id.")}
 
   # The configured TUI identity is not sign-in; never accept a viewer from the message.
   defp handle_op("inbox_viewed", %{"kind" => kind, "key" => key, "occurrences" => ids}, state)
@@ -498,15 +495,15 @@ defmodule AtlasControl.Session do
 
       case AtlasBus.send(envelope, content) do
         :ok -> {:noreply, %{state | inbox_writes: MapSet.put(state.inbox_writes, envelope.id)}}
-        _ -> {:noreply, notice(state, "error", "Inbox read state is unavailable.")}
+        _ -> inbox_viewed_refused(state)
       end
     else
-      {:noreply, notice(state, "error", "Inbox read state is unavailable.")}
+      inbox_viewed_refused(state)
     end
   end
 
   defp handle_op("inbox_viewed", _message, state),
-    do: {:noreply, notice(state, "error", "Inbox read state is unavailable.")}
+    do: inbox_viewed_refused(state)
 
   defp handle_op("facts_read", message, state) do
     alias AtlasBFFContract.Wire.Control.Session.Protocol, as: Wire
@@ -781,6 +778,21 @@ defmodule AtlasControl.Session do
 
   defp handle_op(op, _message, state),
     do: {:noreply, notice(state, "error", "Unknown op #{inspect(op)}")}
+
+  defp inbox_entries_error(state, id) do
+    send_client(state, %{
+      "op" => "inbox_entries",
+      "id" => id,
+      "error" => "Inbox read state is unavailable."
+    })
+
+    {:noreply, state}
+  end
+
+  defp inbox_viewed_refused(state) do
+    send_client(state, %{"op" => "inbox_viewed", "result" => "refused"})
+    {:noreply, state}
+  end
 
   # Boot never waits for counts: read missing All counts after answering, and retain them
   # until a hint makes their dependencies stale. Group destinations stay on their pages.

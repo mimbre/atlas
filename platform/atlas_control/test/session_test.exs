@@ -2826,8 +2826,17 @@ defmodule AtlasControl.SessionTest do
     assert %{"op" => "welcome"} = next(socket, "welcome")
     assert %{"op" => "page"} = next(socket, "page")
 
-    put(socket, %{"op" => "inbox_entries", "by" => "bob"})
-    assert %{"entries" => [^entry]} = next(socket, "inbox_entries")
+    put(socket, %{"op" => "inbox_entries", "id" => "first", "by" => "bob"})
+    assert %{"id" => "first", "entries" => [^entry]} = next(socket, "inbox_entries")
+
+    FakeStore.hold_inbox(self())
+    put(socket, %{"op" => "inbox_entries", "id" => "slow"})
+    assert_receive {:inbox_held, _}
+    put(socket, %{"op" => "inbox_entries", "id" => "fast"})
+    assert_receive {:inbox_held, _}
+    FakeStore.release_inbox()
+    assert %{"id" => "fast", "entries" => [^entry]} = next(socket, "inbox_entries")
+    assert %{"id" => "slow", "entries" => [^entry]} = next(socket, "inbox_entries")
 
     put(socket, %{
       "op" => "inbox_viewed",
@@ -2858,17 +2867,21 @@ defmodule AtlasControl.SessionTest do
 
     assert %{"result" => "refused"} = next(socket, "inbox_viewed")
 
+    put(socket, %{"op" => "inbox_viewed", "kind" => "widget", "key" => "W-1", "occurrences" => []})
+
+    assert %{"result" => "refused"} = next(socket, "inbox_viewed")
+
     FakeStore.inbox(%{"error" => "unavailable"})
-    put(socket, %{"op" => "inbox_entries"})
-    assert %{"error" => _} = next(socket, "inbox_entries")
+    put(socket, %{"op" => "inbox_entries", "id" => "failed"})
+    assert %{"id" => "failed", "error" => _} = next(socket, "inbox_entries")
     put(socket, %{"op" => "open", "to" => "/_open"})
     assert %{"op" => "page", "path" => "/_open"} = next(socket, "page")
 
     agent = client(port)
     on_exit(fn -> :gen_tcp.close(agent) end)
     assert %{"op" => "welcome"} = next(agent, "welcome")
-    put(agent, %{"op" => "inbox_entries", "by" => "ada"})
-    assert %{"error" => _} = next(agent, "inbox_entries")
+    put(agent, %{"op" => "inbox_entries", "id" => "denied", "by" => "ada"})
+    assert %{"id" => "denied", "error" => _} = next(agent, "inbox_entries")
   end
 
   test "unchanged inbox answers do not redraw and a delayed answer cannot redraw after navigation" do
