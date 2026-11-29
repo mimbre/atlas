@@ -199,7 +199,7 @@ defmodule AtlasControl.Session do
     path = message["path"]
 
     with %{"entries" => entries} when is_list(entries) <- answer,
-         %{view: view} = entry <- Recent.get(state.recent, path),
+         %{inbox_generation: ^generation, view: view} = entry <- Recent.get(state.recent, path),
          updated = AtlasControl.InboxOverlay.apply(message, scope, answer),
          true <- updated["blocks"] != view["blocks"] do
       updated = %{updated | "reason" => "hint", "at" => now()}
@@ -1774,8 +1774,21 @@ defmodule AtlasControl.Session do
     scope = inbox_scope(route)
 
     if scope && inbox_viewer?(state) do
-      page = %{message: message, scope: scope, row_keys: row_keys, generation: make_ref()}
-      read_inbox(%{state | inbox_page: page})
+      generation = make_ref()
+      page = %{
+        route: route,
+        message: message,
+        scope: scope,
+        row_keys: row_keys,
+        generation: generation
+      }
+
+      entry = Recent.get(state.recent, message["path"])
+
+      recent =
+        Recent.sent(state.recent, message["path"], Map.put(entry, :inbox_generation, generation))
+
+      read_inbox(%{state | inbox_page: page, recent: recent})
     else
       state
     end
@@ -1791,7 +1804,8 @@ defmodule AtlasControl.Session do
     recent = Recent.sent(state.recent, path, entry(route, set, message, flagged))
     state = seen(%{state | recent: recent}, set.as_of)
 
-    if state.inbox_page && state.inbox_page.message["path"] == path,
+    if state.inbox_page && state.inbox_page.route == route &&
+         state.inbox_page.message["path"] == path,
       do: read_inbox_page(state, route, message, set.row_keys),
       else: state
   end

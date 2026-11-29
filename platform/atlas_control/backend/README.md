@@ -190,7 +190,8 @@ Inbox invalidation hints contain no viewer or subject identity; each Console ref
 its own session-scoped state. The originating session correlates the acknowledgement
 by request ID. The most recently opened inbox remains eligible for path-tagged freshness
 hints while a subject page is open, so a Console that retains the list can update its
-read state and membership without changing the current page.
+read state and membership without changing the current page. A delayed answer applies
+only to the recent inbox page generation that requested it, not another route at its path.
 A new hello clears retained inbox state and pending inbox replies before identifying the
 new client, so a delayed answer from the previous identity cannot update its pages.
 

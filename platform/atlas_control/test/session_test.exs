@@ -2932,6 +2932,49 @@ defmodule AtlasControl.SessionTest do
     assert sync(socket) == []
   end
 
+  test "a delayed inbox answer cannot replace a different route with the same path" do
+    port = gateway(Shop.Supervised)
+    FakeStore.put("ada", %{"name" => "Ada"}, "member")
+    FakeStore.put("W-1", %{"title" => "One"}, "widget", %{"checked_by" => ["ada"]})
+    Application.put_env(:atlas_control, :tui_user, "ada")
+    on_exit(fn -> Application.delete_env(:atlas_control, :tui_user) end)
+
+    FakeStore.inbox(%{
+      "entries" => [
+        %{
+          "key" => "O-1",
+          "scope" => "assigned",
+          "subject_kind" => "widget",
+          "subject_key" => "W-1",
+          "started_at" => "2026-11-01T00:00:00Z",
+          "read" => false
+        }
+      ]
+    })
+
+    FakeStore.hold_inbox(self())
+    {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+    on_exit(fn -> :gen_tcp.close(socket) end)
+    put(socket, %{"op" => "hello", "env" => "test", "client" => "tui"})
+    assert %{"op" => "welcome"} = next(socket, "welcome")
+    assert %{"path" => "/"} = next(socket, "page")
+    assert_receive {:inbox_held, _}
+
+    put(socket, %{"op" => "open", "to" => "/not-a-page"})
+    assert %{"path" => "/", "title" => "No such page"} = next(socket, "page")
+    [{_, session, _, _}] = DynamicSupervisor.which_children(AtlasControl.Sessions)
+    FakeStore.release_inbox()
+    :sys.get_state(session)
+    assert sync(socket) == []
+
+    put(socket, %{"op" => "open", "to" => "/"})
+    assert %{"path" => "/", "reason" => "open"} = next(socket, "page")
+    assert %{"path" => "/", "reason" => "hint", "blocks" => blocks} = next(socket, "page")
+    assert Enum.any?(blocks, fn block ->
+             Enum.any?(get_in(block, ["props", "rows"]) || [], &(&1["unread"] == true))
+           end)
+  end
+
   test "recent inbox receives delayed and later read-state hints while its item is open" do
     port = gateway(Shop.Supervised)
     FakeStore.put("ada", %{"name" => "Ada"}, "member")
