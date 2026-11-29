@@ -2,7 +2,7 @@
 import AppKit
 import SwiftUI
 
-/// Reports whether the window actually exposes its content, including app hide and minimise.
+/// Reports whether the subject column's window is active and visible.
 struct WindowVisibility: NSViewRepresentable {
     let changed: (Bool) -> Void
 
@@ -17,29 +17,48 @@ struct WindowVisibility: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ view: Observer, coordinator: ()) {
-        view.changed?(false)
-        NotificationCenter.default.removeObserver(view)
+        view.stop()
     }
 
     final class Observer: NSView {
         var changed: ((Bool) -> Void)?
+        private var last: Bool?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            NotificationCenter.default.removeObserver(self)
+            stop()
+            guard let window else { return }
             let center = NotificationCenter.default
             for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification,
-                         NSWindow.didDeminiaturizeNotification] {
+                         NSWindow.didDeminiaturizeNotification, NSWindow.didBecomeKeyNotification,
+                         NSWindow.didResignKeyNotification] {
                 center.addObserver(self, selector: #selector(report), name: name, object: window)
             }
-            for name in [NSApplication.didHideNotification, NSApplication.didUnhideNotification] {
+            for name in [NSApplication.didHideNotification, NSApplication.didUnhideNotification,
+                         NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
                 center.addObserver(self, selector: #selector(report), name: name, object: nil)
             }
             report()
         }
 
+        func stop() {
+            NotificationCenter.default.removeObserver(self)
+            if last != false { changed?(false) }
+            last = false
+        }
+
         @objc func report() {
-            changed?(window.map { $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) && !NSApp.isHidden } ?? false)
+            let visible = isSubjectVisible()
+            if visible != last {
+                last = visible
+                changed?(visible)
+            }
+        }
+
+        private func isSubjectVisible() -> Bool {
+            guard let window else { return false }
+            return window.isVisible && window.isKeyWindow && !window.isMiniaturized &&
+                window.occlusionState.contains(.visible) && NSApp.isActive && !NSApp.isHidden
         }
     }
 }
