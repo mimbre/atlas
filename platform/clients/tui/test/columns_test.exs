@@ -179,6 +179,12 @@ defmodule AtlasTui.ColumnsTest do
     {_, widened} = View.frame(narrowed, 220, 40, 5)
     refute widened.viewports[:subject_visible]
 
+    assert screen(narrowed, 100) =~ "Enter Open preview"
+    {confirmed, []} = press(narrowed, [:enter])
+    {_, confirmed} = View.frame(confirmed, 100, 40, 5)
+    assert confirmed.viewports[:subject_visible]
+    refute screen(confirmed, 100) =~ "Enter Open preview"
+
     {list, []} = start(100)
     {opening, _} = AtlasTui.Console.open(list, "/k/widget/W-1")
     {opened, _} = ConsoleProjectionFixture.receive(opening, widget("W-1"))

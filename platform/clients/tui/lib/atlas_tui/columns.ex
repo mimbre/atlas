@@ -213,6 +213,18 @@ defmodule AtlasTui.Columns do
     found
   end
 
+  @doc "A wide-list preview still awaiting an explicit open after narrowing."
+  def narrow_preview?(model) do
+    {width, _} = model.console.viewport
+
+    layout(width) == :one and model.connected and
+      model.console.legend == nil and model.console.expected == nil and
+      model.columns.list != nil and model.path != model.columns.list and
+      model.columns.focus in [:list, :sidebar] and
+      match?({:ok, :item, _}, Blocks.match(model.path)) and
+      Interactions.content_context(model) == "browse"
+  end
+
   # Keys
 
   @doc """
@@ -221,9 +233,18 @@ defmodule AtlasTui.Columns do
   does every key while a key sequence (`g …`, a row number) is being typed.
   """
   def key(model, key) do
-    if model.console.key_prefix == "" and model.console.key_buffer == "" and shown?(model) and
-         Interactions.content_context(model) == "browse",
-       do: take(model, focus(model), direction(model, key))
+    if model.console.key_prefix == "" and model.console.key_buffer == "" do
+      cond do
+        key == :enter and narrow_preview?(model) ->
+          {put_in(model.columns.focus, :page), []}
+
+        shown?(model) and Interactions.content_context(model) == "browse" ->
+          take(model, focus(model), direction(model, key))
+
+        true ->
+          nil
+      end
+    end
   end
 
   @doc "A mouse click at column `x`, row `y` (from 1): the column under it takes the focus."
