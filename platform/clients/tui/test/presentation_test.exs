@@ -507,6 +507,60 @@ defmodule AtlasTui.PresentationTest do
     Map.new(rows, fn row -> {row.id, Enum.find(lines, &(View.plain([&1]) =~ row.id))} end)
   end
 
+  test "read state is independent of selection and preserves status glyphs" do
+    m = model()
+
+    rows = [
+      %AtlasTui.Blocks.Row{
+        id: "U-1",
+        label: "Unread item",
+        to: "/u",
+        icon: "scales",
+        tone: "attention",
+        unread: true
+      },
+      %AtlasTui.Blocks.Row{
+        id: "R-1",
+        label: "Read item",
+        to: "/r",
+        icon: "checklist",
+        tone: "active",
+        unread: false
+      },
+      %AtlasTui.Blocks.Row{id: "N-1", label: "Legacy item", to: "/n", icon: "frame"}
+    ]
+
+    for selected <- 0..2, width <- [60, 100] do
+      m = %{
+        m
+        | blocks: [%AtlasTui.Blocks.List{rows: rows}],
+          ids: ["list"],
+          markup: [],
+          console: %{m.console | shell: nil},
+          selected: selected
+      }
+
+      lines = View.render(m, width, 40, 5)
+      row = fn id -> Enum.find(lines, &(View.plain([&1]) =~ id)) end
+      unread = row.("U-1")
+      read = row.("R-1")
+      legacy = row.("N-1")
+      assert View.plain([unread]) =~ "*"
+      refute View.plain([read]) =~ "*"
+      refute View.plain([legacy]) =~ "*"
+      assert {:tone_attention, "◆"} in unread
+      assert {:tone_active, "■"} in read
+
+      assert Enum.any?(read, fn {style, text} ->
+               style == if(selected == 1, do: {:selected, :muted}, else: :muted) and
+                 text =~ "Read item"
+             end)
+
+      assert View.plain([unread]) =~ "›" == (selected == 0)
+      assert View.plain([read]) =~ "›" == (selected == 1)
+    end
+  end
+
   test "a selected row's dot carries the same colours as on the row unselected" do
     dot = fn lines -> Enum.find(lines["W-1"], &match?({_, "●"}, &1)) |> elem(0) end
 

@@ -794,13 +794,13 @@ defmodule AtlasTui.View do
     {summary_room, _summary_gap, title_room} = columns(available - age_room, titles, summaries)
 
     content =
-      [prepared, pending, tones, ages, glyphs]
+      [prepared, pending, tones, ages, glyphs, Enum.map(rows, & &1.unread)]
       |> Enum.zip()
       |> Enum.with_index()
-      |> Enum.map(fn {{{id, title, summary}, pending?, tone, age, glyph}, i} ->
+      |> Enum.map(fn {{{id, title, summary}, pending?, tone, age, glyph, unread}, i} ->
         style = if at + i == model.selected, do: :selected, else: :bold
-        marker = if style == :selected, do: "›", else: " "
-        marker = if marker_room == 3, do: " " <> marker <> " ", else: marker
+        marker = row_marker(style, unread, marker_room)
+
         identity = if id_room > 0, do: cell_pad(id, id_room) <> "  ", else: ""
         metadata = cell_cut(summary, summary_room)
 
@@ -811,6 +811,8 @@ defmodule AtlasTui.View do
             tone == "done" -> {muted(style), style, :muted}
             true -> {style, style, :dim}
           end
+
+        label_style = read_style(unread, style, label_style)
 
         kind =
           cond do
@@ -1940,6 +1942,18 @@ defmodule AtlasTui.View do
       AtlasTui.LegendView.affordance(model)
     end
   end
+
+  defp row_marker(style, unread, room) do
+    selection = if style == :selected, do: "›", else: " "
+    mark = if unread == true, do: "*", else: " "
+    if room == 3, do: " " <> selection <> mark, else: narrow_marker(selection, mark)
+  end
+
+  defp narrow_marker("›", _mark), do: "›"
+  defp narrow_marker(_, mark), do: mark
+
+  defp read_style(false, style, _label_style), do: muted(style)
+  defp read_style(_, _style, label_style), do: label_style
 
   # A pending row as {label, mark, detail}: the selection still wins, muted inside it; the
   # mark stays the pending colour; the detail is muted either way.
