@@ -171,6 +171,23 @@ defmodule AtlasTui.ColumnsTest do
     refute tiny.viewports[:subject_visible]
   end
 
+  test "resizing preserves whether a subject was deliberately opened" do
+    {_, preview} = View.frame(wide(), 220, 40, 5)
+    refute preview.viewports[:subject_visible]
+    {_, narrowed} = View.frame(preview, 100, 40, 5)
+    refute narrowed.viewports[:subject_visible]
+    {_, widened} = View.frame(narrowed, 220, 40, 5)
+    refute widened.viewports[:subject_visible]
+
+    {list, []} = start(100)
+    {opening, _} = AtlasTui.Console.open(list, "/k/widget/W-1")
+    {opened, _} = ConsoleProjectionFixture.receive(opening, widget("W-1"))
+    {_, opened} = View.frame(opened, 100, 40, 5)
+    assert opened.viewports[:subject_visible]
+    {_, widened} = View.frame(opened, 220, 40, 5)
+    assert widened.viewports[:subject_visible]
+  end
+
   test "terminal focus reports are distinct from navigation" do
     assert Keys.parse("\e[I\e[O") == {[:terminal_focus, :terminal_blur], ""}
     assert Keys.parse("\e[") == {[], "\e["}
