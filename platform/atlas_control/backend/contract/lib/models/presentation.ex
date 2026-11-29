@@ -1,7 +1,7 @@
 defmodule AtlasBFFContract.Models.Presentation do
   @moduledoc "Shared block, Console and session payload models."
   use AtlasBFF.Schema
-  version "0.49.0"
+  version "0.50.0"
 
   models_from(AtlasBFFContract.Models.Workers)
 
@@ -120,6 +120,8 @@ defmodule AtlasBFFContract.Models.Presentation do
   # can say what the row is; `icon` is that kind's icon, a semantic name the model gives the
   # kind (`scales`, `checklist`), the same on its page's header and its tab, which a client
   # draws as it likes and leaves out when it does not know it.
+  # `unread` is the viewer's inbox entry state: true unread, false read, omitted when
+  # not an inbox entry or unknown. Content edits do not make an entry unread again.
   defmodel :row do
     field :id, :string
     field :label, :string, intent: :label, required: true
@@ -128,6 +130,7 @@ defmodule AtlasBFFContract.Models.Presentation do
     field :links, {:list, :link}
     field :key, :string
     field :pending, :boolean
+    field :unread, :boolean
     field :tone, :string
     field :since, :string
     field :kind, :string, intent: :label

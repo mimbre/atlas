@@ -34,6 +34,16 @@ defmodule ControlFixtures.ProductPagesTest do
       assert Enum.any?(pages[path]["blocks"], &(&1["type"] == "list"))
     end
 
+    rows = for %{"type" => "list", "props" => %{"rows" => rows}} <- pages["/"]["blocks"],
+               row <- rows, do: row
+    assert Enum.any?(rows, &(&1["unread"] == true))
+    assert Enum.any?(rows, &(&1["unread"] == false))
+    for path <- ["/k/decision", "/k/scene", "/k/to_do"],
+        %{"type" => "list", "props" => %{"rows" => rows}} <- pages[path]["blocks"],
+        row <- rows do
+      refute Map.has_key?(row, "unread")
+    end
+
     assert Enum.any?(pages["/k/to_do/TD-12"]["blocks"], &(&1["type"] == "instruction"))
     options = for %{"type" => "option", "props" => props} <- pages["/k/decision/D-7"]["blocks"], do: props["text"]
     assert Enum.sort(options) == Enum.sort(Enum.map(offer["options"], & &1["text"]))

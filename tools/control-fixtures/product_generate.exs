@@ -7,7 +7,7 @@ tabs = ControlFixtures.Scenarios.definitions()
 spec = AtlasControl.Blocks.version()
 
 boots =
-  Map.new(~w(decision scene todo lists empty), fn scenario ->
+  Map.new(tabs, fn %{"id" => scenario} ->
     target = ControlFixtures.Scenarios.initial(scenario)
     active = Enum.find(tabs, fn tab ->
       target == tab["to"] or

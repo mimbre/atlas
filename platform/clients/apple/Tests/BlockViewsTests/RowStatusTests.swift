@@ -50,6 +50,18 @@ final class RowCardTextTests: XCTestCase {
         XCTAssertNil(RowCardText.kindAndKey(kind: nil, id: nil))
     }
 
+    func testReadStateDecodesAndHasAccessibleWords() throws {
+        for (json, expected, words) in [
+            (#"{"label":"New","to":"/new","unread":true}"#, Optional(true), Optional("Unread")),
+            (#"{"label":"Seen","to":"/seen","unread":false}"#, Optional(false), Optional("Read")),
+            (#"{"label":"Other","to":"/other"}"#, nil, nil)
+        ] {
+            let row = try JSONDecoder().decode(RowModel.self, from: Data(json.utf8))
+            XCTAssertEqual(row.unread, expected)
+            XCTAssertEqual(RowCardText.readState(row.unread), words)
+        }
+    }
+
     func testTheTopLineLeadsWithTheKindsIconNeverADot() {
         let decision = RowModel(id: "D-1", label: "Pick", tone: "attention", kind: "Decision", icon: "scales")
         XCTAssertEqual(RowCardText.top(decision), .init(symbol: SidebarLook.symbol("scales"), text: "DECISION · D-1"))
