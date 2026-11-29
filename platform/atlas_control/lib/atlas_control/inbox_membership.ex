@@ -13,22 +13,22 @@ defmodule AtlasControl.InboxMembership do
   def catalog(model), do: AtlasControl.Model.catalog(model)
 
   @doc """
-  Return `{:ok, [{scope, kind, key, person}]}` or `{:error, reason}`. Open is shared
-  (`person` is nil); assigned and supervised belong to the person. `read` accepts the
+  Return `{:ok, [{scope, kind, key, viewer}]}` or `{:error, reason}`. Open is shared
+  (`viewer` is nil); assigned and supervised belong to the viewer. `read` accepts the
   same list of reads as `Pages.reads/2` and returns `{:ok, answers}` or `{:error, reason}`.
   Session-local pending marks are deliberately not included.
   """
   def snapshot(catalog, read) do
     with {:ok, human_kinds} <- human_kinds(catalog),
-         {:ok, assigned_targets} <- person_kinds(catalog, Pages.assigned_rule(catalog)),
-         {:ok, supervised_targets} <- person_kinds(catalog, Pages.supervised_rule(catalog)),
+         {:ok, assigned_targets} <- viewer_kinds(catalog, Pages.assigned_rule(catalog)),
+         {:ok, supervised_targets} <- viewer_kinds(catalog, Pages.supervised_rule(catalog)),
          assigned_kinds = Enum.filter(assigned_targets, &(&1 in human_kinds)),
          supervised_kinds = Enum.filter(supervised_targets, &(&1 in human_kinds)),
          kinds = Enum.uniq(assigned_kinds ++ supervised_kinds),
-         {:ok, people} <- answers(read, Enum.map(kinds, &{&1, %{}})),
+         {:ok, viewers} <- answers(read, Enum.map(kinds, &{&1, %{}})),
          {:ok, open} <- open(catalog, read),
          {:ok, personal} <-
-           personal(catalog, read, kinds, people, assigned_kinds, supervised_kinds) do
+           personal(catalog, read, kinds, viewers, assigned_kinds, supervised_kinds) do
       {:ok, Enum.sort(Enum.uniq(open ++ personal))}
     end
   end
@@ -39,20 +39,20 @@ defmodule AtlasControl.InboxMembership do
     case {rule, Pages.assigned_rule(catalog)} do
       {nil, nil} -> {:ok, []}
       {nil, _} -> {:error, :missing_person_kind}
-      {rule, _} -> person_kinds(catalog, rule)
+      {rule, _} -> viewer_kinds(catalog, rule)
     end
   end
 
-  defp person_kinds(_catalog, nil), do: {:ok, []}
+  defp viewer_kinds(_catalog, nil), do: {:ok, []}
 
-  defp person_kinds(catalog, %{relation: relation}) do
+  defp viewer_kinds(catalog, %{relation: relation}) do
     case catalog.relations[relation] do
       %{to: kinds} when is_list(kinds) -> {:ok, kinds}
       _ -> {:error, {:invalid_membership_relation, relation}}
     end
   end
 
-  defp person_kinds(_catalog, rule), do: {:error, {:invalid_membership_rule, rule}}
+  defp viewer_kinds(_catalog, rule), do: {:error, {:invalid_membership_rule, rule}}
 
   defp answers(_read, []), do: {:ok, []}
 
@@ -93,12 +93,12 @@ defmodule AtlasControl.InboxMembership do
     end
   end
 
-  defp personal(catalog, read, kinds, people, assigned_kinds, supervised_kinds) do
-    Enum.zip(kinds, people)
+  defp personal(catalog, read, kinds, viewers, assigned_kinds, supervised_kinds) do
+    Enum.zip(kinds, viewers)
     |> Enum.reduce_while({:ok, []}, fn {kind, %{"facts" => facts}}, {:ok, acc} ->
-      Enum.reduce_while(facts, {:ok, acc}, fn %{"key" => person}, {:ok, acc} ->
-        with {:ok, assigned} <- assigned(catalog, read, person, kind in assigned_kinds),
-             {:ok, supervised} <- supervised(catalog, read, person, kind in supervised_kinds) do
+      Enum.reduce_while(facts, {:ok, acc}, fn %{"key" => viewer}, {:ok, acc} ->
+        with {:ok, assigned} <- assigned(catalog, read, viewer, kind in assigned_kinds),
+             {:ok, supervised} <- supervised(catalog, read, viewer, kind in supervised_kinds) do
           {:cont, {:ok, assigned ++ supervised ++ acc}}
         else
           {:error, _} = error -> {:halt, error}
@@ -111,24 +111,24 @@ defmodule AtlasControl.InboxMembership do
     end)
   end
 
-  defp assigned(_catalog, _read, _person, false), do: {:ok, []}
+  defp assigned(_catalog, _read, _viewer, false), do: {:ok, []}
 
-  defp assigned(catalog, read, person, true) do
-    with {:ok, answers} <- answers(read, Pages.reads({:assigned, person}, catalog)) do
-      {:ok, entries("assigned", person, Pages.assigned_facts(catalog, answers))}
+  defp assigned(catalog, read, viewer, true) do
+    with {:ok, answers} <- answers(read, Pages.reads({:assigned, viewer}, catalog)) do
+      {:ok, entries("assigned", viewer, Pages.assigned_facts(catalog, answers))}
     end
   end
 
-  defp supervised(_catalog, _read, _person, false), do: {:ok, []}
+  defp supervised(_catalog, _read, _viewer, false), do: {:ok, []}
 
-  defp supervised(catalog, read, person, true) do
-    with {:ok, answers} <- answers(read, Pages.reads({:supervised_by_you, person}, catalog)) do
-      {rows, _running} = Pages.supervised_facts(catalog, person, answers)
-      {:ok, entries("supervised", person, rows)}
+  defp supervised(catalog, read, viewer, true) do
+    with {:ok, answers} <- answers(read, Pages.reads({:supervised_by_you, viewer}, catalog)) do
+      {rows, _running} = Pages.supervised_facts(catalog, viewer, answers)
+      {:ok, entries("supervised", viewer, rows)}
     end
   end
 
-  defp entries(scope, person, rows) do
-    for {kind, fact, _work} <- rows, do: {scope, kind, fact["key"], person}
+  defp entries(scope, viewer, rows) do
+    for {kind, fact, _work} <- rows, do: {scope, kind, fact["key"], viewer}
   end
 end

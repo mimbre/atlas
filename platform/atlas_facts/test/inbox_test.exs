@@ -37,7 +37,7 @@ defmodule AtlasFacts.InboxTest do
     %{rela: {GuidanceStore, store}, store: store, path: path, dir: dir}
   end
 
-  test "shared open and personal membership are fenced on re-entry and survive restart", c do
+  test "shared open and individual membership are fenced on re-entry and survive restart", c do
     members = [
       {"open", "issue", "I-1", nil},
       {"assigned", "issue", "I-1", "alice"},
@@ -109,7 +109,7 @@ defmodule AtlasFacts.InboxTest do
     end
   end
 
-  test "inbox Bus operations require Control and fence marks to the person's current subject",
+  test "inbox Bus operations require Control and fence marks to the viewer's current subject",
        c do
     members = [
       {"open", "issue", "I-1", nil},

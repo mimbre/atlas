@@ -6,7 +6,7 @@ defmodule AtlasFacts.InboxNativeTest do
   @root NativeRela.root()
   @moduletag skip: not NativeRela.available?()
 
-  test "real Rela retains occurrence and person receipt through restart and re-entry", %{
+  test "real Rela retains occurrence and viewer receipt through restart and re-entry", %{
     tmp_dir: dir
   } do
     python = System.get_env("ATLAS_CONFIG_PYTHON") || "python3"

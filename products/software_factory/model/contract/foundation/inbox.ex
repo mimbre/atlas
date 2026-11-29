@@ -1,5 +1,5 @@
 defmodule Model.Inbox do
-  @moduledoc "Private occurrence and per-person read evidence for the work inbox."
+  @moduledoc "Private occurrence and per-viewer read evidence for the work inbox."
   use RelaDSL
 
   entity :inbox_occurrence,
@@ -11,7 +11,7 @@ defmodule Model.Inbox do
     field(:scope, :string, required: true)
     field(:subject_kind, :string, required: true)
     field(:subject_key, :string, required: true)
-    field(:person, :string)
+    field(:viewer, :string)
     field(:started_at, :datetime, required: true)
     field(:origin, :string, required: true)
     field(:active, :boolean, required: true)
@@ -24,9 +24,9 @@ defmodule Model.Inbox do
     label: "Inbox receipt",
     plural: "inbox_receipts",
     id_type: :manual,
-    description: "Private per-person evidence that an occurrence was read, maintained by Facts." do
+    description: "Private per-viewer evidence that an occurrence was read, maintained by Facts." do
     field(:environment, :string, required: true)
-    field(:person, :string, required: true)
+    field(:viewer, :string, required: true)
     field(:occurrence, :string, required: true)
     field(:read_at, :datetime, required: true)
     top(false)

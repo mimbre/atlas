@@ -344,19 +344,19 @@ defmodule AtlasFacts.Server do
     {:noreply, state}
   end
 
-  # The session supplies its configured person, never the client's requested identity.
+  # The session supplies its configured viewer, never the client's requested identity.
   defp dispatch(%Envelope{kind: @inbox} = envelope, content, state) do
     trusted = String.starts_with?(envelope.sender || "", "control/session-")
-    person = if is_map(content), do: content["by"]
+    viewer = if is_map(content), do: content["by"]
 
     result =
-      if trusted and is_binary(person) and person != "" do
+      if trusted and is_binary(viewer) and viewer != "" do
         inbox_request(envelope.class, content, state)
       else
         {:error, :forbidden}
       end
 
-    inbox_reply(envelope, result, person, state)
+    inbox_reply(envelope, result, viewer, state)
 
     {:noreply, state}
   end
@@ -414,19 +414,19 @@ defmodule AtlasFacts.Server do
     end
   end
 
-  defp inbox_request("read", %{"by" => person}, state),
-    do: AtlasFacts.Inbox.active(state.rela, person)
+  defp inbox_request("read", %{"by" => viewer}, state),
+    do: AtlasFacts.Inbox.active(state.rela, viewer)
 
   defp inbox_request(
          "fact",
-         %{"op" => "mark", "by" => person, "kind" => kind, "key" => key, "occurrences" => ids},
+         %{"op" => "mark", "by" => viewer, "kind" => kind, "key" => key, "occurrences" => ids},
          state
        )
        when is_binary(kind) and is_binary(key) and is_list(ids) and ids != [] and
               length(ids) <= 64 do
     with true <- Enum.all?(ids, &(is_binary(&1) and &1 != "")),
-         :ok <- inbox_markable(state.rela, person, kind, key, ids) do
-      inbox_mark(state.rela, person, ids)
+         :ok <- inbox_markable(state.rela, viewer, kind, key, ids) do
+      inbox_mark(state.rela, viewer, ids)
     else
       false -> {:error, :forbidden}
       error -> error
@@ -435,13 +435,13 @@ defmodule AtlasFacts.Server do
 
   defp inbox_request(_, _, _), do: {:error, :invalid_request}
 
-  defp inbox_reply(envelope, result, person, state) do
+  defp inbox_reply(envelope, result, viewer, state) do
     case {envelope.class, result} do
       {"read", {:ok, entries}} ->
         reply(envelope, "answer", %{"entries" => entries}, nil)
 
       {"fact", {:ok, :marked}} ->
-        about = %{"op" => "mark", "by" => person}
+        about = %{"op" => "mark", "by" => viewer}
         position = Ledger.stored(state.ledger, envelope.id, about)
         reply(envelope, "stored", about, position)
 
@@ -455,18 +455,18 @@ defmodule AtlasFacts.Server do
     end
   end
 
-  defp inbox_markable(rela, person, kind, key, ids) do
+  defp inbox_markable(rela, viewer, kind, key, ids) do
     Enum.reduce_while(ids, :ok, fn id, :ok ->
-      case AtlasFacts.Inbox.markable(rela, person, kind, key, id) do
+      case AtlasFacts.Inbox.markable(rela, viewer, kind, key, id) do
         :ok -> {:cont, :ok}
         error -> {:halt, error}
       end
     end)
   end
 
-  defp inbox_mark(rela, person, ids) do
+  defp inbox_mark(rela, viewer, ids) do
     Enum.reduce_while(Enum.uniq(ids), {:ok, :marked}, fn id, _ ->
-      case AtlasFacts.Inbox.mark(rela, person, id) do
+      case AtlasFacts.Inbox.mark(rela, viewer, id) do
         {:ok, _} -> {:cont, {:ok, :marked}}
         error -> {:halt, error}
       end

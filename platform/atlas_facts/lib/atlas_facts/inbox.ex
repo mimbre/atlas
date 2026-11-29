@@ -1,7 +1,7 @@
 defmodule AtlasFacts.Inbox do
   @moduledoc """
   Private Rela-backed work inbox state. Calls must be serialized by the Facts owner;
-  `person` must come from an already verified session, never a client assertion.
+  `viewer` must come from an already verified session, never a client assertion.
   Reconciliation takes a complete, successfully computed membership snapshot. It is
   not a transaction: an interruption or backend failure can leave a partial capture.
   A baseline records when membership was observed, not when it originally arrived.
@@ -14,7 +14,7 @@ defmodule AtlasFacts.Inbox do
 
   def private_kind?(kind), do: kind in @kinds
 
-  @doc "Reconcile a complete snapshot of {scope, subject kind, subject key, person or nil}."
+  @doc "Reconcile a complete snapshot of {scope, subject kind, subject key, viewer or nil}."
   def reconcile(rela, members, origin)
       when is_list(members) and origin in ["baseline", "transition"] do
     if Enum.all?(members, &valid_member?/1) do
@@ -44,8 +44,8 @@ defmodule AtlasFacts.Inbox do
 
   def reconcile(_, _, _), do: {:error, :invalid_snapshot}
 
-  @doc "Return shared Open and this verified person's active occurrences with read state."
-  def active(rela, person) when is_binary(person) and person != "" do
+  @doc "Return shared Open and this verified viewer's active occurrences with read state."
+  def active(rela, viewer) when is_binary(viewer) and viewer != "" do
     environment = AtlasBus.environment()
 
     with {:ok, occurrences} <- Rela.list(rela, @occurrences),
@@ -53,14 +53,14 @@ defmodule AtlasFacts.Inbox do
       read =
         receipts
         |> Enum.filter(
-          &(&1.properties["environment"] == environment and &1.properties["person"] == person)
+          &(&1.properties["environment"] == environment and &1.properties["viewer"] == viewer)
         )
         |> MapSet.new(& &1.properties["occurrence"])
 
       {:ok,
        for(
          fact <- occurrences,
-         visible?(fact.properties, environment, person),
+         visible?(fact.properties, environment, viewer),
          fact.properties["active"] == true,
          do:
            fact.properties
@@ -70,17 +70,17 @@ defmodule AtlasFacts.Inbox do
     end
   end
 
-  def active(_, _), do: {:error, :invalid_person}
+  def active(_, _), do: {:error, :invalid_viewer}
   @doc "Preflight a subject-fenced mark or an exact replay of an existing receipt."
-  def markable(rela, person, kind, subject, occurrence) do
+  def markable(rela, viewer, kind, subject, occurrence) do
     environment = AtlasBus.environment()
 
-    with :ok <- valid_arguments([person, kind, subject, occurrence]),
+    with :ok <- valid_arguments([viewer, kind, subject, occurrence]),
          {:ok, fact} <- Rela.get(rela, @occurrences, occurrence),
-         true <- visible?(fact.properties, environment, person),
+         true <- visible?(fact.properties, environment, viewer),
          true <-
            fact.properties["subject_kind"] == kind and fact.properties["subject_key"] == subject do
-      markable_occurrence(rela, fact, environment, person, occurrence)
+      markable_occurrence(rela, fact, environment, viewer, occurrence)
     else
       false -> {:error, :forbidden}
       error -> error
@@ -91,15 +91,15 @@ defmodule AtlasFacts.Inbox do
          _rela,
          %{properties: %{"active" => true}},
          _environment,
-         _person,
+         _viewer,
          _occurrence
        ),
        do: :ok
 
-  defp markable_occurrence(rela, _fact, environment, person, occurrence) do
+  defp markable_occurrence(rela, _fact, environment, viewer, occurrence) do
     with {:ok, existing} <-
-           Rela.get(rela, @receipts, receipt_key(environment, person, occurrence)),
-         {:ok, _} <- receipt(existing, environment, person, occurrence) do
+           Rela.get(rela, @receipts, receipt_key(environment, viewer, occurrence)),
+         {:ok, _} <- receipt(existing, environment, viewer, occurrence) do
       :ok
     else
       {:error, :not_found} -> {:error, :stale_occurrence}
@@ -107,26 +107,26 @@ defmodule AtlasFacts.Inbox do
     end
   end
 
-  @doc "Mark an occurrence read for the verified person; retrying preserves its first timestamp."
-  def mark(rela, person, occurrence) do
+  @doc "Mark an occurrence read for the verified viewer; retrying preserves its first timestamp."
+  def mark(rela, viewer, occurrence) do
     environment = AtlasBus.environment()
 
-    with :ok <- valid_arguments([person, occurrence]),
+    with :ok <- valid_arguments([viewer, occurrence]),
          {:ok, fact} <- Rela.get(rela, @occurrences, occurrence),
-         true <- visible?(fact.properties, environment, person) do
-      mark_receipt(rela, fact, environment, person, occurrence)
+         true <- visible?(fact.properties, environment, viewer) do
+      mark_receipt(rela, fact, environment, viewer, occurrence)
     else
       false -> {:error, :forbidden}
       error -> error
     end
   end
 
-  defp mark_receipt(rela, fact, environment, person, occurrence) do
-    key = receipt_key(environment, person, occurrence)
+  defp mark_receipt(rela, fact, environment, viewer, occurrence) do
+    key = receipt_key(environment, viewer, occurrence)
 
     case Rela.get(rela, @receipts, key) do
-      {:ok, stored} -> receipt(stored, environment, person, occurrence)
-      {:error, :not_found} -> create_receipt(rela, fact, key, environment, person, occurrence)
+      {:ok, stored} -> receipt(stored, environment, viewer, occurrence)
+      {:error, :not_found} -> create_receipt(rela, fact, key, environment, viewer, occurrence)
       error -> error
     end
   end
@@ -136,12 +136,12 @@ defmodule AtlasFacts.Inbox do
          %{properties: %{"active" => true}},
          key,
          environment,
-         person,
+         viewer,
          occurrence
        ) do
     properties = %{
       "environment" => environment,
-      "person" => person,
+      "viewer" => viewer,
       "occurrence" => occurrence,
       "read_at" => timestamp()
     }
@@ -152,7 +152,7 @@ defmodule AtlasFacts.Inbox do
 
       {:error, :exists} ->
         with {:ok, stored} <- Rela.get(rela, @receipts, key),
-             do: receipt(stored, environment, person, occurrence)
+             do: receipt(stored, environment, viewer, occurrence)
 
       {:ok, warnings} ->
         {:error, {:stored_with_warnings, warnings}}
@@ -170,15 +170,15 @@ defmodule AtlasFacts.Inbox do
       else: {:error, :invalid_operation}
   end
 
-  defp receipt_key(environment, person, occurrence),
+  defp receipt_key(environment, viewer, occurrence),
     do:
       "IR-" <>
-        (:crypto.hash(:sha256, JSON.encode!([environment, person, occurrence]))
+        (:crypto.hash(:sha256, JSON.encode!([environment, viewer, occurrence]))
          |> Base.encode16(case: :lower))
 
-  defp receipt(fact, environment, person, occurrence) do
-    if Map.take(fact.properties, ~w(environment person occurrence)) ==
-         %{"environment" => environment, "person" => person, "occurrence" => occurrence} do
+  defp receipt(fact, environment, viewer, occurrence) do
+    if Map.take(fact.properties, ~w(environment viewer occurrence)) ==
+         %{"environment" => environment, "viewer" => viewer, "occurrence" => occurrence} do
       {:ok, Map.put(fact.properties, "key", fact.key)}
     else
       {:error, :identity_conflict}
@@ -187,21 +187,21 @@ defmodule AtlasFacts.Inbox do
 
   defp valid_member?({"open", kind, key, nil}), do: nonempty?(kind) and nonempty?(key)
 
-  defp valid_member?({scope, kind, key, person}) when scope in ["assigned", "supervised"],
-    do: nonempty?(kind) and nonempty?(key) and nonempty?(person)
+  defp valid_member?({scope, kind, key, viewer}) when scope in ["assigned", "supervised"],
+    do: nonempty?(kind) and nonempty?(key) and nonempty?(viewer)
 
   defp valid_member?(_), do: false
   defp nonempty?(value), do: is_binary(value) and String.trim(value) != ""
 
   defp member(fact) do
     p = fact.properties
-    {p["scope"], p["subject_kind"], p["subject_key"], p["person"]}
+    {p["scope"], p["subject_kind"], p["subject_key"], p["viewer"]}
   end
 
-  defp visible?(p, environment, person) do
+  defp visible?(p, environment, viewer) do
     p["environment"] == environment and
-      ((p["scope"] == "open" and is_nil(p["person"])) or
-         (p["scope"] in ["assigned", "supervised"] and p["person"] == person))
+      ((p["scope"] == "open" and is_nil(p["viewer"])) or
+         (p["scope"] in ["assigned", "supervised"] and p["viewer"] == viewer))
   end
 
   defp close_missing(rela, active, wanted, now) do
@@ -230,7 +230,7 @@ defmodule AtlasFacts.Inbox do
   end
 
   defp start_missing(rela, members, environment, origin, now) do
-    Enum.reduce_while(members, :ok, fn {scope, kind, key, person}, :ok ->
+    Enum.reduce_while(members, :ok, fn {scope, kind, key, viewer}, :ok ->
       id = "IO-" <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
 
       properties = %{
@@ -243,7 +243,7 @@ defmodule AtlasFacts.Inbox do
         "active" => true
       }
 
-      properties = if person, do: Map.put(properties, "person", person), else: properties
+      properties = if viewer, do: Map.put(properties, "viewer", viewer), else: properties
 
       case Rela.create(rela, @occurrences, id, properties, %{}) do
         {:ok, []} -> {:cont, :ok}

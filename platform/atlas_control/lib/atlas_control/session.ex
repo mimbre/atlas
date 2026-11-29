@@ -459,7 +459,7 @@ defmodule AtlasControl.Session do
     do: {:noreply, notice(state, "error", "Say hello first.")}
 
   defp handle_op("inbox_entries", _message, state) do
-    if inbox_person?(state) do
+    if inbox_viewer?(state) do
       envelope = Envelope.new("read", "_inbox")
 
       case AtlasBus.send(envelope, %{"by" => state.by}) do
@@ -482,10 +482,10 @@ defmodule AtlasControl.Session do
     end
   end
 
-  # The configured TUI identity is not sign-in; never accept a person from the message.
+  # The configured TUI identity is not sign-in; never accept a viewer from the message.
   defp handle_op("inbox_viewed", %{"kind" => kind, "key" => key, "occurrences" => ids}, state)
        when is_binary(kind) and is_binary(key) and is_list(ids) do
-    if inbox_person?(state) and ids != [] and Enum.all?(ids, &is_binary/1) do
+    if inbox_viewer?(state) and ids != [] and Enum.all?(ids, &is_binary/1) do
       envelope = Envelope.new("fact", "_inbox")
 
       content = %{
@@ -1546,7 +1546,7 @@ defmodule AtlasControl.Session do
     %{state | listening: MapSet.new(kinds)}
   end
 
-  defp inbox_person?(state),
+  defp inbox_viewer?(state),
     do: state.client == "tui" and state.by_kind in Pages.supervisor_kinds(state.model)
 
   defp inbox_scope({:assigned, _}), do: "assigned"
@@ -1757,7 +1757,7 @@ defmodule AtlasControl.Session do
   defp read_inbox_page(state, route, message, row_keys) do
     scope = inbox_scope(route)
 
-    if scope && inbox_person?(state) do
+    if scope && inbox_viewer?(state) do
       page = %{message: message, scope: scope, row_keys: row_keys, generation: make_ref()}
       read_inbox(%{state | inbox_page: page})
     else
