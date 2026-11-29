@@ -28,6 +28,18 @@ defmodule AtlasTui.DecisionTest do
     end)
   end
 
+  test "an option card border alone is not visible subject content" do
+    page = PanelFixture.page(:choice)
+    option = Enum.find(page["blocks"], &(&1["type"] == "option"))
+    page = %{page | "blocks" => [option], "markup" => []}
+    model = Model.message(PanelFixture.model(:choice), page)
+    model = %{model | scroll: 0, console: %{model.console | truecolor: true}}
+    height = length(AtlasTui.ConsoleView.header(model, 90)) + 1
+    {rows, model} = View.frame(model, 90, height, 30)
+    assert View.plain(rows) =~ "▄"
+    refute model.viewports[:subject_visible]
+  end
+
   test "a decision's blocks top down: question, why, each alternative, the answers, details" do
     lines = lines(PanelFixture.model(:choice))
 

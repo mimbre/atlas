@@ -133,6 +133,40 @@ defmodule AtlasTui.ColumnsTest do
     for line <- View.render(model, width, 40, 5), {:lit, text} <- line, do: text
   end
 
+  test "drawn subject content and navigation fence the inbox interval" do
+    {_, shown} = View.frame(wide(), 220, 40, 5)
+    assert shown.viewports[:subject_visible]
+    {inbox, [{:request, first}]} = AtlasTui.Inbox.visible(AtlasTui.Inbox.new(), {"widget", "W-1"})
+
+    {inbox, [{:timer, timer}]} =
+      AtlasTui.Inbox.entries(inbox, %{
+        "id" => first,
+        "entries" => [
+          %{"key" => "one", "subject_kind" => "widget", "subject_key" => "W-1", "read" => false}
+        ]
+      })
+
+    {navigating, _} = press(shown, [:down])
+    {_, navigating} = View.frame(navigating, 220, 40, 5)
+    assert navigating.console.expected != nil
+    {inbox, []} = AtlasTui.Inbox.visible(inbox, nil)
+    assert {^inbox, []} = AtlasTui.Inbox.elapsed(inbox, timer)
+    {next, _} = ConsoleProjectionFixture.receive(navigating, widget("W-2"))
+    {_, next} = View.frame(next, 220, 40, 5)
+    assert next.viewports[:subject_visible]
+    assert {_, [{:request, _}]} = AtlasTui.Inbox.visible(inbox, {"widget", "W-2"})
+    {_, hidden} = View.frame(%{next | connected: false}, 220, 40, 5)
+    refute hidden.viewports[:subject_visible]
+    {_, tiny} = View.frame(next, 4, 2, 5)
+    refute tiny.viewports[:subject_visible]
+  end
+
+  test "terminal focus reports are distinct from navigation" do
+    assert Keys.parse("\e[I\e[O") == {[:terminal_focus, :terminal_blur], ""}
+    assert Keys.parse("\e[") == {[], "\e["}
+    assert Keys.parse("\e[" <> "O") == {[:terminal_blur], ""}
+  end
+
   test "columns by width: four from 290, three from 210, list and page from 144, one below" do
     assert Columns.layout(143) == :one
     assert Columns.layout(144) == :two

@@ -172,6 +172,11 @@ atlas tui --env test           # open the Console on test
 atlas-ops status --env test    # what runs, and which build
 ```
 
+In the Console, a work item's captured inbox occurrences are recorded as read by
+Control after its content stays visible in the active terminal for two seconds.
+Navigating away, hiding the content or losing terminal focus cancels the interval.
+Read state belongs to the configured viewer and is shared with their other clients.
+
 ## Read more
 
 - [docs/runtime-architecture.md](docs/runtime-architecture.md): Runtime and Code, their boundaries and contracts.
