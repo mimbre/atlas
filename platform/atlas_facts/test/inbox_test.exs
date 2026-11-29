@@ -165,11 +165,63 @@ defmodule AtlasFacts.InboxTest do
     refute replacement["key"] == open["key"]
     assert {"stored", _} = request("fact", "_inbox", mark)
 
-    assert {"refused", %{"error" => ":stale_occurrence"}} =
+    assert {"stored", _} =
              request("fact", "_inbox", %{mark | "by" => "bob", "occurrences" => [open["key"]]})
 
     assert {"answer", %{"entries" => alice}} = request("read", "_inbox", %{"by" => "alice"})
     refute Enum.find(alice, &(&1["key"] == replacement["key"]))["read"]
+  end
+
+  test "a stale captured occurrence does not prevent a valid mark or mark a re-entry", c do
+    open = {"open", "widget", "W-1", nil}
+    assigned = {"assigned", "widget", "W-1", "alice"}
+    other = {"supervised", "widget", "W-1", "bob"}
+    unrelated = {"open", "widget", "W-2", nil}
+
+    assert {:ok, :changed} =
+             Inbox.reconcile(c.rela, [open, assigned, other, unrelated], "baseline")
+
+    assert {:ok, alice} = Inbox.active(c.rela, "alice")
+    assert {:ok, bob} = Inbox.active(c.rela, "bob")
+    old = Enum.find(alice, &(&1["subject_key"] == "W-1" and &1["scope"] == "open"))["key"]
+    wrong_subject = Enum.find(alice, &(&1["subject_key"] == "W-2"))["key"]
+    valid = Enum.find(alice, &(&1["scope"] == "assigned"))["key"]
+    forbidden = Enum.find(bob, &(&1["scope"] == "supervised"))["key"]
+
+    assert {:ok, :changed} = Inbox.reconcile(c.rela, [assigned], "transition")
+    assert {:ok, :changed} = Inbox.reconcile(c.rela, [open, assigned], "transition")
+    server = start_supervised!({AtlasFacts.Server, rela: c.rela, data_dir: c.dir, model: Model})
+    :ok = AtlasBus.attach("control/session-mixed-inbox")
+    assert :ok = AtlasFacts.Server.reload(server)
+    assert {"answer", %{"entries" => entries}} = request("read", "_inbox", %{"by" => "alice"})
+    new = Enum.find(entries, &(&1["scope"] == "open"))["key"]
+    refute new == old
+
+    mark = %{
+      "op" => "mark",
+      "by" => "alice",
+      "kind" => "widget",
+      "key" => "W-1",
+      "occurrences" => [valid, forbidden]
+    }
+
+    assert {"refused", %{"error" => ":forbidden"}} = request("fact", "_inbox", mark)
+
+    assert {"refused", %{"error" => ":forbidden"}} =
+             request("fact", "_inbox", %{mark | "occurrences" => [valid, wrong_subject]})
+
+    assert {"refused", %{"error" => ":not_found"}} =
+             request("fact", "_inbox", %{mark | "occurrences" => [valid, "IO-unknown"]})
+
+    assert {"answer", %{"entries" => entries}} = request("read", "_inbox", %{"by" => "alice"})
+    refute Enum.find(entries, &(&1["key"] == valid))["read"]
+    assert {"stored", _} = request("fact", "_inbox", %{mark | "occurrences" => [old, valid]})
+    assert {"stored", _} = request("fact", "_inbox", %{mark | "occurrences" => [old]})
+    assert {"answer", %{"entries" => entries}} = request("read", "_inbox", %{"by" => "alice"})
+    assert Enum.find(entries, &(&1["key"] == valid))["read"]
+    refute Enum.find(entries, &(&1["key"] == new))["read"]
+    assert {:ok, receipts} = Rela.list(c.rela, "inbox_receipts")
+    assert Enum.map(receipts, & &1.properties["occurrence"]) == [valid]
   end
 
   test "mark acknowledgement and listener invalidations contain no viewer identity", c do

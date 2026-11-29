@@ -459,6 +459,7 @@ defmodule AtlasFacts.Server do
     Enum.reduce_while(ids, :ok, fn id, :ok ->
       case AtlasFacts.Inbox.markable(rela, viewer, kind, key, id) do
         :ok -> {:cont, :ok}
+        {:error, :stale_occurrence} -> {:cont, :ok}
         error -> {:halt, error}
       end
     end)
@@ -468,6 +469,7 @@ defmodule AtlasFacts.Server do
     Enum.reduce_while(Enum.uniq(ids), {:ok, :marked}, fn id, _ ->
       case AtlasFacts.Inbox.mark(rela, viewer, id) do
         {:ok, _} -> {:cont, {:ok, :marked}}
+        {:error, :stale_occurrence} -> {:cont, {:ok, :marked}}
         error -> {:halt, error}
       end
     end)

@@ -195,6 +195,9 @@ Contract 0.51.0 declares both operations. `inbox_entries` takes a client-generat
 Each entry names its occurrence `key`, `scope`, subject kind and key, arrival
 observation, origin and read state. `inbox_viewed` takes the subject and occurrence
 keys, and replies with `stored` or `refused`; it never takes the viewer's identity.
+When a captured occurrence has left the inbox before the read request arrives, Control
+skips that stale occurrence and marks the other valid captured occurrences. It never
+marks a later re-entry; a mismatched or unauthorized occurrence refuses the request.
 
 Parent relation rows carry the target's title and directly stored state when Facts can
 read it, with its kind, icon, key and link. Facts resolves at most 64 distinct linked
