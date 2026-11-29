@@ -39,9 +39,9 @@ defmodule AtlasFacts.InboxTest do
 
   test "shared open and individual membership are fenced on re-entry and survive restart", c do
     members = [
-      {"open", "issue", "I-1", nil},
-      {"assigned", "issue", "I-1", "alice"},
-      {"supervised", "issue", "I-2", "bob"}
+      {"open", "widget", "I-1", nil},
+      {"assigned", "widget", "I-1", "alice"},
+      {"supervised", "widget", "I-2", "bob"}
     ]
 
     assert {:ok, :changed} = Inbox.reconcile(c.rela, members, "baseline")
@@ -83,11 +83,11 @@ defmodule AtlasFacts.InboxTest do
   end
 
   test "invalid snapshot leaves stored membership untouched", c do
-    assert {:ok, :changed} = Inbox.reconcile(c.rela, [{"open", "issue", "I-1", nil}], "baseline")
+    assert {:ok, :changed} = Inbox.reconcile(c.rela, [{"open", "widget", "I-1", nil}], "baseline")
     assert {:ok, before} = Inbox.active(c.rela, "alice")
 
     assert {:error, :invalid_snapshot} =
-             Inbox.reconcile(c.rela, [{"open", "issue", "I-2", "alice"}], "transition")
+             Inbox.reconcile(c.rela, [{"open", "widget", "I-2", "alice"}], "transition")
 
     assert {:ok, ^before} = Inbox.active(c.rela, "alice")
     assert {:ok, facts} = Rela.list(c.rela, "inbox_occurrences")
@@ -112,9 +112,9 @@ defmodule AtlasFacts.InboxTest do
   test "inbox Bus operations require Control and fence marks to the viewer's current subject",
        c do
     members = [
-      {"open", "issue", "I-1", nil},
-      {"assigned", "issue", "I-1", "alice"},
-      {"supervised", "issue", "I-2", "bob"}
+      {"open", "widget", "I-1", nil},
+      {"assigned", "widget", "I-1", "alice"},
+      {"supervised", "widget", "I-2", "bob"}
     ]
 
     assert {:ok, :changed} = Inbox.reconcile(c.rela, members, "baseline")
@@ -131,7 +131,7 @@ defmodule AtlasFacts.InboxTest do
     mark = %{
       "op" => "mark",
       "by" => "alice",
-      "kind" => "issue",
+      "kind" => "widget",
       "key" => "I-1",
       "occurrences" => [open["key"], assigned["key"]]
     }

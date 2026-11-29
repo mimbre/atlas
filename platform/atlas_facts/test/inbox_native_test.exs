@@ -27,7 +27,7 @@ defmodule AtlasFacts.InboxNativeTest do
 
     assert code == 0, output
     {rela, pid, process} = NativeRela.start(dir)
-    member = {"open", "issue", "I-native", nil}
+    member = {"open", "widget", "I-native", nil}
     assert {:ok, :changed} = Inbox.reconcile(rela, [member], "baseline")
     assert {:ok, [first]} = Inbox.active(rela, "alice")
     assert {:ok, receipt} = Inbox.mark(rela, "alice", first["key"])

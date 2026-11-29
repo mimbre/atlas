@@ -2803,7 +2803,7 @@ defmodule AtlasControl.SessionTest do
     end
   end
 
-  test "inbox entries and marks use the configured TUI person, not a supplied person" do
+  test "inbox entries and marks use the configured TUI viewer, not a supplied viewer" do
     port = gateway(Shop.Supervised)
     FakeStore.put("ada", %{"name" => "Ada"}, "member")
     Application.put_env(:atlas_control, :tui_user, "ada")

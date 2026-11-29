@@ -46,10 +46,10 @@ defmodule AtlasControl.InboxMembershipTest do
   end
 
   test "snapshots follow the pages through waiting, unblocking, assignment and re-entry" do
-    people = [fact("ada"), fact("bob")]
+    viewers = [fact("ada"), fact("bob")]
     first = widget("W-1", ["ada"], [])
     waiting = widget("W-2", [], [], "W-1")
-    data = %{"member" => people, "widget" => [first, waiting]}
+    data = %{"member" => viewers, "widget" => [first, waiting]}
 
     assert {:ok, rows} = InboxMembership.snapshot(@catalog, reader(data))
     assert {"assigned", "widget", "W-1", "ada"} in rows
@@ -96,7 +96,7 @@ defmodule AtlasControl.InboxMembershipTest do
     refute Enum.any?(rows, fn {_scope, _kind, key, _person} -> key == card_key end)
   end
 
-  test "assignment targets outside the supervision relation are not treated as people" do
+  test "assignment targets outside the supervision relation are not treated as viewers" do
     relation = Pages.assigned_rule(@catalog).relation
     catalog = update_in(@catalog, [:relations, relation, :to], &(&1 ++ ["machine"]))
     read = reader(%{"member" => [fact("ada")], "machine" => [fact("robot")]})
