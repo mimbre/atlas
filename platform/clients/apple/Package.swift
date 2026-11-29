@@ -6,7 +6,7 @@ import Foundation
 import PackageDescription
 
 // The published contract package this app builds against by default.
-let contractVersion: Version = "0.50.0"
+let contractVersion: Version = "0.51.0"
 
 // ATLAS_SWIFT_PACKAGE, a folder, builds against that package instead of the published one:
 // the one `bin/generate atlas` writes (platform/atlas_control/backend/targets/swift), for a
