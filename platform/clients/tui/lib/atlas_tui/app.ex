@@ -116,9 +116,21 @@ defmodule AtlasTui.App do
         {inbox, outgoing} = Inbox.elapsed(state.inbox, token)
         loop(inbox_effects(%{state | inbox: inbox}, outgoing))
 
+      {:inbox_retry, token} ->
+        {inbox, outgoing} = Inbox.retry(state.inbox, token)
+        loop(inbox_effects(%{state | inbox: inbox}, outgoing))
+
       {closed, socket} when closed in [:tcp_closed, :ssl_closed] and socket == state.socket ->
         Process.send_after(self(), :reconnect, Console.retry_ms())
-        loop(draw(%{state | socket: nil, model: Model.disconnected(state.model, :silent)}))
+
+        loop(
+          draw(%{
+            state
+            | socket: nil,
+              inbox: Inbox.new(),
+              model: Model.disconnected(state.model, :silent)
+          })
+        )
 
       {error, socket, _reason}
       when error in [:tcp_error, :ssl_error] and socket == state.socket ->
@@ -382,7 +394,7 @@ defmodule AtlasTui.App do
   defp connection_lost(state) do
     if state.socket, do: AtlasControlTransport.close(state.socket)
     Process.send_after(self(), :reconnect, Console.retry_ms())
-    %{state | socket: nil, model: Model.disconnected(state.model, :silent)}
+    %{state | socket: nil, inbox: Inbox.new(), model: Model.disconnected(state.model, :silent)}
   end
 
   defp send_line(%{socket: nil}, _message), do: :ok
@@ -414,7 +426,7 @@ defmodule AtlasTui.App do
     inbox_effects(%{state | inbox: inbox}, outgoing)
   end
 
-  defp visible_subject(%{terminal_focused: true, socket: socket, model: model})
+  defp visible_subject(%{terminal_focused: true, socket: socket, buffer: "", model: model})
        when not is_nil(socket) do
     if model.connected and model.console.phase == :ready and not model.console.stale and
          is_nil(model.console.expected) and model.viewports[:subject_visible] do
@@ -439,6 +451,16 @@ defmodule AtlasTui.App do
             state
         end
 
+      {:ok, %{"op" => "inbox_viewed"} = message} ->
+        case Protocol.decode_reply(:inbox_viewed, message) do
+          {:ok, _, %{"result" => result}} ->
+            {inbox, outgoing} = Inbox.result(state.inbox, result)
+            inbox_effects(%{state | inbox: inbox}, outgoing)
+
+          _ ->
+            state
+        end
+
       {:ok, message} ->
         {model, outgoing} = Console.receive(state.model, message)
         draw(effects(%{state | model: model}, outgoing))
@@ -456,6 +478,10 @@ defmodule AtlasTui.App do
 
       {:timer, token}, state ->
         Process.send_after(self(), {:inbox_elapsed, token}, 2_000)
+        state
+
+      {:retry, token}, state ->
+        Process.send_after(self(), {:inbox_retry, token}, 5_000)
         state
 
       {:viewed, kind, key, occurrences}, state ->

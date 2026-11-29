@@ -41,9 +41,30 @@ defmodule AtlasTui.InboxTest do
     assert {^other, []} = Inbox.elapsed(other, token)
   end
 
-  test "unavailable snapshots do not mark anything" do
+  test "failed snapshots retry only while the subject remains visible" do
     {state, [{:request, id}]} = Inbox.visible(Inbox.new(), {"thing", "T-1"})
-    {state, []} = Inbox.entries(state, %{"id" => id, "error" => "unavailable"})
-    assert {^state, []} = Inbox.elapsed(state, make_ref())
+    {state, [{:retry, retry}]} = Inbox.entries(state, %{"id" => id, "error" => "unavailable"})
+    {again, [{:request, next}]} = Inbox.retry(state, retry)
+    assert next != id
+    {hidden, []} = Inbox.visible(again, nil)
+    assert {^hidden, []} = Inbox.retry(hidden, retry)
+  end
+
+  test "refusal retries exactly the captured ids, and old replies cannot target a new view" do
+    {state, [{:request, id}]} = Inbox.visible(Inbox.new(), {"thing", "T-1"})
+    {state, [{:timer, token}]} = Inbox.entries(state, %{"id" => id, "entries" => [entry("a")]}, 0)
+    {state, [{:viewed, "thing", "T-1", ["a"]}]} = Inbox.elapsed(state, token, 2_000)
+    {state, [{:retry, retry}]} = Inbox.result(state, "refused")
+    {state, [{:viewed, "thing", "T-1", ["a"]}]} = Inbox.retry(state, retry)
+    {state, []} = Inbox.visible(state, nil)
+    {state, [{:request, next}]} = Inbox.visible(state, {"thing", "T-2"})
+
+    {state, [{:timer, next_timer}]} =
+      Inbox.entries(state, %{"id" => next, "entries" => [entry("b", "thing", "T-2")]}, 0)
+
+    {state, []} = Inbox.elapsed(state, next_timer, 2_000)
+    {state, [{:viewed, "thing", "T-2", ["b"]}]} = Inbox.result(state, "refused")
+    {state, []} = Inbox.result(state, "stored")
+    assert {^state, []} = Inbox.retry(state, retry)
   end
 end

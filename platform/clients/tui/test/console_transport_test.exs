@@ -189,7 +189,12 @@ defmodule AtlasTui.ConsoleTransportTest do
       System.cmd("tmux", ["-S", server, "kill-server"], stderr_to_stdout: true)
     end)
 
-    settings = %{"control" => %{"host" => "127.0.0.1", "port" => port}, "reconcile_seconds" => 60}
+    settings = %{
+      "control" => %{"host" => "127.0.0.1", "port" => port},
+      "reconcile_seconds" => 60,
+      "escape_ms" => 5_000
+    }
+
     expression = "AtlasTui.App.run(\"test\", #{inspect(settings)})"
 
     tmux(server, [
@@ -233,8 +238,9 @@ defmodule AtlasTui.ConsoleTransportTest do
     }
 
     send_message(socket, %{"op" => "inbox_entries", "id" => id, "entries" => [entry]})
-    tmux(server, ["send-keys", "-t", "console", "-H", "1b", "5b", "4f"])
+    tmux(server, ["send-keys", "-t", "console", "-H", "1b"])
     assert {:error, :timeout} = :gen_tcp.recv(socket, 0, 2_200)
+    tmux(server, ["send-keys", "-t", "console", "-H", "5b", "4f"])
     tmux(server, ["send-keys", "-t", "console", "-H", "1b", "5b", "49"])
     assert %{"op" => "inbox_entries", "id" => next_id} = read(socket)
     assert next_id != id

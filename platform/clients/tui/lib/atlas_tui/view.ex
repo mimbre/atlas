@@ -122,7 +122,9 @@ defmodule AtlasTui.View do
 
     visible =
       Enum.any?(rows, fn row ->
-        Enum.any?(row, fn {style, text} -> String.trim(text) != "" and subject_style?(style) end)
+        Enum.any?(row, fn {style, text} ->
+          subject_style?(style) and Regex.match?(~r/[\p{L}\p{N}]/u, text)
+        end)
       end)
 
     rows =
