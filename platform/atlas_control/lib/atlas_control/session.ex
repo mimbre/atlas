@@ -93,6 +93,11 @@ defmodule AtlasControl.Session do
        output: nil,
        output_connection: false,
        output_idle: nil,
+       # Inbox reads are asynchronous: unavailable evidence never holds up page content.
+       inbox_page: nil,
+       inbox_read: nil,
+       inbox_entries_reads: %{},
+       inbox_writes: MapSet.new(),
        by: "agent",
        by_kind: nil,
        # The client's name, as its fact named it at the last boot (its label), which the
@@ -176,6 +181,65 @@ defmodule AtlasControl.Session do
         %{output_connection: true} = state
       ),
       do: {:noreply, state}
+
+  def handle_info(
+        {:atlas_bus, %Envelope{class: "answer", kind: "_inbox", id: id}, answer},
+        %{
+          inbox_read: {id, generation},
+          inbox_page: %{
+            generation: generation,
+            message: message,
+            scope: scope,
+            row_keys: row_keys
+          }
+        } =
+          state
+      ) do
+    state = %{state | inbox_read: nil}
+    path = message["path"]
+
+    with %{"entries" => entries} when is_list(entries) <- answer,
+         %{view: view} = entry <- Recent.get(state.recent, path),
+         true <- current_path(state.route) == path,
+         updated = AtlasControl.InboxOverlay.apply(message, scope, answer),
+         true <- updated["blocks"] != view["blocks"] do
+      updated = %{updated | "reason" => "hint", "at" => now()}
+      flagged = deliver_marked(state, updated, row_keys, nil)
+      recent = Recent.sent(state.recent, path, %{entry | view: updated, marked: flagged})
+      {:noreply, %{state | recent: recent}}
+    else
+      _ -> {:noreply, state}
+    end
+  end
+
+  def handle_info({:atlas_bus, %Envelope{class: "answer", kind: "_inbox", id: id}, answer}, state) do
+    case Map.pop(state.inbox_entries_reads, id) do
+      {nil, _} ->
+        {:noreply, state}
+
+      {client_id, pending} ->
+        reply =
+          case answer do
+            %{"entries" => entries} when is_list(entries) -> %{"entries" => entries}
+            _ -> %{"error" => "Inbox read state is unavailable."}
+          end
+
+        send_client(state, reply |> Map.put("op", "inbox_entries") |> Map.put("id", client_id))
+        {:noreply, %{state | inbox_entries_reads: pending}}
+    end
+  end
+
+  def handle_info({:atlas_bus, %Envelope{kind: "_inbox", class: class, id: id}, _content}, state)
+      when class in ["stored", "refused"] do
+    if MapSet.member?(state.inbox_writes, id) do
+      state = %{state | inbox_writes: MapSet.delete(state.inbox_writes, id)}
+      result = if class == "stored", do: "stored", else: "refused"
+      send_client(state, %{"op" => "inbox_viewed", "result" => result})
+      {:noreply, if(class == "stored", do: read_inbox(state), else: state)}
+    else
+      {:noreply, if(class == "stored", do: read_inbox(state), else: state)}
+    end
+  end
 
   def handle_info({:atlas_bus, %Envelope{class: class, id: id} = envelope, content}, state)
       when is_map_key(state.pending, id) and class in ["stored", "refused"] do
@@ -396,6 +460,51 @@ defmodule AtlasControl.Session do
   defp handle_op(_op, _message, %{hello: false} = state),
     do: {:noreply, notice(state, "error", "Say hello first.")}
 
+  defp handle_op("inbox_entries", %{"id" => id}, state) when is_binary(id) do
+    if inbox_viewer?(state) do
+      envelope = Envelope.new("read", "_inbox")
+
+      case AtlasBus.send(envelope, %{"by" => state.by}) do
+        :ok ->
+          {:noreply, put_in(state.inbox_entries_reads[envelope.id], id)}
+
+        _ ->
+          inbox_entries_error(state, id)
+      end
+    else
+      inbox_entries_error(state, id)
+    end
+  end
+
+  defp handle_op("inbox_entries", _message, state),
+    do: {:noreply, notice(state, "error", "Inbox read needs an id.")}
+
+  # The configured TUI identity is not sign-in; never accept a viewer from the message.
+  defp handle_op("inbox_viewed", %{"kind" => kind, "key" => key, "occurrences" => ids}, state)
+       when is_binary(kind) and is_binary(key) and is_list(ids) do
+    if inbox_viewer?(state) and ids != [] and Enum.all?(ids, &is_binary/1) do
+      envelope = Envelope.new("fact", "_inbox")
+
+      content = %{
+        "op" => "mark",
+        "by" => state.by,
+        "kind" => kind,
+        "key" => key,
+        "occurrences" => ids
+      }
+
+      case AtlasBus.send(envelope, content) do
+        :ok -> {:noreply, %{state | inbox_writes: MapSet.put(state.inbox_writes, envelope.id)}}
+        _ -> inbox_viewed_refused(state)
+      end
+    else
+      inbox_viewed_refused(state)
+    end
+  end
+
+  defp handle_op("inbox_viewed", _message, state),
+    do: inbox_viewed_refused(state)
+
   defp handle_op("facts_read", message, state) do
     alias AtlasBFFContract.Wire.Control.Session.Protocol, as: Wire
 
@@ -590,6 +699,8 @@ defmodule AtlasControl.Session do
   # An open while a stored write waits for Flow: the client went elsewhere, so the stored
   # page is not shown; its notice still comes.
   defp handle_op("open", %{"to" => to}, state) do
+    state = clear_inbox_page(state)
+
     state =
       case state.settling do
         %{stored: %{} = stored} = settling ->
@@ -667,6 +778,21 @@ defmodule AtlasControl.Session do
 
   defp handle_op(op, _message, state),
     do: {:noreply, notice(state, "error", "Unknown op #{inspect(op)}")}
+
+  defp inbox_entries_error(state, id) do
+    send_client(state, %{
+      "op" => "inbox_entries",
+      "id" => id,
+      "error" => "Inbox read state is unavailable."
+    })
+
+    {:noreply, state}
+  end
+
+  defp inbox_viewed_refused(state) do
+    send_client(state, %{"op" => "inbox_viewed", "result" => "refused"})
+    {:noreply, state}
+  end
 
   # Boot never waits for counts: read missing All counts after answering, and retain them
   # until a hint makes their dependencies stale. Group destinations stay on their pages.
@@ -1427,10 +1553,34 @@ defmodule AtlasControl.Session do
   end
 
   defp listen(state) do
-    kinds = Map.keys(state.model.kinds)
+    kinds = ["_inbox" | Map.keys(state.model.kinds)]
     Enum.each(kinds, &AtlasBus.listen/1)
     %{state | listening: MapSet.new(kinds)}
   end
+
+  defp inbox_viewer?(state),
+    do: state.client == "tui" and state.by_kind in Pages.supervisor_kinds(state.model)
+
+  defp inbox_scope({:assigned, _}), do: "assigned"
+  defp inbox_scope({:open_for_you, _}), do: "open"
+  defp inbox_scope({:supervised_by_you, _}), do: "supervised"
+  defp inbox_scope({:group, :assigned, _, _}), do: "assigned"
+  defp inbox_scope({:group, :open_for_you, _, _}), do: "open"
+  defp inbox_scope({:group, :supervised_by_you, _, _}), do: "supervised"
+  defp inbox_scope(_), do: nil
+
+  defp read_inbox(%{inbox_page: nil} = state), do: state
+
+  defp read_inbox(state) do
+    envelope = Envelope.new("read", "_inbox")
+
+    case AtlasBus.send(envelope, %{"by" => state.by}) do
+      :ok -> %{state | inbox_read: {envelope.id, state.inbox_page.generation}}
+      _ -> %{state | inbox_read: nil}
+    end
+  end
+
+  defp clear_inbox_page(state), do: %{state | inbox_page: nil, inbox_read: nil}
 
   # What the client was known to be stays while Facts does not answer whether it still is
   # (Facts is busy): only a clear "no such fact" makes it nobody, so the start page does not
@@ -1568,6 +1718,7 @@ defmodule AtlasControl.Session do
   end
 
   defp show(state, route, reason, position, refused \\ nil, welcome \\ nil) do
+    state = clear_inbox_page(state)
     route = start(route, state)
 
     state =
@@ -1611,7 +1762,19 @@ defmodule AtlasControl.Session do
     message = message(state, route, page, reason, as_of, refused)
     flagged = deliver_marked(state, message, set.row_keys, welcome)
     recent = Recent.viewed(state.recent, message["path"], entry(route, set, message, flagged))
-    seen(%{state | route: route, form: form, recent: recent}, set.as_of)
+    state = seen(%{state | route: route, form: form, recent: recent}, set.as_of)
+    read_inbox_page(state, route, message, set.row_keys)
+  end
+
+  defp read_inbox_page(state, route, message, row_keys) do
+    scope = inbox_scope(route)
+
+    if scope && inbox_viewer?(state) do
+      page = %{message: message, scope: scope, row_keys: row_keys, generation: make_ref()}
+      read_inbox(%{state | inbox_page: page})
+    else
+      state
+    end
   end
 
   # A recent page off screen, read again and pushed (reason "hint"), without the form or
