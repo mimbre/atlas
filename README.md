@@ -174,7 +174,10 @@ atlas-ops status --env test    # what runs, and which build
 
 In the Console, a work item's captured inbox occurrences are recorded as read by
 Control after its content stays visible in the active terminal for two seconds.
-Navigating away, hiding the content or losing terminal focus cancels the interval.
+In a wide TUI, the list selection only previews the item; move focus into its page
+with Right or Enter to start the interval. Returning focus to the list cancels it.
+If the terminal narrows while a preview is shown, Enter opens it without navigating away.
+Navigating away, hiding the content or losing terminal focus also cancels it.
 Read state belongs to the configured viewer and is shared with their other clients.
 
 ## Read more

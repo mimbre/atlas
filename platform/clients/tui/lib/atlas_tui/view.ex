@@ -121,11 +121,13 @@ defmodule AtlasTui.View do
     rows = Enum.map(Enum.take(header ++ body ++ footer, height), &fit(&1, width))
 
     visible =
-      Enum.any?(rows, fn row ->
-        Enum.any?(row, fn {style, text} ->
-          subject_style?(style) and Regex.match?(~r/[\p{L}\p{N}]/u, text)
+      (model.columns.list == nil or model.path == model.columns.list or
+         model.columns.focus in [:page, :details]) and
+        Enum.any?(rows, fn row ->
+          Enum.any?(row, fn {style, text} ->
+            subject_style?(style) and Regex.match?(~r/[\p{L}\p{N}]/u, text)
+          end)
         end)
-      end)
 
     rows =
       Enum.map(rows, fn row ->
@@ -1965,7 +1967,18 @@ defmodule AtlasTui.View do
     do: [[{:bold, " Request "}, {:plain, text}, {:cursor, " "}]]
 
   # In columns, the keys of the column with the focus, and the legend's own key.
-  defp footer_help(model) do
+  defp footer_help(model) when is_map(model) do
+    if Columns.narrow_preview?(model) do
+      [
+        [{:dim, " "}, {:key, "Enter"}, {:dim, " Open preview"}] ++
+          List.flatten(AtlasTui.LegendView.affordance(model))
+      ]
+    else
+      column_footer_help(model)
+    end
+  end
+
+  defp column_footer_help(model) do
     if Columns.shown?(model) and AtlasTui.Interactions.content_context(model) == "browse" do
       legend =
         case AtlasTui.Legend.opener(model) do
