@@ -389,6 +389,11 @@ defmodule AtlasTui.Console do
 
   @doc "Opens `target` from this page, which `back/1` then returns to as it is left."
   def open(model, target) do
+    model =
+      if AtlasTui.Columns.shown?(model),
+        do: model,
+        else: put_in(model.columns.focus, :page)
+
     if is_binary(model.path) and is_binary(target) and target != model.path and
          match?({:ok, _, _}, Blocks.match(target)),
        do: navigate(remember(model), target),
