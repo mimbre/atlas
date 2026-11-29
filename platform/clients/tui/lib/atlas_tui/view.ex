@@ -119,7 +119,18 @@ defmodule AtlasTui.View do
       help ++ [[{:dim, String.duplicate("─", width)}], console_notice(model)] ++ status
 
     rows = Enum.map(Enum.take(header ++ body ++ footer, height), &fit(&1, width))
-    {rows, %{model | viewports: viewports}}
+
+    visible =
+      Enum.any?(rows, fn row ->
+        Enum.any?(row, fn {style, text} -> String.trim(text) != "" and subject_style?(style) end)
+      end)
+
+    rows =
+      Enum.map(rows, fn row ->
+        Enum.map(row, fn {style, text} -> {without_subject(style), text} end)
+      end)
+
+    {rows, %{model | viewports: Map.put(viewports, :subject_visible, visible)}}
   end
 
   @doc "The screen as plain text, for tests and evidence."
@@ -619,11 +630,14 @@ defmodule AtlasTui.View do
     tree
     |> Enum.map(fn
       {:block, block, at} ->
-        try do
-          block(block, at, model, width, room)
-        rescue
-          _ -> block(plainly(block), at, model, width, room)
-        end
+        lines =
+          try do
+            block(block, at, model, width, room)
+          rescue
+            _ -> block(plainly(block), at, model, width, room)
+          end
+
+        tag_subject(lines, subject_block?(block, model))
 
       {:markup, %{"value" => value}, children} ->
         try do
@@ -641,6 +655,32 @@ defmodule AtlasTui.View do
     |> Enum.reverse()
     |> Enum.concat()
   end
+
+  defp tag_subject(lines, false), do: lines
+
+  defp tag_subject(lines, true) do
+    Enum.map(lines, fn line ->
+      Enum.map(line, fn {style, text} -> {{:inbox_subject, style}, text} end)
+    end)
+  end
+
+  defp subject_block?(block, model) do
+    (match?(%Header{}, block) or match?(%TextBlock{}, block) or
+       match?(%Instruction{}, block) or match?(%Item{}, block) or
+       match?(%Panel{}, block) or match?(%Option{}, block)) and
+      match?({:ok, :item, _}, AtlasTui.Blocks.match(model.path))
+  end
+
+  defp subject_style?({:inbox_subject, _}), do: true
+  defp subject_style?({surface, style}) when surface in @surfaces, do: subject_style?(style)
+  defp subject_style?(_), do: false
+
+  defp without_subject({:inbox_subject, style}), do: style
+
+  defp without_subject({surface, style}) when surface in @surfaces,
+    do: {surface, without_subject(style)}
+
+  defp without_subject(style), do: style
 
   # Parts frame content; Console highlights retain the supplied semantic tone as
   # a text badge as well as a color, without inferring status from entity text.
@@ -2010,6 +2050,7 @@ defmodule AtlasTui.View do
   defp selected_line?(line), do: Enum.any?(line, fn {style, _} -> selected_style?(style) end)
 
   # The selection, as it is, muted (`{:selected, :muted}`) or on a card (`{:card, :selected}`).
+  defp selected_style?({:inbox_subject, style}), do: selected_style?(style)
   defp selected_style?(:selected), do: true
   defp selected_style?({:selected, _}), do: true
   defp selected_style?({surface, style}) when surface in @surfaces, do: selected_style?(style)

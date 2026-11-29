@@ -14,7 +14,16 @@ defmodule AtlasTui.App do
     environment's other logs.
   """
 
-  alias AtlasTui.{Console, Keys, Model, View, WorkerConversation, WorkerOutputConnection}
+  alias AtlasTui.{
+    Console,
+    Inbox,
+    Keys,
+    Model,
+    Protocol,
+    View,
+    WorkerConversation,
+    WorkerOutputConnection
+  }
 
   # How long a lone escape byte waits for the rest of a key's sequence (`\e[B` is Down)
   # before it counts as Escape: `escape_ms` in the settings. The input is read a byte at
@@ -35,7 +44,7 @@ defmodule AtlasTui.App do
     end
 
     Logger.configure(level: :error)
-    IO.write("\e[?1049h\e[?25l")
+    IO.write("\e[?1049h\e[?25l\e[?1004h")
     parent = self()
     spawn_link(fn -> read_input(parent) end)
     AtlasTui.Resize.watch(parent)
@@ -49,6 +58,8 @@ defmodule AtlasTui.App do
     state = %{
       model: model,
       settings: settings,
+      inbox: Inbox.new(),
+      terminal_focused: true,
       reconcile: reconcile,
       socket: nil,
       output: nil,
@@ -70,7 +81,7 @@ defmodule AtlasTui.App do
     try do
       loop(draw(state))
     after
-      IO.write("\e[?1000l\e[?1006l\e[0m\e[?25h\e[?1049l")
+      IO.write("\e[?1004l\e[?1000l\e[?1006l\e[0m\e[?25h\e[?1049l")
     end
   end
 
@@ -99,15 +110,11 @@ defmodule AtlasTui.App do
         loop(state)
 
       {transport, socket, line} when transport in [:tcp, :ssl] and socket == state.socket ->
-        case JSON.decode(line) do
-          {:ok, message} ->
-            {model, effects} = Console.receive(state.model, message)
+        loop(incoming(state, line))
 
-            loop(draw(effects(%{state | model: model}, effects)))
-
-          _ ->
-            loop(state)
-        end
+      {:inbox_elapsed, token} ->
+        {inbox, outgoing} = Inbox.elapsed(state.inbox, token)
+        loop(inbox_effects(%{state | inbox: inbox}, outgoing))
 
       {closed, socket} when closed in [:tcp_closed, :ssl_closed] and socket == state.socket ->
         Process.send_after(self(), :reconnect, Console.retry_ms())
@@ -238,6 +245,12 @@ defmodule AtlasTui.App do
     end
   end
 
+  defp keys(state, [:terminal_focus | rest]),
+    do: keys(draw(%{state | terminal_focused: true}), rest)
+
+  defp keys(state, [:terminal_blur | rest]),
+    do: keys(draw(%{state | terminal_focused: false}), rest)
+
   defp keys(state, []), do: loop(draw(state))
 
   defp keys(state, [key | rest]) do
@@ -249,7 +262,7 @@ defmodule AtlasTui.App do
     else
       state = effects(state, effects)
 
-      keys(state, rest)
+      keys(draw(state), rest)
     end
   end
 
@@ -395,7 +408,68 @@ defmodule AtlasTui.App do
     {rows, model} = View.frame(state.model, width, height, state.reconcile)
     rows |> View.to_ansi(theme) |> IO.write()
 
-    sync_output(%{state | model: model} |> mouse())
+    state = sync_output(%{state | model: model} |> mouse())
+
+    {inbox, outgoing} = Inbox.visible(state.inbox, visible_subject(state))
+    inbox_effects(%{state | inbox: inbox}, outgoing)
+  end
+
+  defp visible_subject(%{terminal_focused: true, socket: socket, model: model})
+       when not is_nil(socket) do
+    if model.connected and model.console.phase == :ready and not model.console.stale and
+         is_nil(model.console.expected) and model.viewports[:subject_visible] do
+      case AtlasTui.Blocks.match(model.path) do
+        {:ok, :item, %{kind: kind, key: key}} -> {kind, key}
+        _ -> nil
+      end
+    end
+  end
+
+  defp visible_subject(_state), do: nil
+
+  defp incoming(state, line) do
+    case JSON.decode(line) do
+      {:ok, %{"op" => "inbox_entries"} = message} ->
+        case Protocol.decode_reply(:inbox_entries, message) do
+          {:ok, _, reply} ->
+            {inbox, outgoing} = Inbox.entries(state.inbox, reply)
+            inbox_effects(%{state | inbox: inbox}, outgoing)
+
+          _ ->
+            state
+        end
+
+      {:ok, message} ->
+        {model, outgoing} = Console.receive(state.model, message)
+        draw(effects(%{state | model: model}, outgoing))
+
+      _ ->
+        state
+    end
+  end
+
+  defp inbox_effects(state, outgoing) do
+    Enum.reduce(outgoing, state, fn
+      {:request, id}, state ->
+        send_line(state, Protocol.request(:inbox_entries, %{"id" => id}))
+        state
+
+      {:timer, token}, state ->
+        Process.send_after(self(), {:inbox_elapsed, token}, 2_000)
+        state
+
+      {:viewed, kind, key, occurrences}, state ->
+        send_line(
+          state,
+          Protocol.request(:inbox_viewed, %{
+            "kind" => kind,
+            "key" => key,
+            "occurrences" => occurrences
+          })
+        )
+
+        state
+    end)
   end
 
   # A click focuses a column (`AtlasTui.Columns`); the terminal reports clicks only while
