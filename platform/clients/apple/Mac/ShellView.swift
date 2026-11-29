@@ -30,6 +30,16 @@ struct ShellView: View {
     /// sidebar toggle still shows and hides it in between.
     @State private var visibility: NavigationSplitViewVisibility = .all
     @State private var sidebarShown: Bool?
+    @State private var windowVisible = false
+    @State private var renderedPath: String?
+
+    private func updateVisibleSubject() {
+        let shell = ShellViewModel(session.state)
+        let page = shell.indexIsPage ? (shell.opened ?? shell.index) : shell.opened
+        session.subjectVisible(windowVisible && shell.sheet == nil && shell.plan == nil &&
+                               session.state.expected == nil && page?.path == renderedPath &&
+                               renderedPath != nil ? page : nil)
+    }
 
     /// The shell's state for the sidebar's foot, its one place: the connection's mark, and in
     /// its popover the plain words, the last notice, the app's update and the details.
@@ -63,6 +73,14 @@ struct ShellView: View {
             sidebarShown = shows
             visibility = shows ? .all : .doubleColumn
         }
+        .background(WindowVisibility { visible in
+            if !visible { session.subjectVisible(nil) }
+            windowVisible = visible
+        })
+        .onChange(of: session.state) { updateVisibleSubject() }
+        .onChange(of: windowVisible) { updateVisibleSubject() }
+        .onChange(of: renderedPath) { updateVisibleSubject() }
+        .onDisappear { session.subjectVisible(nil) }
         .onAppear { keys.start(session) }
         .onDisappear { keys.stop() }
         // The app's update (IS-Atlas-66): asked at start, and at once when Control's welcome
@@ -127,6 +145,14 @@ struct ShellView: View {
     /// A page in the page column, what else can be done with it in the toolbar.
     private func page(_ page: PageMessage?, _ shell: ShellViewModel) -> some View {
         Column(page: page, header: true, selectedPath: shell.selectedPath, open: session.open, act: session.act)
+            .id(page?.path)
+            .onAppear { renderedPath = page?.path }
+            .onDisappear {
+                if renderedPath == page?.path {
+                    session.subjectVisible(nil)
+                    renderedPath = nil
+                }
+            }
     }
 }
 

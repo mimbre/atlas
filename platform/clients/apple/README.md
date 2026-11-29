@@ -26,6 +26,9 @@ When Control supplies a row's optional `unread` state, the Mac emphasizes unread
 icons and quiets read titles; VoiceOver announces the state. Selection remains separate.
 Rows without that state keep their existing appearance. Local fixture examples only prototype
 the appearance; they do not represent persisted inbox state.
+When a subject page is actually visible, the Mac asks Control for its active inbox
+occurrences and marks that captured set viewed only after two continuous seconds; leaving,
+covering or hiding the window cancels the pending mark. Read state remains Control's.
 
 
 The Mac sidebar contains only top-level destinations. The current index page's Control
