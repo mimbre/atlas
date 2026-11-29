@@ -2970,6 +2970,7 @@ defmodule AtlasControl.SessionTest do
     put(socket, %{"op" => "open", "to" => "/"})
     assert %{"path" => "/", "reason" => "open"} = next(socket, "page")
     assert %{"path" => "/", "reason" => "hint", "blocks" => blocks} = next(socket, "page")
+
     assert Enum.any?(blocks, fn block ->
              Enum.any?(get_in(block, ["props", "rows"]) || [], &(&1["unread"] == true))
            end)
@@ -3015,6 +3016,7 @@ defmodule AtlasControl.SessionTest do
     assert %{"path" => "/k/widget/W-1"} = next(socket, "page")
     FakeStore.release_inbox()
     assert %{"blocks" => blocks} = pushed(socket, "/")
+
     assert Enum.any?(blocks, fn block ->
              Enum.any?(get_in(block, ["props", "rows"]) || [], &(&1["unread"] == true))
            end)
@@ -3041,11 +3043,13 @@ defmodule AtlasControl.SessionTest do
 
     assert %{"result" => "stored"} = next(socket, "inbox_viewed")
     assert %{"blocks" => blocks} = pushed(socket, "/")
+
     assert Enum.any?(blocks, fn block ->
              Enum.any?(get_in(block, ["props", "rows"]) || [], &(&1["unread"] == false))
            end)
 
     FakeStore.put("W-2", %{"title" => "Two"}, "widget", %{"checked_by" => ["ada"]})
+
     FakeStore.inbox(%{
       "entries" => [
         %{

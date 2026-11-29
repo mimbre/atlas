@@ -1775,6 +1775,7 @@ defmodule AtlasControl.Session do
 
     if scope && inbox_viewer?(state) do
       generation = make_ref()
+
       page = %{
         route: route,
         message: message,
@@ -1806,8 +1807,8 @@ defmodule AtlasControl.Session do
 
     if state.inbox_page && state.inbox_page.route == route &&
          state.inbox_page.message["path"] == path,
-      do: read_inbox_page(state, route, message, set.row_keys),
-      else: state
+       do: read_inbox_page(state, route, message, set.row_keys),
+       else: state
   end
 
   # A page as it goes out: its rows flagged by the session's marks. Returns the marked
