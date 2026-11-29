@@ -2802,4 +2802,115 @@ defmodule AtlasControl.SessionTest do
       refute JSON.encode!(greeted) =~ "Hello"
     end
   end
+
+  test "inbox entries and marks use the configured TUI person, not a supplied person" do
+    port = gateway(Shop.Supervised)
+    FakeStore.put("ada", %{"name" => "Ada"}, "member")
+    Application.put_env(:atlas_control, :tui_user, "ada")
+    on_exit(fn -> Application.delete_env(:atlas_control, :tui_user) end)
+
+    entry = %{
+      "key" => "O-1",
+      "scope" => "open",
+      "subject_kind" => "widget",
+      "subject_key" => "W-1",
+      "started_at" => "2026-11-01T00:00:00Z",
+      "origin" => "captured",
+      "read" => false
+    }
+
+    FakeStore.inbox(%{"entries" => [entry]})
+    {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+    on_exit(fn -> :gen_tcp.close(socket) end)
+    put(socket, %{"op" => "hello", "env" => "test", "client" => "tui"})
+    assert %{"op" => "welcome"} = next(socket, "welcome")
+    assert %{"op" => "page"} = next(socket, "page")
+
+    put(socket, %{"op" => "inbox_entries", "by" => "bob"})
+    assert %{"entries" => [^entry]} = next(socket, "inbox_entries")
+
+    put(socket, %{
+      "op" => "inbox_viewed",
+      "by" => "bob",
+      "kind" => "widget",
+      "key" => "W-1",
+      "occurrences" => ["O-1"]
+    })
+
+    assert %{"result" => "stored"} = next(socket, "inbox_viewed")
+
+    assert %{
+             "op" => "mark",
+             "by" => "ada",
+             "kind" => "widget",
+             "key" => "W-1",
+             "occurrences" => ["O-1"]
+           } = FakeStore.last_fact()
+
+    FakeStore.refuse("W-1", "not visible")
+
+    put(socket, %{
+      "op" => "inbox_viewed",
+      "kind" => "widget",
+      "key" => "W-1",
+      "occurrences" => ["O-1"]
+    })
+
+    assert %{"result" => "refused"} = next(socket, "inbox_viewed")
+
+    FakeStore.inbox(%{"error" => "unavailable"})
+    put(socket, %{"op" => "inbox_entries"})
+    assert %{"error" => _} = next(socket, "inbox_entries")
+    put(socket, %{"op" => "open", "to" => "/_open"})
+    assert %{"op" => "page", "path" => "/_open"} = next(socket, "page")
+
+    agent = client(port)
+    on_exit(fn -> :gen_tcp.close(agent) end)
+    assert %{"op" => "welcome"} = next(agent, "welcome")
+    put(agent, %{"op" => "inbox_entries", "by" => "ada"})
+    assert %{"error" => _} = next(agent, "inbox_entries")
+  end
+
+  test "unchanged inbox answers do not redraw and a delayed answer cannot redraw after navigation" do
+    port = gateway(Shop.Supervised)
+    FakeStore.put("ada", %{"name" => "Ada"}, "member")
+    FakeStore.put("W-1", %{"title" => "One"}, "widget", %{"checked_by" => ["ada"]})
+    Application.put_env(:atlas_control, :tui_user, "ada")
+    on_exit(fn -> Application.delete_env(:atlas_control, :tui_user) end)
+    FakeStore.hold_inbox(self())
+
+    {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+    on_exit(fn -> :gen_tcp.close(socket) end)
+    put(socket, %{"op" => "hello", "env" => "test", "client" => "tui"})
+    assert %{"op" => "welcome"} = next(socket, "welcome")
+    assert %{"path" => "/"} = next(socket, "page")
+    assert_receive {:inbox_held, _}
+    [{_, session, _, _}] = DynamicSupervisor.which_children(AtlasControl.Sessions)
+    FakeStore.release_inbox()
+    :sys.get_state(session)
+    assert {:error, :timeout} = :gen_tcp.recv(socket, 0, 100)
+
+    FakeStore.inbox(%{
+      "entries" => [
+        %{
+          "key" => "O-1",
+          "scope" => "assigned",
+          "subject_kind" => "widget",
+          "subject_key" => "W-1",
+          "started_at" => "2026-11-01T00:00:00Z",
+          "read" => false
+        }
+      ]
+    })
+
+    FakeStore.hold_inbox(self())
+    put(socket, %{"op" => "open", "to" => "/"})
+    assert %{"path" => "/"} = next(socket, "page")
+    assert_receive {:inbox_held, _}
+    put(socket, %{"op" => "open", "to" => "/k/widget/W-1"})
+    assert %{"path" => "/k/widget/W-1"} = next(socket, "page")
+    FakeStore.release_inbox()
+    :sys.get_state(session)
+    assert {:error, :timeout} = :gen_tcp.recv(socket, 0, 100)
+  end
 end

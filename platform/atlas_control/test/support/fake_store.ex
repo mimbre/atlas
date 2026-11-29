@@ -35,6 +35,10 @@ defmodule AtlasControl.FakeStore do
   def link(part, widget), do: put(part, %{"title" => part}, "part", %{"of_widget" => [widget]})
   def silent(on?), do: GenServer.call(__MODULE__, {:silent, on?})
 
+  def inbox(answer), do: GenServer.call(__MODULE__, {:inbox, answer})
+  def hold_inbox(owner), do: GenServer.call(__MODULE__, {:hold_inbox, owner})
+  def release_inbox, do: GenServer.call(__MODULE__, :release_inbox)
+
   @doc """
   Report that it is loading (`true`), as Facts does before it has read its facts: every
   fact is refused as not ready (`code: "not_ready"`), unrecorded; `false`: ready again.
@@ -96,6 +100,9 @@ defmodule AtlasControl.FakeStore do
        presentations: %{},
        sent: [],
        reads: [],
+       inbox: %{"entries" => []},
+       held_inbox: nil,
+       inbox_waiting: [],
        until: nil
      }}
   end
@@ -108,6 +115,18 @@ defmodule AtlasControl.FakeStore do
     do: {:reply, :ok, put_in(s.presentations[{kind, key}], {presentation, runs})}
 
   def handle_call({:silent, on?}, _from, s), do: {:reply, :ok, %{s | silent: on?}}
+  def handle_call({:inbox, answer}, _from, s), do: {:reply, :ok, %{s | inbox: answer}}
+
+  def handle_call({:hold_inbox, owner}, _from, s),
+    do: {:reply, :ok, %{s | held_inbox: owner}}
+
+  def handle_call(:release_inbox, _from, s) do
+    for e <- s.inbox_waiting do
+      :ok = AtlasBus.send(Envelope.reply(e, "answer"), Map.put(s.inbox, "position", s.position))
+    end
+
+    {:reply, :ok, %{s | held_inbox: nil, inbox_waiting: []}}
+  end
 
   def handle_call({:loading, on?, pid}, _from, s),
     do: {:reply, :ok, %{s | loading: on? && (pid || true)}}
@@ -150,6 +169,15 @@ defmodule AtlasControl.FakeStore do
     do: {:reply, :ok, %{s | reserved: MapSet.put(s.reserved, key)}}
 
   @impl true
+  def handle_info(
+        {:atlas_bus, %Envelope{class: "read", kind: "_inbox"} = e, _content},
+        %{held_inbox: owner} = s
+      )
+      when is_pid(owner) do
+    send(owner, {:inbox_held, e.id})
+    {:noreply, %{s | inbox_waiting: [e | s.inbox_waiting]}}
+  end
+
   def handle_info({:atlas_bus, %Envelope{class: "read"} = e, content}, s) do
     s = %{s | reads: [e.kind | s.reads]}
 
@@ -162,6 +190,9 @@ defmodule AtlasControl.FakeStore do
           # How far Facts is: its position alone, which every answer carries.
           {"_position", _} ->
             %{}
+
+          {"_inbox", _} ->
+            s.inbox
 
           {"_page", %{"reads" => reads}} ->
             %{
@@ -196,6 +227,21 @@ defmodule AtlasControl.FakeStore do
     :ok = AtlasBus.send(Envelope.reply(e, "refused"), refusal)
     if is_pid(loading), do: send(loading, {:not_ready, e.id})
     {:noreply, s}
+  end
+
+  def handle_info({:atlas_bus, %Envelope{class: "fact", kind: "_inbox"} = e, content}, s) do
+    s = %{s | last: content, sent: [content | s.sent]}
+
+    if s.refusing[content["key"]] do
+      :ok =
+        AtlasBus.send(Envelope.reply(e, "refused"), %{"reasons" => [s.refusing[content["key"]]]})
+
+      {:noreply, s}
+    else
+      s = %{s | position: s.position + 1}
+      :ok = AtlasBus.send(Envelope.reply(e, "stored", position: s.position), %{"changes" => []})
+      {:noreply, s}
+    end
   end
 
   # A pickup, hand-over or retry (work acquisition decision 2026-11-17, §5.6): an input of
