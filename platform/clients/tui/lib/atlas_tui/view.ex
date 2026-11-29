@@ -121,11 +121,12 @@ defmodule AtlasTui.View do
     rows = Enum.map(Enum.take(header ++ body ++ footer, height), &fit(&1, width))
 
     visible =
-      Enum.any?(rows, fn row ->
-        Enum.any?(row, fn {style, text} ->
-          subject_style?(style) and Regex.match?(~r/[\p{L}\p{N}]/u, text)
+      (not Columns.shown?(model) or Columns.focus(model) in [:page, :details]) and
+        Enum.any?(rows, fn row ->
+          Enum.any?(row, fn {style, text} ->
+            subject_style?(style) and Regex.match?(~r/[\p{L}\p{N}]/u, text)
+          end)
         end)
-      end)
 
     rows =
       Enum.map(rows, fn row ->

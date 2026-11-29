@@ -134,7 +134,10 @@ defmodule AtlasTui.ColumnsTest do
   end
 
   test "drawn subject content and navigation fence the inbox interval" do
-    {_, shown} = View.frame(wide(), 220, 40, 5)
+    {_, preview} = View.frame(wide(), 220, 40, 5)
+    refute preview.viewports[:subject_visible]
+    {opened, _} = press(preview, [:right])
+    {_, shown} = View.frame(opened, 220, 40, 5)
     assert shown.viewports[:subject_visible]
     {inbox, [{:request, first}]} = AtlasTui.Inbox.visible(AtlasTui.Inbox.new(), {"widget", "W-1"})
 
@@ -146,13 +149,20 @@ defmodule AtlasTui.ColumnsTest do
         ]
       })
 
-    {navigating, _} = press(shown, [:down])
-    {_, navigating} = View.frame(navigating, 220, 40, 5)
-    assert navigating.console.expected != nil
+    {left, _} = press(shown, [:left])
+    {_, left} = View.frame(left, 220, 40, 5)
+    refute left.viewports[:subject_visible]
     {inbox, []} = AtlasTui.Inbox.visible(inbox, nil)
     assert {^inbox, []} = AtlasTui.Inbox.elapsed(inbox, timer)
+
+    {navigating, _} = press(left, [:down])
+    {_, navigating} = View.frame(navigating, 220, 40, 5)
+    assert navigating.console.expected != nil
     {next, _} = ConsoleProjectionFixture.receive(navigating, widget("W-2"))
     {_, next} = View.frame(next, 220, 40, 5)
+    refute next.viewports[:subject_visible]
+    {opened, _} = press(next, [:right])
+    {_, next} = View.frame(opened, 220, 40, 5)
     assert next.viewports[:subject_visible]
     assert {_, [{:request, _}]} = AtlasTui.Inbox.visible(inbox, {"widget", "W-2"})
     {_, hidden} = View.frame(%{next | connected: false}, 220, 40, 5)
