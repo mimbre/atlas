@@ -191,6 +191,8 @@ its own session-scoped state. The originating session correlates the acknowledge
 by request ID. The most recently opened inbox remains eligible for path-tagged freshness
 hints while a subject page is open, so a Console that retains the list can update its
 read state and membership without changing the current page.
+A new hello clears retained inbox state and pending inbox replies before identifying the
+new client, so a delayed answer from the previous identity cannot update its pages.
 
 Contract 0.51.0 declares both operations. `inbox_entries` takes a client-generated
 `id`, echoed with either `entries` or `error` so overlapping reads can be correlated.

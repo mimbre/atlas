@@ -2884,6 +2884,54 @@ defmodule AtlasControl.SessionTest do
     assert %{"id" => "denied", "error" => _} = next(agent, "inbox_entries")
   end
 
+  test "a new hello cannot receive the previous viewer's delayed inbox answers" do
+    port = gateway(Shop.Supervised)
+    FakeStore.put("ada", %{"name" => "Ada"}, "member")
+    FakeStore.put("bob", %{"name" => "Bob"}, "member")
+    FakeStore.put("W-1", %{"title" => "Ada's work"}, "widget", %{"checked_by" => ["ada"]})
+    FakeStore.put("W-2", %{"title" => "Bob's work"}, "widget", %{"checked_by" => ["bob"]})
+    Application.put_env(:atlas_control, :tui_user, "ada")
+    on_exit(fn -> Application.delete_env(:atlas_control, :tui_user) end)
+
+    FakeStore.inbox(%{
+      "entries" => [
+        %{
+          "key" => "O-1",
+          "scope" => "assigned",
+          "subject_kind" => "widget",
+          "subject_key" => "W-1",
+          "started_at" => "2026-11-01T00:00:00Z",
+          "read" => false
+        }
+      ]
+    })
+
+    FakeStore.hold_inbox(self())
+    {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+    on_exit(fn -> :gen_tcp.close(socket) end)
+    put(socket, %{"op" => "hello", "env" => "test", "client" => "tui"})
+    assert %{"op" => "welcome"} = next(socket, "welcome")
+    assert %{"path" => "/"} = next(socket, "page")
+    assert_receive {:inbox_held, _}
+    put(socket, %{"op" => "inbox_entries", "id" => "old-viewer"})
+    assert_receive {:inbox_held, _}
+
+    put(socket, %{"op" => "hello", "env" => "test", "client" => "agent", "as" => "bob"})
+    assert %{"op" => "welcome"} = next(socket, "welcome")
+    assert %{"path" => "/", "blocks" => blocks} = next(socket, "page")
+    rows = Enum.flat_map(blocks, &(get_in(&1, ["props", "rows"]) || []))
+    assert Enum.map(rows, & &1["id"]) == ["W-2"]
+
+    [{_, session, _, _}] = DynamicSupervisor.which_children(AtlasControl.Sessions)
+    FakeStore.release_inbox()
+    :sys.get_state(session)
+    assert sync(socket) == []
+
+    FakeStore.hint("_inbox", "", [])
+    assert %{inbox_page: nil, inbox_read: nil, inbox_entries_reads: %{}} = :sys.get_state(session)
+    assert sync(socket) == []
+  end
+
   test "recent inbox receives delayed and later read-state hints while its item is open" do
     port = gateway(Shop.Supervised)
     FakeStore.put("ada", %{"name" => "Ada"}, "member")

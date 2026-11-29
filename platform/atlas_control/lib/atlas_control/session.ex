@@ -847,7 +847,16 @@ defmodule AtlasControl.Session do
         | hello: true,
           surface: surface,
           client: message["client"],
-          by: actor(message["client"], message["as"])
+          by: actor(message["client"], message["as"]),
+          by_kind: nil,
+          by_name: nil,
+          count: %{text: nil, set: nil},
+          tab_counts: %{},
+          recent: Recent.new(),
+          inbox_page: nil,
+          inbox_read: nil,
+          inbox_entries_reads: %{},
+          inbox_writes: MapSet.new()
       })
 
     welcome = %{"op" => "welcome", "env" => environment, "spec" => version}
