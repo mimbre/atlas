@@ -199,8 +199,7 @@ defmodule AtlasControl.Session do
     path = message["path"]
 
     with %{"entries" => entries} when is_list(entries) <- answer,
-         %{view: view} = entry <- Recent.get(state.recent, path),
-         true <- current_path(state.route) == path,
+         %{inbox_generation: ^generation, view: view} = entry <- Recent.get(state.recent, path),
          updated = AtlasControl.InboxOverlay.apply(message, scope, answer),
          true <- updated["blocks"] != view["blocks"] do
       updated = %{updated | "reason" => "hint", "at" => now()}
@@ -699,8 +698,6 @@ defmodule AtlasControl.Session do
   # An open while a stored write waits for Flow: the client went elsewhere, so the stored
   # page is not shown; its notice still comes.
   defp handle_op("open", %{"to" => to}, state) do
-    state = clear_inbox_page(state)
-
     state =
       case state.settling do
         %{stored: %{} = stored} = settling ->
@@ -850,7 +847,16 @@ defmodule AtlasControl.Session do
         | hello: true,
           surface: surface,
           client: message["client"],
-          by: actor(message["client"], message["as"])
+          by: actor(message["client"], message["as"]),
+          by_kind: nil,
+          by_name: nil,
+          count: %{text: nil, set: nil},
+          tab_counts: %{},
+          recent: Recent.new(),
+          inbox_page: nil,
+          inbox_read: nil,
+          inbox_entries_reads: %{},
+          inbox_writes: MapSet.new()
       })
 
     welcome = %{"op" => "welcome", "env" => environment, "spec" => version}
@@ -1580,8 +1586,6 @@ defmodule AtlasControl.Session do
     end
   end
 
-  defp clear_inbox_page(state), do: %{state | inbox_page: nil, inbox_read: nil}
-
   # What the client was known to be stays while Facts does not answer whether it still is
   # (Facts is busy): only a clear "no such fact" makes it nobody, so the start page does not
   # flip to the plan and back.
@@ -1718,7 +1722,6 @@ defmodule AtlasControl.Session do
   end
 
   defp show(state, route, reason, position, refused \\ nil, welcome \\ nil) do
-    state = clear_inbox_page(state)
     route = start(route, state)
 
     state =
@@ -1766,12 +1769,27 @@ defmodule AtlasControl.Session do
     read_inbox_page(state, route, message, set.row_keys)
   end
 
+  # Keep the last inbox while its item is open; its path-tagged hints update cached lists.
   defp read_inbox_page(state, route, message, row_keys) do
     scope = inbox_scope(route)
 
     if scope && inbox_viewer?(state) do
-      page = %{message: message, scope: scope, row_keys: row_keys, generation: make_ref()}
-      read_inbox(%{state | inbox_page: page})
+      generation = make_ref()
+
+      page = %{
+        route: route,
+        message: message,
+        scope: scope,
+        row_keys: row_keys,
+        generation: generation
+      }
+
+      entry = Recent.get(state.recent, message["path"])
+
+      recent =
+        Recent.sent(state.recent, message["path"], Map.put(entry, :inbox_generation, generation))
+
+      read_inbox(%{state | inbox_page: page, recent: recent})
     else
       state
     end
@@ -1785,7 +1803,12 @@ defmodule AtlasControl.Session do
     message = message(state, route, page, "hint", position, nil)
     flagged = deliver_marked(state, message, set.row_keys, nil)
     recent = Recent.sent(state.recent, path, entry(route, set, message, flagged))
-    seen(%{state | recent: recent}, set.as_of)
+    state = seen(%{state | recent: recent}, set.as_of)
+
+    if state.inbox_page && state.inbox_page.route == route &&
+         state.inbox_page.message["path"] == path,
+       do: read_inbox_page(state, route, message, set.row_keys),
+       else: state
   end
 
   # A page as it goes out: its rows flagged by the session's marks. Returns the marked
