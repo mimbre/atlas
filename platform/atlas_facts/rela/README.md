@@ -78,10 +78,11 @@ Facts runs the compiled model and, at boot, refuses a rela whose served schema i
 the one the model was built with (`rela_schema/0`).
 
 The internal Facts boundary (`platform/atlas_facts/boundary`) declares the existing
-single-fact plain read. After the composed model compiles, `bin/generate model` uses
-its schema to generate separate Elixir targets under the Facts boundary's `targets/`.
-Facts compiles those targets and selects the one for its configured composition;
-the model generator has no boundary dependency. Kinds, fields, types and outgoing
+single-fact plain read. After the composed model compiles, `bin/generate model` runs
+`products/software_factory/generate_facts_boundary.exs` to generate separate Elixir
+targets under the Facts boundary's `targets/` from the composed schemas. Facts compiles
+those targets and selects one for its configured composition; the model generator
+and contract contain no boundary generation. Kinds, fields, types and outgoing
 relations are not redeclared. Facts enables the generated collection resolver only
 when its collections agree with the configured model; otherwise it uses the existing
 description lookup without refusing startup. The existing Facts–Rela schema check

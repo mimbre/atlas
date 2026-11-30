@@ -25,6 +25,7 @@ COPY platform/frameworks/changeset /src/platform/frameworks/changeset
 # Flow's path dependency: the shared request-body limit (M3 A3).
 COPY platform/frameworks/body_limit /src/platform/frameworks/body_limit
 COPY products/software_factory/mix.exs products/software_factory/.formatter.exs products/software_factory/.gitignore /src/products/software_factory/
+COPY products/software_factory/generate_facts_boundary.exs /src/products/software_factory/
 COPY products/software_factory/config /src/products/software_factory/config
 COPY products/software_factory/integration /src/products/software_factory/integration
 # The umbrella's Hex dependencies (Plug and Bandit, which the Runtime's backend in
@@ -33,7 +34,7 @@ COPY products/software_factory/integration /src/products/software_factory/integr
 COPY products/software_factory/mix.lock /src/products/software_factory/mix.lock
 WORKDIR /src/products/software_factory
 RUN mix local.hex --force && mix local.rebar --force && mix deps.get --only prod --check-locked
-RUN mix run --no-start model/contract/facts_boundary.exs \
+RUN (cd model/contract && mix run --no-start ../../generate_facts_boundary.exs) \
   && mix compile --warnings-as-errors \
   && mix release atlas
 
