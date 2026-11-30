@@ -272,6 +272,7 @@ defmodule Model.SentBackRunsTest do
     assert %{"key" => ^second} = again["pending"]["task"]
     instructions = again["pending"]["task"]["work"]["instructions"]
     assert instructions =~ "## description\n\n#{description}"
+    refute instructions =~ "## description\n\n#{scene["values"]["description"]}"
     assert instructions =~ "## questions\n\n#{questions}"
     assert instructions =~ "## answers\n\n#{answers}"
 
