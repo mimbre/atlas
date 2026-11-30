@@ -56,6 +56,8 @@ defmodule AtlasFacts.RecoveryReadTest do
 
   defmodule Expanded do
     defdelegate rela_schema(), to: Current
+    defdelegate facts_boundary(), to: Current
+    defdelegate facts_read_one(kind, key, reader), to: Current
     defdelegate check(k, c, a, l), to: Current
     defdelegate derived(k, f, l), to: Current
     defdelegate run_mapping(), to: Current
