@@ -186,6 +186,14 @@ Control decides the order of every list; a client shows rows in the order it get
 
 Capture and occurrence writes are not atomic. A failed or interrupted reconciliation, concurrent outside writes, or several transitions between observations can miss an occurrence or make arrival order and read state inaccurate. State remains readable when capture fails; it is not a second authority for membership. The current Console identity is the environment's configured TUI person, not a sign-in mechanism. `inbox_entries` returns that person's applicable occurrence identities; `inbox_viewed` marks the named occurrences of a subject without accepting a person from the client. The client is responsible for the two continuous visible seconds; a later content edit does not create a new occurrence.
 
+The single-person deployment treats every client with access to Control's private
+network or shared local proxy as trusted. Control's TCP hello is not authenticated:
+any such client can claim `client: "tui"` and use the configured person's Inbox,
+including marking occurrences read. An agent hello naming that person is refused
+Inbox access, and neither hello's `as` nor an Inbox request chooses the TUI person.
+This is shared deployment identity, not per-person authentication or isolation;
+support for mutually untrusted people requires authenticated identities first.
+
 Inbox invalidation hints contain no viewer or subject identity; each Console refreshes
 its own session-scoped state. The originating session correlates the acknowledgement
 by request ID. The most recently opened inbox remains eligible for path-tagged freshness

@@ -2822,7 +2822,7 @@ defmodule AtlasControl.SessionTest do
     FakeStore.inbox(%{"entries" => [entry]})
     {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
     on_exit(fn -> :gen_tcp.close(socket) end)
-    put(socket, %{"op" => "hello", "env" => "test", "client" => "tui"})
+    put(socket, %{"op" => "hello", "env" => "test", "client" => "tui", "as" => "bob"})
     assert %{"op" => "welcome"} = next(socket, "welcome")
     assert %{"op" => "page"} = next(socket, "page")
 
@@ -2877,11 +2877,26 @@ defmodule AtlasControl.SessionTest do
     put(socket, %{"op" => "open", "to" => "/_open"})
     assert %{"op" => "page", "path" => "/_open"} = next(socket, "page")
 
-    agent = client(port)
+    FakeStore.inbox(%{"entries" => [entry]})
+
+    {:ok, agent} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
     on_exit(fn -> :gen_tcp.close(agent) end)
+    put(agent, %{"op" => "hello", "env" => "test", "client" => "agent", "as" => "ada"})
     assert %{"op" => "welcome"} = next(agent, "welcome")
     put(agent, %{"op" => "inbox_entries", "id" => "denied", "by" => "ada"})
     assert %{"id" => "denied", "error" => _} = next(agent, "inbox_entries")
+    last_fact = FakeStore.last_fact()
+
+    put(agent, %{
+      "op" => "inbox_viewed",
+      "kind" => "widget",
+      "key" => "W-1",
+      "occurrences" => ["O-1"],
+      "by" => "ada"
+    })
+
+    assert %{"result" => "refused"} = next(agent, "inbox_viewed")
+    assert FakeStore.last_fact() == last_fact
   end
 
   test "a new hello cannot receive the previous viewer's delayed inbox answers" do
