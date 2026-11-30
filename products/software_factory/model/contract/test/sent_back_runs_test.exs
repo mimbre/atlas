@@ -356,6 +356,13 @@ defmodule Model.SentBackRunsTest do
     assert again["supervised_by"] == "ada"
     assert %{"key" => ^second} = again["pending"]["task"]
     instructions = again["pending"]["task"]["work"]["instructions"]
+
+    assert instructions =~
+             "UI implementation may instead be its own independently reviewable issue"
+
+    assert instructions =~ "do not make unrelated bugs its prerequisites"
+    assert instructions =~ "describing UI work does not automatically route it to a specialist"
+    assert instructions =~ "ask the producer in questions.md rather than guessing"
     assert instructions =~ "## description\n\n#{description}"
     assert instructions =~ "## questions\n\n#{questions}"
     assert instructions =~ "## answers\n\n#{answers}"
