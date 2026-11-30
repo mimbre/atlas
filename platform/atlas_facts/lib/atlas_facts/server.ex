@@ -1436,10 +1436,13 @@ defmodule AtlasFacts.Server do
 
   # Only the fact, as rela has it, with its links: one call to rela, for a reader that
   # needs no progress, completion or what points at it (Flow walking up to the parents).
-  defp read_plain(state, kind, spec, key) do
+  defp read_plain(state, kind, _spec, key) do
     Deps.key(kind, key)
 
-    case Rela.get(state.rela, spec["plural"], key) do
+    result =
+      state.model.facts_read_one(kind, key, fn plural, id -> Rela.get(state.rela, plural, id) end)
+
+    case result do
       {:ok, fact} -> %{"fact" => wire(state, kind, fact)}
       {:error, :not_found} -> %{"fact" => nil}
       {:error, reason} -> read_error(reason)

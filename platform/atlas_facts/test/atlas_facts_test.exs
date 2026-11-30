@@ -49,6 +49,33 @@ defmodule AtlasFactsTest do
     {reply.class, answer, reply.position}
   end
 
+  test "the composed read boundary selects the model and serves a plain fact" do
+    boundary = AtlasFacts.Workshop.facts_boundary()
+    assert boundary.kinds["widget"].plural == "widgets"
+    assert boundary.kinds["widget"].fields["title"]["type"] == "string"
+    assert boundary.kinds["widget"].relations["made_by"]["to"] == ["maker"]
+    refute Map.has_key?(boundary.kinds["widget"].relations, "of_widget")
+
+    assert {"stored", _, _} = fact("create", "W-boundary", %{"title" => "Boundary"})
+
+    assert %{
+             "fact" => %{
+               "key" => "W-boundary",
+               "values" => %{"title" => "Boundary"},
+               "links" => links,
+               "version" => version
+             },
+             "position" => position
+           } =
+             read("widget", %{"key" => "W-boundary", "plain" => true})
+
+    assert is_map(links)
+    assert version != nil
+    assert is_integer(position)
+    assert %{"fact" => nil} = read("widget", %{"key" => "W-missing", "plain" => true})
+    assert %{"error" => _} = read("unknown", %{"key" => "x", "plain" => true})
+  end
+
   test "a fact is stored once and answered with stored and a position", %{rela: rela} do
     assert {"stored", %{"op" => "create", "key" => "W-1"}, 1} =
              fact("create", "W-1", %{"title" => "One", "shade" => "dark"})

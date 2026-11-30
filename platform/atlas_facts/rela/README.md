@@ -77,6 +77,16 @@ subflows are the flows Rela checks. `flow-runtime.json` maps the durable runs.
 Facts runs the compiled model and, at boot, refuses a rela whose served schema is not
 the one the model was built with (`rela_schema/0`).
 
+The internal Facts boundary (`platform/atlas_facts/boundary`) declares the existing
+single-fact plain read. The model compiler generates its read operation and its
+kind, field, type and outgoing-relation metadata from the selected composition;
+the generated target is compiled into that composition, not a second persisted model
+or a checked-in file. Facts' trusted Bus ingress calls it after normal routing and
+authorization. It retains all stored values, links and versions, and the Bus keeps
+sender identity and read-after-write ordering. It is not a direct co-located API;
+such access needs a separately designed trusted caller context. Other reads, writes,
+subscriptions and derived values remain on their existing Bus paths.
+
 `atlas.manifest.json` records the hash of every file of the selected closure and of
 `data-entry.yaml` and of `flows.yaml` (`flows`). Startup and images check the packaged
 hashes against it without needing Elixir or PyYAML in the core image (`scripts/verify.py`).
