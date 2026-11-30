@@ -1,7 +1,7 @@
 defmodule AtlasBFFContract.Wire.Control.Session do
   @moduledoc "Control page/session and agent wire operations."
   use AtlasBFF.Schema
-  version "0.49.0"
+  version "0.51.0"
 
   models_from(AtlasBFFContract.Models.Presentation)
 
@@ -85,6 +85,45 @@ defmodule AtlasBFFContract.Wire.Control.Session do
         present: ["error"],
         effect: :error,
         required: %{"error" => :string}
+      }
+    ]
+  }
+
+  defoperation :inbox_entries, %{
+    channel: :control,
+    direction: :request,
+    request: %{select: %{"op" => "inbox_entries"}, required: %{"id" => :string}},
+    replies: [
+      %{
+        name: :result,
+        select: %{"op" => "inbox_entries"},
+        absent: ["error"],
+        effect: :complete,
+        required: %{"id" => :string, "entries" => {:list, :inbox_entry}}
+      },
+      %{
+        name: :error,
+        select: %{"op" => "inbox_entries"},
+        present: ["error"],
+        effect: :error,
+        required: %{"id" => :string, "error" => :string}
+      }
+    ]
+  }
+
+  defoperation :inbox_viewed, %{
+    channel: :control,
+    direction: :request,
+    request: %{
+      select: %{"op" => "inbox_viewed"},
+      required: %{"kind" => :string, "key" => :string, "occurrences" => {:list, :string}}
+    },
+    replies: [
+      %{
+        name: :result,
+        select: %{"op" => "inbox_viewed"},
+        effect: :complete,
+        required: %{"result" => :string}
       }
     ]
   }

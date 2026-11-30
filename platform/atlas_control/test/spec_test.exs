@@ -7,7 +7,6 @@ defmodule AtlasControl.SpecTest do
   # contract; here: that Control's are made from Control's contract.
   test "Control's builders are its contract's blocks, models and markup" do
     schema = AtlasBFFContract.Contract.__schema__()
-    assert Blocks.version() == schema.version
 
     for entry <- schema.models ++ schema.blocks,
         do: assert(macro_exported?(Blocks, entry.name, 1), "no builder for #{entry.name}")

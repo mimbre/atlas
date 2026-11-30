@@ -4,7 +4,7 @@ defmodule AtlasControl.BlockGallery do
 
   @schema AtlasBFFContract.Contract.__schema__()
   @models Map.new(@schema.models, &{&1.name, &1.fields})
-  @entries AtlasBFF.Targets.FixtureVariants.entries(@schema.blocks, @models)
+  @entries AtlasBFF.Targets.Fixtures.Variants.entries(@schema.blocks, @models)
 
   def render(:block_gallery) do
     rows =

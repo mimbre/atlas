@@ -1,9 +1,14 @@
 defmodule AtlasBFFContract.FixturesTargetTest do
   use ExUnit.Case, async: true
 
+  alias AtlasBFF.Targets.Fixtures
+  alias AtlasBFF.Targets.Fixtures.Variants
+
   test "the fixture target follows the full contract, including boot and page wire messages" do
     schema = AtlasBFFContract.Contract.__schema__()
-    [{"fixtures.json", json}] = AtlasBFF.Targets.Fixtures.files(schema)
+
+    [{"fixtures.json", json}] = Fixtures.files(schema)
+
     fixtures = JSON.decode!(json)["fixtures"]
 
     assert Enum.map(fixtures["blocks"], & &1["name"]) ==
@@ -85,12 +90,12 @@ defmodule AtlasBFFContract.FixturesTargetTest do
     assert cases["value:syntax:plain"]["syntax"] == "plain"
     assert cases["value:syntax:markdown"]["syntax"] == "markdown"
 
-    masks = text |> AtlasBFF.Targets.FixtureVariants.combinations() |> Enum.to_list()
+    masks = text |> Variants.combinations() |> Enum.to_list()
     assert length(masks) == Bitwise.bsl(1, length(text["optional"]))
     assert length(Enum.uniq_by(masks, &Map.keys(&1["sample"]["props"]))) == length(masks)
 
     combined =
-      AtlasBFF.Targets.FixtureVariants.combine(text, ["syntax", "label"], %{
+      Variants.combine(text, ["syntax", "label"], %{
         "syntax" => "plain",
         "text" => "long"
       })
@@ -108,7 +113,7 @@ defmodule AtlasBFFContract.FixturesTargetTest do
 
   test "every local optional-field combination remains contract-valid" do
     schema = AtlasBFFContract.Contract.__schema__()
-    [{"fixtures.json", json}] = AtlasBFF.Targets.Fixtures.files(schema)
+    [{"fixtures.json", json}] = Fixtures.files(schema)
     fixtures = JSON.decode!(json)["fixtures"]
     models = Map.new(schema.models, &{&1.name, &1.fields})
 
@@ -120,7 +125,7 @@ defmodule AtlasBFFContract.FixturesTargetTest do
         {entry, definition} <- Enum.zip(fixtures[kind], definitions) do
       count =
         entry
-        |> AtlasBFF.Targets.FixtureVariants.combinations()
+        |> Variants.combinations()
         |> Enum.reduce(0, fn variant, count ->
           props = if kind == "models", do: variant["props"], else: variant["sample"]["props"]
 

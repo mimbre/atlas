@@ -106,6 +106,9 @@ Below 80 columns a TUI row keeps its icon, key and title only. Chrome (title bar
 status and key lines) is not a column and takes the full width. Text wraps at its
 column's width.
 The focused TUI column has a primary-colour heading and a ▸ marker in both themes.
+When interactive details are under the page rather than beside it, the page column's
+heading names the details while they have focus, distinguishing focus from the
+persistently selected list row.
 
 Where the rule lives: `AtlasTui.Columns` (applied by `AtlasTui.View` and
 `AtlasTui.ConsoleView`); `WindowLayout` in BlockViews (applied by `PageView` and
@@ -126,9 +129,9 @@ Where the rule lives: `AtlasTui.Columns` (applied by `AtlasTui.View` and
 | Other actions (`actions`) | The opened item's in the window's toolbar at the right, never on the page, in this order at the same spacing: its actions (Update first), then its `other` answers in Control's order (each taken as its key takes it: its call, else its page or note form), then Delete last; each its SF Symbol (edit `pencil`, question `questionmark.bubble`, hand_over `person.and.arrow.left.and.arrow.right`, delegate `arrow.uturn.backward`, faults `exclamationmark.triangle`, …) in the primary colour, Delete's red; Update and Delete their icon alone, every other its short label too (Ask, Delegate, Hand to, Failures), whatever the toolbar's display setting; its tooltip Control's `help`, else its label. The same in the page's context menu and the Actions menu; none when nothing is open. Elsewhere (a sheet) one row of quiet icon buttons. A dangerous one opens Control's confirm | In the answers' key line, muted, after the answers (else a key line of its own) |
 | What went wrong (`text` role `error`) | Prism's `MessageBar` in danger: label as heading, text under it | A card, label as a heading in the error colour over its text |
 | Details (part `details`/`related`) | Own column, or a recessed card (grey5) under the page | Own column, or a compact card under its heading at the page's end |
-| Row card (list row) | A small card: the kind's icon (grey; primary on the selected card while the list has the focus), kind and key in small caps (`DECISION · D-0104`) and age, the title on at most a few lines, the state under it on a line of its own; no status dot | One line: status-coloured kind icon, key, age, title (state dropped below 80) |
+| Row card (list row) | A small card: the kind's icon (grey; primary on the selected card while the list has the focus), kind and key in small caps (`DECISION · D-0104`) and age, the title on at most a few lines, the state under it on a line of its own; no status dot | One line: kind icon, key, age, title (state dropped below 80). Inbox unread icons are primary and read icons quiet; `*` marks unread independently of selection |
 | Kind icon (row, `header`, `panel`, sidebar tab and group `icon`) | One SF Symbol per kind, the same everywhere (names what it shows, never the kind: `scales` for a decision `checkmark.seal`, `checklist` for a to-do `checklist`, `frame` `rectangle.stack`, `route` `list.bullet.rectangle`, `ticket` `smallcircle.filled.circle`, …); an unknown name draws none and keeps its place on a card | Filled glyphs for common kinds (`scales` `◆`, `checklist` `■`, `frame` `▰`, `route` `▲`); an unknown kind with a known tone uses a dot |
-| Status / age (row `tone`, `since`) | No dot: the state line says it in words; age as `15d`, `6h`, `46m`, `today` | The kind icon carries the tone, including when selected; age uses the same compact form |
+| Status / age (row `tone`, `since`) | No dot: the state line says it in words; age as `15d`, `6h`, `46m`, `today` | Inbox rows carry status colour on the key, keeping the kind icon for read state; other rows keep status on the kind icon. Age uses the same compact form |
 
 Tones (Control decides, the client only shows): red needs the viewer, orange under way,
 blue planned or waiting, green done. An unknown tone uses the row's text colour.

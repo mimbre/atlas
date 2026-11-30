@@ -1,9 +1,46 @@
 defmodule AtlasBFFContract.Models.Presentation do
   @moduledoc "Shared block, Console and session payload models."
   use AtlasBFF.Schema
-  version "0.49.0"
+  version "0.51.0"
 
   models_from(AtlasBFFContract.Models.Workers)
+
+  defmodel :inbox_entry do
+    field :key, :string, required: true
+    field :scope, :string, required: true
+    field :subject_kind, :string, required: true
+    field :subject_key, :string, required: true
+    field :started_at, :string, required: true
+    field :origin, :string, required: true
+    field :read, :boolean, required: true
+    field :environment, :string, required: true
+    field :active, :boolean, required: true
+    field :viewer, :string
+  end
+
+  defmodel :inbox_entries_request do
+    field :id, :string, required: true
+  end
+
+  defmodel :inbox_entries_result do
+    field :id, :string, required: true
+    field :entries, {:list, :inbox_entry}, required: true
+  end
+
+  defmodel :inbox_entries_error do
+    field :id, :string, required: true
+    field :error, :string, required: true
+  end
+
+  defmodel :inbox_viewed_request do
+    field :kind, :string, required: true
+    field :key, :string, required: true
+    field :occurrences, {:list, :string}, required: true
+  end
+
+  defmodel :inbox_viewed_result do
+    field :result, :string, required: true
+  end
 
   # Something the user can do from a block: open `to`. `key` is the key a keyboard
   # client binds it to; other clients may show it as a button. `page`: the action is the
@@ -120,6 +157,8 @@ defmodule AtlasBFFContract.Models.Presentation do
   # can say what the row is; `icon` is that kind's icon, a semantic name the model gives the
   # kind (`scales`, `checklist`), the same on its page's header and its tab, which a client
   # draws as it likes and leaves out when it does not know it.
+  # `unread` is the viewer's inbox entry state: true unread, false read, omitted when
+  # not an inbox entry or unknown. Content edits do not make an entry unread again.
   defmodel :row do
     field :id, :string
     field :label, :string, intent: :label, required: true
@@ -128,6 +167,7 @@ defmodule AtlasBFFContract.Models.Presentation do
     field :links, {:list, :link}
     field :key, :string
     field :pending, :boolean
+    field :unread, :boolean
     field :tone, :string
     field :since, :string
     field :kind, :string, intent: :label

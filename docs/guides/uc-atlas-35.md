@@ -10,7 +10,7 @@ What you can do: read in one file every page Control serves and every call a cli
 | The endpoints | the same file, `"endpoints"` | Every call: each page's `open`; the form submits (`create`, `update`, `delete`, `link`, `accept`, `reopen`, …), each with what it takes (`values`) and its replies (`stored`, `refused`); `hello` (replies `welcome` or `bye`), `refresh`, what Control sends unasked (`page` by hint, `notice`, `bye`), and the agent's `ask`, `run`, `cancel`, `stop`. |
 | A page Control does not serve | `atlas get` a made-up path, or a link to one | "No such page". The TUI does not even ask for a destination that is no page. |
 | The TUI | `atlas tui --env test`: create (`c`), update (`u`), delete (`d`) | As before. A form's `submit_to` now names its endpoint and params (`{"endpoint": "update", "params": {"kind": …, "key": …}}`), and the TUI sends them as they are. |
-| An old client | a TUI built before a contract, against Control after it | Since D-0105 (0.33.0) it is welcomed: it shows what it knows, a block it does not know plainly (its title and texts), and its status line says both versions (`prod speaks 0.34, this TUI 0.33 · updating`); a TUI started by `atlas` takes the newest build and opens again on the same page (IS-Atlas-76). Before 0.33.0 it was told `This client implements contract 0.10.0; Control test speaks 0.11.0, and no older one.` and closed. |
+| An old client | a TUI built before a contract, against Control after it | It stays connected and shows what it knows; an unknown block is shown plainly. Its status line notes different versions, without restarting the session. |
 
 ## What changed for this
 

@@ -22,6 +22,17 @@ the small local development bundle helper below provides Finder/Dock launch befo
 Command copy icons use a semibold SF Symbol for visibility.
 Explicit Markdown text renders headings and lists even when it contains literal angle-bracket placeholders.
 Rows embedded in a page use raised cards with the Prism card shadow; overview rows keep their flat list treatment.
+When Control supplies a row's optional `unread` state, the Mac emphasizes unread titles and
+icons and quiets read titles; VoiceOver announces the state. Selection remains separate.
+Rows without that state keep their existing appearance. Local fixture examples only prototype
+the appearance; they do not represent persisted inbox state.
+When subject content is open in the active, visible window, the Mac asks Control for its
+active inbox occurrences and marks that captured set viewed after two seconds. Navigation,
+the app becoming inactive, minimising or hiding the window cancel the pending mark.
+macOS window occlusion is window-wide: a partially covered subject can still count as visible.
+Read state remains Control's.
+The visibility lifecycle follows each loaded subject, including changes between pages.
+
 
 The Mac sidebar contains only top-level destinations. The current index page's Control
 `groups` are selectable Prism-styled pills above its list, with their counts and a

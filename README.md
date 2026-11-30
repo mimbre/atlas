@@ -111,10 +111,10 @@ For every block, markup and model it includes required-only and all-present spec
 each optional field present alone and absent alone, and per-field representative values
 against the all-present specimen: short/normal/long intent-bearing strings, empty/one/
 three-member lists and maps, both booleans and zero/one integers. The JSON also records
-each entry's optional field names. `AtlasBFF.Targets.FixtureVariants.combinations(entry)`
+each entry's optional field names. `AtlasBFF.Targets.Fixtures.Variants.combinations(entry)`
 lazily enumerates all $2^n$ local presence masks; `combine(entry, present, overrides)`
 constructs one mask and can select generated value cases for several fields at once.
-For nested interactions, `AtlasBFF.Targets.FixtureCombinations.stream(schema, kind, name)`
+For nested interactions, `AtlasBFF.Targets.Fixtures.Combinations.stream(schema, kind, name)`
 lazily combines optional fields and finite value choices recursively, including each
 member of a 0/1/3-element list or map independently. In the contract project, for example,
 `mix atlas.fixtures --kind block --name item --offset 0 --limit 20` emits JSON lines; kinds
@@ -123,6 +123,12 @@ recursive model structures. Large offsets and complete traversals still take tim
 No exponential cross-product is written eagerly, and finite texts, numeric values,
 map keys and collection lengths do not exhaust values. Markdown-capable text includes
 explicit `plain` and `markdown` syntax as well as omission.
+
+The same fixtures embed selected direct nested model examples (required/full, text,
+syntax and collection values), with other ancestor fields at their defaults. Nested
+collections include empty and one-member examples; three-member boundaries are supplied
+by the containing field's local cases. These bounded examples do not cover all optional
+combinations or recursively vary every ancestor and descendant together.
 
 The schema does not declare enum domains, action-key grammars, routable targets or other
 cross-field semantics, so these are structural specimens, not operational pages or
@@ -140,11 +146,15 @@ model and BFF, with a local in-process Bus and test FakeStore. It writes native 
 boot shells for replay; it does not use the structural specimens as production content.
 Neither generation nor replay starts a Control, Facts, Rela or Flow server or reads
 production environment configuration. Regenerate the product artifact after BFF,
-product model or fixture-data changes; the server rejects a different contract version.
+product model or fixture-data changes. Contract versions in the artifact and hello are
+provenance; a difference alone does not reject replay or a client.
 
-Choose `decision`, `scene`, `todo`, `lists`, or `empty`; the selected scenario is the
-initial page, and the fixture tabs link the other examples. Connect either client to
-`127.0.0.1:4747` in the `test` environment. A Console-surface hello receives Control's
+Choose `decision`, `scene`, `todo`, `lists`, `assigned`, or `empty`; the selected scenario is the
+initial page, and the fixture tabs link the other examples. `assigned` includes synthetic read
+and unread rows for client presentation work, not persisted inbox state. In the TUI, `*` marks
+unread rows alongside the independent selection arrow; read titles are muted. Rows without a
+read state retain their previous appearance, and kind glyphs still carry status colours.
+Connect either client to `127.0.0.1:4747` in the `test` environment. A Console-surface hello receives Control's
 actual Console action projection; a native hello receives the same unprojected content.
 The fixture implements hello, boot, open and refresh only. It explicitly rejects unknown
 pages and operations, including submits: the visible examples do not write any data and
@@ -168,6 +178,14 @@ They work on prod by default. Pass `--env test` to work on test. Scripts, tests 
 atlas tui --env test           # open the Console on test
 atlas-ops status --env test    # what runs, and which build
 ```
+
+In the Console, a work item's captured inbox occurrences are recorded as read by
+Control after its content stays visible in the active terminal for two seconds.
+In a wide TUI, the list selection only previews the item; move focus into its page
+with Right or Enter to start the interval. Returning focus to the list cancels it.
+If the terminal narrows while a preview is shown, Enter opens it without navigating away.
+Navigating away, hiding the content or losing terminal focus also cancels it.
+Read state belongs to the configured viewer and is shared with their other clients.
 
 ## Read more
 

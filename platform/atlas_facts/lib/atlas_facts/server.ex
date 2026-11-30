@@ -64,6 +64,7 @@ defmodule AtlasFacts.Server do
   @page "_page"
   @position "_position"
   @recovery "_flow_recovery"
+  @inbox "_inbox"
   # How many reads one page may ask for, and what each may say (no other query context).
   @page_reads 64
   @page_read_keys ~w(key linked plain incoming presentation related)
@@ -162,12 +163,14 @@ defmodule AtlasFacts.Server do
       model: model,
       description: schema,
       actors: Keyword.get_lazy(opts, :actors, &AtlasBus.Actors.configured/0),
-      input_clock: Keyword.get(opts, :flow_input_clock, fn -> DateTime.utc_now() end)
+      input_clock: Keyword.get(opts, :flow_input_clock, fn -> DateTime.utc_now() end),
+      inbox_initialized: false
     }
 
     :ok = publish(state)
     reader = Map.take(state, [:cache, :links, :model, :actors])
     :ok = AtlasBus.answer_reads({__MODULE__, reader})
+    send(self(), :inbox_baseline)
     {:ok, state}
   end
 
@@ -178,7 +181,29 @@ defmodule AtlasFacts.Server do
   end
 
   @impl true
-  def handle_info(message, state), do: published(state, fn -> handle(message, state) end)
+  def handle_info(message, state) do
+    published(state, fn ->
+      case handle(message, state) do
+        {:noreply, state} ->
+          {:noreply,
+           if(inbox_change?(message), do: reconcile_inbox(state, "transition"), else: state)}
+
+        result ->
+          result
+      end
+    end)
+  end
+
+  defp inbox_change?({:atlas_bus, %Envelope{class: "fact"}, _}), do: true
+  defp inbox_change?({:rela_changed, _}), do: true
+  defp inbox_change?(_), do: false
+
+  defp handle(:inbox_baseline, state) do
+    if Application.get_env(:atlas_facts, :inbox_membership),
+      do: Process.send_after(self(), :inbox_baseline, 60_000)
+
+    {:noreply, reconcile_inbox(state, "baseline")}
+  end
 
   defp handle({:atlas_bus, %Envelope{class: class} = envelope, content}, state)
        when class in ["fact", "read"] do
@@ -239,6 +264,49 @@ defmodule AtlasFacts.Server do
   end
 
   defp handle({:rela_changed, _kinds}, state), do: {:noreply, state}
+  defp reconcile_inbox(%{description: nil} = state, _origin), do: state
+
+  defp reconcile_inbox(state, origin) do
+    if provider = Application.get_env(:atlas_facts, :inbox_membership) do
+      origin = if state.inbox_initialized, do: origin, else: "baseline"
+
+      try do
+        catalog = provider.catalog(state.model)
+
+        reader = fn reads ->
+          reads = Enum.map(reads, fn {kind, options} -> [kind, options] end)
+
+          case read(state, @page, %{"reads" => reads}) do
+            {%{"answers" => answers}, _} -> {:ok, answers}
+            {error, _} -> {:error, error}
+          end
+        end
+
+        with {:ok, members} <- provider.snapshot(catalog, reader),
+             {:ok, changed} when changed in [:changed, :unchanged] <-
+               AtlasFacts.Inbox.reconcile(state.rela, members, origin) do
+          if changed == :changed do
+            hint = Envelope.new("stored", @inbox)
+            about = %{"op" => "reconcile"}
+            position = Ledger.stored(state.ledger, hint.id, about)
+            :ok = deliver(%{hint | position: position}, about)
+          end
+
+          %{state | inbox_initialized: true}
+        else
+          error ->
+            Logger.warning("Facts inbox reconciliation failed: #{inspect(error)}")
+            state
+        end
+      rescue
+        error ->
+          Logger.warning("Facts inbox reconciliation failed: #{Exception.message(error)}")
+          state
+      end
+    else
+      state
+    end
+  end
 
   defp refreshed(state, kind, plural) do
     case Cache.refresh(state.cache, plural) do
@@ -273,6 +341,23 @@ defmodule AtlasFacts.Server do
       end
 
     reply(envelope, "answer", answer, nil)
+    {:noreply, state}
+  end
+
+  # The session supplies its configured viewer, never the client's requested identity.
+  defp dispatch(%Envelope{kind: @inbox} = envelope, content, state) do
+    trusted = String.starts_with?(envelope.sender || "", "control/session-")
+    viewer = if is_map(content), do: content["by"]
+
+    result =
+      if trusted and is_binary(viewer) and viewer != "" do
+        inbox_request(envelope.class, content, state)
+      else
+        {:error, :forbidden}
+      end
+
+    inbox_reply(envelope, result, state)
+
     {:noreply, state}
   end
 
@@ -327,6 +412,67 @@ defmodule AtlasFacts.Server do
           dispatch_ordinary(envelope, content, state)
       end
     end
+  end
+
+  defp inbox_request("read", %{"by" => viewer}, state),
+    do: AtlasFacts.Inbox.active(state.rela, viewer)
+
+  defp inbox_request(
+         "fact",
+         %{"op" => "mark", "by" => viewer, "kind" => kind, "key" => key, "occurrences" => ids},
+         state
+       )
+       when is_binary(kind) and is_binary(key) and is_list(ids) and ids != [] and
+              length(ids) <= 64 do
+    with true <- Enum.all?(ids, &(is_binary(&1) and &1 != "")),
+         :ok <- inbox_markable(state.rela, viewer, kind, key, ids) do
+      inbox_mark(state.rela, viewer, ids)
+    else
+      false -> {:error, :forbidden}
+      error -> error
+    end
+  end
+
+  defp inbox_request(_, _, _), do: {:error, :invalid_request}
+
+  defp inbox_reply(envelope, result, state) do
+    case {envelope.class, result} do
+      {"read", {:ok, entries}} ->
+        reply(envelope, "answer", %{"entries" => entries}, nil)
+
+      {"fact", {:ok, :marked}} ->
+        about = %{"op" => "invalidate"}
+        position = Ledger.stored(state.ledger, envelope.id, about)
+        reply(envelope, "stored", about, position)
+
+      {class, {:error, reason}} ->
+        reply(
+          envelope,
+          if(class == "read", do: "answer", else: "refused"),
+          %{"error" => inspect(reason)},
+          nil
+        )
+    end
+  end
+
+  defp inbox_markable(rela, viewer, kind, key, ids) do
+    Enum.reduce_while(ids, :ok, fn id, :ok ->
+      case AtlasFacts.Inbox.markable(rela, viewer, kind, key, id) do
+        :ok -> {:cont, :ok}
+        {:error, :stale_occurrence} -> {:cont, :ok}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp inbox_mark(rela, viewer, ids) do
+    Enum.reduce_while(Enum.uniq(ids), {:ok, :marked}, fn id, _ ->
+      case AtlasFacts.Inbox.mark(rela, viewer, id) do
+        {:ok, _} -> {:cont, {:ok, :marked}}
+        {:error, :stale_occurrence} -> {:cont, {:ok, :marked}}
+        error -> {:halt, error}
+      end
+    end)
   end
 
   defp recovery_evidence(
@@ -512,6 +658,11 @@ defmodule AtlasFacts.Server do
     end
 
     {:noreply, state}
+  end
+
+  defp dispatch_ordinary(%Envelope{kind: kind} = envelope, _content, state)
+       when kind in ["inbox_occurrence", "inbox_receipt"] do
+    refusal(envelope, :forbidden, state)
   end
 
   defp dispatch_ordinary(envelope, content, state) do
@@ -776,6 +927,10 @@ defmodule AtlasFacts.Server do
       do: ordinary_read(envelope, content, state),
       else: {%{"error" => "page reads require Control", "code" => "forbidden"}, state}
   end
+
+  defp read_answer(%Envelope{kind: kind}, _content, state)
+       when kind in ["inbox_occurrence", "inbox_receipt"],
+       do: {%{"error" => "forbidden", "code" => "forbidden"}, state}
 
   defp read_answer(envelope, content, state) do
     case AtlasFacts.Guidance.role(context(state), envelope.kind) do
@@ -1191,6 +1346,9 @@ defmodule AtlasFacts.Server do
 
   # A read in a page is answered as it would be alone: a guidance record by Guidance (with
   # its own rules for what may be read), any other fact as an ordinary read.
+  defp page_answer(state, kind, _read) when kind in ["inbox_occurrence", "inbox_receipt"],
+    do: {%{"error" => "forbidden", "code" => "forbidden"}, state}
+
   defp page_answer(state, kind, read) do
     case AtlasFacts.Guidance.role(context(state), kind) do
       nil ->

@@ -24,10 +24,14 @@ A contract compiles to one function, `__schema__/0`: plain data, documented in `
 | `AtlasBFF.Targets.Server` | compile time | `AtlasControl.Blocks` (`use AtlasBFF.Targets.Server, contract: AtlasBFFContract.Contract`): a builder macro per block, model and kind of markup, and `view_model/2`. |
 | `AtlasBFF.Targets.Client` | compile time | `AtlasTui.Blocks`: a struct per block, model and kind of markup, `decode/1` with a fallback, and `view_model/1`. |
 | `AtlasBFF.Targets.Json` | file | `platform/atlas_control/backend/targets/json/blocks.json`, the contract as data for clients in other languages. Never edit it. |
-| `AtlasBFF.Targets.Fixtures` | file | `platform/atlas_control/backend/targets/fixtures/fixtures.json`, schema-derived block, markup, model and wire specimens with bounded optional-field and value variants. These exercise structural decoding, not semantic rendering or business behavior. See [coverage and operational replay](../../../README.md#shared-control-fixtures). |
+| `AtlasBFF.Targets.Fixtures` | file | `platform/atlas_control/backend/targets/fixtures/fixtures.json`: schema-derived block, markup, model and wire specimens, including bounded nested presence/value examples. These exercise structural decoding, not semantic rendering or business behavior. See [coverage boundaries and operational replay](../../../README.md#shared-control-fixtures). |
 | `AtlasBFF.Targets.Swift` | file | `platform/atlas_control/backend/targets/swift/`, the Swift package `AtlasControlKit` (macOS 14 and iOS 17, Foundation only, Swift 6): a `Codable`, `Sendable`, `Equatable` type per model, block and kind of markup; `Block` and `MarkupEntry` with a `Fallback` for what it cannot show (its `Fallback.Reason` a case and a path, not text); `Page` with `path(_:)` and `match(_:)`; the messages of each channel the endpoints name (`ControlRequest`, `ControlMessage`, `SteerRequest`, `SteerMessage`), keyed on `op`, a received one `unknown` or `undecodable` rather than a throw; `Contract.version`; and its tests. Never edit it; only `Tests/Fixtures/` is kept by hand. |
 
 Control and the TUI depend on the contract by path, and read it when they compile: changing the contract recompiles them, and no Elixir code is generated into files. Clients on Apple's platforms use the Swift package: `mix atlas.gen` writes it with `blocks.json`, CI builds and tests it on macOS (`swift build`, `swift test`) and builds it for iOS, and a release publishes it to github.com/mimbre/atlas-swift, tagged with the contract's version, which the Apple clients depend on. It holds generated code only, plus the message lines in `Tests/Fixtures/<channel>/{sent,received}.jsonl` that its tests decode and round-trip: lines a Control test session sent and received, on the neutral model of Control's tests. Those fixtures are the only files of `targets/` kept in git. A transport and the apps are hand-written and live elsewhere ([Apple clients](../../../docs/design/apple-clients.md)).
+
+The recorded handshake `spec` is capture provenance, not a compatibility check. Fixture
+tests decode and round-trip the recorded messages against the current generated types;
+they do not require the recorded version to equal the current contract version.
 
 A block in the contract:
 
@@ -55,7 +59,7 @@ A mistake fails the build and points at its line:
 - in the contract: an unknown type, a name or field defined twice, a block that holds a block, a field that holds markup, a name that is not snake_case, invalid field options, a missing `version`;
 - in Control's code: a builder call (`Blocks.form(title: ..., ...)`) that leaves out a required prop or names one the block does not have. The builders are macros, so a caller writes `require AtlasControl.Blocks, as: Blocks`. A wrong value, or a required prop that is `nil` at run time, raises when the block is built.
 
-Change the contract and commit it. The targets are build output, not kept in git (`targets: [json: "../targets/json", swift: {"../targets/swift", package: "AtlasControlKit", version_field: "spec"}]` in `platform/atlas_control/backend/contract/config/config.exs`): `bin/generate atlas` (or `mix atlas.gen` here) writes them where a build needs them, and nothing compares them with earlier output. Every generated file starts with a header that says so and names the contract file; `mix atlas.gen` never overwrites a file without it, and removes a generated file no target writes any more. Then check the TUI still knows every block and kind of markup (`AtlasTui.View.known/0`; its tests fail otherwise).
+Change the contract and commit it. The targets are build output, not kept in git (`targets: [json: "../targets/json", swift: {"../targets/swift", package: "AtlasControlKit"}]` in `platform/atlas_control/backend/contract/config/config.exs`): `bin/generate atlas` (or `mix atlas.gen` here) writes them where a build needs them, and nothing compares them with earlier output. Every generated file starts with a header that says so and names the contract file; `mix atlas.gen` never overwrites a file without it, and removes a generated file no target writes any more. Then check the TUI still knows every block and kind of markup (`AtlasTui.View.known/0`; its tests fail otherwise).
 
 The DSL is plain macros, not Spark: a contract of a few blocks, models and kinds of markup needs only entries, typed fields and a handful of checks, and plain macros keep it without a dependency.
 
@@ -178,8 +182,35 @@ from its section, not a second list title. This applies to empty and populated l
 
 The start page of what is assigned to the viewer (`/`) is calm; it is the shared convention for such overviews, in the vocabulary above (no block or markup of its own). It has no Overview: its tab and its groups carry the counts. It declares its groups (one per kind, only those with items), then the `list` (block id `list`) of calm rows: the item's key as the row's id (people and agents talk in keys; a client shows it first, in a column of its own) and a detail that says only, in this order, the review rule's label when the fact is to be reviewed, the short name of the flow its work is in (the model's `label:` of the subflow, such as Plan, while something is expected of its owner; never the sentence of what is expected, which the item's page says), whether it is blocked, and its deadline; never since when, why, or whose. A person's page (what is assigned, Open for you, Supervised by you; Open work, which only `atlas list` shows, follows the same rule) shows each item's key and no other technical details (runs, states): those are an agent's or a developer's, through `atlas get`. Open for you and Supervised by you follow the same rows; their Overview is titled with the model's count, which no pair repeats. On a group's page of either (one span of one flow) the group's name says the flow, so a row's detail says what the item belongs under (its parents' keys) in its place. On Supervised by you, a row that the viewer's running work is on (a task an agent runs for them) says that work, its kind and detail (such as `Task · Plan · Architect`), in place of the flow. Open work (the list of the kind the start's relation starts at) follows the same shape, with `Open` as the main count, `Unassigned` counted too when some are, and each row's detail starting with who it is with (the owner keys, or "unassigned"). The Workers list (`/workers`) follows the same shape: `Workers` as the main count, `Running` and `Needs attention` (the failed turns) only when some are; calm rows without ids. Its Overview carries the page action Health (key `h`), which opens the core's health (`/health`, IS-Atlas-117): an Overview (`Checks`, and `Late` when some are), then an `item` per group (Core, Syncs, Runtimes), a pair per check whose value starts `late · ` past its limit, and a `highlight` in tone `error` over each group with a late check.
 
-Control decides the order of every list; a client shows rows in the order it gets them and never re-sorts them. The work lists (Assigned to you, Open for you, Supervised by you, and each of their groups) are in work order: rows with a deadline first (the `deadline` Facts presents on the work, else the field the kind's late rule names), soonest at the top; then the rest by how long each has waited (the row's `since`), oldest first, a row without one last; ties by key. Browse lists (a kind's list) keep their own order.
-Open for you applies that order across all groups in its combined list, not separately per group.
+Control decides the order of every list; a client shows rows in the order it gets them and never re-sorts them. Work inboxes use captured arrival, newest first, with occurrence identity breaking ties. If inbox state cannot be read, the normal work order remains available; browse lists keep their own order. The current prototype reconciles the same authoritative membership predicates after Facts writes and periodically, even without a connected Console. It keeps one shared Open occurrence and sparse per-person read receipts; leaving and re-entering produces a new unread occurrence. A rollout or recovery baseline is its observation time, not a claimed historical arrival.
+
+Capture and occurrence writes are not atomic. A failed or interrupted reconciliation, concurrent outside writes, or several transitions between observations can miss an occurrence or make arrival order and read state inaccurate. State remains readable when capture fails; it is not a second authority for membership. The current Console identity is the environment's configured TUI person, not a sign-in mechanism. `inbox_entries` returns that person's applicable occurrence identities; `inbox_viewed` marks the named occurrences of a subject without accepting a person from the client. The client is responsible for the two continuous visible seconds; a later content edit does not create a new occurrence.
+
+The single-person deployment treats every client with access to Control's private
+network or shared local proxy as trusted. Control's TCP hello is not authenticated:
+any such client can claim `client: "tui"` and use the configured person's Inbox,
+including marking occurrences read. An agent hello naming that person is refused
+Inbox access, and neither hello's `as` nor an Inbox request chooses the TUI person.
+This is shared deployment identity, not per-person authentication or isolation;
+support for mutually untrusted people requires authenticated identities first.
+
+Inbox invalidation hints contain no viewer or subject identity; each Console refreshes
+its own session-scoped state. The originating session correlates the acknowledgement
+by request ID. The most recently opened inbox remains eligible for path-tagged freshness
+hints while a subject page is open, so a Console that retains the list can update its
+read state and membership without changing the current page. A delayed answer applies
+only to the recent inbox page generation that requested it, not another route at its path.
+A new hello clears retained inbox state and pending inbox replies before identifying the
+new client, so a delayed answer from the previous identity cannot update its pages.
+
+Contract 0.51.0 declares both operations. `inbox_entries` takes a client-generated
+`id`, echoed with either `entries` or `error` so overlapping reads can be correlated.
+Each entry names its occurrence `key`, `scope`, subject kind and key, arrival
+observation, origin and read state. `inbox_viewed` takes the subject and occurrence
+keys, and replies with `stored` or `refused`; it never takes the viewer's identity.
+When a captured occurrence has left the inbox before the read request arrives, Control
+skips that stale occurrence and marks the other valid captured occurrences. It never
+marks a later re-entry; a mismatched or unauthorized occurrence refuses the request.
 
 Parent relation rows carry the target's title and directly stored state when Facts can
 read it, with its kind, icon, key and link. Facts resolves at most 64 distinct linked
@@ -202,7 +233,7 @@ Client to Control:
 
 | Message | Meaning |
 |---|---|
-| `{"op":"hello","env":"test","client":"tui","spec":"0.16.0"}` | First message, with the contract version the client implements; an agent may add `"as"`: the key of the fact it is (`coordinator`), so it is the owner of what is assigned to it (IS-Atlas-54; `ATLAS_AS` for `atlas`). Control of another environment answers `bye` and closes. Any contract version, older, newer or none, is welcomed (D-0105): Control records both versions (its log says a difference) and its welcome says its own; the client shows what it knows and the rest plainly, and says the difference in its status line. What it sends is checked as any client's: an answer its page does not offer is refused. A TUI started by `atlas` that meets a newer Control takes the newest build and starts again on the same page (IS-Atlas-76). |
+| `{"op":"hello","env":"test","client":"tui","spec":"0.16.0"}` | First message, with the contract version the client implements; an agent may add `"as"`: the key of the fact it is (`coordinator`), so it is the owner of what is assigned to it (IS-Atlas-54; `ATLAS_AS` for `atlas`). Control of another environment answers `bye` and closes. Any contract version, older, newer or none, is welcomed (D-0105): Control records both versions (its log says a difference) and its welcome says its own; the client shows what it knows and the rest plainly, and says the difference in its status line without restarting. What it sends is checked as any client's: an answer its page does not offer is refused. |
 | `{"op":"open","to":"/k/<kind>/<key>"}` | Show the page at this path. |
 | `{"op":"submit","endpoint":"update","params":{"kind":"issue","key":"IS-Atlas-01"},"values":{...}}` | Submit a form or a confirm: the endpoint and params its `submit_to` or `confirm_to` (a `call`) names, one of the contract's submit endpoints (create, create_under, update, delete, link, accept, reopen); values travel as text. A client that knows only paths may send `"to"` with the endpoint's path instead. Anything else is refused, unsent. |
 | `{"op":"turn"}` | Read the agent's single running turn and its original item, using `runtime.turn`. |

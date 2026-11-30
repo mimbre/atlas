@@ -9,6 +9,9 @@ config :atlas_bus, store: "state", environment: "test"
 # code names no kind.
 config :atlas_gates, verdict_kind: "gate_verdict"
 
+# Facts reconciles the shared work-list membership without depending on Control's UI.
+if config_env() != :test, do: config(:atlas_facts, inbox_membership: AtlasControl.InboxMembership)
+
 # The To-Do Flow gives the one a run is handed over to (work acquisition decision
 # 2026-11-17, decision 4; M3 S3): its kind and ids, the Assignment it is assigned through
 # (the component relation and its relation to the holder) and its neutral texts

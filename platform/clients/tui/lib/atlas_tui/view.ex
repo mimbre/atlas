@@ -119,7 +119,22 @@ defmodule AtlasTui.View do
       help ++ [[{:dim, String.duplicate("─", width)}], console_notice(model)] ++ status
 
     rows = Enum.map(Enum.take(header ++ body ++ footer, height), &fit(&1, width))
-    {rows, %{model | viewports: viewports}}
+
+    visible =
+      (model.columns.list == nil or model.path == model.columns.list or
+         model.columns.focus in [:page, :details]) and
+        Enum.any?(rows, fn row ->
+          Enum.any?(row, fn {style, text} ->
+            subject_style?(style) and Regex.match?(~r/[\p{L}\p{N}]/u, text)
+          end)
+        end)
+
+    rows =
+      Enum.map(rows, fn row ->
+        Enum.map(row, fn {style, text} -> {without_subject(style), text} end)
+      end)
+
+    {rows, %{model | viewports: Map.put(viewports, :subject_visible, visible)}}
   end
 
   @doc "The screen as plain text, for tests and evidence."
@@ -472,8 +487,14 @@ defmodule AtlasTui.View do
               {nodes(content(list), list, inner, :all), list_title(model, list)}
 
             :page ->
-              {page_lines(model, main, if(beside?, do: [], else: details), inner, room),
-               if(Columns.nothing_open?(model), do: "Page", else: model.title)}
+              title =
+                cond do
+                  focus == :details and not beside? -> details_title(details)
+                  Columns.nothing_open?(model) -> "Page"
+                  true -> model.title
+                end
+
+              {page_lines(model, main, if(beside?, do: [], else: details), inner, room), title}
 
             :details when details == [] ->
               {[[], [{:dim, " No details beside this page."}]], "Details"}
@@ -495,7 +516,8 @@ defmodule AtlasTui.View do
           end
 
         {body, _cut, viewport} = scrolled(lines, scroll, max(room - 1, 1))
-        {column, w, headed(body, title, column == focus, x > 0, w), viewport}
+        focused = column == focus or (column == :page and focus == :details and not beside?)
+        {column, w, headed(body, title, focused, x > 0, w), viewport}
       end
 
     lines =
@@ -612,11 +634,14 @@ defmodule AtlasTui.View do
     tree
     |> Enum.map(fn
       {:block, block, at} ->
-        try do
-          block(block, at, model, width, room)
-        rescue
-          _ -> block(plainly(block), at, model, width, room)
-        end
+        lines =
+          try do
+            block(block, at, model, width, room)
+          rescue
+            _ -> block(plainly(block), at, model, width, room)
+          end
+
+        tag_subject(lines, subject_block?(block, model))
 
       {:markup, %{"value" => value}, children} ->
         try do
@@ -634,6 +659,32 @@ defmodule AtlasTui.View do
     |> Enum.reverse()
     |> Enum.concat()
   end
+
+  defp tag_subject(lines, false), do: lines
+
+  defp tag_subject(lines, true) do
+    Enum.map(lines, fn line ->
+      Enum.map(line, fn {style, text} -> {{:inbox_subject, style}, text} end)
+    end)
+  end
+
+  defp subject_block?(block, model) do
+    (match?(%Header{}, block) or match?(%TextBlock{}, block) or
+       match?(%Instruction{}, block) or match?(%Item{}, block) or
+       match?(%Panel{}, block) or match?(%Option{}, block)) and
+      match?({:ok, :item, _}, AtlasTui.Blocks.match(model.path))
+  end
+
+  defp subject_style?({:inbox_subject, _}), do: true
+  defp subject_style?({surface, style}) when surface in @surfaces, do: subject_style?(style)
+  defp subject_style?(_), do: false
+
+  defp without_subject({:inbox_subject, style}), do: style
+
+  defp without_subject({surface, style}) when surface in @surfaces,
+    do: {surface, without_subject(style)}
+
+  defp without_subject(style), do: style
 
   # Parts frame content; Console highlights retain the supplied semantic tone as
   # a text badge as well as a color, without inferring status from entity text.
@@ -787,13 +838,13 @@ defmodule AtlasTui.View do
     {summary_room, _summary_gap, title_room} = columns(available - age_room, titles, summaries)
 
     content =
-      [prepared, pending, tones, ages, glyphs]
+      [prepared, pending, tones, ages, glyphs, Enum.map(rows, & &1.unread)]
       |> Enum.zip()
       |> Enum.with_index()
-      |> Enum.map(fn {{{id, title, summary}, pending?, tone, age, glyph}, i} ->
+      |> Enum.map(fn {{{id, title, summary}, pending?, tone, age, glyph, unread}, i} ->
         style = if at + i == model.selected, do: :selected, else: :bold
-        marker = if style == :selected, do: "›", else: " "
-        marker = if marker_room == 3, do: " " <> marker <> " ", else: marker
+        marker = row_marker(style, unread, marker_room)
+
         identity = if id_room > 0, do: cell_pad(id, id_room) <> "  ", else: ""
         metadata = cell_cut(summary, summary_room)
 
@@ -805,11 +856,21 @@ defmodule AtlasTui.View do
             true -> {style, style, :dim}
           end
 
+        label_style = read_style(unread, style, label_style)
+
+        status_style = inbox_status_style(unread, style, tone, label_style)
+        title_style = inbox_title_style(id, id_room, status_style, label_style)
+
         kind =
           cond do
-            glyph_room == 0 -> []
-            glyph == nil -> [{label_style, "  "}]
-            true -> [{Map.get(@tone_styles, tone, label_style), glyph}, {label_style, " "}]
+            glyph_room == 0 ->
+              []
+
+            glyph == nil ->
+              [{label_style, "  "}]
+
+            true ->
+              [{inbox_kind_style(unread, style, tone, label_style), glyph}, {label_style, " "}]
           end
 
         aged =
@@ -831,9 +892,9 @@ defmodule AtlasTui.View do
         coalesce(
           [{label_style, marker}] ++
             kind ++
-            [{label_style, identity}] ++
+            [{status_style, identity}] ++
             aged ++
-            [{label_style, cell_pad(title, title_room)}] ++
+            [{title_style, cell_pad(title, title_room)}] ++
             mark ++ if(metadata == "", do: [], else: [{detail, "  " <> metadata}])
         )
       end)
@@ -1914,7 +1975,18 @@ defmodule AtlasTui.View do
     do: [[{:bold, " Request "}, {:plain, text}, {:cursor, " "}]]
 
   # In columns, the keys of the column with the focus, and the legend's own key.
-  defp footer_help(model) do
+  defp footer_help(model) when is_map(model) do
+    if Columns.narrow_preview?(model) do
+      [
+        [{:dim, " "}, {:key, "Enter"}, {:dim, " Open preview"}] ++
+          List.flatten(AtlasTui.LegendView.affordance(model))
+      ]
+    else
+      column_footer_help(model)
+    end
+  end
+
+  defp column_footer_help(model) do
     if Columns.shown?(model) and AtlasTui.Interactions.content_context(model) == "browse" do
       legend =
         case AtlasTui.Legend.opener(model) do
@@ -1933,6 +2005,42 @@ defmodule AtlasTui.View do
       AtlasTui.LegendView.affordance(model)
     end
   end
+
+  defp row_marker(style, unread, room) do
+    selection = if style == :selected, do: "›", else: " "
+    mark = if unread == true, do: "*", else: " "
+    if room == 3, do: " " <> selection <> mark, else: narrow_marker(selection, mark)
+  end
+
+  defp narrow_marker("›", _mark), do: "›"
+  defp narrow_marker(_, mark), do: mark
+
+  defp read_style(false, :selected, _label_style), do: {:selected, :regular}
+  defp read_style(false, style, _label_style), do: muted(style)
+  defp read_style(_, _style, label_style), do: label_style
+
+  defp inbox_kind_style(nil, _style, tone, label_style),
+    do: Map.get(@tone_styles, tone, label_style)
+
+  defp inbox_kind_style(unread, :selected, _tone, _label_style),
+    do: {:selected, if(unread, do: :inbox_unread, else: :inbox_read)}
+
+  defp inbox_kind_style(unread, _style, _tone, _label_style),
+    do: if(unread, do: :inbox_unread, else: :inbox_read)
+
+  defp inbox_status_style(read, style, tone, label_style) when is_boolean(read) do
+    case @tone_styles[tone] do
+      nil -> label_style
+      status when style == :selected -> {:selected, status}
+      status -> status
+    end
+  end
+
+  defp inbox_status_style(_, _, _, label_style), do: label_style
+
+  defp inbox_title_style("", _, status_style, _), do: status_style
+  defp inbox_title_style(_, 0, status_style, _), do: status_style
+  defp inbox_title_style(_, _, _, label_style), do: label_style
 
   # A pending row as {label, mark, detail}: the selection still wins, muted inside it; the
   # mark stays the pending colour; the detail is muted either way.
@@ -1989,6 +2097,7 @@ defmodule AtlasTui.View do
   defp selected_line?(line), do: Enum.any?(line, fn {style, _} -> selected_style?(style) end)
 
   # The selection, as it is, muted (`{:selected, :muted}`) or on a card (`{:card, :selected}`).
+  defp selected_style?({:inbox_subject, style}), do: selected_style?(style)
   defp selected_style?(:selected), do: true
   defp selected_style?({:selected, _}), do: true
   defp selected_style?({surface, style}) when surface in @surfaces, do: selected_style?(style)
@@ -2073,11 +2182,9 @@ defmodule AtlasTui.View do
 
   defp offline(_model), do: {"connecting to Control", false}
 
-  # Control on another contract than this build (D-0105): the two versions in plain words,
-  # and what happens: a newer Control is taken as a reason to update (bin/atlas restarts
-  # this TUI on a newer build); otherwise it still shows what it knows, the rest plainly.
+  # Different contract versions are informational; the session remains usable.
   @doc false
-  def versions(%Model{connected: true, control_spec: theirs, env: env} = model)
+  def versions(%Model{connected: true, control_spec: theirs, env: env})
       when is_binary(theirs) do
     ours = AtlasTui.Protocol.version()
 
@@ -2086,14 +2193,10 @@ defmodule AtlasTui.View do
         []
 
       AtlasTui.Console.newer?(theirs) ->
-        next =
-          case model.release do
-            :restart -> "updating"
-            {:not_updated, why} -> "not updated: #{why}; some parts may look plain"
-            nil -> "some parts may look plain; run atlas again to update"
-          end
-
-        [{:warning, " · #{env} speaks #{short(theirs)}, this TUI #{short(ours)} · #{next}"}]
+        [
+          {:warning,
+           " · #{env} speaks #{short(theirs)}, this TUI #{short(ours)} · some parts may look plain"}
+        ]
 
       true ->
         [{:warning, " · this TUI is newer than #{env} (#{short(ours)} vs #{short(theirs)})"}]

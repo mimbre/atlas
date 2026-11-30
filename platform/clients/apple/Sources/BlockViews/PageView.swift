@@ -412,6 +412,7 @@ struct RowCard: View {
             .padding(.vertical, raised ? Prism.Spacing.px10 : Prism.Spacing.px3)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(selected ? [.isSelected] : [])
+            .accessibilityValue(RowCardText.readState(row.unread) ?? "")
     }
 
     private var content: some View {
@@ -422,7 +423,7 @@ struct RowCard: View {
             // Centred: the icon sits on the middle of the line's text at any size; the line's
             // texts share one typography, so their baselines still line up.
             HStack(alignment: .center, spacing: Prism.Spacing.px6) {
-                KindIcon(symbol: top.symbol, selected: selected && focused)
+                KindIcon(symbol: top.symbol, selected: row.unread == true || (selected && focused))
                 Text(top.text ?? "").tracking(0.6)
                     .prism(Prism.Typography.caption)
                 Spacer(minLength: Prism.Spacing.px6)
@@ -435,8 +436,9 @@ struct RowCard: View {
             .truncationMode(.tail)
             Text(row.label ?? "")
                 .prism(Prism.Typography.title7)
+                .fontWeight(row.unread == true ? .bold : nil)
                 .lineSpacing(Prism.Spacing.px3)
-                .foregroundStyle(tone == .done ? muted : PrismDarkGap.text(scheme))
+                .foregroundStyle(row.unread == false || (row.unread == nil && tone == .done) ? muted : PrismDarkGap.text(scheme))
                 .lineLimit(RowCardText.titleLines)
                 .truncationMode(.tail)
                 .multilineTextAlignment(.leading)

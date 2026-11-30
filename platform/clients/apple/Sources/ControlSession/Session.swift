@@ -20,6 +20,11 @@ public final class Session {
     @ObservationIgnored private var ticking: (any ScheduledAction)?
     @ObservationIgnored private let steerConnector: (any SteerConnector)?
     @ObservationIgnored private var agent: (any SteerConnection)?
+    @ObservationIgnored private lazy var inboxVisibility = InboxVisibility(
+        clock: clock,
+        request: { [weak self] id in self?.requestInboxEntries(id) },
+        mark: { [weak self] subject, occurrences in self?.markInboxViewed(subject, occurrences) }
+    )
 
     /// `agent` starts the steer agent for `agent:<intent>` actions; without it, such an
     /// action says the agent is not there.
@@ -54,6 +59,18 @@ public final class Session {
     /// Open a page Control named: a row's `to`.
     public func open(_ to: String) { handle(.open(to: to)) }
 
+    /// Call only for subject content actually exposed in the window; nil cancels it.
+    public func subjectVisible(_ page: PageMessage?) {
+        let shell = ShellViewModel(state)
+        let shown = shell.indexIsPage ? (shell.opened ?? shell.index) : shell.opened
+        guard state.connection == .connected, state.expected == nil, shell.sheet == nil,
+              shell.plan == nil, page?.path != nil, page?.path == shown?.path else {
+            inboxVisibility.show(nil)
+            return
+        }
+        inboxVisibility.show(InboxVisibility.subject(for: page))
+    }
+
     /// Take an action a block declares: submit its `submit_to`, or open its page (a
     /// confirm, a form, more actions) over the page it was taken on.
     public func act(_ action: ActionModel) { handle(.act(action)) }
@@ -83,7 +100,32 @@ public final class Session {
 
     func handle(_ input: SessionState.Input) {
         let effects = state.handle(input)
+        let shell = ShellViewModel(state)
+        let shown = shell.indexIsPage ? (shell.opened ?? shell.index) : shell.opened
+        let current = state.connection == .connected && state.expected == nil &&
+            shell.sheet == nil && shell.plan == nil ? InboxVisibility.subject(for: shown) : nil
+        inboxVisibility.invalidate(unless: current)
+        if case .line(let line) = input, state.connection == .connected,
+           let message = try? WireLine.decode(ControlMessage.self, from: line) {
+            switch message {
+            case .inboxEntriesResult(let result):
+                if let id = result.id { inboxVisibility.receive(id, entries: result.entries) }
+            case .inboxEntriesError(let error):
+                if let id = error.id { inboxVisibility.receive(id, occurrences: nil) }
+            default:
+                break
+            }
+        }
         for effect in effects { run(effect) }
+    }
+
+    private func requestInboxEntries(_ id: String) {
+        run(.send(.inboxEntries(InboxEntriesRequest(id: id))))
+    }
+
+    private func markInboxViewed(_ subject: InboxVisibility.Subject, _ occurrences: [String]) {
+        run(.send(.inboxViewed(InboxViewedRequest(key: subject.key, kind: subject.kind,
+                                                  occurrences: occurrences))))
     }
 
     private func run(_ effect: SessionState.Effect) {
