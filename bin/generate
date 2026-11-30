@@ -51,7 +51,11 @@ for name in "${names[@]}"; do
     [ -x "$rela_bin/rela" ] || [ ! -x "$HOME/.cache/atlas/rela-$version/rela" ] || rela_bin="$HOME/.cache/atlas/rela-$version"
     ATLAS_RELA_BIN="$rela_bin" "$start_test" install >&2
     (cd "$root/$(project model)" && ATLAS_RELA_BIN="$rela_bin" mix do deps.get + model.gen)
-    (cd "$root/$(project model)" && mix run --no-start ../../generate_facts_boundary.exs)
+    models=(Model.AtlasEyra)
+    if [ "${MIX_ENV:-dev}" != prod ]; then
+      models+=(Model.Profiles.Foundation Model.Profiles.Incident)
+    fi
+    (cd "$root/$(project model)" && mix run --no-start "$root/platform/atlas_facts/boundary/generate.exs" "${models[@]}")
   else
     (cd "$root/$(project "$name")" && mix do deps.get + "$name.gen")
   fi

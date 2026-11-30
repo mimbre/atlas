@@ -365,6 +365,8 @@ jobs:
       - name: Compile the generated Facts boundary
         run: |
           test -s ../../../../platform/atlas_facts/boundary/targets/model_atlas_eyra.ex
+          test -s ../../../../platform/atlas_facts/boundary/targets/model_profiles_foundation.ex
+          test -s ../../../../platform/atlas_facts/boundary/targets/model_profiles_incident.ex
           mix compile --warnings-as-errors
       # The Rela scripts' own tests, on the project just written and against the pinned rela
       # above (ATLAS_RELA_BIN): the closure equals the #79 baseline plus the named additions,
