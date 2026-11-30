@@ -11,6 +11,8 @@ defmodule Mix.Tasks.Atlas.Fixtures do
   use Mix.Task
   @requirements ["compile"]
 
+  alias AtlasBFF.Targets.Fixtures.Combinations
+
   @impl true
   def run(args) do
     {options, rest, invalid} =
@@ -38,7 +40,7 @@ defmodule Mix.Tasks.Atlas.Fixtures do
       Application.get_env(:atlas_bff, :contract) || Mix.raise("no configured BFF contract")
 
     contract.__schema__()
-    |> AtlasBFF.Targets.FixtureCombinations.stream(kind, options[:name], max_depth: depth)
+    |> Combinations.stream(kind, options[:name], max_depth: depth)
     |> Stream.drop(offset)
     |> Stream.take(limit)
     |> Enum.each(&IO.puts(JSON.encode!(&1)))
