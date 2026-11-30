@@ -13,13 +13,18 @@ defmodule AtlasAgent.RuntimeInstallTest do
 
   defmodule Api do
     @moduledoc "Control, as far as the command uses it: what was asked goes to the test."
-    def get(%{test: test, existing: existing}, key) do
-      send(test, {:get, key})
+    def exists(%{test: test, existing: existing}, "machinery", key) do
+      send(test, {:exists, key})
 
       case Map.fetch(existing, key) do
-        {:ok, sha} -> {:ok, %{"key" => key, "values" => %{"credential_sha256" => sha}}}
-        :error -> {:error, "#{key} not found"}
+        :error -> :missing
+        {:ok, :unavailable} -> {:error, "#{key}: Facts did not answer. timeout"}
+        {:ok, _} -> :there
       end
+    end
+
+    def get(%{existing: existing}, key) do
+      {:ok, %{"key" => key, "values" => %{"credential_sha256" => Map.fetch!(existing, key)}}}
     end
 
     def put(%{test: test}, kind, values, parent, _cause) do
@@ -143,35 +148,59 @@ defmodule AtlasAgent.RuntimeInstallTest do
     assert RuntimeInstall.text(made) =~ "INFISICAL_UNIVERSAL_AUTH_CLIENT_ID"
   end
 
-  test "a refused registration says the machinery is made without a credential", %{tmp_dir: dir} do
-    {:ok, o} = with_as(nil, fn -> RuntimeInstall.options(@args) end)
-    assert {:refused, [why | _]} = install(o, client(%{}, :refused), dir)
-    assert why == "new-mac is made, but has no credential of ada"
+  defp kept(dir), do: Path.join(dir, "prod-new-mac.json")
+  defp record(dir), do: dir |> kept() |> File.read!() |> JSON.decode!()
+
+  defp options(extra \\ []),
+    do: with_as(nil, fn -> RuntimeInstall.options(@args ++ extra) end) |> elem(1)
+
+  test "a refused registration: nothing of it stored, nothing kept", %{tmp_dir: dir} do
+    assert {:refused, [why | _]} = install(options(), client(%{}, :refused), dir)
+    assert why == "new-mac has no credential of ada"
+    refute File.exists?(kept(dir))
   end
 
   test "a machinery that is there is refused, unless it gets a new credential", %{tmp_dir: dir} do
-    {:ok, o} = with_as(nil, fn -> RuntimeInstall.options(@args) end)
-    assert {:refused, [why]} = install(o, client(%{"new-mac" => "old"}), dir)
+    assert {:refused, [why]} = install(options(), client(%{"new-mac" => "old"}), dir)
     assert why =~ "--new-credential"
     refute_received {:put, _, _, _}
     refute_received {:set, _, _}
     assert File.ls!(dir) == []
 
-    {:ok, o} = with_as(nil, fn -> RuntimeInstall.options(@args ++ ["--new-credential"]) end)
-    assert {:runtime_install, made} = install(o, client(%{"new-mac" => "old"}), dir)
+    assert {:runtime_install, made} =
+             install(options(["--new-credential"]), client(%{"new-mac" => "old"}), dir)
+
     refute_received {:put, _, _, _}
     assert_received {:set, "new-mac", %{"credential_sha256" => sha, "runs_for" => "ada"}}
     assert RuntimeInstall.sha256(token(made)) == sha
   end
 
-  test "the credential is kept, 600 in a 700 folder, until its command is shown", %{tmp_dir: tmp} do
-    dir = Path.join(tmp, "pending")
-    {:ok, o} = with_as(nil, fn -> RuntimeInstall.options(@args) end)
-    assert {:runtime_install, made} = install(o, client(), dir)
-    assert made["pending"] == Path.join(dir, "prod-new-mac.credential")
-    assert File.read!(made["pending"]) == token(made)
+  test "Control or Facts not answering: nothing kept, nothing written", %{tmp_dir: dir} do
+    for extra <- [[], ["--new-credential"]] do
+      assert {:error, "cannot read new-mac, nothing written" <> _} =
+               install(options(extra), client(%{"new-mac" => :unavailable}), dir)
+    end
+
+    refute_received {:put, _, _, _}
+    refute_received {:set, _, _}
+    assert File.ls!(dir) == []
+  end
+
+  test "the operation is kept 600, each folder it makes 700, until its command is shown",
+       %{tmp_dir: tmp} do
+    home = Path.join(tmp, "runtime-home")
+    dir = Path.join([home, "sources", "_install"])
+    assert {:runtime_install, made} = install(options(), client(), dir)
+    assert made["pending"] == kept(dir)
+
+    assert %{"credential" => credential, "for" => "ada", "intent" => "create", "observed" => nil} =
+             record(dir)
+
+    assert credential == token(made)
     assert Bitwise.band(File.stat!(made["pending"]).mode, 0o777) == 0o600
-    assert Bitwise.band(File.stat!(dir).mode, 0o777) == 0o700
+
+    for path <- [home, Path.join(home, "sources"), dir],
+        do: assert(Bitwise.band(File.stat!(path).mode, 0o777) == 0o700, path)
 
     :ok = RuntimeInstall.delivered(made)
     refute File.exists?(made["pending"])
@@ -179,33 +208,133 @@ defmodule AtlasAgent.RuntimeInstallTest do
 
   test "a lost answer: run again, the same credential, stored already, is shown without a write",
        %{tmp_dir: dir} do
-    {:ok, o} = with_as(nil, fn -> RuntimeInstall.options(@args ++ ["--new-credential"]) end)
-
     # The rotation is stored, but its answer never reaches the command.
-    assert {:error, _} = install(o, client(%{"new-mac" => "old"}, :lost), dir)
-    assert_received {:set, "new-mac", %{"credential_sha256" => sha}}
+    assert {:error, _} =
+             install(options(["--new-credential"]), client(%{"new-mac" => "old"}, :lost), dir)
 
-    # Run again (also without --new-credential): Facts holds that digest; no new rotation.
-    {:ok, plain} = with_as(nil, fn -> RuntimeInstall.options(@args) end)
-    assert {:runtime_install, made} = install(plain, client(%{"new-mac" => sha}), dir)
+    assert_received {:set, "new-mac", %{"credential_sha256" => sha}}
+    assert %{"intent" => "rotate", "observed" => "old"} = record(dir)
+
+    # Run again: Facts holds that digest; shown again, no new rotation, no write.
+    assert {:runtime_install, made} = install(options(), client(%{"new-mac" => sha}), dir)
     refute_received {:set, _, _}
     refute_received {:put, _, _, _}
     assert RuntimeInstall.sha256(token(made)) == sha
   end
 
-  test "an interrupted install: run again, it finishes the same registration", %{tmp_dir: dir} do
-    {:ok, o} = with_as(nil, fn -> RuntimeInstall.options(@args) end)
+  test "an interrupted rotation finishes only when asked again, and only over the digest it saw",
+       %{tmp_dir: dir} do
+    assert {:error, _} =
+             install(options(["--new-credential"]), client(%{"new-mac" => "old"}, :lost), dir)
 
+    assert_received {:set, "new-mac", %{"credential_sha256" => sha}}
+
+    # The write never landed (Facts still holds "old"). A plain run does not rotate.
+    assert {:refused, [why]} = install(options(), client(%{"new-mac" => "old"}), dir)
+    assert why =~ "run it again with --new-credential"
+    refute_received {:set, _, _}
+    assert File.exists?(kept(dir))
+
+    # Asked again: the same credential, over the digest it saw.
+    assert {:runtime_install, made} =
+             install(options(["--new-credential"]), client(%{"new-mac" => "old"}), dir)
+
+    assert_received {:set, "new-mac", %{"credential_sha256" => ^sha}}
+    assert RuntimeInstall.sha256(token(made)) == sha
+  end
+
+  test "stale: a digest changed meanwhile, a machinery gone, another supervisor, a day old",
+       %{tmp_dir: dir} do
+    rotate = fn ->
+      assert {:error, _} =
+               install(options(["--new-credential"]), client(%{"new-mac" => "old"}, :lost), dir)
+
+      assert_received {:set, "new-mac", _}
+    end
+
+    for {extra, existing, edit, why} <- [
+          {["--new-credential"], %{"new-mac" => "other"}, & &1, "changed meanwhile"},
+          {["--new-credential"], %{}, & &1, "gone meanwhile"},
+          {["--new-credential", "--for", "bea"], %{"new-mac" => "old"}, & &1, "it was for ada"},
+          {["--new-credential"], %{"new-mac" => "old"},
+           &Map.put(&1, "at", System.os_time(:second) - 2 * 86_400), "older than a day"}
+        ] do
+      rotate.()
+      File.write!(kept(dir), JSON.encode!(edit.(record(dir))))
+      options = options(extra)
+
+      assert {:refused, [refusal]} = install(options, client(existing), dir)
+      assert refusal =~ "is stale (" and refusal =~ why
+      refute_received {:set, _, _}
+      refute_received {:put, _, _, _}
+      # Removed: the next run starts afresh, with a new credential.
+      refute File.exists?(kept(dir))
+    end
+  end
+
+  test "an interrupted install finishes on its own machinery, never over another digest",
+       %{tmp_dir: dir} do
     # Made, but the link and digest never got an answer.
-    assert {:error, _} = install(o, client(%{}, :lost), dir)
+    assert {:error, _} = install(options(), client(%{}, :lost), dir)
     assert_received {:put, "machinery", _, nil}
     assert_received {:set, "new-mac", %{"credential_sha256" => sha}}
 
-    # The machinery is there without a digest: no --new-credential needed, the same one.
-    assert {:runtime_install, made} = install(o, client(%{"new-mac" => ""}), dir)
+    # The machinery is there without a digest: the same credential, no --new-credential.
+    assert {:runtime_install, made} = install(options(), client(%{"new-mac" => ""}), dir)
     assert_received {:set, "new-mac", %{"credential_sha256" => ^sha, "runs_for" => "ada"}}
     refute_received {:put, _, _, _}
     assert RuntimeInstall.sha256(token(made)) == sha
+    :ok = RuntimeInstall.delivered(made)
+
+    # Again interrupted; meanwhile someone registered another digest on it: stale.
+    assert {:error, _} = install(options(), client(%{}, :lost), dir)
+    assert {:refused, [why]} = install(options(), client(%{"new-mac" => "other"}), dir)
+    assert why =~ "changed meanwhile"
+  end
+
+  test "an unreadable kept install stops it before any write", %{tmp_dir: dir} do
+    File.write!(kept(dir), "{not json")
+    assert {:error, "cannot read the kept install" <> _} = install(options(), client(), dir)
+    refute_received {:put, _, _, _}
+    refute_received {:set, _, _}
+  end
+
+  test "the Runtime home: ATLAS_RUNTIME_HOME, machine.json, or the default; never two", %{
+    tmp_dir: user
+  } do
+    old = System.get_env("ATLAS_RUNTIME_HOME")
+
+    on_exit(fn ->
+      if old,
+        do: System.put_env("ATLAS_RUNTIME_HOME", old),
+        else: System.delete_env("ATLAS_RUNTIME_HOME")
+    end)
+
+    System.delete_env("ATLAS_RUNTIME_HOME")
+
+    assert RuntimeInstall.runtime_home(user) ==
+             {:ok, Path.join(user, ".local/state/atlas-runtime")}
+
+    File.mkdir_p!(Path.join(user, ".config/atlas-runtime"))
+
+    File.write!(
+      Path.join(user, ".config/atlas-runtime/machine.json"),
+      ~s({"runtime_home": "/a/home"})
+    )
+
+    assert RuntimeInstall.runtime_home(user) == {:ok, "/a/home"}
+
+    System.put_env("ATLAS_RUNTIME_HOME", "/a/home")
+    assert RuntimeInstall.runtime_home(user) == {:ok, "/a/home"}
+    System.put_env("ATLAS_RUNTIME_HOME", "/b/home")
+
+    assert {:error, "ATLAS_RUNTIME_HOME (/b/home) and machine.json's runtime_home" <> _} =
+             RuntimeInstall.runtime_home(user)
+
+    System.put_env("ATLAS_RUNTIME_HOME", "relative")
+
+    assert {:error, "ATLAS_RUNTIME_HOME must be an absolute path"} =
+             RuntimeInstall.runtime_home(user)
   end
 
   test "each command has its own credential" do

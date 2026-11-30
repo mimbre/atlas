@@ -515,8 +515,10 @@ func TestRepositoryAndPlainProfilesDenyTheRuntimeHomeUnderInstalledCodexSandbox(
 		filepath.Join(home, "frozen", "work-1.1.json"):                   "FROZEN-SENTINEL",
 		filepath.Join(home, "frozen", "blobs", strings.Repeat("ab", 32)): "FROZEN-BLOB-SENTINEL",
 		// Work acquisition M2 (F4): a work source's credential and the local work source's queue.
-		filepath.Join(home, "sources", "s1", "token"):     "SOURCE-SENTINEL",
-		filepath.Join(home, "local-source", "queue.json"): "LOCAL-SOURCE-SENTINEL",
+		filepath.Join(home, "sources", "s1", "token"): "SOURCE-SENTINEL",
+		// IS-Atlas-116: an atlas runtime install kept until its command is shown, with its bearer token.
+		filepath.Join(home, "sources", "_install", "prod-m.json"): "INSTALL-SENTINEL",
+		filepath.Join(home, "local-source", "queue.json"):         "LOCAL-SOURCE-SENTINEL",
 	}
 	listHome := fmt.Sprintf("ls %q", home)
 	denied := []string{

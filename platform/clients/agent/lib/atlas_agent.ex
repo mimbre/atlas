@@ -152,6 +152,23 @@ defmodule AtlasAgent do
   end
 
   @doc """
+  Whether the fact `key` of `kind` exists, as its page says: `:there`, `:missing` (Control's
+  "does not exist" page), or `{:error, why}` when the page says neither (Control or Facts
+  did not answer, a refused read): never taken for missing.
+  """
+  def exists(client, kind, key) do
+    with {:ok, page} <- Client.open(client, "/k/#{enc(kind)}/#{enc(key)}") do
+      texts = for confirm <- Client.blocks(page, "confirm"), do: confirm["text"]
+
+      cond do
+        texts == [] -> :there
+        texts == ["#{key} does not exist (any more)."] -> :missing
+        true -> {:error, why(page, key)}
+      end
+    end
+  end
+
+  @doc """
   One fact: `%{"key", "path", "title", "fields" => [[label, value]], "todo" => %{"title",
   "fields"}` (only for its owner; a decision as `%{"title", "why", "failure", "options" =>
   [%{"n", "text", "badge", "fields", "answer"}], "answers"}`, or its steps as `%{"title",
