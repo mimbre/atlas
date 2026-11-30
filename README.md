@@ -142,9 +142,12 @@ production environment configuration. Regenerate the product artifact after BFF,
 product model or fixture-data changes. Contract versions in the artifact and hello are
 provenance; a difference alone does not reject replay or a client.
 
-Choose `decision`, `scene`, `todo`, `lists`, or `empty`; the selected scenario is the
-initial page, and the fixture tabs link the other examples. Connect either client to
-`127.0.0.1:4747` in the `test` environment. A Console-surface hello receives Control's
+Choose `decision`, `scene`, `todo`, `lists`, `assigned`, or `empty`; the selected scenario is the
+initial page, and the fixture tabs link the other examples. `assigned` includes synthetic read
+and unread rows for client presentation work, not persisted inbox state. In the TUI, `*` marks
+unread rows alongside the independent selection arrow; read titles are muted. Rows without a
+read state retain their previous appearance, and kind glyphs still carry status colours.
+Connect either client to `127.0.0.1:4747` in the `test` environment. A Console-surface hello receives Control's
 actual Console action projection; a native hello receives the same unprojected content.
 The fixture implements hello, boot, open and refresh only. It explicitly rejects unknown
 pages and operations, including submits: the visible examples do not write any data and
@@ -168,6 +171,14 @@ They work on prod by default. Pass `--env test` to work on test. Scripts, tests 
 atlas tui --env test           # open the Console on test
 atlas-ops status --env test    # what runs, and which build
 ```
+
+In the Console, a work item's captured inbox occurrences are recorded as read by
+Control after its content stays visible in the active terminal for two seconds.
+In a wide TUI, the list selection only previews the item; move focus into its page
+with Right or Enter to start the interval. Returning focus to the list cancels it.
+If the terminal narrows while a preview is shown, Enter opens it without navigating away.
+Navigating away, hiding the content or losing terminal focus also cancels it.
+Read state belongs to the configured viewer and is shared with their other clients.
 
 ## Read more
 

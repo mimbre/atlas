@@ -18,7 +18,8 @@ defmodule ControlFixtures.ProductPages do
     {:item, "to_do", "TD-12"},
     {:list, "to_do"},
     {:list, "issue"},
-    {:open_for_you, "ada"}
+    {:open_for_you, "ada"},
+    {:assigned, "ada"}
   ]
 
   @doc "Build the immutable path-to-wire-page map once, before accepting connections."
@@ -59,10 +60,24 @@ defmodule ControlFixtures.ProductPages do
       "path" => Pages.path(route),
       "title" => page.title,
       "back" => page.back,
-      "blocks" => RowKey.put(page.blocks),
+      "blocks" => fixture_read_states(route, RowKey.put(page.blocks)),
       "markup" => page.markup
     }
   end
+
+  # Only this local prototype supplies read states; production pages remain unchanged.
+  defp fixture_read_states({:assigned, _}, blocks) do
+    Enum.map(blocks, fn
+      %{"type" => "list", "props" => %{"rows" => rows} = props} = block ->
+        rows = Enum.map(rows, fn row -> Map.put(row, "unread", row["id"] != "TD-12") end)
+        put_in(block, ["props"], Map.put(props, "rows", rows))
+
+      block ->
+        block
+    end)
+  end
+
+  defp fixture_read_states(_, blocks), do: blocks
 
   defp seed! do
     store = AtlasControl.FakeStore
