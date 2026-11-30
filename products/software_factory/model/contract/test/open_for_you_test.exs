@@ -93,7 +93,9 @@ defmodule Model.OpenForYouTest do
   defp tos(rows), do: for(%{"to" => to} <- rows, do: to)
 
   defp actions(page) do
-    for %{"to" => to} <- block(page, "item")["props"]["actions"] || [],
+    for b <- page.blocks,
+        action <- (b["props"]["actions"] || []) ++ (b["props"]["answers"] || []),
+        %{"to" => to} <- [action],
         route = Pages.route(to),
         elem(route, 0) in [:pick_up, :hand_over],
         do: route
@@ -102,7 +104,7 @@ defmodule Model.OpenForYouTest do
   test "an open issue is open for a person, who picks it up, then supervises it", c do
     m = c.m
     span = Enum.find(Pages.open_for_you_rule(m).spans, &(&1.subflow == "issue"))
-    list = "list:#{span.subflow}:#{span.span}"
+    list = "list"
     to = Pages.path({:item, "issue", @issue})
 
     # No coordinator: the model's default owner of the issue's work does not exist.
@@ -147,6 +149,7 @@ defmodule Model.OpenForYouTest do
     await(c.runs, fn -> read(c.runs, %{"key" => run})["fact"]["links"][relation] == ["ada"] end)
 
     assert tos(rows(render({:open_for_you, "ada"}, m), list)) == []
+    assert actions(render({:item, "issue", @issue}, m, %{by: "bea", by_kind: "person"})) == []
     assert tos(rows(render({:supervised_by_you, "ada"}, m), "list")) == [to]
 
     # (4) Its supervisor may hand it over (to bea), among the page's other actions.
@@ -161,8 +164,7 @@ defmodule Model.OpenForYouTest do
 
   test "the numbered issues of a use case are picked up in order: a later one waits", c do
     m = c.m
-    span = Enum.find(Pages.open_for_you_rule(m).spans, &(&1.subflow == "issue"))
-    list = "list:#{span.subflow}:#{span.span}"
+    list = "list"
 
     put("use_case", %{
       "op" => "create",

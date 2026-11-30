@@ -28,6 +28,18 @@ defmodule AtlasTui.DecisionTest do
     end)
   end
 
+  test "an option card border alone is not visible subject content" do
+    page = PanelFixture.page(:choice)
+    option = Enum.find(page["blocks"], &(&1["type"] == "option"))
+    page = %{page | "blocks" => [option], "markup" => []}
+    model = Model.message(PanelFixture.model(:choice), page)
+    model = %{model | scroll: 0, console: %{model.console | truecolor: true}}
+    height = length(AtlasTui.ConsoleView.header(model, 90)) + 1
+    {rows, model} = View.frame(model, 90, height, 30)
+    assert View.plain(rows) =~ "▄"
+    refute model.viewports[:subject_visible]
+  end
+
   test "a decision's blocks top down: question, why, each alternative, the answers, details" do
     lines = lines(PanelFixture.model(:choice))
 
@@ -51,6 +63,35 @@ defmodule AtlasTui.DecisionTest do
     assert order == Enum.sort(order)
     # The decline is no card.
     refute at(lines, "3. ")
+  end
+
+  test "read-only alternatives retain their content without answer buttons" do
+    page = PanelFixture.page(:choice)
+
+    blocks =
+      for block <- page["blocks"], block["type"] != "answers" do
+        if block["type"] == "option" do
+          props = block["props"]
+
+          %{
+            "id" => block["id"],
+            "type" => "item",
+            "props" => %{
+              "title" => "#{props["n"]}. #{props["text"]}",
+              "fields" => props["fields"],
+              "actions" => []
+            }
+          }
+        else
+          block
+        end
+      end
+
+    model = page |> Map.put("blocks", blocks) |> PanelFixture.projected()
+    assert line(model, "1. Use files")
+    assert line(model, "2. Use memory")
+    assert line(model, "Store examples in files.")
+    assert Model.options(model) == []
   end
 
   test "on a wide terminal the details stand beside the decision" do

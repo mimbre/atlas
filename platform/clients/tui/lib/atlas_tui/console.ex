@@ -92,10 +92,7 @@ defmodule AtlasTui.Console do
   def receive(model, %{"op" => "page"} = message),
     do: AtlasTui.Columns.settle(page(cache(model, message), message))
 
-  # Any contract version is welcome (D-0105): this TUI reads what it knows and shows the
-  # rest plainly; the status line says when the versions differ. A Control on a newer
-  # contract makes a TUI started by bin/atlas take the newest build (IS-Atlas-76): it
-  # ends with `{:update, page, control spec}` and bin/atlas starts it again on that page.
+  # Contract versions are informational: the client continues with what it understands.
   def receive(model, %{"op" => "welcome"} = message) do
     if model.console.phase == :welcome and message["surface"] == "console" and
          message["env"] == model.env do
@@ -111,9 +108,7 @@ defmodule AtlasTui.Console do
           console: %{model.console | phase: :compatibility, error: nil}
       }
 
-      if model.release == :restart and newer?(theirs),
-        do: {model, [{:update, model.path, theirs}]},
-        else: {model, []}
+      {model, []}
     else
       {%{
          model
@@ -394,6 +389,11 @@ defmodule AtlasTui.Console do
 
   @doc "Opens `target` from this page, which `back/1` then returns to as it is left."
   def open(model, target) do
+    model =
+      if AtlasTui.Columns.shown?(model),
+        do: model,
+        else: put_in(model.columns.focus, :page)
+
     if is_binary(model.path) and is_binary(target) and target != model.path and
          match?({:ok, _, _}, Blocks.match(target)),
        do: navigate(remember(model), target),
@@ -589,15 +589,14 @@ defmodule AtlasTui.Console do
         is_list(tabs) and length(tabs) in 1..64 and Enum.all?(tabs, &valid_tab?/1) and
         distinct?(tabs, "id") and distinct?(tabs, "to") and path?(message["initial_to"]) and
         (is_nil(message["active_tab"]) or Enum.any?(tabs, &(&1["id"] == message["active_tab"]))) and
-        (is_nil(message["greeting"]) or text?(message["greeting"], 1_024)) and
-        (is_nil(message["assistant"]) or text?(message["assistant"], 1_024))
+        (is_nil(message["greeting"]) or text?(message["greeting"], 1_024))
 
     if valid,
       do:
         {:ok,
          Map.take(
            message,
-           ~w(title env spec revision tabs initial_to active_tab greeting assistant)
+           ~w(title env spec revision tabs initial_to active_tab greeting)
          )},
       else: {:error, "Invalid Console boot response"}
   end

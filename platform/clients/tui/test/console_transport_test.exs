@@ -177,6 +177,86 @@ defmodule AtlasTui.ConsoleTransportTest do
     send_message(socket, content(target))
   end
 
+  test "real terminal sends a read only after the visible subject's two seconds" do
+    {:ok, listener} =
+      :gen_tcp.listen(0, [:binary, packet: :line, active: false, ip: {127, 0, 0, 1}])
+
+    {:ok, {_, port}} = :inet.sockname(listener)
+    server = Path.join(System.tmp_dir!(), "atlas-inbox-#{System.unique_integer([:positive])}")
+
+    on_exit(fn ->
+      :gen_tcp.close(listener)
+      System.cmd("tmux", ["-S", server, "kill-server"], stderr_to_stdout: true)
+    end)
+
+    settings = %{
+      "control" => %{"host" => "127.0.0.1", "port" => port},
+      "reconcile_seconds" => 60,
+      "escape_ms" => 5_000
+    }
+
+    expression = "AtlasTui.App.run(\"test\", #{inspect(settings)})"
+
+    tmux(server, [
+      "new-session",
+      "-d",
+      "-s",
+      "console",
+      "-x",
+      "90",
+      "-y",
+      "24",
+      "env ELIXIR_ERL_OPTIONS='+S 2:2' mix run -e '#{expression}'"
+    ])
+
+    {:ok, socket} = :gen_tcp.accept(listener, 10_000)
+    handshake(socket, "/k/widget/W1")
+
+    page = content("/k/widget/W1")
+
+    item = %{
+      "id" => "subject",
+      "type" => "item",
+      "props" => %{"title" => "Real subject W1", "fields" => []}
+    }
+
+    page = %{page | "blocks" => [item | page["blocks"]], "reason" => "hint"}
+    send_message(socket, page)
+    see(server, "Real subject W1")
+    assert %{"op" => "inbox_entries", "id" => id} = read(socket)
+
+    entry = %{
+      "key" => "occ-1",
+      "scope" => "assigned",
+      "subject_kind" => "widget",
+      "subject_key" => "W1",
+      "read" => false,
+      "started_at" => "2026-01-01T00:00:00Z",
+      "origin" => "baseline",
+      "environment" => "test",
+      "active" => true
+    }
+
+    send_message(socket, %{"op" => "inbox_entries", "id" => id, "entries" => [entry]})
+    tmux(server, ["send-keys", "-t", "console", "-H", "1b"])
+    assert {:error, :timeout} = :gen_tcp.recv(socket, 0, 2_200)
+    tmux(server, ["send-keys", "-t", "console", "-H", "5b", "4f"])
+    tmux(server, ["send-keys", "-t", "console", "-H", "1b", "5b", "49"])
+    assert %{"op" => "inbox_entries", "id" => next_id} = read(socket)
+    assert next_id != id
+    send_message(socket, %{"op" => "inbox_entries", "id" => next_id, "entries" => [entry]})
+    assert {:error, :timeout} = :gen_tcp.recv(socket, 0, 1_800)
+
+    assert %{
+             "op" => "inbox_viewed",
+             "kind" => "widget",
+             "key" => "W1",
+             "occurrences" => ["occ-1"]
+           } = read(socket)
+
+    :gen_tcp.close(socket)
+  end
+
   test "group filters render and navigate in a real terminal" do
     {:ok, listener} =
       :gen_tcp.listen(0, [:binary, packet: :line, active: false, ip: {127, 0, 0, 1}])
@@ -254,7 +334,7 @@ defmodule AtlasTui.ConsoleTransportTest do
     :gen_tcp.close(socket)
   end
 
-  test "native details disclosure opens and closes multiple blocks" do
+  test "legacy details sections stay visible without a disclosure shortcut" do
     {:ok, listener} =
       :gen_tcp.listen(0, [:binary, packet: :line, active: false, ip: {127, 0, 0, 1}])
 
@@ -292,16 +372,11 @@ defmodule AtlasTui.ConsoleTransportTest do
       }
     end
 
-    toggle = action("toggle", "d", "sections_toggle")
-
-    toggle =
-      put_in(toggle, ["props", "scope"], %{
-        "page" => "/k/widget",
-        "revision" => "fixture",
-        "context" => "browse"
-      })
-
     page = content("/k/widget")
+    scope = %{"page" => "/k/widget", "revision" => "fixture", "context" => "browse"}
+    legacy = put_in(action("legacy-toggle", "d", "sections_toggle"), ["props", "scope"], scope)
+    future = put_in(action("future", "z", "future_operation"), ["props", "scope"], scope)
+    refresh = put_in(action("refresh", "r", "refresh"), ["props", "scope"], scope)
 
     page = %{
       page
@@ -309,7 +384,9 @@ defmodule AtlasTui.ConsoleTransportTest do
           item.("main", "Summary"),
           item.("first", "First technical"),
           item.("second", "Second technical"),
-          toggle
+          legacy,
+          future,
+          refresh
         ],
         "markup" => [
           %{
@@ -332,23 +409,22 @@ defmodule AtlasTui.ConsoleTransportTest do
           },
           %{
             "kind" => "legend",
-            "start" => "toggle",
-            "end" => "toggle",
+            "start" => "legacy-toggle",
+            "end" => "refresh",
             "props" => %{"title" => "Navigation", "context" => "browse"}
           }
         ]
     }
 
     send_message(socket, page)
-    folded = see(server, "▸ Technical details")
-    refute folded =~ "First technical"
+    shown = see(server, "Second technical")
+    assert shown =~ "First technical"
+    assert shown =~ "Technical details"
+    refute shown =~ "▸ Technical details"
+    refute shown =~ "▾ Technical details"
     tmux(server, ["send-keys", "-t", "console", "d"])
-    open = see(server, "Second technical")
-    assert open =~ "First technical"
-    assert open =~ "▾ Technical details"
-    tmux(server, ["send-keys", "-t", "console", "d"])
-    folded = see(server, "▸ Technical details")
-    refute folded =~ "Second technical"
+    shown = see(server, "Second technical")
+    assert shown =~ "First technical"
     tmux(server, ["send-keys", "-t", "console", "C-c"])
     :gen_tcp.close(socket)
   end

@@ -125,12 +125,10 @@ Everything that can be tested without a window is in the package and runs in `sw
 CI's `apple` job (macos-latest) runs `swift build` and `swift test`, and builds
 `ControlSession` and `BlockViews` for the iOS Simulator.
 
-`Package.swift` depends on AtlasControlKit from github.com/mimbre/atlas-swift at exactly
-the contract's version (`contractVersion`; the `apple` job fails when it is not the
-contract's). A contract change in a branch has a version that is published only when it
-is released, so the `apple` job, and a local build of such a branch, build against the
-package generated from the tree instead: `ATLAS_SWIFT_PACKAGE`, a folder, replaces the
-published package.
+`Package.swift` depends on a pinned AtlasControlKit release from github.com/mimbre/atlas-swift
+(`contractVersion`). The `apple` job builds against the package generated from its tree:
+`ATLAS_SWIFT_PACKAGE`, a folder, replaces the published package. Fixture compatibility is
+checked by decoding, not by requiring the versions to match.
 
 ```
 swift build                                         # the published contract version
@@ -138,8 +136,8 @@ bin/generate atlas model                            # from the repository's root
 ATLAS_SWIFT_PACKAGE=../../atlas_control/backend/targets/swift swift build
 ```
 
-`swift test` needs the product's description (`ShellTabsTests` reads
-`products/software_factory/model/targets/rela/atlas.json`): run `bin/generate model` first.
+`swift test` needs the product description and generated BFF fixtures: run
+`bin/generate atlas model` from the repository root first.
 The release job `deploy-mac-app` builds against the published package, after
 `deploy-swift-package`, and reads the contract version from the contract's source.
 
@@ -192,7 +190,7 @@ set of operations and when each is available is the same.
 
 **BlockViews** (shared SwiftUI): a view per block (`list`, `item`, `form`, `confirm`,
 `plan`) and the fallback (its type and reason, the rest of the page still shown); markup
-as layout (`part` boxes, `section` headings, folded collapsible sections, `highlight`
+as layout (`part` boxes, `section` headings with always-visible blocks, `highlight`
 tones later); forms with every input kind (text that wraps, multiline, choice, boolean,
 readonly), errors, submit and cancel; links opened with `openURL` (http and https only).
 Layout adapts by size, not by platform: two or more parts side by side when wide, stacked
@@ -235,7 +233,7 @@ Above the columns is the title bar; there is no status bar: the shell's state is
 | Actions and forms | `action`/`form` blocks, `submit` | Buttons under the page. A form opens as a sheet over the right column; a confirm opens as a dialog. |
 | Agent behind `:` | the steer agent | A toolbar button, and `:` or `⌘K`. Its plan shows in a panel. |
 | Notices and connection | `notice`, page `position`, reconcile | Sidebar foot, one line: "● Connected", or a red warning and "Not connected"; the plain words, last notice, position, last hint and reconcile interval in the state's popover. |
-| Worker page | worker blocks | Right column. The conversation scrolls; Details is a disclosure group. |
+| Worker page | worker blocks | Right column. State and identity are separate blocks; conversation and execution details stay visible. |
 
 Rules:
 
@@ -243,8 +241,26 @@ Rules:
   semantics.
 - **iOS.** On iPhone the same tabs move to a tab bar, with More for the tabs beyond what
   it shows, and list → page becomes a navigation stack. iPad keeps the three columns.
+- **macOS pointer.** Enabled controls, navigable rows, and permitted inline Markdown links
+  use a pointing hand on hover; disabled controls and rows without a destination do not.
+  Other selectable Markdown text retains its native text cursor.
 - **Rejected alternative:** tabs as a segmented control in the toolbar. It breaks down once
   a description has more than about 5 tabs.
+- Text blocks and item or option fields render Markdown only when `syntax` is `markdown`;
+  missing or unknown syntax stays plain text. Markdown body text uses the same Prism
+  `bodysmall` font and line height as plain text, retaining bold and italic emphasis;
+  code uses `monosmall`. Headings use `title4`–`title7` (levels 4–6 share `title7`),
+  below the page title. Code is displayed as text, and only clicked HTTP(S) links can open.
+  Lists use a separate marker gutter: a 6-point disc or the source item's ordinal.
+  Unordered discs use Prism primary in light and the existing theme-aware icon tint
+  in dark (`PrismDarkGap.icon`); ordered markers retain the text colour.
+  Wrapped lines and continuation paragraphs align with the item text; nested lists
+  indent another 24 points. Prism spacing tokens give headings 22 points before and
+  13 after, paragraphs/list boundaries 15, and consecutive list items 9 (no leading
+  gap before the first block). Prism 0.8 has no list component; this layout uses its
+  typography and spacing rather than an inline bullet glyph.
+  Content with raw HTML is shown as
+  literal source, not rendered or silently discarded.
 
 What differs by platform beyond the layout stays in the platform targets:
 
@@ -279,7 +295,7 @@ What differs by platform beyond the layout stays in the platform targets:
 | Hints for recent paths, refresh every `reconcile_seconds` | `AtlasTui.App`, `AtlasTui.Console` | `Session` with an injected clock |
 | Page cache: newest per path, shown at once on Back and tab switch | `AtlasTui.PageCache` | `Session.cache` |
 | Parts: side by side or stacked; own scroll each; tab moves focus | `AtlasTui.View`, `AtlasTui.Model` | `BlockViews.PartsLayout` |
-| Sections; collapsible folded until `sections_toggle` (worker Details, `d`) | `AtlasTui.View`, `AtlasTui.Model` | `DisclosureGroup`, toggled by the operation |
+| Sections with always-visible contents | `AtlasTui.View`, `AtlasTui.Model` | `BlockViews.PageView` |
 | Links: http/https in the browser; a stand-in browser for tests | `AtlasTui.Browser` | `openURL`; an injected opener in tests |
 | Worker page: output stream on its own connection, demand-driven, backoff 2–16 s | `AtlasTui.WorkerOutput`, `AtlasTui.WorkerOutputConnection`, `AtlasTui.WorkerConversation` | `WorkerViews` in the right column; a second `LineConnection` |
 | Worker conversation and guidance: drafts, exact retry, durable acceptance | `AtlasTui.WorkerConversation`, `AtlasTui.WorkerGuidance` | `WorkerViews` |
@@ -357,7 +373,7 @@ drawn; Back shows the cached page at once and re-opens it; Forward returns to th
 Back left.
 
 **S3 Markup and layout.** Markup check and tree (emitted by the generator), parts side by
-side or stacked by width, sections, collapsible sections and `sections_toggle`.
+side or stacked by width, and sections with always-visible contents.
 *Accepted when* markup that crosses is dropped and blocks still render (unit test on
 fixtures); a narrow and a wide right column give the TUI's two layouts (view tests on
 the layout model, not screenshots).
@@ -473,11 +489,11 @@ Control's tests; `Tests/Fixtures/steer` from the agent's steer test harness). Th
 package does the same one level up: `SessionState` is fed inputs directly, and `Session`
 line sequences through a fake `LineConnector` and `SessionClock`, and both assert the
 state; views are tested through their models (`ShellViewModel`, `StatusViewModel`), not
-pixels. Recapture fixtures when the contract changes (a
-new version fails the fixture tests until they are), by
-running a session in a Control test (Gateway on port 0, `FakeStore`, the shop model) that
-writes every line it sent and received, then deleting that test. The steer fixtures are
-recaptured by hand, from a session of the agent's steer test harness.
+pixels. Recorded versions are provenance, not a compatibility gate: the generated tests
+decode and round-trip the actual messages. Recapture a fixture when its recorded structure
+no longer represents the behavior under test, by running a session in a Control test
+(Gateway on port 0, `FakeStore`, the shop model) that writes every line it sent and
+received, then deleting that test. The steer fixtures come from the agent's steer harness.
 
 **Integration against a real Control.** The e2e (`products/software_factory/e2e/`, `AtlasE2E.Instance`) starts a
 private test instance (rela, core and Control on free ports, through `atlas-ops` with

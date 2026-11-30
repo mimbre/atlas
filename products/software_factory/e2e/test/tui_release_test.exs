@@ -1,17 +1,6 @@
 defmodule AtlasE2E.TuiReleaseTest do
-  # IS-Atlas-76, D-0105: a running TUI takes a release. Control (here a test Control on
-  # loopback, whose contract is made newer than the client's) welcomes it with its newer
-  # version; the TUI ends with the page it showed, `bin/atlas tui` takes the newest build
-  # as at start (pull, clean-build, compile) and starts it again on that page. When the
-  # update makes nothing current, the TUI starts anyway: bin/atlas says why, and the TUI's
-  # status line says both versions and that it is not updated.
-  #
-  # Each test runs bin/atlas of a main clone of its own, on develop, made from this working
-  # tree (its tracked and untracked files, as `git add -A` takes them, through an index of
-  # its own: this checkout's index and branches are not touched) and pulling from a bare
-  # repository of its own. The tests without a terminal run the update's failures (the
-  # TUI then starts, and ends at once without a terminal); the last one runs the real TUI
-  # in tmux, and is skipped without it.
+  # A newer Control version is informational; a live TUI keeps its connection and
+  # remains navigable. The clone preserves the normal bin/atlas startup path.
   use ExUnit.Case, async: true
 
   @root Path.expand("../../../..", __DIR__)
@@ -96,143 +85,30 @@ defmodule AtlasE2E.TuiReleaseTest do
     {listener, file}
   end
 
-  # bin/atlas tui of `clone`, as its own run after a TUI of `clone` at its HEAD ended for a
-  # Control on 0.99.0 (what bin/atlas hands itself, see its header).
-  defp after_update(clone, file) do
-    System.cmd(Path.join(clone, "bin/atlas"), ["tui", "--env", "test"],
-      env: [
-        {"ATLAS_ENV_FILE", file},
-        {"ATLAS_NO_UPDATE", nil},
-        {"ATLAS_TUI_TO", "/k/part"},
-        {"ATLAS_TUI_TOO_OLD", git(clone, ["rev-parse", "HEAD"])},
-        {"ATLAS_TUI_SPECS", "0.99.0 0.24.0"}
-      ],
-      cd: clone,
-      stderr_to_stdout: true
-    )
-  end
-
-  # It says why it is not updated, then starts the TUI anyway (here without a terminal, so
-  # the TUI ends at once).
-  defp started_anyway(out) do
-    assert out =~ ". Starting it anyway; some parts may look plain.\n"
-    assert out =~ "the TUI needs a terminal"
-  end
-
-  test "the pull fails: it says why, and starts the TUI anyway" do
-    {dir, clone, upstream} = main_clone!()
-    {_listener, file} = control!(dir)
-    File.rename!(upstream, upstream <> ".gone")
-
-    assert {out, 1} = after_update(clone, file)
-
-    assert out =~
-             "atlas: Control test speaks 0.99.0; this build is 0.24.0 and could not be updated: " <>
-               "the pull of develop failed ("
-
-    started_anyway(out)
-  end
-
-  test "develop has nothing newer: it says so, and starts the TUI anyway" do
-    {dir, clone, _upstream} = main_clone!()
-    {_listener, file} = control!(dir)
-    short = git(clone, ["rev-parse", "--short", "HEAD"])
-
-    assert {out, 1} = after_update(clone, file)
-
-    assert out =~
-             "atlas: Control test speaks 0.99.0; this build is 0.24.0 and could not be updated: " <>
-               "develop has nothing newer than this build (#{short})."
-
-    started_anyway(out)
-  end
-
-  test "the main clone is not on develop: it says so, and starts the TUI anyway" do
-    {dir, clone, _upstream} = main_clone!()
-    {_listener, file} = control!(dir)
-    git(clone, ["switch", "-q", "-c", "elsewhere"])
-
-    assert {out, 1} = after_update(clone, file)
-    assert out =~ "could not be updated: the main clone #{clone} is on elsewhere, not develop."
-    started_anyway(out)
-  end
-
   describe "a real TUI under bin/atlas, in tmux" do
     @describetag skip: is_nil(System.find_executable("tmux"))
 
-    test "welcomed by a newer Control it restarts on the newer build, on the page it showed; a failed update then stays, saying so" do
-      {dir, clone, upstream} = main_clone!()
+    test "a newer Control leaves the same session connected and usable" do
+      {dir, clone, _upstream} = main_clone!()
       {listener, file} = control!(dir)
       server = "atlas-release-#{System.unique_integer([:positive])}"
       on_exit(fn -> System.cmd("tmux", ["-L", server, "kill-server"], stderr_to_stdout: true) end)
 
-      # The newer build, on develop: the same tree with a newer contract.
-      ours = contract_version(clone)
-      newer = bump(ours)
-      work = Path.join(dir, "work")
-      git(dir, ["clone", "-q", "-b", "develop", upstream, work])
-      set_contract_version(work, newer)
-      git(work, ["commit", "-q", "-am", "contract #{newer}"], @identity)
-
-      log = Path.join(dir, "run.log")
-
       command =
-        "cd #{clone} && env -u ATLAS_NO_UPDATE ATLAS_ENV_FILE=#{file} bin/atlas tui --env test " <>
-          "2>>#{log}; echo \"[atlas exited $?]\"; sleep 600"
+        "cd #{clone} && ATLAS_NO_UPDATE=1 ATLAS_ENV_FILE=#{file} bin/atlas tui --env test"
 
       tmux(server, ["new-session", "-d", "-s", "console", "-x", "120", "-y", "30", command])
-
-      # The TUI on the build as it is: it opens the start page, then the person goes to Parts.
       {socket, hello} = hello(listener, 120_000)
-      assert %{"op" => "hello", "spec" => ^ours} = hello
-      handshake(socket, hello, "/k/widget")
+      welcome(socket, hello, "/k/widget", "99.0.0")
+      assert %{"op" => "open", "to" => "/k/widget"} = read(socket)
+      send_message(socket, content("/k/widget"))
       see(server, "▸ Widgets")
+      see(server, "test speaks 99.0")
+
       tmux(server, ["send-keys", "-t", "console", "Tab"])
       assert %{"op" => "open", "to" => "/k/part"} = read(socket)
       send_message(socket, content("/k/part"))
       see(server, "▸ Parts")
-
-      # Develop has the newer build; Control is deployed with its contract.
-      git(work, ["push", "-q", "origin", "develop"])
-      :gen_tcp.close(socket)
-      {older, hello} = hello(listener, 10_000)
-      assert %{"op" => "hello", "spec" => ^ours} = hello
-      newer_control(older, newer)
-
-      # Without anything typed: the newer build, back on Parts.
-      {socket, hello} = hello(listener, 300_000)
-      assert %{"op" => "hello", "spec" => ^newer} = hello
-      welcome(socket, hello, "/k/widget")
-      assert %{"op" => "open", "to" => "/k/part"} = read(socket)
-      send_message(socket, content("/k/part"))
-      see(server, "▸ Parts")
-      assert git(clone, ["rev-parse", "HEAD"]) == git(work, ["rev-parse", "HEAD"])
-
-      assert File.read!(log) =~
-               "Control test speaks #{newer}; this build is #{ours}. Taking the newest build, then back to /k/part."
-
-      # Another release, which this clone cannot pull: the TUI starts again on the same
-      # build, stays with the newer Control, and its status line says so.
-      newest = bump(newer)
-      File.rename!(upstream, upstream <> ".gone")
-      :gen_tcp.close(socket)
-      {older, hello} = hello(listener, 10_000)
-      assert %{"op" => "hello", "spec" => ^newer} = hello
-      newer_control(older, newest)
-
-      {socket, hello} = hello(listener, 300_000)
-      assert %{"op" => "hello", "spec" => ^newer} = hello
-      welcome(socket, hello, "/k/widget", newest)
-      assert %{"op" => "open", "to" => "/k/part"} = read(socket)
-      send_message(socket, content("/k/part"))
-      see(server, "▸ Parts")
-      see(server, "test speaks #{short(newest)}, this TUI #{short(newer)} · not updated")
-
-      assert File.read!(log) =~
-               "atlas: Control test speaks #{newest}; this build is #{newer} and could not be " <>
-                 "updated: the pull of develop failed ("
-
-      assert File.read!(log) =~ "Starting it anyway; some parts may look plain."
     end
   end
 
@@ -256,37 +132,13 @@ defmodule AtlasE2E.TuiReleaseTest do
     JSON.decode!(line)
   end
 
-  # A Control on a newer contract welcomes the client with it; a TUI started by bin/atlas
-  # then ends to take the newest build.
-  defp newer_control(socket, ours) do
+  # Welcome on Control's contract, the compatibility page, then boot.
+  defp welcome(socket, %{"op" => "hello", "spec" => spec}, start, control) do
     send_message(socket, %{
       "op" => "welcome",
       "surface" => "console",
       "env" => "test",
-      "spec" => ours
-    })
-
-    {:error, :closed} = :gen_tcp.recv(socket, 0, 60_000)
-  end
-
-  defp short(version), do: String.replace_suffix(version, ".0", "")
-
-  # After hello: welcome on the client's contract, the compatibility page, boot, and the
-  # start page it opens.
-  defp handshake(socket, hello, start) do
-    welcome(socket, hello, start)
-    assert %{"op" => "open", "to" => ^start} = read(socket)
-    send_message(socket, content(start))
-  end
-
-  # Welcome (on `control`'s contract; the client's when not given), the compatibility page,
-  # and boot with `start` as Control's start page.
-  defp welcome(socket, %{"op" => "hello", "spec" => spec}, start, control \\ nil) do
-    send_message(socket, %{
-      "op" => "welcome",
-      "surface" => "console",
-      "env" => "test",
-      "spec" => control || spec
+      "spec" => control
     })
 
     send_message(socket, content("/"))
@@ -356,28 +208,6 @@ defmodule AtlasE2E.TuiReleaseTest do
       }
     }
   end
-
-  # The contract version, as the build compiles it into the TUI's hello.
-
-  defp contract_file(clone),
-    do: Path.join(clone, "platform/atlas_control/backend/contract/lib/contract.ex")
-
-  defp contract_version(clone) do
-    [_, version] = Regex.run(~r/^  version "([0-9.]+)"$/m, File.read!(contract_file(clone)))
-    version
-  end
-
-  defp set_contract_version(clone, version) do
-    file = contract_file(clone)
-
-    File.write!(
-      file,
-      Regex.replace(~r/^  version "[0-9.]+"$/m, File.read!(file), ~s(  version "#{version}"))
-    )
-  end
-
-  defp bump(version),
-    do: version |> Version.parse!() |> Map.update!(:minor, &(&1 + 1)) |> to_string()
 
   # The screen.
 

@@ -62,15 +62,34 @@ struct TextBlockView: View {
                             Text(label).prism(Prism.Typography.label)
                                 .accessibilityAddTraits(.isHeader)
                         }
-                        Text(TextLine.text(block, now: context.date))
-                            .fixedSize(horizontal: false, vertical: true)
+                        if TextLine.isMarkdown(block) {
+                            MarkdownText(source: block.text ?? "")
+                            if let age = block.since.flatMap({ TextLine.age(since: $0, now: context.date) }) {
+                                Text(age)
+                            }
+                        } else {
+                            Text(TextLine.text(block, now: context.date))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
                 .textSelection(.enabled)
                 .padding(.horizontal, Prism.Spacing.px15)
                 .accessibilityElement(children: .contain)
             } else {
-                Text(TextLine.line(block, now: context.date))
+                Group {
+                    if TextLine.isMarkdown(block) {
+                        VStack(alignment: .leading, spacing: Prism.Spacing.px6) {
+                            if let label = block.label { Text(label) }
+                            MarkdownText(source: block.text ?? "")
+                            if let age = block.since.flatMap({ TextLine.age(since: $0, now: context.date) }) {
+                                Text(age)
+                            }
+                        }
+                    } else {
+                        Text(TextLine.line(block, now: context.date))
+                    }
+                }
                     .prism(Prism.Typography.bodysmall)
                     .foregroundStyle(PrismDarkGap.muted(scheme))
                     .textSelection(.enabled)
@@ -204,7 +223,7 @@ struct OptionView: View {
             ForEach(Array(Option.fields(block).enumerated()), id: \.offset) { _, field in
                 VStack(alignment: .leading, spacing: Prism.Spacing.px3) {
                     Text(field.label ?? "").prism(Prism.Typography.label).foregroundStyle(PrismDarkGap.muted(scheme))
-                    Text(field.value ?? "—").prism(Prism.Typography.bodysmall)
+                    FormattedText(text: field.value ?? "—", syntax: field.syntax).prism(Prism.Typography.bodysmall)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -282,6 +301,7 @@ struct PrismActionButton: View {
         .buttonStyle(PrismDarkGap.buttonStyle(variant, tone: tone, padded: padded, loading: pending,
                                               icon: icon != nil, scheme: scheme))
         .textSelection(.disabled)
+        .pointingHand()
         .disabled(pending)
         .help(help)
     }
@@ -366,13 +386,14 @@ struct OtherActionsView: View {
                 } else {
                     Image(systemName: ActionIcon.symbol(action.icon) ?? "ellipsis.circle")
                         .resizable().scaledToFit()
-                        .foregroundStyle(action.icon == "delete" ? Prism.Colors.error : PrismDarkGap.icon(scheme))
+                        .foregroundStyle(action.icon == "delete" || action.icon == "remove" ? Prism.Colors.error : PrismDarkGap.icon(scheme))
                 }
             }
             .frame(width: 16, height: 16)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .pointingHand()
         .disabled(busy)
         .help(PageActions.tooltip(action))
         .accessibilityLabel(AnswerLook.label(action))
@@ -380,21 +401,25 @@ struct OtherActionsView: View {
 }
 
 /// Quiet icon-only toolbar actions with descriptive tooltips and accessibility labels.
-/// Delete uses the danger colour and opens Control's confirm first.
+/// Delete and remove use the danger colour and open Control's confirm first.
 public struct ItemToolbar: ToolbarContent {
     let actions: [ActionModel]
     let pending: SessionState.Pending?
+    let isList: Bool
     let act: (ActionModel) -> Void
 
-    public init(actions: [ActionModel], pending: SessionState.Pending?, act: @escaping (ActionModel) -> Void) {
+    public init(actions: [ActionModel], pending: SessionState.Pending?, isList: Bool, act: @escaping (ActionModel) -> Void) {
         self.actions = actions
         self.pending = pending
+        self.isList = isList
         self.act = act
     }
 
     public var body: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
+            if isList && actions.isEmpty { Spacer() }
             ForEach(Array(actions.enumerated()), id: \.offset) { _, action in button(action) }
+            if !isList && !actions.isEmpty { Spacer() }
         }
     }
 
@@ -409,6 +434,7 @@ public struct ItemToolbar: ToolbarContent {
                 ToolbarIcon(icon: action.icon)
             }
         }
+        .pointingHand()
         .disabled(busy)
         .help(PageActions.tooltip(action))
         .accessibilityLabel(AnswerLook.label(action))
@@ -416,14 +442,14 @@ public struct ItemToolbar: ToolbarContent {
 }
 
 /// A toolbar action's icon: in the primary colour (its dark-appearance text colour in
-/// dark), Delete's in the danger colour.
+/// dark), delete and remove in the danger colour.
 private struct ToolbarIcon: View {
     let icon: String?
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Image(systemName: ActionIcon.symbol(icon) ?? "ellipsis.circle")
-            .foregroundStyle(icon == "delete" ? Prism.Colors.error : PrismDarkGap.icon(scheme))
+            .foregroundStyle(icon == "delete" || icon == "remove" ? Prism.Colors.error : PrismDarkGap.icon(scheme))
     }
 }
 
@@ -506,6 +532,7 @@ struct CommandBlock: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .pointingHand()
             .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
             .help(copied ? "Copied" : "Copy")
             .accessibilityLabel(copied ? "Copied" : "Copy")
