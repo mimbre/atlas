@@ -42,7 +42,11 @@ defmodule AtlasRuntimeBackend.Generator.Targets.OpenapiTest do
       models =
         Enum.map(boundary.models, fn
           %{name: :book} = model ->
-            Map.update!(model, :fields, &(&1 ++ [%{name: :related, type: :book, required: false}]))
+            Map.update!(
+              model,
+              :fields,
+              &(&1 ++ [%{name: :related, type: :book, required: false}])
+            )
 
           model ->
             model

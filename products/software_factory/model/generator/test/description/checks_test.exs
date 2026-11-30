@@ -91,6 +91,24 @@ defmodule RelaDSL.Description.ChecksTest do
     assert selects(c) == []
   end
 
+  test "panel detail groups validate their fields and relations" do
+    panel = fn groups ->
+      concept(
+        entity: ~s(panel open: [heading: "Review", title: "Review", detail_groups: #{groups}])
+      )
+    end
+
+    assert checked(panel.("[[title: \"Details\", fields: [:title], relations: [:kept_by]]]")) ==
+             []
+
+    assert {:unknown_field, ["thing", "missing"]} in checked(
+             panel.("[[title: \"Details\", fields: [:missing]]]")
+           )
+
+    assert checked(panel.("[[title: \"Details\", relations: [:missing]]]")) != []
+    assert checked(panel.("[[fields: [:title]]]")) != []
+  end
+
   # IS-Atlas-70: a create links who puts the fact in through a relation from its kind, to
   # one fact at most, that nobody sets by hand; anything else is refused where it is said.
   test "a create's producer is a relation from the kind, to one, that nobody sets by hand" do
@@ -149,7 +167,7 @@ defmodule RelaDSL.Description.ChecksTest do
     c =
       concept(
         entity:
-          ~s(page state: [:state], intro: [field: :title], sections: [:title], items: [relation: :contains, empty: [open: "Nothing yet"]]),
+          ~s(page state: [:state], intro: [field: :title], sections: [:title], items: [relation: :contains, empty: [open: "Nothing yet"]], details: [[title: "Information", fields: [:title], relations: [:contains]]]),
         concept: ~s(relation :contains, label: "contains", from: [:keeper], to: [:thing])
       )
 
@@ -161,7 +179,10 @@ defmodule RelaDSL.Description.ChecksTest do
              "state" => ["state"],
              "intro" => %{"field" => "title"},
              "sections" => ["title"],
-             "items" => %{"relation" => "contains", "empty" => %{"open" => "Nothing yet"}}
+             "items" => %{"relation" => "contains", "empty" => %{"open" => "Nothing yet"}},
+             "details" => [
+               %{"title" => "Information", "fields" => ["title"], "relations" => ["contains"]}
+             ]
            }
 
     assert Enum.find(kinds, &(&1.name == "keeper")).page == nil
@@ -174,6 +195,9 @@ defmodule RelaDSL.Description.ChecksTest do
 
     assert checked(concept(entity: "page items: [relation: :kept_by]")) ==
              [{:relation_end, ["kept_by", "to", "thing"]}]
+
+    assert checked(concept(entity: "page details: [[title: \"Bad\", fields: [:colour]]]")) ==
+             [{:unknown_field, ["thing", "colour"]}]
 
     assert checked(concept(entity: "page shape: 3")) == [{:unknown_keys, ["shape"]}]
 

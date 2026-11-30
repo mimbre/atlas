@@ -1,4 +1,5 @@
 import AtlasControlKit
+import ControlSession
 import Prism
 import SwiftUI
 
@@ -13,7 +14,7 @@ import SwiftUI
 /// `answers` blocks are on the page too, each `instruction` and each `option` in a card of
 /// its own. On the opened item (`header`) its other actions (its `actions` blocks) and its
 /// answers of weight `other` are not on the page but in the window's toolbar
-/// (`PageActions.toolbar`, `ItemToolbar`, put there by its container) and in its context
+/// (`PageActions.toolbar`, `ItemToolbar`) and in its context
 /// menu (`ItemActionsMenu`): its bottom keeps only the main answer and the decline. Another
 /// page shows them where Control put them.
 public struct PageView: View {
@@ -29,6 +30,7 @@ public struct PageView: View {
     let filter: (String) -> Void
     let selectedGroup: String?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.pendingAction) private var pending
     /// Whether the list has the keys: its selected card shows Prism's tint, else calm grey.
     @FocusState private var listFocused: Bool
 
@@ -53,7 +55,14 @@ public struct PageView: View {
     /// (`RecessedCard`). What is left over is at the right, after the last column.
     public var body: some View {
         GeometryReader { room in
-            columns(WindowLayout.columns(width: room.size.width))
+            let layout = WindowLayout.columns(width: room.size.width)
+            columns(layout)
+                .toolbar {
+                    if header {
+                        ItemToolbar(actions: itemActions, pending: pending,
+                                    trailing: presentation.details == nil || layout.details == nil, act: act)
+                    }
+                }
         }
         .navigationTitle(presentation.title)
     }
@@ -110,10 +119,12 @@ public struct PageView: View {
                     still(Text(empty).prism(Prism.Typography.caption).foregroundStyle(.secondary)
                         .padding(.horizontal, header ? Prism.Spacing.px15 : 0))
                 case .row(let row):
-                    RowCard(row: row, selected: line.to == selectedPath, focused: listFocused)
+                    RowCard(row: row, selected: line.to == selectedPath, focused: listFocused, raised: !listPage)
+                        .pointingHand(enabled: line.to != nil)
+                        .allowRowShadowOverflow()
                         .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
-                        .listRowBackground(PrismDarkGap.listGround(scheme))
+                        .listRowBackground(listPage ? PrismDarkGap.listGround(scheme) : .clear)
                 case .actions(let actions):
                     still(ActionsView(actions: actions, act: act))
                 case .entry(let entry):
@@ -137,14 +148,14 @@ public struct PageView: View {
         // view at any window height.
         .contentMargins(.bottom, Prism.Spacing.px30, for: .scrollContent)
         .focused($listFocused)
-        // A page of lists (no panel, no details) lies on the list's ground, so its row
-        // cards stand out from it; another keeps the system's.
+        // Only the overview list has its own ground; rows embedded in an opened page
+        // share that page's background.
         .scrollContentBackground(listPage ? .hidden : .automatic)
         .background(listPage ? PrismDarkGap.listGround(scheme) : .clear)
     }
 
-    private var listPage: Bool {
-        presentation.details == nil && !presentation.hasPanel
+    var listPage: Bool {
+        !header && !presentation.hasHeader && presentation.details == nil && !presentation.hasPanel
     }
 
     /// A row of the page's list: the page's header, a list block's title, its empty text,
@@ -173,27 +184,15 @@ public struct PageView: View {
         }
     }
 
-    /// A disclosure is a sibling of its blocks, not a control inside the details card.
-    @ViewBuilder private func detailsView(_ details: PagePresentation.Details) -> some View {
-        if details.groups.contains(where: {
-            if case .section(let section) = $0 { return section.collapsible }
-            return false
-        }) {
-            detailsContent(details, inCard: false)
-        } else {
-            detailsContent(details, inCard: true).modifier(RecessedCard())
-        }
-    }
-
-    private func detailsContent(_ details: PagePresentation.Details, inCard: Bool) -> some View {
+    private func detailsView(_ details: PagePresentation.Details) -> some View {
         VStack(alignment: .leading, spacing: Prism.Spacing.px10) {
             Text(details.title).prism(Prism.Typography.title6)
                 .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, inCard ? 0 : Prism.Spacing.px15)
+                .padding(.horizontal, Prism.Spacing.px15)
             ForEach(details.groups) { group in
                 switch group {
-                case .entry(let entry): entryView(entry, inDetails: inCard, detailHeading: true)
-                case .section(let section): sectionView(section, inDetails: inCard, detailHeading: true)
+                case .entry(let entry): entryView(entry, detailHeading: true)
+                case .section(let section): sectionView(section, detailHeading: true)
                 }
             }
         }
@@ -259,15 +258,18 @@ public struct PageView: View {
     /// A row of the page that is not one of its selection.
     private func still(_ content: some View) -> some View {
         content
+            .allowRowShadowOverflow()
             .frame(maxWidth: .infinity, alignment: .leading)
             .selectionDisabled()
             .listRowSeparator(.hidden)
     }
 
     @ViewBuilder private func entryView(_ entry: PagePresentation.Entry, inDetails: Bool = false,
-                                        detailHeading: Bool = false, followsCardsBeforeDetails: Bool = false) -> some View {
+                                        detailHeading: Bool = false, followsCardsBeforeDetails: Bool = false,
+                                        sectionIndent: CGFloat = 0) -> some View {
         switch entry.item {
-        case .list(let list): ListBlockView(list: list, selectedPath: selectedPath, open: open, act: act)
+        case .list(let list):
+            ListBlockView(list: list, selectedPath: selectedPath, open: open, act: act, emptyIndent: sectionIndent)
         case .groups(let groups): GroupFilters(groups: groups, selected: selectedGroup, filter: filter)
         case .item(let item): ItemBlockView(item: item, inDetails: inDetails, detailHeading: detailHeading, act: act)
         case .option(let option): OptionView(block: option, detailHeading: detailHeading, act: act)
@@ -300,39 +302,22 @@ public struct PageView: View {
 
     private func blocks(_ section: PagePresentation.Section, inDetails: Bool, detailHeading: Bool) -> some View {
         VStack(alignment: .leading, spacing: Prism.Spacing.px15) {
-            ForEach(section.entries) { entryView($0, inDetails: inDetails, detailHeading: detailHeading) }
+            ForEach(section.entries) {
+                entryView($0, inDetails: inDetails, detailHeading: detailHeading,
+                          sectionIndent: inDetails ? 0 : Prism.Spacing.px10)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder private func sectionView(_ section: PagePresentation.Section, inDetails: Bool = false,
-                                          detailHeading: Bool = false) -> some View {
-        if section.collapsible {
-            DisclosureGroup(isExpanded: expansion(section)) {
-                blocks(section, inDetails: inDetails, detailHeading: detailHeading).padding(.top, Prism.Spacing.px10)
-            } label: {
-                Text(section.title).prism(Prism.Typography.title6)
-                    .padding(.leading, inDetails ? 0 : Prism.Spacing.px10)
-            }
-        } else {
-            VStack(alignment: .leading, spacing: Prism.Spacing.px10) {
-                Text(section.title).prism(Prism.Typography.title6)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.leading, inDetails ? 0 : Prism.Spacing.px10)
-                Divider()
-                blocks(section, inDetails: inDetails, detailHeading: detailHeading)
-            }
+    private func sectionView(_ section: PagePresentation.Section, inDetails: Bool = false,
+                             detailHeading: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: Prism.Spacing.px10) {
+            Text(section.title).prism(Prism.Typography.title6)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.leading, inDetails ? 0 : Prism.Spacing.px10)
+            blocks(section, inDetails: inDetails, detailHeading: detailHeading)
         }
-    }
-
-    /// Unfolded sections, keyed by page path and start block: another page's section,
-    /// or this one after the app restarts, starts folded.
-    @State private var expanded: Set<String> = []
-
-    private func expansion(_ section: PagePresentation.Section) -> Binding<Bool> {
-        let key = presentation.path + "\u{0}" + section.id
-        return Binding(get: { expanded.contains(key) },
-                       set: { if $0 { expanded.insert(key) } else { expanded.remove(key) } })
     }
 }
 
@@ -342,6 +327,7 @@ struct ListBlockView: View {
     let selectedPath: String?
     let open: (String) -> Void
     let act: (ActionModel) -> Void
+    var emptyIndent: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: Prism.Spacing.px3) {
@@ -358,6 +344,7 @@ struct ListBlockView: View {
             }
             if (list.rows ?? []).isEmpty, let empty = list.empty {
                 Text(empty).prism(Prism.Typography.caption).foregroundStyle(.secondary)
+                    .padding(.leading, emptyIndent)
             }
             ForEach(Array((list.rows ?? []).enumerated()), id: \.offset) { _, row in
                 ListRowView(row: row, selected: row.to == selectedPath, open: open)
@@ -377,9 +364,10 @@ struct ListRowView: View {
         // The button owns its card. Future nested controls must be siblings of this
         // button, with no overlay or parent tap gesture.
         Button { if let to = row.to { open(to) } } label: {
-            RowCard(row: row, selected: selected, focused: true)
+            RowCard(row: row, selected: selected, focused: true, raised: true)
         }
         .buttonStyle(.plain)
+        .pointingHand()
         .disabled(row.to == nil)
     }
 }
@@ -390,16 +378,16 @@ struct ListRowView: View {
 /// two, the whole of it in a tooltip); under that, muted, its state when Control sends one
 /// (`Decide it · Deadline 2026-12-01 17:00`, on a line of its own so the kind and key never
 /// crowd it out), and whether a write to it is being processed. No status dot: the state
-/// says where it stands in words. The card follows its title's height; it is a little
-/// lighter than the list's ground, rounded, without a shadow (list cards are an overview).
+/// says where it stands in words. The card follows its title's height and uses the same
+/// compact treatment in overview and related lists.
 /// Selected: Prism's light primary tint with a thin primary border, and the kind's icon in
-/// primary, while the list has the focus (`focused`), calm grey without it. The outer
-/// List supplies its row ground; nested lists leave the surrounding page visible.
+/// primary, while the list has the focus (`focused`), calm grey without it.
 struct RowCard: View {
     let row: RowModel
     let selected: Bool
     /// Whether the list the card is in has the keys.
     let focused: Bool
+    var raised = false
     @State private var hovering = false
     @Environment(\.colorScheme) private var scheme
 
@@ -411,17 +399,20 @@ struct RowCard: View {
             .padding(.horizontal, Prism.Spacing.px13)
             .padding(.vertical, Prism.Spacing.px10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PrismDarkGap.listCard(scheme, selected: selected, focused: focused, hovering: hovering),
-                        in: shape)
+            .background {
+                shape.fill(PrismDarkGap.listCard(scheme, selected: selected, focused: focused, hovering: hovering))
+                    .prismShadow(raised ? Prism.Shadows.prismCard : PrismShadow(color: .clear, y: 0, blur: 0))
+            }
             .overlay {
                 if selected { shape.strokeBorder(PrismDarkGap.listCardEdge(scheme, focused: focused), lineWidth: 1) }
             }
             .contentShape(shape)
             .onHover { hovering = $0 }
-            .padding(.vertical, Prism.Spacing.px3)
             .padding(.horizontal, Prism.Spacing.px10)
+            .padding(.vertical, raised ? Prism.Spacing.px10 : Prism.Spacing.px3)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(selected ? [.isSelected] : [])
+            .accessibilityValue(RowCardText.readState(row.unread) ?? "")
     }
 
     private var content: some View {
@@ -432,7 +423,7 @@ struct RowCard: View {
             // Centred: the icon sits on the middle of the line's text at any size; the line's
             // texts share one typography, so their baselines still line up.
             HStack(alignment: .center, spacing: Prism.Spacing.px6) {
-                KindIcon(symbol: top.symbol, selected: selected && focused)
+                KindIcon(symbol: top.symbol, selected: row.unread == true || (selected && focused))
                 Text(top.text ?? "").tracking(0.6)
                     .prism(Prism.Typography.caption)
                 Spacer(minLength: Prism.Spacing.px6)
@@ -445,8 +436,9 @@ struct RowCard: View {
             .truncationMode(.tail)
             Text(row.label ?? "")
                 .prism(Prism.Typography.title7)
+                .fontWeight(row.unread == true ? .bold : nil)
                 .lineSpacing(Prism.Spacing.px3)
-                .foregroundStyle(tone == .done ? muted : PrismDarkGap.text(scheme))
+                .foregroundStyle(row.unread == false || (row.unread == nil && tone == .done) ? muted : PrismDarkGap.text(scheme))
                 .lineLimit(RowCardText.titleLines)
                 .truncationMode(.tail)
                 .multilineTextAlignment(.leading)
@@ -513,7 +505,7 @@ struct ItemBlockView: View {
                         Text(label).prism(Prism.Typography.label)
                             .foregroundStyle(inDetails ? AnyShapeStyle(PrismDarkGap.muted(scheme)) : AnyShapeStyle(.secondary))
                     }
-                    Text(field.value ?? "—").prism(Prism.Typography.bodysmall)
+                    FormattedText(text: field.value ?? "—", syntax: field.syntax).prism(Prism.Typography.bodysmall)
                         .foregroundStyle(inDetails ? AnyShapeStyle(PrismDarkGap.muted(scheme)) : AnyShapeStyle(.primary))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

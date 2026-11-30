@@ -192,6 +192,7 @@ defmodule AtlasBFF.Targets.SwiftTest do
              "Sources/MyKit/Messages.swift",
              "Sources/MyKit/Models.swift",
              "Sources/MyKit/Pages.swift",
+             "Tests/Fixtures/generated.json",
              "Tests/MyKitTests/ContractTests.swift",
              "Tests/MyKitTests/FixtureTests.swift"
            ]
@@ -205,7 +206,9 @@ defmodule AtlasBFF.Targets.SwiftTest do
 
     assert Swift.files(@schema)
            |> Enum.map(&elem(&1, 0))
-           |> Enum.all?(&(&1 == "Package.swift" or &1 =~ "ContractKit"))
+           |> Enum.all?(
+             &(&1 in ["Package.swift", "Tests/Fixtures/generated.json"] or &1 =~ "ContractKit")
+           )
 
     assert_raise ArgumentError, ~r/package/, fn -> Swift.files(@schema, package: "my kit") end
   end
@@ -419,6 +422,7 @@ defmodule AtlasBFF.Targets.SwiftTest do
 
     for name <- ~w(
           test_version
+          test_generated_model_coverage
           test_block_card_decodes_and_round_trips
           test_block_card_without_title_or_with_a_wrong_one_decodes_without_it
           test_block_rule_line_decodes_and_round_trips
@@ -443,6 +447,12 @@ defmodule AtlasBFF.Targets.SwiftTest do
 
     assert tests =~ "XCTAssertNil(props.title)"
     assert tests =~ "XCTAssertNil(message.name)"
+    assert tests =~ "Fixtures/generated.json"
+
+    for model <- @schema.models do
+      assert tests =~ ~s|case "#{model.name}":|
+      assert tests =~ "try check(#{Swift.model_type(model.name)}.self, sample)"
+    end
 
     # drawn carries only a block, which never fails: no such test on side.
     refute tests =~ "test_side_message_drawn_without_a_field"
@@ -455,7 +465,7 @@ defmodule AtlasBFF.Targets.SwiftTest do
     # A missing fixture fails; it is not skipped.
     refute fixtures =~ "XCTSkip"
     assert fixtures =~ "XCTFail(\"no fixtures at"
-    # Without version_field, no version test.
+    # Captured versions are provenance, not a compatibility gate.
     refute fixtures =~ "of_this_contract_version"
   end
 
@@ -490,19 +500,5 @@ defmodule AtlasBFF.Targets.SwiftTest do
              "func test_side_message_drawn_without_a_field_or_with_a_wrong_one_still_decodes()"
 
     assert tests =~ "XCTAssertNil(message.size)"
-  end
-
-  test "with version_field, the fixtures of a channel whose messages carry it must carry this version" do
-    fixtures =
-      Swift.files(@schema, package: "MyKit", version_field: "name")
-      |> Map.new()
-      |> Map.fetch!("Tests/MyKitTests/FixtureTests.swift")
-
-    # front's greet and hi carry `name`; side's messages do not.
-    assert fixtures =~ "func test_front_fixtures_are_of_this_contract_version()"
-    refute fixtures =~ "test_side_fixtures_are_of_this_contract_version"
-    assert fixtures =~ ~s|for name in ["sent", "received"]|
-    assert fixtures =~ ~s|XCTAssertEqual(version, .string(Contract.version)|
-    assert fixtures =~ "XCTAssertGreaterThan(carrying, 0"
   end
 end

@@ -64,9 +64,11 @@ defmodule AtlasFacts.Server do
   @page "_page"
   @position "_position"
   @recovery "_flow_recovery"
+  @inbox "_inbox"
   # How many reads one page may ask for, and what each may say (no other query context).
   @page_reads 64
-  @page_read_keys ~w(key linked plain incoming presentation)
+  @page_read_keys ~w(key linked plain incoming presentation related)
+  @related_reads 64
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name))
 
@@ -116,7 +118,7 @@ defmodule AtlasFacts.Server do
     model =
       AtlasFacts.Model.check!(Keyword.get_lazy(opts, :model, &AtlasFacts.Model.configured!/0))
 
-    rela = Cache.open(Keyword.fetch!(opts, :rela))
+    rela = Cache.open(Keyword.fetch!(opts, :rela), model.run_mapping())
 
     case Rela.description(rela) do
       {:ok, served} ->
@@ -161,12 +163,14 @@ defmodule AtlasFacts.Server do
       model: model,
       description: schema,
       actors: Keyword.get_lazy(opts, :actors, &AtlasBus.Actors.configured/0),
-      input_clock: Keyword.get(opts, :flow_input_clock, fn -> DateTime.utc_now() end)
+      input_clock: Keyword.get(opts, :flow_input_clock, fn -> DateTime.utc_now() end),
+      inbox_initialized: false
     }
 
     :ok = publish(state)
     reader = Map.take(state, [:cache, :links, :model, :actors])
     :ok = AtlasBus.answer_reads({__MODULE__, reader})
+    send(self(), :inbox_baseline)
     {:ok, state}
   end
 
@@ -177,7 +181,25 @@ defmodule AtlasFacts.Server do
   end
 
   @impl true
-  def handle_info(message, state), do: published(state, fn -> handle(message, state) end)
+  def handle_info(message, state) do
+    published(state, fn ->
+      {:noreply, state} = handle(message, state)
+
+      {:noreply,
+       if(inbox_change?(message), do: reconcile_inbox(state, "transition"), else: state)}
+    end)
+  end
+
+  defp inbox_change?({:atlas_bus, %Envelope{class: "fact"}, _}), do: true
+  defp inbox_change?({:rela_changed, _}), do: true
+  defp inbox_change?(_), do: false
+
+  defp handle(:inbox_baseline, state) do
+    if Application.get_env(:atlas_facts, :inbox_membership),
+      do: Process.send_after(self(), :inbox_baseline, 60_000)
+
+    {:noreply, reconcile_inbox(state, "baseline")}
+  end
 
   defp handle({:atlas_bus, %Envelope{class: class} = envelope, content}, state)
        when class in ["fact", "read"] do
@@ -238,6 +260,49 @@ defmodule AtlasFacts.Server do
   end
 
   defp handle({:rela_changed, _kinds}, state), do: {:noreply, state}
+  defp reconcile_inbox(%{description: nil} = state, _origin), do: state
+
+  defp reconcile_inbox(state, origin) do
+    if provider = Application.get_env(:atlas_facts, :inbox_membership) do
+      origin = if state.inbox_initialized, do: origin, else: "baseline"
+
+      try do
+        catalog = provider.catalog(state.model)
+
+        reader = fn reads ->
+          reads = Enum.map(reads, fn {kind, options} -> [kind, options] end)
+
+          case read(state, @page, %{"reads" => reads}) do
+            {%{"answers" => answers}, _} -> {:ok, answers}
+            {error, _} -> {:error, error}
+          end
+        end
+
+        with {:ok, members} <- provider.snapshot(catalog, reader),
+             {:ok, changed} when changed in [:changed, :unchanged] <-
+               AtlasFacts.Inbox.reconcile(state.rela, members, origin) do
+          if changed == :changed do
+            hint = Envelope.new("stored", @inbox)
+            about = %{"op" => "reconcile"}
+            position = Ledger.stored(state.ledger, hint.id, about)
+            :ok = deliver(%{hint | position: position}, about)
+          end
+
+          %{state | inbox_initialized: true}
+        else
+          error ->
+            Logger.warning("Facts inbox reconciliation failed: #{inspect(error)}")
+            state
+        end
+      rescue
+        error ->
+          Logger.warning("Facts inbox reconciliation failed: #{Exception.message(error)}")
+          state
+      end
+    else
+      state
+    end
+  end
 
   defp refreshed(state, kind, plural) do
     case Cache.refresh(state.cache, plural) do
@@ -272,6 +337,23 @@ defmodule AtlasFacts.Server do
       end
 
     reply(envelope, "answer", answer, nil)
+    {:noreply, state}
+  end
+
+  # The session supplies its configured viewer, never the client's requested identity.
+  defp dispatch(%Envelope{kind: @inbox} = envelope, content, state) do
+    trusted = String.starts_with?(envelope.sender || "", "control/session-")
+    viewer = if is_map(content), do: content["by"]
+
+    result =
+      if trusted and is_binary(viewer) and viewer != "" do
+        inbox_request(envelope.class, content, state)
+      else
+        {:error, :forbidden}
+      end
+
+    inbox_reply(envelope, result, state)
+
     {:noreply, state}
   end
 
@@ -326,6 +408,67 @@ defmodule AtlasFacts.Server do
           dispatch_ordinary(envelope, content, state)
       end
     end
+  end
+
+  defp inbox_request("read", %{"by" => viewer}, state),
+    do: AtlasFacts.Inbox.active(state.rela, viewer)
+
+  defp inbox_request(
+         "fact",
+         %{"op" => "mark", "by" => viewer, "kind" => kind, "key" => key, "occurrences" => ids},
+         state
+       )
+       when is_binary(kind) and is_binary(key) and is_list(ids) and ids != [] and
+              length(ids) <= 64 do
+    with true <- Enum.all?(ids, &(is_binary(&1) and &1 != "")),
+         :ok <- inbox_markable(state.rela, viewer, kind, key, ids) do
+      inbox_mark(state.rela, viewer, ids)
+    else
+      false -> {:error, :forbidden}
+      error -> error
+    end
+  end
+
+  defp inbox_request(_, _, _), do: {:error, :invalid_request}
+
+  defp inbox_reply(envelope, result, state) do
+    case {envelope.class, result} do
+      {"read", {:ok, entries}} ->
+        reply(envelope, "answer", %{"entries" => entries}, nil)
+
+      {"fact", {:ok, :marked}} ->
+        about = %{"op" => "invalidate"}
+        position = Ledger.stored(state.ledger, envelope.id, about)
+        reply(envelope, "stored", about, position)
+
+      {class, {:error, reason}} ->
+        reply(
+          envelope,
+          if(class == "read", do: "answer", else: "refused"),
+          %{"error" => inspect(reason)},
+          nil
+        )
+    end
+  end
+
+  defp inbox_markable(rela, viewer, kind, key, ids) do
+    Enum.reduce_while(ids, :ok, fn id, :ok ->
+      case AtlasFacts.Inbox.markable(rela, viewer, kind, key, id) do
+        :ok -> {:cont, :ok}
+        {:error, :stale_occurrence} -> {:cont, :ok}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp inbox_mark(rela, viewer, ids) do
+    Enum.reduce_while(Enum.uniq(ids), {:ok, :marked}, fn id, _ ->
+      case AtlasFacts.Inbox.mark(rela, viewer, id) do
+        {:ok, _} -> {:cont, {:ok, :marked}}
+        {:error, :stale_occurrence} -> {:cont, {:ok, :marked}}
+        error -> {:halt, error}
+      end
+    end)
   end
 
   defp recovery_evidence(
@@ -511,6 +654,11 @@ defmodule AtlasFacts.Server do
     end
 
     {:noreply, state}
+  end
+
+  defp dispatch_ordinary(%Envelope{kind: kind} = envelope, _content, state)
+       when kind in ["inbox_occurrence", "inbox_receipt"] do
+    refusal(envelope, :forbidden, state)
   end
 
   defp dispatch_ordinary(envelope, content, state) do
@@ -776,6 +924,10 @@ defmodule AtlasFacts.Server do
       else: {%{"error" => "page reads require Control", "code" => "forbidden"}, state}
   end
 
+  defp read_answer(%Envelope{kind: kind}, _content, state)
+       when kind in ["inbox_occurrence", "inbox_receipt"],
+       do: {%{"error" => "forbidden", "code" => "forbidden"}, state}
+
   defp read_answer(envelope, content, state) do
     case AtlasFacts.Guidance.role(context(state), envelope.kind) do
       nil -> ordinary_read(envelope, content, state)
@@ -986,6 +1138,7 @@ defmodule AtlasFacts.Server do
         {answers, state} =
           Enum.map_reduce(reads, Map.put(state, :page_lists, key), fn [kind, read], state ->
             {answer, state} = page_answer(state, kind, read)
+            {answer, state} = related_answers(state, kind, read, answer, key)
             {Map.put(answer, "position", read_position(state)), state}
           end)
 
@@ -1025,8 +1178,173 @@ defmodule AtlasFacts.Server do
     end
   end
 
+  # Resolve only links from the requested fact, at the same snapshot and under the same
+  # page authorization. The page-wide cap leaves excess links usable without enrichment.
+  defp related_answers(
+         state,
+         kind,
+         %{"related" => true, "key" => _},
+         %{"fact" => %{} = fact} = answer,
+         page
+       ) do
+    targets = related_targets(state.description, kind, fact)
+
+    cache = Process.get(page)
+    remaining = max(@related_reads - map_size(Map.get(cache, :related, %{})), 0)
+    previous = Map.get(cache, :related, %{})
+
+    wanted =
+      Enum.filter(targets, &Map.has_key?(previous, &1)) ++
+        (targets |> Enum.reject(&Map.has_key?(previous, &1)) |> Enum.take(remaining))
+
+    {results, state} =
+      Enum.map_reduce(wanted, state, fn {to, target} = id, state ->
+        case get_in(Process.get(page), [:related, id]) do
+          nil ->
+            {result, state} = related_target_answer(state, to, target)
+            result = Map.put(result, "position", read_position(state))
+
+            Process.put(
+              page,
+              update_in(Process.get(page), [Access.key(:related, %{})], &Map.put(&1, id, result))
+            )
+
+            {%{"kind" => to, "key" => target, "answer" => result}, state}
+
+          result ->
+            {%{"kind" => to, "key" => target, "answer" => result}, state}
+        end
+      end)
+
+    {Map.put(answer, "related", results), state}
+  end
+
+  defp related_answers(state, _kind, _read, answer, _page), do: {answer, state}
+
+  defp related_target_answer(state, kind, key) do
+    {{answer, state}, frame} =
+      Deps.collect(fn ->
+        {answer, state} = page_answer(state, kind, %{"key" => key, "plain" => true})
+        related_work_since(state, kind, answer)
+      end)
+
+    {Deps.attach(answer, frame), state}
+  end
+
+  defp related_targets(description, kind, fact) do
+    relations = description["relations"] || %{}
+    entities = description["entities"] || %{}
+
+    for {relation, keys} <- fact["links"] || %{},
+        spec = relations[relation],
+        is_map(spec) and kind in (spec["from"] || []),
+        key <- List.wrap(keys),
+        is_binary(key),
+        to = related_kind(spec, fact, relation, key),
+        is_binary(to) and to in (spec["to"] || []),
+        is_binary(get_in(entities, [to, "plural"])),
+        uniq: true,
+        do: {to, key}
+  end
+
+  defp related_kind(%{"to" => [one]}, _fact, _relation, _key), do: one
+  defp related_kind(_spec, fact, relation, key), do: get_in(fact, ["link_kinds", relation, key])
+
+  # The overview presents a subject's work from its component and presenting run. Read
+  # that same work by key and its runs through the subject index, never whole kinds.
+  defp related_work_since(state, kind, %{"fact" => %{} = subject} = answer) do
+    presenters =
+      Enum.filter(state.model.presentation(), fn p -> p["subject"] == kind end)
+
+    related_work_since(state, subject, answer, presenters)
+  end
+
+  defp related_work_since(state, _kind, answer), do: {answer, state}
+
+  defp related_work_since(state, _subject, answer, []), do: {answer, state}
+
+  defp related_work_since(state, subject, answer, [presenter | rest]) do
+    case related_work(state, subject, presenter) do
+      {%{"fact" => %{} = work}, state} ->
+        case related_view_since(state, presenter, work, subject) do
+          {:ok, nil} -> {answer, state}
+          {:ok, since} -> {Map.put(answer, "work_since", since), state}
+          {:error, reason} -> {Map.put(answer, "work_error", read_error(reason)["error"]), state}
+        end
+
+      {%{"error" => error}, state} ->
+        {Map.put(answer, "work_error", error), state}
+
+      {_, state} ->
+        related_work_since(state, subject, answer, rest)
+    end
+  end
+
+  defp related_work(state, subject, %{"on" => nil}), do: {%{"fact" => subject}, state}
+
+  defp related_work(state, subject, presenter) do
+    case get_in(subject, ["links", presenter["on"]]) do
+      [key] -> page_answer(state, presenter["kind"], %{"key" => key, "plain" => true})
+      _ -> {%{"fact" => nil}, state}
+    end
+  end
+
+  defp related_view_since(state, presenter, work, subject) do
+    kind = presenter["subject"]
+    mapping = state.model.run_mapping()
+    Deps.kind(mapping["kind"])
+
+    with {:ok, runs} <- Cache.subject_runs(state.cache, kind, subject["key"]),
+         {:ok, raw} <- Rela.get(state.cache, plural(state, kind), subject["key"]),
+         {:ok, [derived]} <- state.model.derived(kind, [raw], related_lookup(state)) do
+      completion = derived["completion"] || %{}
+      runs = decode_subject_runs(state, presenter, subject["key"], runs)
+
+      view =
+        AtlasFacts.Presentation.view(presenter, work, subject, runs, fn ->
+          completion["done"] == true
+        end)
+
+      since =
+        if completion["done"] == true and view["status"] not in ["active", "blocked"] do
+          (completion["by"] && get_in(subject, ["origins", completion["by"], "since"])) ||
+            view["since"]
+        else
+          if view["status"] in ["active", "blocked", "completed"], do: view["since"]
+        end
+
+      {:ok, since}
+    end
+  end
+
+  defp related_lookup(state) do
+    %{
+      "linked" => fn kind, relation, keys ->
+        for key <- keys, do: Deps.linked(relation, key)
+        Cache.linked(state.cache, plural(state, kind), relation, keys)
+      end,
+      "facts" => fn kind, keys ->
+        for key <- keys, do: Deps.key(kind, key)
+
+        with {:ok, facts} <-
+               Enum.reduce_while(keys, {:ok, []}, fn key, {:ok, facts} ->
+                 case Rela.get(state.cache, plural(state, kind), key) do
+                   {:ok, fact} -> {:cont, {:ok, [fact | facts]}}
+                   {:error, :not_found} -> {:cont, {:ok, facts}}
+                   {:error, reason} -> {:halt, {:error, reason}}
+                 end
+               end) do
+          {:ok, Enum.sort_by(facts, & &1.key)}
+        end
+      end
+    }
+  end
+
   # A read in a page is answered as it would be alone: a guidance record by Guidance (with
   # its own rules for what may be read), any other fact as an ordinary read.
+  defp page_answer(state, kind, _read) when kind in ["inbox_occurrence", "inbox_receipt"],
+    do: {%{"error" => "forbidden", "code" => "forbidden"}, state}
+
   defp page_answer(state, kind, read) do
     case AtlasFacts.Guidance.role(context(state), kind) do
       nil ->
@@ -1316,39 +1634,41 @@ defmodule AtlasFacts.Server do
   defp subject_runs(state, presenter, key) do
     mapping = state.model.run_mapping()
     names = for f <- presenter["flows"] || [], do: f["name"]
-    supervised_by = get_in(mapping || %{}, ["supervision", "relation"])
 
     if mapping == nil or names == [] do
       {:ok, []}
     else
       Deps.kind(mapping["kind"])
-      f = mapping["fields"]
 
       with {:ok, facts} <- collection(state, plural(state, mapping["kind"])) do
-        runs =
-          for run <- facts,
-              p = run.properties,
-              p[f["subject_kind"]] == presenter["subject"],
-              p[f["subject_key"]] == key,
-              p[f["flow"]] in names,
-              do: %{
-                "key" => run.key,
-                "flow" => p[f["flow"]],
-                "generation" => p[f["generation"]],
-                "status" => p[f["status"]],
-                "state" => p[f["state"]],
-                "since" => f["entered_at"] && p[f["entered_at"]],
-                "supervisor" => if(supervised_by, do: run.links[supervised_by] || [], else: []),
-                "supervisor_origin" =>
-                  supervised_by &&
-                    Links.origins(state.links, mapping["kind"], run.key, run.links)[
-                      supervised_by
-                    ]
-              }
-
-        {:ok, runs}
+        {:ok, decode_subject_runs(state, presenter, key, facts)}
       end
     end
+  end
+
+  defp decode_subject_runs(state, presenter, key, facts) do
+    mapping = state.model.run_mapping()
+    f = mapping["fields"]
+    names = for flow <- presenter["flows"] || [], do: flow["name"]
+    supervised_by = get_in(mapping, ["supervision", "relation"])
+
+    for run <- facts,
+        p = run.properties,
+        p[f["subject_kind"]] == presenter["subject"],
+        p[f["subject_key"]] == key,
+        p[f["flow"]] in names,
+        do: %{
+          "key" => run.key,
+          "flow" => p[f["flow"]],
+          "generation" => p[f["generation"]],
+          "status" => p[f["status"]],
+          "state" => p[f["state"]],
+          "since" => f["entered_at"] && p[f["entered_at"]],
+          "supervisor" => if(supervised_by, do: run.links[supervised_by] || [], else: []),
+          "supervisor_origin" =>
+            supervised_by &&
+              Links.origins(state.links, mapping["kind"], run.key, run.links)[supervised_by]
+        }
   end
 
   defp subject_completed?(state, kind, %{"raw" => raw}) do
@@ -1713,8 +2033,12 @@ defmodule AtlasFacts.Server do
         end
 
       case result do
-        :made -> {:cont, {:ok, [{kind, part} | made]}}
-        :stored -> {:cont, {:ok, made}}
+        :made ->
+          {:cont, {:ok, [{kind, part} | made]}}
+
+        :stored ->
+          {:cont, {:ok, made}}
+
         other ->
           unmake_parts(state, made)
           {:halt, other}

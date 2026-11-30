@@ -458,14 +458,15 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
     {events, _seen} =
       Enum.map_reduce(entries, MapSet.new(), fn {:event, {name, model, opts}, f, l}, seen ->
         fail = &CompileError.exception(file: f, line: l, description: &1)
-        unless snake?(name), do: raise fail.("event #{inspect(name)} is not a snake_case atom")
-        if name in seen, do: raise fail.("event #{inspect(name)} is declared twice")
+        unless snake?(name), do: raise(fail.("event #{inspect(name)} is not a snake_case atom"))
+        if name in seen, do: raise(fail.("event #{inspect(name)} is declared twice"))
 
         unless Keyword.keyword?(opts) and Keyword.keys(opts) -- [:id] == [],
-          do: raise fail.("event #{inspect(name)}: the only option is id:")
+          do: raise(fail.("event #{inspect(name)}: the only option is id:"))
 
         model_spec =
-          models[model] || raise fail.("event #{inspect(name)}: #{inspect(model)} is no boundary model")
+          models[model] ||
+            raise fail.("event #{inspect(name)}: #{inspect(model)} is no boundary model")
 
         case stream_fields(model_spec) do
           [field | _] ->
@@ -485,7 +486,9 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
               :ok
 
             _ ->
-              raise fail.("event #{inspect(name)}: id #{inspect(id)} is no required integer field of #{inspect(model)}")
+              raise fail.(
+                      "event #{inspect(name)}: id #{inspect(id)} is no required integer field of #{inspect(model)}"
+                    )
           end
         end
 
@@ -497,10 +500,10 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
 
   defp target!({name, opts, entries}, file, line, ctx, exposed, events) do
     fail = &CompileError.exception(file: file, line: line, description: &1)
-    unless snake?(name), do: raise fail.("target #{inspect(name)} is not a snake_case atom")
+    unless snake?(name), do: raise(fail.("target #{inspect(name)} is not a snake_case atom"))
 
     unless Keyword.keyword?(opts) and Keyword.keys(opts) -- [:carries] == [],
-      do: raise fail.("target #{inspect(name)}: the only option is carries:")
+      do: raise(fail.("target #{inspect(name)}: the only option is carries:"))
 
     carries = Keyword.get(opts, :carries, :entities)
     by_kind = Enum.group_by(entries, &elem(&1, 0))
@@ -540,7 +543,9 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
     end)
 
     for capability <- exposed, not Enum.any?(mapped, &(&1.capability == capability)) do
-      raise fail.("target #{inspect(name)} does not map the exposed capability #{inspect(capability)}")
+      raise fail.(
+              "target #{inspect(name)} does not map the exposed capability #{inspect(capability)}"
+            )
     end
 
     distinguishable!(resources)
@@ -594,14 +599,22 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
 
     unless method in @methods,
       do:
-        raise fail.("resource #{inspect(path)}: the method is one of #{Enum.map_join(@methods, ", ", &inspect/1)}")
+        raise(
+          fail.(
+            "resource #{inspect(path)}: the method is one of #{Enum.map_join(@methods, ", ", &inspect/1)}"
+          )
+        )
 
     unless Keyword.keyword?(opts) and
              Keyword.keys(opts) --
                [:capability, :body, :header, :query, :etag, :content_type, :max_bytes] == [],
            do:
-             raise fail.("resource #{inspect(path)}: the options are capability:, body:, header:, query:, " <>
-               "etag:, content_type: and max_bytes:")
+             raise(
+               fail.(
+                 "resource #{inspect(path)}: the options are capability:, body:, header:, query:, " <>
+                   "etag:, content_type: and max_bytes:"
+               )
+             )
 
     capability = capability!(opts[:capability], ctx, fail)
     input = capability.input && ctx.models[capability.input]
@@ -612,7 +625,9 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
     upload = upload!(method, path, opts, input, fail)
 
     for p <- params, not Map.has_key?(fields, p) do
-      raise fail.("resource #{method} #{path}: path parameter :#{p} is no field of #{inspect(capability.input)}")
+      raise fail.(
+              "resource #{method} #{path}: path parameter :#{p} is no field of #{inspect(capability.input)}"
+            )
     end
 
     query = pairs!(opts[:query] || [], "query", fields, capability, fail, &Atom.to_string/1)
@@ -660,7 +675,11 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
         :input ->
           unless input,
             do:
-              raise fail.("resource #{method} #{path}: #{inspect(capability.name)} takes no input, so no body")
+              raise(
+                fail.(
+                  "resource #{method} #{path}: #{inspect(capability.name)} takes no input, so no body"
+                )
+              )
 
           for field <- input.fields, field.name not in bound, do: field.name
 
@@ -668,35 +687,50 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
           for field <- list do
             unless Map.has_key?(fields, field),
               do:
-                raise fail.("resource #{method} #{path}: body field #{inspect(field)} is no field of #{inspect(capability.input)}")
+                raise(
+                  fail.(
+                    "resource #{method} #{path}: body field #{inspect(field)} is no field of #{inspect(capability.input)}"
+                  )
+                )
 
             if field in bound,
               do:
-                raise fail.("resource #{method} #{path}: input field #{inspect(field)} is bound twice")
+                raise(
+                  fail.(
+                    "resource #{method} #{path}: input field #{inspect(field)} is bound twice"
+                  )
+                )
           end
 
           if Enum.uniq(list) != list,
-            do: raise fail.("resource #{method} #{path}: a body field is named twice")
+            do: raise(fail.("resource #{method} #{path}: a body field is named twice"))
 
           list
 
         other ->
-          raise fail.("resource #{method} #{path}: body: is :input, a list of input fields or " <>
-            "{:stream, field}, got #{inspect(other)}")
+          raise fail.(
+                  "resource #{method} #{path}: body: is :input, a list of input fields or " <>
+                    "{:stream, field}, got #{inspect(other)}"
+                )
       end
 
     if body && method in [:get, :delete],
       do:
-        raise fail.("resource #{method} #{path}: a #{String.upcase(Atom.to_string(method))} takes no body")
+        raise(
+          fail.(
+            "resource #{method} #{path}: a #{String.upcase(Atom.to_string(method))} takes no body"
+          )
+        )
 
     etag = opts[:etag]
 
     if etag != nil do
       unless snake?(etag),
-        do: raise fail.("resource #{method} #{path}: etag: is a field name, got #{inspect(etag)}")
+        do:
+          raise(fail.("resource #{method} #{path}: etag: is a field name, got #{inspect(etag)}"))
 
       unless method == :get,
-        do: raise fail.("resource #{method} #{path}: etag: goes with a GET")
+        do: raise(fail.("resource #{method} #{path}: etag: goes with a GET"))
     end
 
     for field <- Map.values(fields),
@@ -704,7 +738,9 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
         field.name not in bound,
         field.name not in (body || []),
         field.name != (upload && upload.field) do
-      raise fail.("resource #{method} #{path}: required input field #{inspect(field.name)} is bound to nothing")
+      raise fail.(
+              "resource #{method} #{path}: required input field #{inspect(field.name)} is bound to nothing"
+            )
     end
 
     %{
@@ -734,22 +770,36 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
         unless field in streams and
                  match?(%{required: true}, Enum.find(input.fields, &(&1.name == field))),
                do:
-                 raise fail.("#{at}: body: {:stream, #{inspect(field)}} names no required :stream field of " <>
-                   "#{inspect(input && input.name)}")
+                 raise(
+                   fail.(
+                     "#{at}: body: {:stream, #{inspect(field)}} names no required :stream field of " <>
+                       "#{inspect(input && input.name)}"
+                   )
+                 )
 
         case streams -- [field] do
-          [] -> :ok
-          [other | _] -> raise fail.("#{at}: its input has a second :stream field, #{inspect(other)}")
+          [] ->
+            :ok
+
+          [other | _] ->
+            raise fail.("#{at}: its input has a second :stream field, #{inspect(other)}")
         end
 
         unless method in @upload_methods,
           do:
-            raise fail.("#{at}: a streamed body goes with #{Enum.map_join(@upload_methods, ", ", &inspect/1)}")
+            raise(
+              fail.(
+                "#{at}: a streamed body goes with #{Enum.map_join(@upload_methods, ", ", &inspect/1)}"
+              )
+            )
 
         content_type = opts[:content_type]
 
         unless is_binary(content_type) and Regex.match?(@media_type, content_type),
-          do: raise fail.("#{at}: body: {:stream, _} needs content_type: \"type/subtype\" (lowercase)")
+          do:
+            raise(
+              fail.("#{at}: body: {:stream, _} needs content_type: \"type/subtype\" (lowercase)")
+            )
 
         max_bytes =
           case opts[:max_bytes] do
@@ -758,7 +808,9 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
               if snake?(function),
                 do: mf,
                 else:
-                  raise fail.("#{at}: max_bytes: is {Module, :function}, a function of no arguments")
+                  raise(
+                    fail.("#{at}: max_bytes: is {Module, :function}, a function of no arguments")
+                  )
 
             _ ->
               raise fail.("#{at}: body: {:stream, _} needs max_bytes: {Module, :function}")
@@ -767,8 +819,10 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
         %{field: field, content_type: content_type, max_bytes: max_bytes}
 
       {_body, [field | _]} ->
-        raise fail.("#{at}: input field #{inspect(field)} is a :stream; take it as the request body " <>
-          "with body: {:stream, #{inspect(field)}}")
+        raise fail.(
+                "#{at}: input field #{inspect(field)} is a :stream; take it as the request body " <>
+                  "with body: {:stream, #{inspect(field)}}"
+              )
 
       {_body, []} ->
         for key <- [:content_type, :max_bytes], Keyword.has_key?(opts, key) do
@@ -842,13 +896,17 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
     unless Keyword.keyword?(opts) and
              Enum.sort(Keyword.keys(opts)) == [:capability, :events, :into, :open, :resume_header],
            do:
-             raise fail.("stream #{inspect(path)}: the options are capability:, events:, resume_header:, into: and open:")
+             raise(
+               fail.(
+                 "stream #{inspect(path)}: the options are capability:, events:, resume_header:, into: and open:"
+               )
+             )
 
     capability = capability!(opts[:capability], ctx, fail)
     segments = segments!(path, fail)
 
     if Enum.any?(segments, &match?({:param, _}, &1)),
-      do: raise fail.("stream #{path}: a stream path has no parameters")
+      do: raise(fail.("stream #{path}: a stream path has no parameters"))
 
     input = capability.input && ctx.models[capability.input]
     fields = if input, do: Map.new(input.fields, &{&1.name, &1}), else: %{}
@@ -859,34 +917,43 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
         :ok
 
       _ ->
-        raise fail.("stream #{path}: into: #{inspect(into)} is no integer field of #{inspect(capability.input)}")
+        raise fail.(
+                "stream #{path}: into: #{inspect(into)} is no integer field of #{inspect(capability.input)}"
+              )
     end
 
     for field <- Map.values(fields), field.name != into, field.required do
-      raise fail.("stream #{path}: required input field #{inspect(field.name)} is bound to nothing")
+      raise fail.(
+              "stream #{path}: required input field #{inspect(field.name)} is bound to nothing"
+            )
     end
 
     header = opts[:resume_header]
 
     unless is_binary(header) and header != "",
-      do: raise fail.("stream #{path}: resume_header: is a header name")
+      do: raise(fail.("stream #{path}: resume_header: is a header name"))
 
     names = opts[:events]
     by_name = Map.new(events, &{&1.name, &1})
 
     unless is_list(names) and names != [] and Enum.uniq(names) == names,
-      do: raise fail.("stream #{path}: events: is a list of event names, each once")
+      do: raise(fail.("stream #{path}: events: is a list of event names, each once"))
 
     for name <- names,
         not Map.has_key?(by_name, name),
-        do: raise fail.("stream #{path}: #{inspect(name)} is no declared event")
+        do: raise(fail.("stream #{path}: #{inspect(name)} is no declared event"))
 
     open = opts[:open]
-    unless Keyword.keyword?(open), do: raise fail.("stream #{path}: open: is [outcome: event or nil]")
+
+    unless Keyword.keyword?(open),
+      do: raise(fail.("stream #{path}: open: is [outcome: event or nil]"))
+
     outcomes = capability.outcomes
 
     for outcome <- outcomes, not Keyword.has_key?(open, outcome.name) do
-      raise fail.("stream #{path}: outcome #{inspect(outcome.name)} of #{inspect(capability.name)} has no open: entry")
+      raise fail.(
+              "stream #{path}: outcome #{inspect(outcome.name)} of #{inspect(capability.name)} has no open: entry"
+            )
     end
 
     for outcome <- outcomes do
@@ -905,15 +972,21 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
     for {outcome, event} <- open do
       spec =
         Enum.find(outcomes, &(&1.name == outcome)) ||
-          raise fail.("stream #{path}: #{inspect(outcome)} is no outcome of #{inspect(capability.name)}")
+          raise fail.(
+                  "stream #{path}: #{inspect(outcome)} is no outcome of #{inspect(capability.name)}"
+                )
 
       if event do
         unless event in names,
-          do: raise fail.("stream #{path}: open: #{inspect(event)} is not among its events")
+          do: raise(fail.("stream #{path}: open: #{inspect(event)} is not among its events"))
 
         if by_name[event].model != spec.model,
           do:
-            raise fail.("stream #{path}: outcome #{inspect(outcome)} carries #{inspect(spec.model)}, event #{inspect(event)} carries #{inspect(by_name[event].model)}")
+            raise(
+              fail.(
+                "stream #{path}: outcome #{inspect(outcome)} carries #{inspect(spec.model)}, event #{inspect(event)} carries #{inspect(by_name[event].model)}"
+              )
+            )
       end
     end
 
@@ -937,9 +1010,9 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
         fail = &CompileError.exception(file: f, line: l, description: &1)
 
         unless Map.has_key?(outcomes, outcome),
-          do: raise fail.("status #{inspect(outcome)}: no outcome of the boundary")
+          do: raise(fail.("status #{inspect(outcome)}: no outcome of the boundary"))
 
-        if outcome in seen, do: raise fail.("status #{inspect(outcome)} is declared twice")
+        if outcome in seen, do: raise(fail.("status #{inspect(outcome)} is declared twice"))
         model = outcomes[outcome] && ctx.models[outcomes[outcome]]
         fields = if model, do: model.fields, else: []
 
@@ -952,14 +1025,20 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
               {Keyword.drop(by, [:by, :cases]), Keyword.take(by, [:by, :cases])}
 
             _ ->
-              raise fail.("status #{inspect(outcome)}: status outcome, code, opts or status outcome, by:, cases:")
+              raise fail.(
+                      "status #{inspect(outcome)}: status outcome, code, opts or status outcome, by:, cases:"
+                    )
           end
 
         unless Keyword.keyword?(opts) and
                  Keyword.keys(opts) -- [:type, :header, :body, :stream, :content_type] == [],
                do:
-                 raise fail.("status #{inspect(outcome)}: the options are type:, header:, body:, stream: " <>
-                   "and content_type: (or by: and cases:)")
+                 raise(
+                   fail.(
+                     "status #{inspect(outcome)}: the options are type:, header:, body:, stream: " <>
+                       "and content_type: (or by: and cases:)"
+                   )
+                 )
 
         body = opts[:body]
         stream = stream!(outcome, opts, by_opts, code, model, fail)
@@ -971,10 +1050,14 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
                    Enum.find(fields, &(&1.name == body))
                  ),
                  do:
-                   raise fail.("status #{inspect(outcome)}: body: #{inspect(body)} is no required model field of its model")
+                   raise(
+                     fail.(
+                       "status #{inspect(outcome)}: body: #{inspect(body)} is no required model field of its model"
+                     )
+                   )
 
           if by_opts,
-            do: raise fail.("status #{inspect(outcome)}: body: goes with a single status code")
+            do: raise(fail.("status #{inspect(outcome)}: body: goes with a single status code"))
         end
 
         headers =
@@ -1006,16 +1089,18 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
                   values
 
                 _ ->
-                  raise fail.("status #{inspect(outcome)}: by: #{inspect(field)} is no required enum field of its model")
+                  raise fail.(
+                          "status #{inspect(outcome)}: by: #{inspect(field)} is no required enum field of its model"
+                        )
               end
 
             if opts[:type],
-              do: raise fail.("status #{inspect(outcome)}: with by:, each case has its type")
+              do: raise(fail.("status #{inspect(outcome)}: with by:, each case has its type"))
 
             cases = by_opts[:cases]
 
             unless Keyword.keyword?(cases),
-              do: raise fail.("status #{inspect(outcome)}: cases: is [value: {code, type}]")
+              do: raise(fail.("status #{inspect(outcome)}: cases: is [value: {code, type}]"))
 
             for value <- values, not Keyword.has_key?(cases, value) do
               raise fail.("status #{inspect(outcome)}: #{field} #{inspect(value)} has no case")
@@ -1025,7 +1110,11 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
               for {value, spec} <- cases do
                 unless value in values,
                   do:
-                    raise fail.("status #{inspect(outcome)}: #{inspect(value)} is no value of #{field}")
+                    raise(
+                      fail.(
+                        "status #{inspect(outcome)}: #{inspect(value)} is no value of #{field}"
+                      )
+                    )
 
                 {code, type} =
                   case spec do
@@ -1038,7 +1127,7 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
               end
 
             if Enum.uniq_by(cases, & &1.value) != cases,
-              do: raise fail.("status #{inspect(outcome)}: a value has two cases")
+              do: raise(fail.("status #{inspect(outcome)}: a value has two cases"))
 
             %{base | by: field, cases: cases}
           else
@@ -1046,7 +1135,11 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
 
             if body && code >= 400,
               do:
-                raise fail.("status #{inspect(outcome)}: a problem body is the outcome's fields; no body:")
+                raise(
+                  fail.(
+                    "status #{inspect(outcome)}: a problem body is the outcome's fields; no body:"
+                  )
+                )
 
             %{base | status: code, type: opts[:type]}
           end
@@ -1069,36 +1162,45 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
         :ok
 
       {[field | _], nil} ->
-        raise fail.("#{at}: its model has the :stream field #{inspect(field)}, which is no JSON; " <>
-          "send it with stream: #{inspect(field)}, content_type: \"...\"")
+        raise fail.(
+                "#{at}: its model has the :stream field #{inspect(field)}, which is no JSON; " <>
+                  "send it with stream: #{inspect(field)}, content_type: \"...\""
+              )
 
       {fields, stream} ->
         unless stream in fields and
                  match?(%{required: true}, Enum.find(model.fields, &(&1.name == stream))),
                do:
-                 raise fail.("#{at}: stream: #{inspect(stream)} is no required :stream field of its model")
+                 raise(
+                   fail.(
+                     "#{at}: stream: #{inspect(stream)} is no required :stream field of its model"
+                   )
+                 )
 
         case fields -- [stream] do
-          [] -> :ok
-          [other | _] -> raise fail.("#{at}: its model has a second :stream field, #{inspect(other)}")
+          [] ->
+            :ok
+
+          [other | _] ->
+            raise fail.("#{at}: its model has a second :stream field, #{inspect(other)}")
         end
     end
 
     if stream do
-      if by_opts, do: raise fail.("#{at}: stream: goes with a single status code")
-      if opts[:body], do: raise fail.("#{at}: stream: and body: exclude each other")
+      if by_opts, do: raise(fail.("#{at}: stream: goes with a single status code"))
+      if opts[:body], do: raise(fail.("#{at}: stream: and body: exclude each other"))
 
       unless is_integer(code) and code in 200..299,
-        do: raise fail.("#{at}: a stream is sent with a 2xx status")
+        do: raise(fail.("#{at}: a stream is sent with a 2xx status"))
 
       unless is_binary(content_type) and
                Regex.match?(
                  ~r{^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$},
                  content_type
                ),
-             do: raise fail.("#{at}: stream: needs content_type: \"type/subtype\" (lowercase)")
+             do: raise(fail.("#{at}: stream: needs content_type: \"type/subtype\" (lowercase)"))
     else
-      if content_type != nil, do: raise fail.("#{at}: content_type: goes with stream:")
+      if content_type != nil, do: raise(fail.("#{at}: content_type: goes with stream:"))
     end
 
     stream
@@ -1118,13 +1220,17 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
 
         unless kind in kinds,
           do:
-            raise fail.("error #{inspect(kind)}: the kinds are #{Enum.map_join(kinds, ", ", &inspect/1)}")
+            raise(
+              fail.(
+                "error #{inspect(kind)}: the kinds are #{Enum.map_join(kinds, ", ", &inspect/1)}"
+              )
+            )
 
         unless Keyword.keyword?(opts) and Keyword.keys(opts) == [:type],
-          do: raise fail.("error #{inspect(kind)}: the only option is type:")
+          do: raise(fail.("error #{inspect(kind)}: the only option is type:"))
 
         unless is_integer(code) and code >= 400,
-          do: raise fail.("error #{inspect(kind)}: the status is 400 or more")
+          do: raise(fail.("error #{inspect(kind)}: the status is 400 or more"))
 
         code!(code, opts[:type], "error #{inspect(kind)}", fail)
 
@@ -1166,7 +1272,7 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
 
   defp code!(code, type, at, fail) do
     unless is_integer(code) and code in 200..599,
-      do: raise fail.("#{at}: #{inspect(code)} is no HTTP status")
+      do: raise(fail.("#{at}: #{inspect(code)} is no HTTP status"))
 
     cond do
       code >= 400 and not (is_binary(type) and Regex.match?(~r/^[a-z][a-z0-9-]*$/, type)) ->
@@ -1186,7 +1292,9 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
         :ok
 
       _ ->
-        raise fail.("status #{inspect(outcome)}: header field #{inspect(field)} is no scalar field of its model")
+        raise fail.(
+                "status #{inspect(outcome)}: header field #{inspect(field)} is no scalar field of its model"
+              )
     end
   end
 
@@ -1196,7 +1304,11 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
 
       unless field_path?(path, fields, ctx),
         do:
-          raise fail.("status #{inspect(outcome)}: {#{Enum.join(path, ".")}} is no required scalar field of its model")
+          raise(
+            fail.(
+              "status #{inspect(outcome)}: {#{Enum.join(path, ".")}} is no required scalar field of its model"
+            )
+          )
     end
 
     :ok
@@ -1204,7 +1316,11 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
 
   defp header_value!(other, _fields, _ctx, outcome, fail),
     do:
-      raise fail.("status #{inspect(outcome)}: a header value is a field or a text, got #{inspect(other)}")
+      raise(
+        fail.(
+          "status #{inspect(outcome)}: a header value is a field or a text, got #{inspect(other)}"
+        )
+      )
 
   defp field_path?([name], fields, _ctx),
     do:
@@ -1235,12 +1351,16 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
   end
 
   defp pairs!(pairs, what, fields, capability, fail, name_of) do
-    unless Keyword.keyword?(pairs), do: raise fail.("#{what}: is [name: input_field]")
+    unless Keyword.keyword?(pairs), do: raise(fail.("#{what}: is [name: input_field]"))
 
     for {name, field} <- pairs do
       unless Map.has_key?(fields, field),
         do:
-          raise fail.("#{what} #{name}: #{inspect(field)} is no field of #{inspect(capability.input)}")
+          raise(
+            fail.(
+              "#{what} #{name}: #{inspect(field)} is no field of #{inspect(capability.input)}"
+            )
+          )
 
       {name_of.(name), field}
     end
@@ -1251,7 +1371,11 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
 
   defp scalar!(_field, at, fail),
     do:
-      raise fail.("#{at}: only a text, integer, boolean, enum or datetime field binds to a path, query or header")
+      raise(
+        fail.(
+          "#{at}: only a text, integer, boolean, enum or datetime field binds to a path, query or header"
+        )
+      )
 
   # Same method and path shape: told apart by the required query parameters.
   defp distinguishable!(resources) do

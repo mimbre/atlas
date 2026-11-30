@@ -304,21 +304,24 @@ defmodule AtlasRuntimeBoundary.Generator.Schema do
     {models, _seen} =
       Enum.map_reduce(models, MapSet.new(), fn model, seen ->
         fail = &CompileError.exception(file: model.file, line: model.line, description: &1)
-        unless snake?(model.name), do: raise fail.("#{inspect(model.name)} is not a snake_case atom")
-        if model.name in seen, do: raise fail.("#{inspect(model.name)} is defined twice")
+
+        unless snake?(model.name),
+          do: raise(fail.("#{inspect(model.name)} is not a snake_case atom"))
+
+        if model.name in seen, do: raise(fail.("#{inspect(model.name)} is defined twice"))
 
         if model.name in [@stream | @primitives],
-          do: raise fail.("#{inspect(model.name)} clashes with a primitive type")
+          do: raise(fail.("#{inspect(model.name)} clashes with a primitive type"))
 
         {fields, _names} =
           Enum.map_reduce(model.fields, MapSet.new(), fn field, field_names ->
             fail = &CompileError.exception(file: field.file, line: field.line, description: &1)
 
             unless snake?(field.name),
-              do: raise fail.("field #{inspect(field.name)} is not a snake_case atom")
+              do: raise(fail.("field #{inspect(field.name)} is not a snake_case atom"))
 
             if field.name in field_names,
-              do: raise fail.("#{inspect(model.name)} has field #{inspect(field.name)} twice")
+              do: raise(fail.("#{inspect(model.name)} has field #{inspect(field.name)} twice"))
 
             type = check_type!(field.type, names, "#{model.name}.#{field.name}", fail)
 
@@ -375,13 +378,13 @@ defmodule AtlasRuntimeBoundary.Generator.Schema do
       for holder <- models,
           holding <- holder.fields,
           model in held(holding.type),
-          do: raise fail.("#{inspect(model)} is held by #{holder.name}.#{holding.name}")
+          do: raise(fail.("#{inspect(model)} is held by #{holder.name}.#{holding.name}"))
 
       carried? = Enum.any?(capabilities, fn c -> Enum.any?(c.outcomes, &(&1.model == model)) end)
       input? = Enum.any?(capabilities, &(&1.input == model))
 
       unless carried? or input?,
-        do: raise fail.("no outcome carries #{inspect(model)} and no capability takes it")
+        do: raise(fail.("no outcome carries #{inspect(model)} and no capability takes it"))
     end
 
     # An input takes one byte stream: its second :stream field fails at its line.
@@ -435,47 +438,60 @@ defmodule AtlasRuntimeBoundary.Generator.Schema do
   defp validate_capabilities!(capabilities, models) do
     {capabilities, _seen} =
       Enum.map_reduce(capabilities, {MapSet.new(), %{}}, fn capability, {seen, outcomes_seen} ->
-        fail = &CompileError.exception(file: capability.file, line: capability.line, description: &1)
+        fail =
+          &CompileError.exception(file: capability.file, line: capability.line, description: &1)
+
         name = capability.name
         opts = capability.opts
 
-        unless snake?(name), do: raise fail.("capability #{inspect(name)} is not a snake_case atom")
-        if name in seen, do: raise fail.("capability #{inspect(name)} is defined twice")
+        unless snake?(name),
+          do: raise(fail.("capability #{inspect(name)} is not a snake_case atom"))
+
+        if name in seen, do: raise(fail.("capability #{inspect(name)} is defined twice"))
 
         unless Keyword.keyword?(opts) and Keyword.keys(opts) -- [:input, :outcomes, :right] == [],
-          do: raise fail.("capability #{inspect(name)}: the options are input:, outcomes: and right:")
+          do:
+            raise(
+              fail.("capability #{inspect(name)}: the options are input:, outcomes: and right:")
+            )
 
         input = opts[:input]
 
         unless is_nil(input) or input in models,
-          do: raise fail.("capability #{inspect(name)} takes #{inspect(input)}, which is no model")
+          do:
+            raise(fail.("capability #{inspect(name)} takes #{inspect(input)}, which is no model"))
 
         right = opts[:right]
 
         unless snake?(right),
-          do: raise fail.("capability #{inspect(name)} needs right: <a snake_case atom>")
+          do: raise(fail.("capability #{inspect(name)} needs right: <a snake_case atom>"))
 
         outcomes = opts[:outcomes]
 
         unless Keyword.keyword?(outcomes) and outcomes != [],
-          do: raise fail.("capability #{inspect(name)} needs outcomes: [outcome: model or nil]")
+          do: raise(fail.("capability #{inspect(name)} needs outcomes: [outcome: model or nil]"))
 
         {outcomes, {_names, outcomes_seen}} =
           Enum.map_reduce(outcomes, {MapSet.new(), outcomes_seen}, fn {outcome, model},
                                                                       {names, all} ->
             unless snake?(outcome),
               do:
-                raise fail.(
-                  "capability #{inspect(name)}: outcome #{inspect(outcome)} is not snake_case"
+                raise(
+                  fail.(
+                    "capability #{inspect(name)}: outcome #{inspect(outcome)} is not snake_case"
+                  )
                 )
 
             if outcome in names,
-              do: raise fail.("capability #{inspect(name)} has outcome #{inspect(outcome)} twice")
+              do:
+                raise(fail.("capability #{inspect(name)} has outcome #{inspect(outcome)} twice"))
 
             unless is_nil(model) or model in models,
               do:
-                raise fail.(
-                  "capability #{inspect(name)}: outcome #{outcome} carries #{inspect(model)}, which is no model"
+                raise(
+                  fail.(
+                    "capability #{inspect(name)}: outcome #{outcome} carries #{inspect(model)}, which is no model"
+                  )
                 )
 
             case Map.fetch(all, outcome) do
@@ -484,9 +500,9 @@ defmodule AtlasRuntimeBoundary.Generator.Schema do
 
               {:ok, other} ->
                 raise fail.(
-                  "outcome #{inspect(outcome)} carries #{inspect(model)} here and #{inspect(other)} elsewhere; " <>
-                    "an outcome means the same in every capability"
-                )
+                        "outcome #{inspect(outcome)} carries #{inspect(model)} here and #{inspect(other)} elsewhere; " <>
+                          "an outcome means the same in every capability"
+                      )
 
               :error ->
                 :ok
@@ -509,11 +525,17 @@ defmodule AtlasRuntimeBoundary.Generator.Schema do
     do: __fail__(second.file, second.line, "invalid_input is declared twice")
 
   defp validate_invalid_input!([entry], capabilities, models) do
-    fail = &CompileError.exception(file: entry.file, line: entry.line, description: "invalid_input: " <> &1)
+    fail =
+      &CompileError.exception(
+        file: entry.file,
+        line: entry.line,
+        description: "invalid_input: " <> &1
+      )
+
     %{outcome: outcome, opts: opts} = entry
 
     unless Keyword.keyword?(opts) and Keyword.keys(opts) -- [:set, :detail] == [],
-      do: raise fail.("the options are set: and detail:")
+      do: raise(fail.("the options are set: and detail:"))
 
     model_name =
       case for(c <- capabilities, o <- c.outcomes, o.name == outcome, do: o.model) do
@@ -526,7 +548,7 @@ defmodule AtlasRuntimeBoundary.Generator.Schema do
     set = Keyword.get(opts, :set, [])
     detail = Keyword.get(opts, :detail)
 
-    unless Keyword.keyword?(set), do: raise fail.("set: is [field: value]")
+    unless Keyword.keyword?(set), do: raise(fail.("set: is [field: value]"))
 
     for {name, value} <- set do
       case fields[name] do
@@ -535,15 +557,17 @@ defmodule AtlasRuntimeBoundary.Generator.Schema do
 
         %{type: type} ->
           unless fixed_value?(type, value),
-            do: raise fail.("#{model_name}.#{name} cannot be #{inspect(value)}")
+            do: raise(fail.("#{model_name}.#{name} cannot be #{inspect(value)}"))
       end
     end
 
     if detail != nil do
       unless match?(%{type: :string}, fields[detail]),
-        do: raise fail.("detail: #{inspect(detail)} is no string field of #{inspect(model_name)}")
+        do:
+          raise(fail.("detail: #{inspect(detail)} is no string field of #{inspect(model_name)}"))
 
-      if Keyword.has_key?(set, detail), do: raise fail.("#{inspect(detail)} is both set and detail")
+      if Keyword.has_key?(set, detail),
+        do: raise(fail.("#{inspect(detail)} is both set and detail"))
     end
 
     for {name, %{required: true}} <- fields, not Keyword.has_key?(set, name), name != detail do
@@ -562,15 +586,19 @@ defmodule AtlasRuntimeBoundary.Generator.Schema do
   # The type as kept in the schema; fails on an unknown or malformed one.
   defp check_type!({:list, @stream}, _models, at, fail),
     do:
-      raise fail.("#{at} is a list of :stream; a :stream is allowed only as a direct field of an " <>
-        "input or outcome model")
+      raise(
+        fail.(
+          "#{at} is a list of :stream; a :stream is allowed only as a direct field of an " <>
+            "input or outcome model"
+        )
+      )
 
   defp check_type!({:list, inner}, models, at, fail),
     do: {:list, check_type!(inner, models, at, fail)}
 
   defp check_type!({:map, inner}, _models, at, fail) do
     unless inner in @primitives,
-      do: raise fail.("#{at} is a map of #{inspect(inner)}; a map holds a primitive type")
+      do: raise(fail.("#{at} is a map of #{inspect(inner)}; a map holds a primitive type"))
 
     {:map, inner}
   end
@@ -581,20 +609,20 @@ defmodule AtlasRuntimeBoundary.Generator.Schema do
                values,
                &(is_atom(&1) and not is_nil(&1) and not is_boolean(&1) and &1 != :"")
              ),
-           do: raise fail.("#{at}: an enum is {:enum, [atom]}, with at least one atom")
+           do: raise(fail.("#{at}: an enum is {:enum, [atom]}, with at least one atom"))
 
-    if Enum.uniq(values) != values, do: raise fail.("#{at}: an enum lists a value twice")
+    if Enum.uniq(values) != values, do: raise(fail.("#{at}: an enum lists a value twice"))
     type
   end
 
   defp check_type!({:one_of, members, opts}, models, at, fail) do
     unless Keyword.keyword?(opts) and Keyword.keys(opts) == [:tag] and snake?(opts[:tag]),
-      do: raise fail.("#{at}: a one_of is {:one_of, [model], tag: atom}")
+      do: raise(fail.("#{at}: a one_of is {:one_of, [model], tag: atom}"))
 
     unless is_list(members) and length(members) >= 2,
-      do: raise fail.("#{at}: a one_of lists at least two models")
+      do: raise(fail.("#{at}: a one_of lists at least two models"))
 
-    if Enum.uniq(members) != members, do: raise fail.("#{at}: a one_of lists a model twice")
+    if Enum.uniq(members) != members, do: raise(fail.("#{at}: a one_of lists a model twice"))
 
     for member <- members, member not in models do
       raise fail.("#{at}: one_of member #{inspect(member)} is no model")
@@ -604,7 +632,7 @@ defmodule AtlasRuntimeBoundary.Generator.Schema do
   end
 
   defp check_type!({:one_of, _members}, _models, at, fail),
-    do: raise fail.("#{at}: a one_of is {:one_of, [model], tag: atom}")
+    do: raise(fail.("#{at}: a one_of is {:one_of, [model], tag: atom}"))
 
   defp check_type!(type, _models, _at, _fail) when type in @primitives, do: type
   defp check_type!(@stream, _models, _at, _fail), do: @stream
@@ -612,7 +640,7 @@ defmodule AtlasRuntimeBoundary.Generator.Schema do
   defp check_type!(type, models, at, fail) do
     if is_atom(type) and type in models,
       do: type,
-      else: raise fail.("#{at} has unknown type #{inspect(type)}")
+      else: raise(fail.("#{at} has unknown type #{inspect(type)}"))
   end
 
   defp inner({:list, type}), do: inner(type)

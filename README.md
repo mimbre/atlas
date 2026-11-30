@@ -46,11 +46,39 @@ The BEAM side runs the system. rela describes it. Entities, schemas, flows and t
 
 ## Develop
 
-You need Erlang and Elixir at the versions in `.tool-versions`, and Go for the Runtime CLI. The end-to-end test also needs tmux, `python3` and `curl`.
+You need Erlang and Elixir at the versions in `.tool-versions`, and Go for the Runtime CLI. CI pins the same Elixir patch (1.18.6) so its formatter agrees with local worktrees; install the listed Elixir build before checking or committing. The end-to-end test also needs tmux, `python3` and `curl`.
 
 Generated targets (the model's Rela project and diagrams, Control's `blocks.json` and Swift package, the Runtime's and Code's JSON) are build output: they are not kept in git and nothing compares them. `bin/generate` writes them all from this checkout's contracts, `bin/generate model atlas` only those; run it after a fresh clone and after changing a contract or the model. The model's needs the pinned rela, which it installs into `${XDG_CACHE_HOME:-~/.cache}/atlas/rela-<version>` when missing. A deploy, `atlas-ops restart`, `bin/atlas-dev` and `bin/check` run it themselves.
 
 `bin/check` runs every Linux job of CI here, in about 7 minutes on the Mac mini, offline: run it before handing work over (`bin/check beam` for one job, `bin/check --fast` for the static checks only). It needs what an agent's sandbox cannot install: the pinned rela in `~/.cache/atlas`, `rg`, and the Python packages of `platform/atlas_facts/rela/scripts/requirements.txt`; it says which is missing.
+
+Credo's locked dependencies are isolated from the applications. From the repository root:
+
+```sh
+(cd tools/credo && mix deps.get)
+python3 tools/credo/check.py all
+python3 tools/credo/check.py staged
+```
+
+`all` reports all Credo findings in the **index**, including the existing baseline; it
+exits 1 if there are any. `staged` is the Git-agent commit check: it compares the complete
+indexed snapshot with HEAD and exits 1 for newly reported findings, 0 if none, and 2 on
+tool or source parsing errors. It ignores unstaged changes. Both use Credo's default
+checks at all priorities, on tracked `.ex` and `.exs` files under `platform/` and
+`products/`, excluding `tmp`, `deps`, `_build`, `generated` and hidden directories.
+Untracked files and generated/dependency output are not analyzed. No hook is installed
+by this tooling; Git-agent hook setup must invoke the `staged` command separately.
+
+The baseline is HEAD, not a list of suppressed rules. For unchanged source lines the
+gate maps staged line numbers back to HEAD before comparing reported fields and
+preserving duplicate counts. For cyclomatic complexity and struct field count only, a
+matched finding may report a lower value; higher values still fail. A changed line, or a
+finding without a line in a changed file, is treated as new. Repeated identical lines
+can map ambiguously, and a genuinely new finding indistinguishable from a baseline
+finding at the mapped location cannot be
+distinguished. Both snapshots are analyzed in full so cross-file checks have context;
+this costs more than checking changed files alone. Test the integration with
+`python3 -m unittest tools/credo/test_check.py` after fetching dependencies.
 
 ```sh
 bin/generate                                               # every generated target
@@ -66,15 +94,83 @@ node --test platform/ops/ci/tested-tree.test.mjs           # CI's tested-tree re
 ```
 
 Git-agent pre-push can run `ruby platform/ops/dialyzer/check.rb` after `bin/generate`.
-It analyzes each tracked Mix project in the dev environment, with the platform apps
-analyzed together in the software factory umbrella. Dialyxir and its dependencies are
+It analyzes tracked Mix projects in the dev environment, with the platform apps
+analyzed together in the software factory umbrella. The dependency-only Credo tool is
+skipped while it has no application source. Dialyxir and its dependencies are
 locked separately under `platform/ops/dialyzer`; project dependencies must be available
 from Hex (or its offline cache). Install the repository's Erlang/OTP and Elixir versions,
 including Erlang's Dialyzer application, and provide writable Mix home and project build
-directories. Dialyxir builds core PLTs in Mix home and per-project PLTs in the build
-directories; the first run can take substantially longer and subsequent runs check them.
+directories. Pass one or more tracked Mix project paths after `check.rb` to analyze only
+those projects. Dialyxir includes compile-time-only dependencies in the PLT, builds core
+PLTs in Mix home and per-project PLTs in the build directories; the first run can take
+substantially longer and subsequent runs check them.
 Findings and missing prerequisites fail the check; this does not change Runtime's
 `bin/check` or install a Git hook.
+
+### Shared Control fixtures
+
+For offline client presentation work, run the read-only JSON-lines Control endpoint from
+the repository root (Elixir/Mix and the software factory dependencies are required):
+
+```sh
+bin/generate atlas model
+(cd products/software_factory && MIX_ENV=test mix deps.get && MIX_ENV=test mix run --no-start ../../tools/control-fixtures/product_generate.exs ../../tools/control-fixtures/.generated/product.json)
+python3 tools/control-fixtures/server.py --scenario decision --port 4747
+python3 -m unittest discover -s tools/control-fixtures -p 'test_server.py'
+```
+
+`bin/generate atlas` produces
+`platform/atlas_control/backend/targets/fixtures/fixtures.json` from the BFF spec.
+For every block, markup and model it includes required-only and all-present specimens,
+each optional field present alone and absent alone, and per-field representative values
+against the all-present specimen: short/normal/long intent-bearing strings, empty/one/
+three-member lists and maps, both booleans and zero/one integers. The JSON also records
+each entry's optional field names. `AtlasBFF.Targets.Fixtures.Variants.combinations(entry)`
+lazily enumerates all $2^n$ local presence masks; `combine(entry, present, overrides)`
+constructs one mask and can select generated value cases for several fields at once.
+For nested interactions, `AtlasBFF.Targets.Fixtures.Combinations.stream(schema, kind, name)`
+lazily combines optional fields and finite value choices recursively, including each
+member of a 0/1/3-element list or map independently. In the contract project, for example,
+`mix atlas.fixtures --kind block --name item --offset 0 --limit 20` emits JSON lines; kinds
+are `block`, `markup`, or `model`. `--max-depth` defaults to 8 and can be raised for
+recursive model structures. Large offsets and complete traversals still take time.
+No exponential cross-product is written eagerly, and finite texts, numeric values,
+map keys and collection lengths do not exhaust values. Markdown-capable text includes
+explicit `plain` and `markdown` syntax as well as omission.
+
+The same fixtures embed selected direct nested model examples (required/full, text,
+syntax and collection values), with other ancestor fields at their defaults. Nested
+collections include empty and one-member examples; three-member boundaries are supplied
+by the containing field's local cases. These bounded examples do not cover all optional
+combinations or recursively vary every ancestor and descendant together.
+
+The schema does not declare enum domains, action-key grammars, routable targets or other
+cross-field semantics, so these are structural specimens, not operational pages or
+real-server checks.
+
+The separate operational replay path below uses synthetic facts through the real product
+model and BFF, with a local in-process Bus and test FakeStore. It writes native pages and
+boot shells for replay; it does not use the structural specimens as production content.
+Neither generation nor replay starts a Control, Facts, Rela or Flow server or reads
+production environment configuration. Regenerate the product artifact after BFF,
+product model or fixture-data changes. Contract versions in the artifact and hello are
+provenance; a difference alone does not reject replay or a client.
+
+Choose `decision`, `scene`, `todo`, `lists`, `assigned`, or `empty`; the selected scenario is the
+initial page, and the fixture tabs link the other examples. `assigned` includes synthetic read
+and unread rows for client presentation work, not persisted inbox state. In the TUI, `*` marks
+unread rows alongside the independent selection arrow; read titles are muted. Rows without a
+read state retain their previous appearance, and kind glyphs still carry status colours.
+Connect either client to `127.0.0.1:4747` in the `test` environment. A Console-surface hello receives Control's
+actual Console action projection; a native hello receives the same unprojected content.
+The fixture implements hello, boot, open and refresh only. It explicitly rejects unknown
+pages and operations, including submits: the visible examples do not write any data and
+are not a substitute for real-server or mutation verification. Stop it with Ctrl-C.
+The To-Do routes use the product's `/k/to_do` kind. Long Scene content and the empty Issue
+list are synthetic facts rendered by the same BFF, not handwritten block JSON. Only the
+fixture's listed targets are navigable; submissions and unrelated targets are refused.
+To check the BFF pages and Console projection independently, run
+`cd products/software_factory && MIX_ENV=test mix run --no-start ../../tools/control-fixtures/product_pages_test.exs`.
 
 Four commands, each with its own purpose:
 
@@ -89,6 +185,14 @@ They work on prod by default. Pass `--env test` to work on test. Scripts, tests 
 atlas tui --env test           # open the Console on test
 atlas-ops status --env test    # what runs, and which build
 ```
+
+In the Console, a work item's captured inbox occurrences are recorded as read by
+Control after its content stays visible in the active terminal for two seconds.
+In a wide TUI, the list selection only previews the item; move focus into its page
+with Right or Enter to start the interval. Returning focus to the list cancels it.
+If the terminal narrows while a preview is shown, Enter opens it without navigating away.
+Navigating away, hiding the content or losing terminal focus also cancels it.
+Read state belongs to the configured viewer and is shared with their other clients.
 
 ## Read more
 

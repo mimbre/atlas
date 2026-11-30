@@ -15,7 +15,16 @@ Dir.chdir(root) do
   # These apps are analyzed together through the software factory umbrella.
   umbrella_apps = %w[atlas_bus atlas_code atlas_control atlas_facts atlas_flow atlas_gates atlas_learn atlas_runtime]
   projects.reject! { |path| umbrella_apps.any? { |app| path == "platform/#{app}" } || path == 'platform/ops/dialyzer' }
+  # Credo's dependency-only Mix project has no application BEAMs to analyze.
+  if Dir.glob(File.join(root, 'tools/credo/lib/**/*.ex')).empty?
+    projects.delete('tools/credo')
+  end
   abort 'dialyzer: no Mix projects found' if projects.empty?
+  unless ARGV.empty?
+    unknown = ARGV - projects
+    abort "dialyzer: unknown or non-analyzable projects: #{unknown.join(', ')}" unless unknown.empty?
+    projects &= ARGV
+  end
 
   def run(*command, dir:)
     puts "+ (cd #{dir} && #{command.join(' ')})"
@@ -38,7 +47,9 @@ Dir.chdir(root) do
     :code.add_paths(paths)
     Code.prepend_paths(System.argv())
     config = Mix.Project.config()[:dialyzer] || []
-    config = config |> Keyword.put(:no_umbrella, true) |> Keyword.update(:plt_add_apps, [:mix], &Enum.uniq([:mix | &1]))
+    children = if Mix.Project.umbrella?(), do: Enum.map(Mix.Dep.Umbrella.loaded(), & &1.app), else: []
+    compile_deps = Mix.Dep.cached() |> Enum.map(& &1.app) |> Kernel.--(children)
+    config = config |> Keyword.put(:no_umbrella, true) |> Keyword.update(:plt_add_apps, [:mix | compile_deps], &Enum.uniq([:mix | compile_deps ++ &1]))
     Mix.ProjectStack.merge_config(dialyzer: config)
     Mix.Task.run("dialyzer", ["--force-check"])
   ELIXIR

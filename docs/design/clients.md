@@ -37,10 +37,15 @@ A decision, a to-do's steps and stuck work are such stacks (`header`, `text` id 
 `text` role `error`, `option` / `instruction`, `answers`, `actions`); see
 `platform/atlas_control/backend/README.md`.
 
+In the TUI, a `text` block or item field with `syntax: "markdown"` presents headings as H1–H6
+below the page title, emphasis, lists, visible link destinations and literal fenced code.
+Links are not opened automatically, HTML is not interpreted, and unsupported syntax
+remains readable. An absent or unknown syntax retains the existing plain-text presentation.
+
 The **Machines** tab (contract 0.43.0; Runtimes in the code) is such a stack when there is
 one machine: its page is the tab's page (`header` MACHINE · its key, the state line,
-Health, Slots, Queue, Recently finished, Upgrades, Edit configuration in the toolbar and
-Details). Desired but unverified slots and an unavailable queue are marked unknown. If
+Health, Slots, Queue, Recently finished, Upgrades, Edit configuration in the toolbar, and
+standalone Identity and Versions blocks when those details are known). Desired but unverified slots and an unavailable queue are marked unknown. If
 attempts cannot be read, slot activity and recently finished work are unknown, not empty.
 Recently finished includes lost attempts even when boot repair could not establish an end time;
 these sort after dated attempts and have no invented timestamp or duration. A recent poll is
@@ -101,6 +106,9 @@ Below 80 columns a TUI row keeps its icon, key and title only. Chrome (title bar
 status and key lines) is not a column and takes the full width. Text wraps at its
 column's width.
 The focused TUI column has a primary-colour heading and a ▸ marker in both themes.
+When interactive details are under the page rather than beside it, the page column's
+heading names the details while they have focus, distinguishing focus from the
+persistently selected list row.
 
 Where the rule lives: `AtlasTui.Columns` (applied by `AtlasTui.View` and
 `AtlasTui.ConsoleView`); `WindowLayout` in BlockViews (applied by `PageView` and
@@ -121,9 +129,9 @@ Where the rule lives: `AtlasTui.Columns` (applied by `AtlasTui.View` and
 | Other actions (`actions`) | The opened item's in the window's toolbar at the right, never on the page, in this order at the same spacing: its actions (Update first), then its `other` answers in Control's order (each taken as its key takes it: its call, else its page or note form), then Delete last; each its SF Symbol (edit `pencil`, question `questionmark.bubble`, hand_over `person.and.arrow.left.and.arrow.right`, delegate `arrow.uturn.backward`, faults `exclamationmark.triangle`, …) in the primary colour, Delete's red; Update and Delete their icon alone, every other its short label too (Ask, Delegate, Hand to, Failures), whatever the toolbar's display setting; its tooltip Control's `help`, else its label. The same in the page's context menu and the Actions menu; none when nothing is open. Elsewhere (a sheet) one row of quiet icon buttons. A dangerous one opens Control's confirm | In the answers' key line, muted, after the answers (else a key line of its own) |
 | What went wrong (`text` role `error`) | Prism's `MessageBar` in danger: label as heading, text under it | A card, label as a heading in the error colour over its text |
 | Details (part `details`/`related`) | Own column, or a recessed card (grey5) under the page | Own column, or a compact card under its heading at the page's end |
-| Row card (list row) | A small card: the kind's icon (grey; primary on the selected card while the list has the focus), kind and key in small caps (`DECISION · D-0104`) and age, the title on at most a few lines, the state under it on a line of its own; no status dot | One line: status-coloured kind icon, key, age, title (state dropped below 80) |
+| Row card (list row) | A small card: the kind's icon (grey; primary on the selected card while the list has the focus), kind and key in small caps (`DECISION · D-0104`) and age, the title on at most a few lines, the state under it on a line of its own; no status dot | One line: kind icon, key, age, title (state dropped below 80). Inbox unread icons are primary and read icons quiet; `*` marks unread independently of selection |
 | Kind icon (row, `header`, `panel`, sidebar tab and group `icon`) | One SF Symbol per kind, the same everywhere (names what it shows, never the kind: `scales` for a decision `checkmark.seal`, `checklist` for a to-do `checklist`, `frame` `rectangle.stack`, `route` `list.bullet.rectangle`, `ticket` `smallcircle.filled.circle`, …); an unknown name draws none and keeps its place on a card | Filled glyphs for common kinds (`scales` `◆`, `checklist` `■`, `frame` `▰`, `route` `▲`); an unknown kind with a known tone uses a dot |
-| Status / age (row `tone`, `since`) | No dot: the state line says it in words; age as `15d`, `6h`, `46m`, `today` | The kind icon carries the tone, including when selected; age uses the same compact form |
+| Status / age (row `tone`, `since`) | No dot: the state line says it in words; age as `15d`, `6h`, `46m`, `today` | Inbox rows carry status colour on the key, keeping the kind icon for read state; other rows keep status on the kind icon. Age uses the same compact form |
 
 Tones (Control decides, the client only shows): red needs the viewer, orange under way,
 blue planned or waiting, green done. An unknown tone uses the row's text colour.
@@ -154,7 +162,7 @@ blue planned or waiting, green done. An unknown tone uses the row's text colour.
 | Section and details headings | `title6` (20); aligned with their cards, and with the main content when alongside |
 | Labels (a field's label, the selected panel row, a check's name, a plan step's name; sidebar tabs, the sidebar's icons) | `label` (16) |
 | Eyebrows in small caps (`TO DO FOR YOU · TD-12`), a route's parts, a state chip; the person's name (in the sidebar's foot) | `labelsmall` (14) |
-| Meta lines (a byline, "Asked:", "By", "Sending…", an empty list; a row card's top line, age and state; the sidebar's foot: the assistant line under the person's name when Control sends one ("assistant: coordinator"), then on one line the environment (production as the plain word "Production", no tag; any other environment as a small Prism warning tag, its name capitalised: "Test") · the connection in plain words, the last notice in its popover) | `caption` (14) |
+| Meta lines (a byline, "Asked:", "By", "Sending…", an empty list; a row card's top line, age and state; the sidebar's foot: the environment (production as the plain word "Production", no tag; any other environment as a small Prism warning tag, its name capitalised: "Test") · the connection in plain words, the last notice in its popover) | `caption` (14) |
 | The sidebar's section headings (WORK, BROWSE: eyebrows as a card's top line, uppercase, spaced, muted, more space above) | `labelsmall` |
 | A count's badge in the sidebar | `captionsmall` (12), strong |
 | Native buttons (a sheet's Cancel, Save, Confirm, Run; the page's and the toolbar's actions) | the system's control font: see the gaps |
@@ -187,7 +195,7 @@ nothing about an action, only how it is triggered.
 | Main answer | the first of `answers` (or an option's Choose): the next step | `primary` button (success) | key in green |
 | Decline | weight `decline` (`no`, deprecated): Won't do, Decline, Decline all | `secondary` button; Decline all under several alternatives (icon `decline`) a quiet `plain` button with a blue `xmark.circle`; one with `note` opens the note form on click, its label unchanged | key in the primary colour; its label stays unchanged when a note is needed |
 | Other answer | weight `other`: Ask, Delegate (a decision, D-0106: its form chooses the proposer or another person), Pick up | the opened item's in the window's toolbar after its actions, its icon and short label; in a sheet a `plain` button with its icon | in the key line, in order |
-| Other action | the `actions` block: change, hand over, delete, create under, Failures… (test only) | the opened item's in the window's toolbar, never a button on the page; its icon in the primary colour (dark: PrismDarkGap's readable primary), Delete red and last | muted in the key line |
+| Other action | the `actions` block: change, hand over, delete, create under, Failures… (test only) | the opened item's in the window's toolbar, never a button on the page; its icon in the primary colour (dark: PrismDarkGap's readable primary), Delete red and last, Remove red with a trash icon | muted in the key line |
 
 - **Mac**: the main answer and the decline as buttons at the page's bottom; everything
   else for the opened item (its actions and `other` answers) in the window's toolbar at the

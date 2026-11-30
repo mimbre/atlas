@@ -24,15 +24,20 @@ A contract compiles to one function, `__schema__/0`: plain data, documented in `
 | `AtlasBFF.Targets.Server` | compile time | `AtlasControl.Blocks` (`use AtlasBFF.Targets.Server, contract: AtlasBFFContract.Contract`): a builder macro per block, model and kind of markup, and `view_model/2`. |
 | `AtlasBFF.Targets.Client` | compile time | `AtlasTui.Blocks`: a struct per block, model and kind of markup, `decode/1` with a fallback, and `view_model/1`. |
 | `AtlasBFF.Targets.Json` | file | `platform/atlas_control/backend/targets/json/blocks.json`, the contract as data for clients in other languages. Never edit it. |
+| `AtlasBFF.Targets.Fixtures` | file | `platform/atlas_control/backend/targets/fixtures/fixtures.json`: schema-derived block, markup, model and wire specimens, including bounded nested presence/value examples. These exercise structural decoding, not semantic rendering or business behavior. See [coverage boundaries and operational replay](../../../README.md#shared-control-fixtures). |
 | `AtlasBFF.Targets.Swift` | file | `platform/atlas_control/backend/targets/swift/`, the Swift package `AtlasControlKit` (macOS 14 and iOS 17, Foundation only, Swift 6): a `Codable`, `Sendable`, `Equatable` type per model, block and kind of markup; `Block` and `MarkupEntry` with a `Fallback` for what it cannot show (its `Fallback.Reason` a case and a path, not text); `Page` with `path(_:)` and `match(_:)`; the messages of each channel the endpoints name (`ControlRequest`, `ControlMessage`, `SteerRequest`, `SteerMessage`), keyed on `op`, a received one `unknown` or `undecodable` rather than a throw; `Contract.version`; and its tests. Never edit it; only `Tests/Fixtures/` is kept by hand. |
 
 Control and the TUI depend on the contract by path, and read it when they compile: changing the contract recompiles them, and no Elixir code is generated into files. Clients on Apple's platforms use the Swift package: `mix atlas.gen` writes it with `blocks.json`, CI builds and tests it on macOS (`swift build`, `swift test`) and builds it for iOS, and a release publishes it to github.com/mimbre/atlas-swift, tagged with the contract's version, which the Apple clients depend on. It holds generated code only, plus the message lines in `Tests/Fixtures/<channel>/{sent,received}.jsonl` that its tests decode and round-trip: lines a Control test session sent and received, on the neutral model of Control's tests. Those fixtures are the only files of `targets/` kept in git. A transport and the apps are hand-written and live elsewhere ([Apple clients](../../../docs/design/apple-clients.md)).
+
+The recorded handshake `spec` is capture provenance, not a compatibility check. Fixture
+tests decode and round-trip the recorded messages against the current generated types;
+they do not require the recorded version to equal the current contract version.
 
 A block in the contract:
 
 ```elixir
 defblock :form do
-  field :title, :string, required: true
+  field :title, :string, required: true, intent: :title
   field :inputs, {:list, :input}, required: true
   field :submit_label, :string, required: true
   field :submit_to, :string, required: true
@@ -41,12 +46,20 @@ defblock :form do
 end
 ```
 
-Types are `:string`, `:integer`, `:boolean`, a model (`defmodel`), or `{:list, type}`. A mistake fails the build and points at its line:
+Types are `:string`, `:integer`, `:boolean`, a model (`defmodel`), or `{:list, type}`.
+String fields and lists of strings can declare advisory `intent: :label`, `:title`,
+or `:body`, describing short labels, concise headings, or longer prose per string
+without a numeric limit. A field with
+`syntax: :markdown` supports Markdown when its containing wire value opts in with
+`syntax: "markdown"`; the annotation itself does not make every value Markdown.
+These field annotations appear in the shared schema and generated `blocks.json`,
+not as extra properties on each wire value. Page markup is independent.
 
-- in the contract: an unknown type, a name or field defined twice, a block that holds a block, a field that holds markup, a name that is not snake_case, an option other than `required:`, a missing `version`;
+A mistake fails the build and points at its line:
+- in the contract: an unknown type, a name or field defined twice, a block that holds a block, a field that holds markup, a name that is not snake_case, invalid field options, a missing `version`;
 - in Control's code: a builder call (`Blocks.form(title: ..., ...)`) that leaves out a required prop or names one the block does not have. The builders are macros, so a caller writes `require AtlasControl.Blocks, as: Blocks`. A wrong value, or a required prop that is `nil` at run time, raises when the block is built.
 
-Change the contract and commit it. The targets are build output, not kept in git (`targets: [json: "../targets/json", swift: {"../targets/swift", package: "AtlasControlKit", version_field: "spec"}]` in `platform/atlas_control/backend/contract/config/config.exs`): `bin/generate atlas` (or `mix atlas.gen` here) writes them where a build needs them, and nothing compares them with earlier output. Every generated file starts with a header that says so and names the contract file; `mix atlas.gen` never overwrites a file without it, and removes a generated file no target writes any more. Then check the TUI still knows every block and kind of markup (`AtlasTui.View.known/0`; its tests fail otherwise).
+Change the contract and commit it. The targets are build output, not kept in git (`targets: [json: "../targets/json", swift: {"../targets/swift", package: "AtlasControlKit"}]` in `platform/atlas_control/backend/contract/config/config.exs`): `bin/generate atlas` (or `mix atlas.gen` here) writes them where a build needs them, and nothing compares them with earlier output. Every generated file starts with a header that says so and names the contract file; `mix atlas.gen` never overwrites a file without it, and removes a generated file no target writes any more. Then check the TUI still knows every block and kind of markup (`AtlasTui.View.known/0`; its tests fail otherwise).
 
 The DSL is plain macros, not Spark: a contract of a few blocks, models and kinds of markup needs only entries, typed fields and a handful of checks, and plain macros keep it without a dependency.
 
@@ -80,10 +93,17 @@ Control sends a view model, not a data model: its **content**, a flat list of bl
 | `panel` | where its owner decides, as the model's `panel` for the state declares it: a heading (what is asked: to accept, to merge), a title and an aside, a byline (parts, one with the age of the work), what it is judged on (items, each with details; checks with their state; a framed box) and the answers, each the page's action of the same key (a yes, or a no given with a note) | select an item and open it; answer by key; open what it refers to (its actions and links) |
 | `header` | a page's own heading, first in a stack of simple blocks: an eyebrow (what is asked: TO DO FOR YOU), the fact's key and a title | — |
 | `text` | a paragraph: a label (Why), its text and, with `since`, how long ago that was; `role` error: what went wrong | — |
+| `unknown` | optional `title`, `text` and `lines`, shown in that order using the same plain fallback as an unrecognized block; with no words, the unknown-block placeholder | — |
 | `instruction` | one numbered step of instructions, in full: its number and its lines in the order written (`instruction_line`: `text`, `command` or `route`) | copy a command |
 | `answers` | the page's answers, each on its key (`panel_answer`; one may ask a note), each with its `weight`: `main` (exactly one per page, the positive answer: Done, Accept, Retry), `decline` (at most one: Won't do, Not accepted, Decline, Decline all; `no` before contract 0.38.0, deprecated, means the same) or `other` (contract 0.36.0); a client styles an answer by its weight, never by its note; `detail` a short explanation shown with it, `button` what a button says when not its label (no `…`; contract 0.38.0); `icon` what it does, by name (question, hand_over, delegate, decline: Decline all under several alternatives; contract 0.39.0), shown as an action's icon is, none for a name the client does not know; `help` what it does in full, a client's tooltip (contract 0.41.0) | answer by key |
-| `actions` | what else can be done with the page's subject (change it, hand it over, delete it, create under it; in the test environment `! Failures…`, icon `faults`, last), each an `action` on its key with its `icon` (edit, hand_over, delete, create, open, faults; contract 0.36.0), below the answers and quieter than they are; never one of the page's own actions; none, no block (contract 0.34.0, in place of More…); the Mac app shows the opened item's in the window's toolbar | open it by key or button |
+| `actions` | what else can be done with the page's subject (change it, hand it over, delete it, create under it; in the test environment `! Failures…`, icon `faults`, last), each an `action` on its key with its `icon` (edit, hand_over, delete, remove, create, open, faults; contract 0.36.0), below the answers and quieter than they are; never one of the page's own actions; none, no block (contract 0.34.0, in place of More…); the Mac app shows the opened item's in the window's toolbar | open it by key or button |
 | `option` | one option to adopt of a decision: its number, text, a badge in its tone (★ Recommended; on one its decider added when declining, `melle's alternative`), its Rule and Consequences (each only when it has a text: an alternative its proposer has not worked out yet has neither) and its own answer (`panel_answer`: Choose; the recommended `main`, another `other`); `alone` the only proposal (no badge; clients show no number), answered by the answers' Accept (contract 0.38.0: a decline is no option but the answers' Decline or Decline all) | answer it by its key or button; select options with the arrows, Enter answers the selected one; `0` the recommended one |
+
+Text blocks may carry `props.syntax: "markdown"`; a labelled value in an item's
+`props.fields` may carry `syntax: "markdown"`. Either opts that text into Markdown.
+An absent or unknown syntax is plain text. Version 0.47.0 replaces the 0.46.0 `format` key without an alias: mixed versions show Markdown as plain text until both sides are updated. Markdown headings are subordinate to the
+page title; fenced code is displayed, not executed, arbitrary HTML is not rendered,
+and links open only http or https URLs. Unmarked text remains plain.
 
 Models that blocks hold: `action` (label, key, to, icon, help), `link` (label, key, url), `row` (id, label, detail, to, links, key, pending, tone, since), `pair`, `input` (with `shown_when`), `choice` (with `help`), `step` (n, label: the title of the form it fills, state, why, detail, inputs: that form's inputs with the step's values). No block holds another block; grouping is markup.
 
@@ -110,7 +130,7 @@ Markup says what a stretch of blocks means, never how it looks. Each client turn
 | Kind | Props | Means | The TUI draws |
 |---|---|---|---|
 | `part` | `title`, `role` (`main`, `related`, `todo`) | a top-level division of a view: `main` is the item itself, `related` what it links to, `todo` what its owner is to do (only for the owner, first; IS-Atlas-54). Parts do not nest in parts; sections nest in parts | a box with its title. Two or more parts over a whole page: side by side from 120 columns, else one above the other with the related part given room first; each with its own room and scrolling, tab moves the focus between them |
-| `section` | `title`, `collapsible` | a titled stretch; a collapsible one may be folded | a heading with a rule, above its blocks; a collapsible one is folded (its heading, marked ▸) until the page's `sections_toggle` action unfolds it (▾), and its lists' rows are out of the selection while folded |
+| `section` | `title`, `collapsible` (legacy) | a titled stretch | a heading with a rule, above its always-visible blocks |
 | `highlight` | `tone` (info, ok, error, pending) | the blocks in a tone | not yet: its blocks show as they are |
 
 On the wire an entry is `{"kind": "section", "start": "<block id>", "end": "<block id>", "props": {...}}`, covering `start` to `end`, both included, with `"group"` on the pieces of split markup.
@@ -129,19 +149,79 @@ A page where its owner decides (the to-do has answers: accept what is proposed u
 
 When the kind's `panel` (in the model, per state of its work; `RelaDSL.Description`) declares one for the state the work is in, that page opens with the `panel` block (block id `panel`) instead of the `todo` line, also without answers (Merge it). Control fills its texts from the fact, the facts that point at it and the latest of its records (`records`: by key, with `where` values), in the model's words; a value that is not recorded leaves its byline part out and shows "—" elsewhere. The facts it lists as items are not listed again below it; its links replace the item's of the same key.
 
+A panel may declare `detail_groups`: ordered titles with field and relation names. Control emits each populated group as a standalone item, then an item retaining ungrouped pairs and links; related lists stay accessible. For Use case Plan acceptance these groups are Use case, Plan discussion, People and Progress. Empty groups are omitted. The proposal panel, its full-proposal action, the owner's answers and other viewers remain unchanged.
+Issue uses the shared block page in every workflow state for every viewer: its description and linked pull requests lead, followed by Issue, Pull request and Build and checks detail groups. Its owner's Merge panel or stuck-work choices remain available when applicable; other viewers do not receive those controls.
+
 Every action and answer Control sends says what it does in full (`help`, contract 0.41.0), which a client shows as its tooltip (without it, its label): the model's words for its own (an answer's, an action's or a relation action's `help:`), else its label; Control's for the rest (Update, Delete, Create, Pick up, Hand over…, Retry, Remove, Failures…, Health, Workers, a list's way to another, a panel's record, Choose, Accept, Decline all). A form's input may be shown and asked only while another input holds a value (`shown_when`); a required input needs a value before a client sends the form, which keeps its submit disabled until each shown one has one, and a required choice without a `value` has nothing chosen until the user chooses. A decision's Delegate (D-0106) is one answer whose page is such a form, "Delegate D-NNNN to…": `to` (`proposer`: the proposer, who decides on the decider's behalf, `delegated_by`; or `other`) and `whom` (shown when `to` is `other`, labelled as the kind the description's `delegate_kinds` name, its facts but the viewer; every word of the choices the model's). Submitting it sends the answer's own change, or the page's own Hand to… of its assignment to the one chosen; without a choice it offered, nothing (`Pages.delegate_submit/2`).
 
 A decision is a stack of simple blocks instead (D-0104), in place of the `todo` line or the panel: for a choice (the to-do's `choice`), `header` (id `header`: eyebrow YOUR DECISION, the key, the question) and `text` (id `why`: the rationale, no label); for stuck work (a panel with `choose`), `header` (the panel's heading and title), `text` (id `why`: its byline, `since` its age) and `text` (id `failure`: label What went wrong, role `error`, the recorded failure; "—" when none). Then one `option` block per option to adopt (ids `option-1`, `option-2`, …), the recommended one first, each with its number, text, badge (`★ Recommended` in tone success; one a decider added when declining, `by`, says whose alternative it is), its fields (a choice: Rule and Consequences, each only when it has a text; stuck work: Consequences, the panel's `details`) and its own answer: the page's action of the same key, labelled Choose. A decider's alternative is added with its title only and the note `<by>'s alternative, to be worked out by the proposer` (its `details`); its rule and consequences stay empty until its proposer works them out while revising, and Facts refuses proposing it again before (`unworded`). A decline is no card (contract 0.38.0). With one option to adopt, its card is `alone` (no answer and no badge on it) and `answers` starts with Accept (`main`, its answer) and Decline (`decline`, `note`: it opens the note form first); with more, each card has its Choose and `answers` starts with Decline all. A decision's Decline is always offered (D-0106, contract 0.39.0): its note form asks "What is your alternative?" (the input's label), with nothing beside it (no `detail`, contract 0.41.0); a definition holds alternatives only, no decline option; stuck work's decline is its option given with a note. Then in `answers` (id `answers`) the page's other next steps, each `other` (a decision: Ask and Delegate, with their `icon`; stuck work: the panel's actions first, the agent's log); `0`, the recommended option again, is in neither. Then `actions` (id `actions`) with everything else the page offers, when there is any. The item in front of the details follows, without actions.
 
-For a kind whose single-choice rule declares `details`, Control groups the named fields in model order, leaving absent fields out. Prior offer revisions show their question, rationale, recommendation, option substance, recorded content and links; revisions with identical definitions but different content remain distinct. The exact stored definition, selected definition, revision and history remain in separate blocks inside one collapsible Technical details section. A Console page exposes its existing details toggle for that section. Clients render the same part and section markup at narrow and wide widths without interpreting the kind or the stored JSON.
+For a kind whose single-choice rule declares `details`, Control groups the named fields in model order, leaving absent fields out. Prior offer revisions show their question, rationale, recommendation, option substance, recorded content and links; revisions with identical definitions but different content remain distinct. The exact stored definition, selected definition, revision and history remain in separate standalone blocks after the grouped details, with no collapsible section or nested Details card. Clients render the same blocks at narrow and wide widths without interpreting the kind or the stored JSON.
 
-Where the state shows a field as steps (the model's `section: [..., steps: true]`, a To-Do's instructions), its owner's page is a stack of simple blocks instead: `header` (id `header`: eyebrow TO DO FOR YOU, the key, the work's title), `text` (id `why`: no label, the lead paragraph with its `Why:` taken off, `since` when it came to them; none without a lead), one `instruction` per step (ids `step-1`, `step-2`, …; `AtlasControl.Steps`: each numbered line, `1.`, starts one; in a step a line starting `$ ` is a command, sent without the `$ `, and one starting `> ` a route, sent as its parts between the ` > ` (a part in double quotes is one); text without numbered steps is one step), `answers` (id `answers`: the page's next steps and its answers, each on its key), `actions` (id `actions`: everything else, when there is any), then what is judged and the details (`item`, its actions empty, in a part of role `details`, without the field the steps show). Every step is shown in full; nothing keeps which step is done. A client may copy a step's commands; that is the client's own.
+For other viewers and completed decisions, the same header and one read-only `item` per alternative show the stored offer, without answer actions. These use the existing 0.46.0 contract and work with older clients. A decision without a valid stored offer has a header and its recorded fields instead: Control does not invent an option or an outcome. Existing permitted page actions and all recorded details remain available.
 
-Kinds may declare a block page with state fields, an intro, ordered text sections and a primary child relation. Control shows its header, complete intro, populated sections, the related list and its completion count, the existing to-do or proposal panel and available actions, then the full item and other relations in Details. The existing proposal panel retains its full-proposal action. A failed child read remains visible in its list; it is not represented as an empty successful read. This changes presentation only, not the answers, authorization or stored data.
+On these read-only pages, the header and outcome are not repeated in the details, and
+empty values (including the stored `—` placeholder) are omitted. Other details, grouped
+fields, stored offer records and related lists remain in the adaptive Details part.
 
-The start page of what is assigned to the viewer (`/`) is calm; it is the shared convention for such overviews, in the vocabulary above (no block or markup of its own). It has no Overview: its tab and its groups carry the counts. It declares its groups (one per kind, only those with items), then the `list` (block id `list`) of calm rows: the item's key as the row's id (people and agents talk in keys; a client shows it first, in a column of its own) and a detail that says only, in this order, the review rule's label when the fact is to be reviewed, the short name of the flow its work is in (the model's `label:` of the subflow, such as Plan, while something is expected of its owner; never the sentence of what is expected, which the item's page says), whether it is blocked, and its deadline; never since when, why, or whose. A person's page (what is assigned, Open for you, Supervised by you; Open work, which only `atlas list` shows, follows the same rule) shows each item's key and no other technical details (runs, states): those are an agent's or a developer's, through `atlas get`. Open for you and Supervised by you follow the same rows; their Overview is titled with the model's count, which no pair repeats. On a group's page of either (one span of one flow) the group's name says the flow, so a row's detail says what the item belongs under (its parents' keys) in its place. On Supervised by you, a row that the viewer's running work is on (a task an agent runs for them) says that work, its kind and detail (such as `Task · Plan · Architect`), in place of the flow. Open work (the list of the kind the start's relation starts at) follows the same shape, with `Open` as the main count, `Unassigned` counted too when some are, and each row's detail starting with who it is with (the owner keys, or "unassigned"). The Workers list (`/workers`) follows the same shape: `Workers` as the main count, `Running` and `Needs attention` (the failed turns) only when some are; calm rows without ids; and, last, an `item` `details` titled "Technical details", a pair per worker, inside a collapsible `section` titled "Details", with the page's `sections_toggle` console action (key `d`). Clients fold a collapsible section by default. Its Overview carries the page action Health (key `h`), which opens the core's health (`/health`, IS-Atlas-117): an Overview (`Checks`, and `Late` when some are), then an `item` per group (Core, Syncs, Runtimes), a pair per check whose value starts `late · ` past its limit, and a `highlight` in tone `error` over each group with a late check.
+Standalone detail blocks and their related sections share a `Details` part. Clients can
+place that part beside the main content or below it without merging or hiding its blocks.
 
-Control decides the order of every list; a client shows rows in the order it gets them and never re-sorts them. The work lists (Assigned to you, Open for you, Supervised by you, and each of their groups) are in work order: rows with a deadline first (the `deadline` Facts presents on the work, else the field the kind's late rule names), soonest at the top; then the rest by how long each has waited (the row's `since`), oldest first, a row without one last; ties by key. Browse lists (a kind's list) keep their own order.
+Where the state shows a field as steps (the model's `section: [..., steps: true]`, a To-Do's instructions), its owner's page is a stack of simple blocks instead: `header` (id `header`: eyebrow TO DO FOR YOU, the key, the work's title), `text` (id `why`: no label, the lead paragraph with its `Why:` taken off, `since` when it came to them; none without a lead), one `instruction` per step (ids `step-1`, `step-2`, …; `AtlasControl.Steps`: each numbered line, `1.`, starts one; in a step a line starting `$ ` is a command, sent without the `$ `, and one starting `> ` a route, sent as its parts between the ` > ` (a part in double quotes is one); text without numbered steps is one step), `answers` (id `answers`: the page's next steps and its answers, each on its key), `actions` (id `actions`: everything else, when there is any), then what is judged and the details, without the field the steps show. When the kind declares page details groups, those existing pairs appear as standalone item blocks in model order, followed by an Other details block for remaining pairs and links; empty blocks are omitted. A To-Do declares Status, Outcome (note and evidence), and Assignment; product-specific references remain in Other details. Related lists follow within the details part. Every step is shown in full; nothing keeps which step is done. A client may copy a step's commands; that is the client's own.
+
+Kinds may declare a block page with state fields, an intro, ordered text sections and a primary child relation. Control shows its header, complete intro, populated sections, the related list and its completion count, the existing to-do or proposal panel and available actions, then the full item and other relations. A page may group its item pairs into ordered, titled detail blocks by field and relation; pairs not named and the item's links remain in Other details. These groups are ordinary standalone blocks, not nested or collapsible. The existing proposal panel retains its full-proposal action. A failed child read remains visible in its list; it is not represented as an empty successful read. This changes presentation only, not the answers, authorization or stored data.
+
+Fields already displayed as the page title, intro or text sections are not repeated in
+its detail blocks; unshown fields and links remain available there.
+
+Next steps in an answers block or choice are not repeated on a details item, keeping
+Console key bindings unambiguous. Panel answers retain their page actions for Console.
+
+The primary child list carries its heading; each other related list takes its heading
+from its section, not a second list title. This applies to empty and populated lists.
+
+The start page of what is assigned to the viewer (`/`) is calm; it is the shared convention for such overviews, in the vocabulary above (no block or markup of its own). It has no Overview: its tab and its groups carry the counts. It declares its groups (one per kind, only those with items), then the `list` (block id `list`) of calm rows: the item's key as the row's id (people and agents talk in keys; a client shows it first, in a column of its own) and a detail that says only, in this order, the review rule's label when the fact is to be reviewed, the short name of the flow its work is in (the model's `label:` of the subflow, such as Plan, while something is expected of its owner; never the sentence of what is expected, which the item's page says), whether it is blocked, and its deadline; never since when, why, or whose. A person's page (what is assigned, Open for you, Supervised by you; Open work, which only `atlas list` shows, follows the same rule) shows each item's key and no other technical details (runs, states): those are an agent's or a developer's, through `atlas get`. Open for you and Supervised by you follow the same rows; their Overview is titled with the model's count, which no pair repeats. On a group's page of either (one span of one flow) the group's name says the flow, so a row's detail says what the item belongs under (its parents' keys) in its place. On Supervised by you, a row that the viewer's running work is on (a task an agent runs for them) says that work, its kind and detail (such as `Task · Plan · Architect`), in place of the flow. Open work (the list of the kind the start's relation starts at) follows the same shape, with `Open` as the main count, `Unassigned` counted too when some are, and each row's detail starting with who it is with (the owner keys, or "unassigned"). The Workers list (`/workers`) follows the same shape: `Workers` as the main count, `Running` and `Needs attention` (the failed turns) only when some are; calm rows without ids. Its Overview carries the page action Health (key `h`), which opens the core's health (`/health`, IS-Atlas-117): an Overview (`Checks`, and `Late` when some are), then an `item` per group (Core, Syncs, Runtimes), a pair per check whose value starts `late · ` past its limit, and a `highlight` in tone `error` over each group with a late check.
+
+Control decides the order of every list; a client shows rows in the order it gets them and never re-sorts them. Work inboxes use captured arrival, newest first, with occurrence identity breaking ties. If inbox state cannot be read, the normal work order remains available; browse lists keep their own order. The current prototype reconciles the same authoritative membership predicates after Facts writes and periodically, even without a connected Console. It keeps one shared Open occurrence and sparse per-person read receipts; leaving and re-entering produces a new unread occurrence. A rollout or recovery baseline is its observation time, not a claimed historical arrival.
+
+Capture and occurrence writes are not atomic. A failed or interrupted reconciliation, concurrent outside writes, or several transitions between observations can miss an occurrence or make arrival order and read state inaccurate. State remains readable when capture fails; it is not a second authority for membership. The current Console identity is the environment's configured TUI person, not a sign-in mechanism. `inbox_entries` returns that person's applicable occurrence identities; `inbox_viewed` marks the named occurrences of a subject without accepting a person from the client. The client is responsible for the two continuous visible seconds; a later content edit does not create a new occurrence.
+
+The single-person deployment treats every client with access to Control's private
+network or shared local proxy as trusted. Control's TCP hello is not authenticated:
+any such client can claim `client: "tui"` and use the configured person's Inbox,
+including marking occurrences read. An agent hello naming that person is refused
+Inbox access, and neither hello's `as` nor an Inbox request chooses the TUI person.
+This is shared deployment identity, not per-person authentication or isolation;
+support for mutually untrusted people requires authenticated identities first.
+
+Inbox invalidation hints contain no viewer or subject identity; each Console refreshes
+its own session-scoped state. The originating session correlates the acknowledgement
+by request ID. The most recently opened inbox remains eligible for path-tagged freshness
+hints while a subject page is open, so a Console that retains the list can update its
+read state and membership without changing the current page. A delayed answer applies
+only to the recent inbox page generation that requested it, not another route at its path.
+A new hello clears retained inbox state and pending inbox replies before identifying the
+new client, so a delayed answer from the previous identity cannot update its pages.
+
+Contract 0.51.0 declares both operations. `inbox_entries` takes a client-generated
+`id`, echoed with either `entries` or `error` so overlapping reads can be correlated.
+Each entry names its occurrence `key`, `scope`, subject kind and key, arrival
+observation, origin and read state. `inbox_viewed` takes the subject and occurrence
+keys, and replies with `stored` or `refused`; it never takes the viewer's identity.
+When a captured occurrence has left the inbox before the read request arrives, Control
+skips that stale occurrence and marks the other valid captured occurrences. It never
+marks a later re-entry; a mismatched or unauthorized occurrence refuses the request.
+
+Parent relation rows carry the target's title and directly stored state when Facts can
+read it, with its kind, icon, key and link. Facts resolves at most 64 distinct linked
+targets per page by exact key in the same snapshot; it applies the target's ordinary read
+rules and records each target's freshness dependencies. Missing or failed targets keep
+their links and show the reason. Beyond the cap, or with an older Facts, the label remains
+the kind. The row's age follows the overview's presenting run and derived completion:
+Facts reads the work component by key, looks up runs by subject, and evaluates completion
+through indexed relation and exact-key reads, all in the same snapshot. A missing
+timestamp stays absent; no unrelated event is used as its age.
+The Mac uses the same compact row card in related and overview lists.
 
 The names (view model, markup) live in one place: `AtlasBFF.Names`, plus the `defmarkup` macro and the module name `AtlasBFF.Markup`.
 
@@ -153,7 +233,7 @@ Client to Control:
 
 | Message | Meaning |
 |---|---|
-| `{"op":"hello","env":"test","client":"tui","spec":"0.16.0"}` | First message, with the contract version the client implements; an agent may add `"as"`: the key of the fact it is (`coordinator`), so it is the owner of what is assigned to it (IS-Atlas-54; `ATLAS_AS` for `atlas`). Control of another environment answers `bye` and closes. Any contract version, older, newer or none, is welcomed (D-0105): Control records both versions (its log says a difference) and its welcome says its own; the client shows what it knows and the rest plainly, and says the difference in its status line. What it sends is checked as any client's: an answer its page does not offer is refused. A TUI started by `atlas` that meets a newer Control takes the newest build and starts again on the same page (IS-Atlas-76). |
+| `{"op":"hello","env":"test","client":"tui","spec":"0.16.0"}` | First message, with the contract version the client implements; an agent may add `"as"`: the key of the fact it is (`coordinator`), so it is the owner of what is assigned to it (IS-Atlas-54; `ATLAS_AS` for `atlas`). Control of another environment answers `bye` and closes. Any contract version, older, newer or none, is welcomed (D-0105): Control records both versions (its log says a difference) and its welcome says its own; the client shows what it knows and the rest plainly, and says the difference in its status line without restarting. What it sends is checked as any client's: an answer its page does not offer is refused. |
 | `{"op":"open","to":"/k/<kind>/<key>"}` | Show the page at this path. |
 | `{"op":"submit","endpoint":"update","params":{"kind":"issue","key":"IS-Atlas-01"},"values":{...}}` | Submit a form or a confirm: the endpoint and params its `submit_to` or `confirm_to` (a `call`) names, one of the contract's submit endpoints (create, create_under, update, delete, link, accept, reopen); values travel as text. A client that knows only paths may send `"to"` with the endpoint's path instead. Anything else is refused, unsent. |
 | `{"op":"turn"}` | Read the agent's single running turn and its original item, using `runtime.turn`. |
@@ -193,6 +273,8 @@ Supervision (contract 0.18.0; work acquisition decision 2026-11-17, §5.6–5.8)
 
 The assigned list has no separate list title, including on a filtered group page; the
 page title and group filters retain the context and counts.
+Control omits the group filter and its navigation keys when there is no alternative
+to All. Tab counts remain available, including zero.
 
 ### The agent behind `:`
 
@@ -257,10 +339,8 @@ below); from 0.33.0 on no client is refused for its version (D-0105, below).
 on 0.15.0 refuses a 0.14.0 client at hello (`bye`, "too old"); a 0.15.0 TUI refuses a
 Control that welcomes it with another version. There is no dual-protocol mode.
 
-0.16.0 is a bump of the same kind: the local Console operation `sections_toggle`, which
-folds and unfolds a page's collapsible sections (the worker page's Details, key `d`). A
-0.15.0 TUI refuses a projection that names it, so Control on 0.16.0 refuses 0.15.0
-clients at hello; distribute the 0.16.0 TUI and `atlas` before advancing Control.
+0.16.0 introduced the local Console operation `sections_toggle`; page sections are now
+always visible and the operation is no longer offered.
 
 0.18.0 is a bump of the same kind: the supervision pages `/_open` and `/_supervised`, and
 Pick up and Hand over… with their submit endpoints (above). Control on 0.18.0 refuses
