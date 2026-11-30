@@ -9,7 +9,7 @@ defmodule AtlasFlow.WorkSource.Registered do
   links one holder is the credential `%{key => %{holder: holder, token_sha256: sha}}`:
   the Runtime's id is the machinery's key, its holder the one `runs_for` links.
   Nothing else is read; a fact without either is no credential. Only the hash is ever in
-  Facts. Facts stores both only from that holder themselves (`Model.Machinery`: the
+  Facts. Facts stores both only from that holder themselves (the model's write rules: the
   supervisor links themselves and alone sets the digest), so the holder still never
   comes from a request; the listener never takes one for a Runtime id the secret names.
 

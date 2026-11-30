@@ -8,13 +8,13 @@ defmodule AtlasAgent.RuntimeInstall do
         [--git <Code Git URL>] [--fly-app <app> --fly-remote-port <port>] \\
         [--releases <URL>] [--new-credential] [--env test|prod]
 
-  It runs as the person at this Control client (Control's `tui_user`), never as an agent
+  It runs as the user at this Control client (Control's `tui_user`), never as an agent
   (`ATLAS_AS` set is refused): it makes the machinery `<name>` through Control, links that
-  person (`runs_for`) and registers the sha256 of a credential it makes here, 32 random
-  bytes that never reach Control, rela or a log. Facts stores the link and the digest
-  only from that person, for themselves (`Model.Machinery`), so `--for` must name you.
-  Flow's work source and Code's Git endpoint admit the Runtime by it (the credentials
-  registered in Facts, `AtlasFlow.WorkSource.Registered`), without a core secret.
+  user as its supervisor (`runs_for`) and registers the sha256 of a credential it makes
+  here, 32 random bytes that never reach Control, rela or a log. Facts stores the link and
+  the digest only from that supervisor, for themselves (the model's write rules), so
+  `--for` must name you. Flow's work source and Code's Git endpoint admit the Runtime by
+  it (the credentials registered in Facts), without a core secret.
 
   Then it prints the install command: the release's `install-macos.sh`
   (`platform/atlas_runtime/host/macos/bootstrap.sh`), with the credential in its
@@ -50,7 +50,7 @@ defmodule AtlasAgent.RuntimeInstall do
   def options(args) do
     {renew?, args} = {"--new-credential" in args, List.delete(args, "--new-credential")}
 
-    with :ok <- as_person(),
+    with :ok <- as_supervisor(),
          {:ok, flags} <- flags(args, %{}),
          [] <- Map.keys(flags) -- @known,
          {:ok, machine} <-
@@ -68,7 +68,7 @@ defmodule AtlasAgent.RuntimeInstall do
              "a comma-separated list of worker IDs, e.g. dev1,dev2"
            ),
          {:ok, holder} <-
-           want(flags, "for", &Regex.match?(@holder, &1), "your own person key: the supervisor"),
+           want(flags, "for", &Regex.match?(@holder, &1), "your own key: the supervisor"),
          {:ok, build} <-
            want(
              flags,
@@ -110,7 +110,7 @@ defmodule AtlasAgent.RuntimeInstall do
   end
 
   # Only its supervisor registers a Runtime's credential, as themselves: an agent cannot.
-  defp as_person do
+  defp as_supervisor do
     if System.get_env("ATLAS_AS") in [nil, ""],
       do: :ok,
       else:
