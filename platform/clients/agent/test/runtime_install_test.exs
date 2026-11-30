@@ -4,6 +4,7 @@ defmodule AtlasAgent.RuntimeInstallTest do
   # command of the release (install-macos.sh), the credential in its environment and never
   # in a process's arguments.
   use ExUnit.Case, async: false
+  @moduletag :tmp_dir
 
   alias AtlasAgent.RuntimeInstall
 
@@ -14,7 +15,11 @@ defmodule AtlasAgent.RuntimeInstallTest do
     @moduledoc "Control, as far as the command uses it: what was asked goes to the test."
     def get(%{test: test, existing: existing}, key) do
       send(test, {:get, key})
-      if key in existing, do: {:ok, %{"key" => key}}, else: {:error, "#{key} not found"}
+
+      case Map.fetch(existing, key) do
+        {:ok, sha} -> {:ok, %{"key" => key, "values" => %{"credential_sha256" => sha}}}
+        :error -> {:error, "#{key} not found"}
+      end
     end
 
     def put(%{test: test}, kind, values, parent, _cause) do
@@ -25,14 +30,22 @@ defmodule AtlasAgent.RuntimeInstallTest do
     def set(%{test: test, refuse: refuse}, key, values, _cause) do
       send(test, {:set, key, values})
 
-      if refuse,
-        do: {:refused, ["only the supervisor sets runs_for, to themselves"]},
-        else: {:ok, key}
+      case refuse do
+        false -> {:ok, key}
+        :refused -> {:refused, ["only the supervisor sets runs_for, to themselves"]}
+        :lost -> {:error, "Control did not answer"}
+      end
     end
   end
 
-  defp client(existing \\ [], refuse \\ false),
-    do: %{env: "prod", test: self(), existing: existing, refuse: refuse}
+  # `existing`: the machineries there, each with its stored digest ("" for none).
+  defp client(existing \\ %{}, refuse \\ false),
+    do: %{env: "prod", test: self(), existing: Map.new(existing), refuse: refuse}
+
+  defp install(options, client, dir), do: RuntimeInstall.run(options, client, Api, dir)
+
+  defp token(made),
+    do: Regex.run(~r/ATLAS_WORK_SOURCE_TOKEN='([^']+)'/, made["command"]) |> List.last()
 
   defp with_as(value, fun) do
     old = System.get_env("ATLAS_AS")
@@ -89,7 +102,8 @@ defmodule AtlasAgent.RuntimeInstallTest do
     end)
   end
 
-  test "it makes the machinery by name, then links its supervisor and the credential's sha256" do
+  test "it makes the machinery by name, then links its supervisor and the credential's sha256",
+       %{tmp_dir: dir} do
     {:ok, o} =
       with_as(nil, fn ->
         RuntimeInstall.options(
@@ -98,7 +112,7 @@ defmodule AtlasAgent.RuntimeInstallTest do
         )
       end)
 
-    assert {:runtime_install, made} = RuntimeInstall.run(o, client(), Api)
+    assert {:runtime_install, made} = install(o, client(), dir)
 
     assert_received {:put, "machinery", %{"name" => "new-mac"} = values, nil}
     refute Map.has_key?(values, "credential_sha256")
@@ -129,25 +143,69 @@ defmodule AtlasAgent.RuntimeInstallTest do
     assert RuntimeInstall.text(made) =~ "INFISICAL_UNIVERSAL_AUTH_CLIENT_ID"
   end
 
-  test "a refused registration says the machinery is made without a credential" do
+  test "a refused registration says the machinery is made without a credential", %{tmp_dir: dir} do
     {:ok, o} = with_as(nil, fn -> RuntimeInstall.options(@args) end)
-    assert {:refused, [why | _]} = RuntimeInstall.run(o, client([], true), Api)
+    assert {:refused, [why | _]} = install(o, client(%{}, :refused), dir)
     assert why == "new-mac is made, but has no credential of ada"
   end
 
-  test "a machinery that is there is refused, unless it gets a new credential" do
+  test "a machinery that is there is refused, unless it gets a new credential", %{tmp_dir: dir} do
     {:ok, o} = with_as(nil, fn -> RuntimeInstall.options(@args) end)
-    assert {:refused, [why]} = RuntimeInstall.run(o, client(["new-mac"]), Api)
+    assert {:refused, [why]} = install(o, client(%{"new-mac" => "old"}), dir)
     assert why =~ "--new-credential"
     refute_received {:put, _, _, _}
     refute_received {:set, _, _}
+    assert File.ls!(dir) == []
 
     {:ok, o} = with_as(nil, fn -> RuntimeInstall.options(@args ++ ["--new-credential"]) end)
-    assert {:runtime_install, made} = RuntimeInstall.run(o, client(["new-mac"]), Api)
+    assert {:runtime_install, made} = install(o, client(%{"new-mac" => "old"}), dir)
     refute_received {:put, _, _, _}
     assert_received {:set, "new-mac", %{"credential_sha256" => sha, "runs_for" => "ada"}}
-    [_, credential] = Regex.run(~r/ATLAS_WORK_SOURCE_TOKEN='([^']+)'/, made["command"])
-    assert RuntimeInstall.sha256(credential) == sha
+    assert RuntimeInstall.sha256(token(made)) == sha
+  end
+
+  test "the credential is kept, 600 in a 700 folder, until its command is shown", %{tmp_dir: tmp} do
+    dir = Path.join(tmp, "pending")
+    {:ok, o} = with_as(nil, fn -> RuntimeInstall.options(@args) end)
+    assert {:runtime_install, made} = install(o, client(), dir)
+    assert made["pending"] == Path.join(dir, "prod-new-mac.credential")
+    assert File.read!(made["pending"]) == token(made)
+    assert Bitwise.band(File.stat!(made["pending"]).mode, 0o777) == 0o600
+    assert Bitwise.band(File.stat!(dir).mode, 0o777) == 0o700
+
+    :ok = RuntimeInstall.delivered(made)
+    refute File.exists?(made["pending"])
+  end
+
+  test "a lost answer: run again, the same credential, stored already, is shown without a write",
+       %{tmp_dir: dir} do
+    {:ok, o} = with_as(nil, fn -> RuntimeInstall.options(@args ++ ["--new-credential"]) end)
+
+    # The rotation is stored, but its answer never reaches the command.
+    assert {:error, _} = install(o, client(%{"new-mac" => "old"}, :lost), dir)
+    assert_received {:set, "new-mac", %{"credential_sha256" => sha}}
+
+    # Run again (also without --new-credential): Facts holds that digest; no new rotation.
+    {:ok, plain} = with_as(nil, fn -> RuntimeInstall.options(@args) end)
+    assert {:runtime_install, made} = install(plain, client(%{"new-mac" => sha}), dir)
+    refute_received {:set, _, _}
+    refute_received {:put, _, _, _}
+    assert RuntimeInstall.sha256(token(made)) == sha
+  end
+
+  test "an interrupted install: run again, it finishes the same registration", %{tmp_dir: dir} do
+    {:ok, o} = with_as(nil, fn -> RuntimeInstall.options(@args) end)
+
+    # Made, but the link and digest never got an answer.
+    assert {:error, _} = install(o, client(%{}, :lost), dir)
+    assert_received {:put, "machinery", _, nil}
+    assert_received {:set, "new-mac", %{"credential_sha256" => sha}}
+
+    # The machinery is there without a digest: no --new-credential needed, the same one.
+    assert {:runtime_install, made} = install(o, client(%{"new-mac" => ""}), dir)
+    assert_received {:set, "new-mac", %{"credential_sha256" => ^sha, "runs_for" => "ada"}}
+    refute_received {:put, _, _, _}
+    assert RuntimeInstall.sha256(token(made)) == sha
   end
 
   test "each command has its own credential" do

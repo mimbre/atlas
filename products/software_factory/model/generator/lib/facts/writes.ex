@@ -59,7 +59,12 @@ defmodule RelaDSL.Facts.Writes do
     `fields` (properties of the kinds it starts at), a write that changes one of them is
     stored only when its writer is that relation's target too, both as stored and as the
     write leaves it, and there is one (or the writer is named in `also`): what the target
-    alone may set (`fields_error` says why not).
+    alone may set (`fields_error` says why not); and a write that changes the relation's
+    targets clears those fields in the same write unless it sets them itself
+    (`with_change/4`), so a value never passes from one target to the next. With
+    `senders` (endpoint prefixes, e.g. `control/session-`), a write that changes the
+    relation or those fields is stored only from such a sender (`sender_error`): the
+    writer a write names (`by`) is believed only from an endpoint that authenticates it.
   - `set_by`: only a writer named there (or `<name>/…`, a connector of a system) changes it.
     One exception, per kind: the relation its `create.producer` names is set by the create
     of a fact of that kind too, in that write only, and only to who puts the fact in
@@ -107,14 +112,15 @@ defmodule RelaDSL.Facts.Writes do
   @doc """
   The changes one write of a fact of `kind` makes, in order: on a create its components
   (`"as" => "component"`, each with the `relation` that links the fact to it), the fact's
-  own change (`"as" => "fact"`, with the link to its writer when it decides) and the
-  facts it replaces (`"as" => "replaced"`, the values to set); on a delete the fact's own
-  change, then its components.
+  own change (`"as" => "fact"`, with the link to its writer when it decides, and with the
+  fields only a relation's target sets cleared when it changes that relation's targets)
+  and the facts it replaces (`"as" => "replaced"`, the values to set); on a delete the
+  fact's own change, then its components.
   """
   def with_change(d, kind, change, lookup) do
     op = change["op"]
     key = change["key"]
-    own = change |> decider_link(d, kind, lookup)
+    own = change |> decider_link(d, kind, lookup) |> cleared_with_target(d, kind, lookup)
 
     own =
       RelaDSL.DecisionOptions.with_change(
@@ -190,6 +196,36 @@ defmodule RelaDSL.Facts.Writes do
   end
 
   defp decider_link(change, _d, _kind, _lookup), do: change
+
+  # A change of a relation's targets clears the fields only its target sets (`only_target`
+  # `fields`), unless the write sets them itself: a value never passes to the next target.
+  defp cleared_with_target(%{"op" => "change", "links" => %{} = links} = change, d, kind, lookup)
+       when links != %{} do
+    rules = rules(d, kind)["only_target"] || %{}
+
+    stored =
+      if Enum.any?(rules, fn {relation, rule} ->
+           rule["fields"] not in [nil, []] and Map.has_key?(links, relation)
+         end),
+         do: lookup["current"].() || %{},
+         else: %{}
+
+    cleared =
+      for {relation, rule} <- rules,
+          Map.has_key?(links, relation),
+          Enum.sort(List.wrap(links[relation])) !=
+            Enum.sort(List.wrap(get_in(stored, ["links", relation]))),
+          field <- List.wrap(rule["fields"]),
+          not Map.has_key?(change["values"] || %{}, field),
+          into: %{},
+          do: {field, ""}
+
+    if cleared == %{},
+      do: change,
+      else: Map.update(change, "values", cleared, &Map.merge(cleared, &1 || %{}))
+  end
+
+  defp cleared_with_target(change, _d, _kind, _lookup), do: change
 
   # The facts a stored fact replaces and that are not marked yet, with what to set.
   defp replaced(d, kind, %{"op" => op} = own, lookup) when op in ["create", "change"] do
@@ -741,10 +777,34 @@ defmodule RelaDSL.Facts.Writes do
 
     for {relation, rule} <- rules || %{},
         reason <-
-          target_link(relation, rule, current, links, writer, env) ++
+          target_sender(relation, rule, current, values, links, env["sender"]) ++
+            target_link(relation, rule, current, links, writer, env) ++
             target_fields(relation, rule, current, values, links, writer),
         do: reason
   end
+
+  # Only an endpoint that authenticates its writer changes the relation or its fields.
+  defp target_sender(
+         relation,
+         %{"senders" => [_ | _] = senders} = rule,
+         current,
+         values,
+         links,
+         sender
+       ) do
+    was = List.wrap(get_in(current || %{}, ["links", relation]))
+
+    touched =
+      (Map.has_key?(links, relation) and Enum.sort(was) != Enum.sort(List.wrap(links[relation]))) or
+        changed_fields(List.wrap(rule["fields"]), current, values) != []
+
+    if touched and
+         not (is_binary(sender) and Enum.any?(senders, &String.starts_with?(sender, &1))),
+       do: [rule["sender_error"] || "#{relation} is set only from #{Enum.join(senders, ", ")}"],
+       else: []
+  end
+
+  defp target_sender(_relation, _rule, _current, _values, _links, _sender), do: []
 
   defp target_link(relation, rule, current, links, writer, env) do
     was = List.wrap(get_in(current || %{}, ["links", relation]))

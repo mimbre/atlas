@@ -97,6 +97,107 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
     for _ <- 1..3, do: assert_receive(:read)
   end
 
+  test "a revocation it cannot read is honoured after max_age: during a Facts outage none stay" do
+    {:ok, agent} =
+      Agent.start_link(fn ->
+        [machinery("new-mac", %{"credential_sha256" => @sha}, %{"runs_for" => ["ada"]})]
+      end)
+
+    {:ok, clock} = Agent.start_link(fn -> 0 end)
+    pass = fn ms -> Agent.update(clock, &(&1 + ms)) end
+    name = :"registered-#{System.unique_integer([:positive])}"
+
+    start_supervised!(
+      {Registered,
+       name: name,
+       read: facts_read(agent),
+       ttl: 3_600_000,
+       max_age: 30_000,
+       clock: fn -> Agent.get(clock, & &1) end,
+       endpoint: nil}
+    )
+
+    :ok = Registered.refresh(name)
+    assert %{"new-mac" => _} = Registered.credentials(name)
+
+    # The digest is cleared in Facts, but Facts stops answering before the next read.
+    Agent.update(agent, fn _ -> :down end)
+    pass.(10_000)
+    :ok = Registered.refresh(name)
+    assert %{"new-mac" => _} = Registered.credentials(name)
+    pass.(20_000)
+    assert %{"new-mac" => _} = Registered.credentials(name)
+
+    # Past max_age since the last read: none, for Flow and Code alike, however long it lasts.
+    pass.(1)
+    assert Registered.credentials(name) == %{}
+    assert Registered.digests(name) == []
+    pass.(3_600_000)
+    :ok = Registered.refresh(name)
+    assert Registered.credentials(name) == %{}
+
+    # Facts answers again, with the digest cleared: still none.
+    Agent.update(agent, fn _ ->
+      [machinery("new-mac", %{"credential_sha256" => ""}, %{"runs_for" => ["ada"]})]
+    end)
+
+    :ok = Registered.refresh(name)
+    assert Registered.credentials(name) == %{}
+  end
+
+  test "a machinery the core secret names is no registered credential, for Flow or Code" do
+    {:ok, agent} =
+      Agent.start_link(fn ->
+        [
+          machinery("mini", %{"credential_sha256" => @sha}, %{"runs_for" => ["ada"]}),
+          machinery("new-mac", %{"credential_sha256" => Credentials.token_sha256("other")}, %{
+            "runs_for" => ["ada"]
+          })
+        ]
+      end)
+
+    name = :"registered-#{System.unique_integer([:positive])}"
+
+    start_supervised!(
+      {Registered,
+       name: name, read: facts_read(agent), ttl: 3_600_000, exclude: ["mini"], endpoint: nil}
+    )
+
+    :ok = Registered.refresh(name)
+    assert Map.keys(Registered.credentials(name)) == ["new-mac"]
+    refute :crypto.hash(:sha256, @token) in Registered.digests(name)
+  end
+
+  test "by default it excludes the Runtime ids of the core secret" do
+    env = "REGISTERED_TEST_CREDENTIALS_#{System.unique_integer([:positive])}"
+    old = Application.get_env(:atlas_flow, :work_source)
+    Application.put_env(:atlas_flow, :work_source, credentials_env: env)
+    System.put_env(env, JSON.encode!(%{"mini" => %{"holder" => "bea", "token_sha256" => @sha}}))
+
+    on_exit(fn ->
+      System.delete_env(env)
+
+      if old,
+        do: Application.put_env(:atlas_flow, :work_source, old),
+        else: Application.delete_env(:atlas_flow, :work_source)
+    end)
+
+    {:ok, agent} =
+      Agent.start_link(fn ->
+        [machinery("mini", %{"credential_sha256" => @sha}, %{"runs_for" => ["ada"]})]
+      end)
+
+    name = :"registered-#{System.unique_integer([:positive])}"
+
+    start_supervised!(
+      {Registered, name: name, read: facts_read(agent), ttl: 3_600_000, endpoint: nil}
+    )
+
+    :ok = Registered.refresh(name)
+    assert Registered.credentials(name) == %{}
+    assert Registered.digests(name) == []
+  end
+
   test "without its table there are none" do
     assert Registered.credentials(:no_such_table) == %{}
     assert Registered.digests(:no_such_table) == []

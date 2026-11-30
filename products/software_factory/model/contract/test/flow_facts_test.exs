@@ -151,6 +151,57 @@ defmodule Model.FlowFactsTest do
     assert {:refuse, [_]} = change.(held, %{}, %{"runs_for" => []}, other)
     assert change.(held, %{"configuration" => "{}"}, %{}, other) == :ok
 
+    # Only from a Control session: a Runtime's Bus link (or any other endpoint) naming the
+    # supervisor as its writer registers nothing, links nobody and replaces nothing.
+    link = %{"by" => "holder-1", "writer" => "holder-1", "sender" => "runtime@rt-1"}
+
+    sender_refusal =
+      "runs_for and credential_sha256 are set only from a Control session, as its own person"
+
+    assert {:refuse, [^sender_refusal]} = change.(%{}, %{}, %{"runs_for" => ["holder-1"]}, link)
+    assert {:refuse, [^sender_refusal]} = change.(held, %{"credential_sha256" => sha}, %{}, link)
+    assert {:refuse, [^sender_refusal]} = change.(held, %{}, %{"runs_for" => []}, link)
+
+    assert {:refuse, [_ | _]} =
+             check(create("machinery", "x", %{"credential_sha256" => sha}), link)
+
+    assert {:refuse, [^sender_refusal]} =
+             change.(held, %{}, %{"runs_for" => []}, Map.delete(link, "sender"))
+
+    assert change.(held, %{"configuration" => "{}"}, %{}, link) == :ok
+  end
+
+  test "changing a machinery's supervisor clears its digest in the same write (IS-Atlas-116)" do
+    sha = String.duplicate("ab", 32)
+
+    own = fn stored_links, values, links ->
+      current = %{
+        "values" => %{"name" => "m", "credential_sha256" => sha},
+        "links" => stored_links
+      }
+
+      lookup = Map.put(lookup(), "current", fn -> current end)
+      change = %{"op" => "change", "key" => "m", "values" => values, "links" => links}
+
+      [fact] =
+        for %{"as" => "fact"} = c <- AtlasEyra.with_change("machinery", change, lookup), do: c
+
+      fact["values"]
+    end
+
+    held = %{"runs_for" => ["holder-1"]}
+    # Unlinked, or handed to another: the old digest goes with the old supervisor.
+    assert own.(held, %{}, %{"runs_for" => []}) == %{"credential_sha256" => ""}
+    assert own.(%{}, %{}, %{"runs_for" => ["holder-2"]}) == %{"credential_sha256" => ""}
+    # Linked together with a fresh digest: that one is kept.
+    assert own.(%{}, %{"credential_sha256" => "cd"}, %{"runs_for" => ["holder-2"]}) == %{
+             "credential_sha256" => "cd"
+           }
+
+    # The same supervisor, or no link in the write: nothing cleared.
+    assert own.(held, %{}, %{"runs_for" => ["holder-1"]}) == %{}
+    assert own.(held, %{"configuration" => "{}"}, %{}) == %{"configuration" => "{}"}
+
     assert get_in(extension(), ["relations", "runs_for", "set_by"]) == nil
     assert get_in(schema(), ["relations", "runs_for", "from"]) == ["machinery"]
     assert get_in(schema(), ["relations", "runs_for", "to"]) == ["person"]

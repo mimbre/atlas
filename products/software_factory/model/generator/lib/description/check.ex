@@ -1103,7 +1103,7 @@ defmodule RelaDSL.Description.Check do
   defp only_target(_ctx, _spec, nil, _path), do: []
 
   defp only_target(ctx, spec, only, path) do
-    keys(only, ~w(error also delegated fields fields_error), path) ++
+    keys(only, ~w(error also delegated fields fields_error senders sender_error), path) ++
       target_fields(ctx, spec, only, path ++ ["fields"]) ++
       case is_map(only) && only["delegated"] do
         nil ->

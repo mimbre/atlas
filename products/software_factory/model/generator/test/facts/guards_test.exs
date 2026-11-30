@@ -266,6 +266,64 @@ defmodule RelaDSL.Facts.GuardsTest do
              check.("change", held, sha, %{"held_by" => ["P-2"]}, "P-2")
   end
 
+  test "only_target with senders: the relation and its fields only from those endpoints" do
+    only = %{
+      "fields" => ["secret_sha"],
+      "senders" => ["control/session-"],
+      "sender_error" => "only a session"
+    }
+
+    rules = %{"only_target" => %{"held_by" => only}}
+    held = %{"values" => %{"secret_sha" => "old"}, "links" => %{"held_by" => ["P-1"]}}
+
+    check = fn values, links, sender ->
+      Writes.check_rules(rules, "change", "M-1", held, values, links, %{
+        "writer" => "P-1",
+        "sender" => sender
+      })
+    end
+
+    assert :ok = check.(%{"secret_sha" => "new"}, %{}, "control/session-7")
+    assert :ok = check.(%{}, %{"held_by" => []}, "control/session-7")
+
+    # The writer it names is the target, but the endpoint does not vouch for it.
+    for sender <- ["runtime@rt-1", "control/other", nil] do
+      assert {:refused, ["only a session"]} = check.(%{"secret_sha" => "new"}, %{}, sender)
+      assert {:refused, ["only a session"]} = check.(%{}, %{"held_by" => []}, sender)
+    end
+
+    # Touching neither: any sender.
+    assert :ok = check.(%{"title" => "x"}, %{"held_by" => ["P-1"]}, "runtime@rt-1")
+  end
+
+  test "only_target with fields: a change of targets clears them in the same write" do
+    description = %{
+      "entities" => %{"vault" => %{"properties" => %{"secret_sha" => %{}, "title" => %{}}}},
+      "relations" => %{
+        "held_by" => %{"from" => ["vault"], "only_target" => %{"fields" => ["secret_sha"]}}
+      }
+    }
+
+    stored = %{"values" => %{"secret_sha" => "old"}, "links" => %{"held_by" => ["P-1"]}}
+    lookup = %{"current" => fn -> stored end}
+
+    values = fn values, links ->
+      change = %{"op" => "change", "key" => "V-1", "values" => values, "links" => links}
+
+      [own] =
+        for %{"as" => "fact"} = c <- Writes.with_change(description, "vault", change, lookup),
+            do: c
+
+      own["values"]
+    end
+
+    assert values.(%{}, %{"held_by" => ["P-2"]}) == %{"secret_sha" => ""}
+    assert values.(%{}, %{"held_by" => []}) == %{"secret_sha" => ""}
+    assert values.(%{"secret_sha" => "new"}, %{"held_by" => ["P-2"]}) == %{"secret_sha" => "new"}
+    assert values.(%{}, %{"held_by" => ["P-1"]}) == %{}
+    assert values.(%{"title" => "t"}, %{}) == %{"title" => "t"}
+  end
+
   test "an open fact is changed and deleted freely" do
     open = %{"values" => %{"title" => "T", "state" => "open"}, "links" => %{}}
     assert :ok = check("change", open, %{"title" => "Other"})

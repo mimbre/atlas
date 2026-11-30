@@ -26,6 +26,14 @@ defmodule AtlasAgent.RuntimeInstall do
   The credential is shown once. For a machinery that is there already the command is
   refused, unless `--new-credential` replaces its credential (the old one is turned away
   within 10 s) and prints the command with the new one.
+
+  A lost answer loses no credential: before it writes anything, the command keeps the
+  credential it made in `<state>/atlas/runtime-install/<env>-<machine>.credential`
+  (`$XDG_STATE_HOME`, else `~/.local/state`; the folder 700, the file 600), and removes
+  it only once the command is printed. Run again, it takes that credential instead of
+  making one: when Facts holds its digest already (the write was stored, its answer
+  lost) it prints the command again without writing; otherwise it finishes the same
+  registration, also on a machinery an earlier run made.
   """
 
   @releases "https://github.com/mimbre/atlas/releases/download"
@@ -160,56 +168,105 @@ defmodule AtlasAgent.RuntimeInstall do
 
   @doc """
   Makes (or, with `renew`, gives a new credential to) the machinery through `client`, then
-  `{:runtime_install, %{"machinery", "for", "command"}}`; a refusal as Control gave it.
-  The machinery is made with its name only; the link to its supervisor and the digest
-  follow in one change (`AtlasAgent.set/4`: the link first, then the field), as Facts
-  stores the digest only once its supervisor is linked.
+  `{:runtime_install, %{"machinery", "for", "command", "pending"}}`; a refusal as Control
+  gave it. The machinery is made with its name only; then the link to its supervisor and
+  the digest (`AtlasAgent.set/4`: the link first, then the field; a new link clears an
+  old digest in Facts). The credential comes from `dir`'s pending file when an earlier
+  run left one (see the module doc), else it is made and kept there first.
   """
-  def run(options, client, api \\ AtlasAgent) do
-    credential = credential()
-    register = %{"runs_for" => options.for, "credential_sha256" => sha256(credential)}
-    cause = "atlas runtime install: #{options.machine} for #{options.for}"
+  def run(options, client, api \\ AtlasAgent, dir \\ pending_dir()) do
+    file = Path.join(dir, "#{client.env}-#{options.machine}.credential")
 
-    made =
-      case {api.get(client, options.machine), options.renew} do
-        {{:ok, _item}, false} ->
-          {:refused,
-           [
-             "#{options.machine} is there already; its credential cannot be shown again. " <>
-               "Give it a new one with --new-credential"
-           ]}
-
-        {{:ok, _item}, true} ->
-          api.set(client, options.machine, register, cause)
-
-        {_none, _renew} ->
-          with {:ok, key} <-
-                 api.put(client, "machinery", %{"name" => options.machine}, nil, cause) do
-            case api.set(client, key, register, cause) do
-              {:ok, key} ->
-                {:ok, key}
-
-              {:refused, reasons} ->
-                {:refused, ["#{key} is made, but has no credential of #{options.for}" | reasons]}
-
-              other ->
-                other
-            end
-          end
+    {credential, earlier?} =
+      case pending(file) do
+        {:ok, credential} -> {credential, true}
+        :none -> {keep!(dir, file, credential()), false}
       end
 
-    case made do
+    case register(options, client, api, sha256(credential), earlier?, file) do
       {:ok, key} ->
         {:runtime_install,
          %{
            "machinery" => key,
            "for" => options.for,
-           "command" => command(options, client.env, credential)
+           "command" => command(options, client.env, credential),
+           "pending" => file
          }}
 
       other ->
         other
     end
+  end
+
+  defp register(options, client, api, sha, earlier?, file) do
+    register = %{"runs_for" => options.for, "credential_sha256" => sha}
+    cause = "atlas runtime install: #{options.machine} for #{options.for}"
+
+    case api.get(client, options.machine) do
+      {:ok, item} ->
+        cond do
+          # Stored already, its answer lost: show the same command, write nothing.
+          get_in(item, ["values", "credential_sha256"]) == sha ->
+            {:ok, options.machine}
+
+          earlier? or options.renew ->
+            api.set(client, options.machine, register, cause)
+
+          true ->
+            File.rm(file)
+
+            {:refused,
+             [
+               "#{options.machine} is there already; its credential cannot be shown again. " <>
+                 "Give it a new one with --new-credential"
+             ]}
+        end
+
+      _none ->
+        with {:ok, key} <-
+               api.put(client, "machinery", %{"name" => options.machine}, nil, cause),
+             do: made(api.set(client, key, register, cause), key, options.for)
+    end
+  end
+
+  defp made({:refused, reasons}, key, holder),
+    do: {:refused, ["#{key} is made, but has no credential of #{holder}" | reasons]}
+
+  defp made(answer, _key, _holder), do: answer
+
+  @doc "The command reached the supervisor: its kept credential goes."
+  def delivered(%{"pending" => file}) do
+    _ = File.rm(file)
+    :ok
+  end
+
+  def delivered(_made), do: :ok
+
+  @doc "Where a credential waits until its command is shown."
+  def pending_dir do
+    state = System.get_env("XDG_STATE_HOME") || Path.join(System.user_home!(), ".local/state")
+    Path.join(state, "atlas/runtime-install")
+  end
+
+  defp pending(file) do
+    with {:ok, text} <- File.read(file),
+         true <- Regex.match?(~r/\A[A-Za-z0-9_-]{43}\z/, text) do
+      {:ok, text}
+    else
+      _ -> :none
+    end
+  end
+
+  # In a folder only its owner reads, then 600, then in place.
+  defp keep!(dir, file, credential) do
+    File.mkdir_p!(dir)
+    File.chmod!(dir, 0o700)
+    tmp = file <> ".tmp"
+    File.rm(tmp)
+    File.write!(tmp, credential, [:exclusive])
+    File.chmod!(tmp, 0o600)
+    File.rename!(tmp, file)
+    credential
   end
 
   @doc "What `atlas runtime install` prints."

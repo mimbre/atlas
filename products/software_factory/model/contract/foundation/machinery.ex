@@ -16,18 +16,22 @@ defmodule Model.Machinery do
   (`atlas runtime install`, as the person at their own Control client), links themselves
   (`runs_for`) and keeps the sha256 of the Runtime's work source credential
   (`credential_sha256`), never the credential itself. Only that person sets `runs_for`,
-  to themselves, and only the one `runs_for` names sets `credential_sha256`: no agent
-  and no other person can register, replace or take over a credential for someone else
-  (decision 2026-11-17 §3, protection 3: the holder never comes from a request). Flow's
-  work source admits a Runtime whose bearer token hashes to it, as the Runtime of this
-  machinery working for that supervisor, and Code's Git endpoint lets it fetch bases;
-  next to the credentials of the core secret, which win: a machinery whose key the core
-  secret names is never admitted by a registered credential. A new Runtime needs no core
-  secret and no restart. Clearing `credential_sha256` turns the credential away within
-  the cache time of the listeners (10 s); a machinery is never deleted. Flow records the
-  build and incarnation each poll reports (`runtime_build`, `runtime_incarnation`), so
-  Control shows the Runtime linked, and `applied_version` shows the configuration it
-  runs under.
+  to themselves, and only the one `runs_for` names sets `credential_sha256`, both only
+  from a Control session (`control/session-…`), which names its own person: a write over
+  the Bus from anywhere else (a Runtime's link, say) cannot name a person for these. No
+  agent and no other person can register, replace or take over a credential for someone
+  else (decision 2026-11-17 §3, protection 3: the holder never comes from a request).
+  Changing `runs_for` clears `credential_sha256` in the same write, so a credential
+  never passes to the next supervisor. Flow's work source admits a Runtime whose bearer
+  token hashes to it, as the Runtime of this machinery working for that supervisor, and
+  Code's Git endpoint lets it fetch bases; next to the credentials of the core secret,
+  which win: a machinery whose key the core secret names is admitted by neither. A new
+  Runtime needs no core secret and no restart. Clearing `credential_sha256` turns the
+  credential away within the listeners' refresh (10 s); while Facts cannot be read, the
+  registered credentials expire 30 s after the last read. A machinery is never deleted.
+  Flow records the build and incarnation each poll reports (`runtime_build`,
+  `runtime_incarnation`), so Control shows the Runtime linked, and `applied_version`
+  shows the configuration it runs under.
 
   Its Runtime's configuration (IS-Atlas-27): a person sets `configuration` through
   Control (the Console or `atlas set`), the whole `policy.json` of the Runtime; Flow's
@@ -134,7 +138,10 @@ defmodule Model.Machinery do
       error: "only the supervisor sets runs_for, to themselves",
       fields: [:credential_sha256],
       fields_error:
-        "only the supervisor runs_for names sets credential_sha256, as themselves (atlas runtime install)"
+        "only the supervisor runs_for names sets credential_sha256, as themselves (atlas runtime install)",
+      senders: ["control/session-"],
+      sender_error:
+        "runs_for and credential_sha256 are set only from a Control session, as its own person"
     ]
   )
 end

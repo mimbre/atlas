@@ -9,32 +9,39 @@ defmodule AtlasFlow.WorkSource.Registered do
   links one holder is the credential `%{key => %{holder: holder, token_sha256: sha}}`:
   the Runtime's id is the machinery's key, its holder the one `runs_for` links.
   Nothing else is read; a fact without either is no credential. Only the hash is ever in
-  Facts. Facts stores both only from that holder themselves (the model's write rules: the
-  supervisor links themselves and alone sets the digest), so the holder still never
-  comes from a request; the listener never takes one for a Runtime id the secret names.
+  Facts. Facts stores both only from that holder themselves, through a Control session
+  (the model's write rules: the supervisor links themselves and alone sets the digest;
+  changing the link clears it), so the holder still never comes from a request. A
+  machinery whose key the core secret names is never a registered credential (`exclude`,
+  default the secret's Runtime ids): the secret wins, for Flow and Code alike.
 
   The credentials are read from Facts by this process, attached to the Bus as
   `flow/registered` (a read goes from an attached process, `AtlasFlow.Talk`): when it
   starts and then every `ttl` (10 s). They are kept in a public ETS table it owns, which
-  a caller reads in its own process, so a request never waits for Facts. While Facts
-  does not answer, the last credentials read stay (a Runtime already admitted is not
-  turned away by a Facts restart); before any were read, there are none. Clearing a
-  machinery's `credential_sha256` turns its Runtime away within `ttl`.
+  a caller reads in its own process, so a request never waits for Facts. Clearing a
+  machinery's `credential_sha256` turns its Runtime away within `ttl`. While Facts does
+  not answer, the last credentials read stay for at most `max_age` (30 s) after that
+  read, then there are none until Facts answers again: a revocation Facts holds but this
+  process could not read is never honoured for longer; before any were read, there are
+  none.
 
   `credentials/1` serves Flow's listener (`AtlasFlow.Backend.Listener`) and `digests/1`
   Code's Git endpoint (through the `registered` of Code's `git` settings).
-  Options of `start_link/1`: `name` (default this module), `ttl` (ms), `read` (a
-  `Talk.read/2`-like function, for tests) and `endpoint` (default `flow/registered`;
-  nil attaches none, for tests). `refresh/1` reads at once, for tests.
+  Options of `start_link/1`: `name` (default this module), `ttl` and `max_age` (ms),
+  `exclude` (Runtime ids), `read` (a `Talk.read/2`-like function, for tests), `clock` (ms,
+  default `System.monotonic_time(:millisecond)`, for tests) and `endpoint` (default
+  `flow/registered`; nil attaches none, for tests). `refresh/1` reads at once, for tests.
   """
   use GenServer
 
   alias AtlasFlow.Talk
+  alias AtlasFlow.WorkSource.Credentials
 
   @kind "machinery"
   @sha "credential_sha256"
   @holder "runs_for"
   @ttl 10_000
+  @max_age 30_000
   @endpoint "flow/registered"
   @sha_pattern ~r/\A[0-9a-f]{64}\z/
 
@@ -46,6 +53,8 @@ defmodule AtlasFlow.WorkSource.Registered do
   @impl true
   def init(opts) do
     table = :ets.new(Keyword.fetch!(opts, :name), [:named_table, :public, read_concurrency: true])
+    clock = Keyword.get(opts, :clock, &now/0)
+    :ets.insert(table, {:settings, clock, Keyword.get(opts, :max_age, @max_age)})
 
     case Keyword.get(opts, :endpoint, @endpoint) do
       nil -> :ok
@@ -55,10 +64,20 @@ defmodule AtlasFlow.WorkSource.Registered do
     state = %{
       table: table,
       read: Keyword.get(opts, :read, &Talk.read/2),
-      ttl: Keyword.get(opts, :ttl, @ttl)
+      ttl: Keyword.get(opts, :ttl, @ttl),
+      clock: clock,
+      exclude: Keyword.get_lazy(opts, :exclude, &secret_ids/0)
     }
 
     {:ok, state, {:continue, :refresh}}
+  end
+
+  # The Runtime ids the core secret names: never a registered credential.
+  defp secret_ids do
+    case Credentials.load() do
+      {:ok, credentials} -> Map.keys(credentials)
+      _unset_or_invalid -> []
+    end
   end
 
   @impl true
@@ -75,26 +94,34 @@ defmodule AtlasFlow.WorkSource.Registered do
     read_now(state)
   end
 
-  # The last credentials read stay while Facts does not answer.
+  # A read that fails keeps the last credentials, which then expire with their age.
   defp read_now(state) do
-    with {:ok, credentials} <- fetch(state.read),
-         do: :ets.insert(state.table, {:credentials, credentials})
+    with {:ok, credentials} <- fetch(state.read) do
+      credentials = Map.drop(credentials, state.exclude)
+      :ets.insert(state.table, {:credentials, credentials, state.clock.()})
+    end
 
     state
   end
+
+  defp now, do: System.monotonic_time(:millisecond)
 
   @doc "Read the credentials from Facts now (tests)."
   def refresh(name \\ __MODULE__), do: GenServer.call(name, :refresh)
 
   @doc """
-  The registered credentials (`AtlasFlow.WorkSource.Credentials.t()`), as last read.
-  `%{}` before the first read, and when the table `name` is not running.
+  The registered credentials (`AtlasFlow.WorkSource.Credentials.t()`), as last read, when
+  that read is at most `max_age` old. `%{}` otherwise, before the first read, and when the
+  table `name` is not running.
   """
   @spec credentials(atom()) :: AtlasFlow.WorkSource.Credentials.t()
   def credentials(name \\ __MODULE__) do
-    case :ets.lookup(name, :credentials) do
-      [{:credentials, credentials}] -> credentials
-      [] -> %{}
+    with [{:settings, clock, max_age}] <- :ets.lookup(name, :settings),
+         [{:credentials, credentials, read_at}] <- :ets.lookup(name, :credentials),
+         true <- clock.() - read_at <= max_age do
+      credentials
+    else
+      _ -> %{}
     end
   rescue
     ArgumentError -> %{}
