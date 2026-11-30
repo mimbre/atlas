@@ -17,6 +17,7 @@ defmodule Mix.Tasks.Atlas.PullE2e do
   alias AtlasE2E.Pull.{Bench, Run}
 
   @impl true
+  @spec run([String.t()]) :: no_return()
   def run(args) do
     {opts, filters, invalid} =
       OptionParser.parse(args,

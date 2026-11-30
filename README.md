@@ -98,14 +98,24 @@ It analyzes tracked Mix projects in the dev environment, with the platform apps
 analyzed together in the software factory umbrella. The dependency-only Credo tool is
 skipped while it has no application source. Dialyxir and its dependencies are
 locked separately under `platform/ops/dialyzer`; project dependencies must be available
-from Hex (or its offline cache). Install the repository's Erlang/OTP and Elixir versions,
-including Erlang's Dialyzer application, and provide writable Mix home and project build
-directories. Pass one or more tracked Mix project paths after `check.rb` to analyze only
-those projects. Dialyxir includes compile-time-only dependencies in the PLT, builds core
-PLTs in Mix home and per-project PLTs in the build directories; the first run can take
-substantially longer and subsequent runs check them.
-Findings and missing prerequisites fail the check; this does not change Runtime's
-`bin/check` or install a Git hook.
+from Hex (or its offline cache). The checker requires Erlang/OTP **27.3.4.20** with its
+Dialyzer application and Elixir **1.18.6 compiled for OTP 27** on `PATH`. It analyzes OTP
+27, not the repository's production/CI OTP 28: the pinned OTP 28 Dialyzer reports
+recursive `MapSet` opaque-type false positives
+([upstream issue](https://github.com/elixir-lang/elixir/issues/15673)). This is not a
+substitute for testing on OTP 28. Install Hex into a separate writable `MIX_HOME` using
+that toolchain before using the checker; keep the normal toolchain for `bin/generate`,
+Runtime and `bin/check`.
+
+The checker keeps separate per-worktree, per-project OTP 27 builds and PLTs under
+`${XDG_CACHE_HOME:-~/.cache}/atlas/dialyzer`, and core PLTs in its `MIX_HOME`. The first
+run can take substantially longer. Pass one or more tracked Mix project paths after
+`check.rb` to analyze only those projects. Findings and missing prerequisites fail the
+check; this does not change Runtime's `bin/check` or install a Git hook.
+
+The full check currently fails: the TUI calls OTP 28-only terminal APIs, and the e2e
+watchdog deliberately halts the VM. These findings are not suppressed; the checker is
+not ready to be enabled as a push gate.
 
 ### Shared Control fixtures
 
