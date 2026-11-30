@@ -55,7 +55,11 @@ defmodule RelaDSL.Facts.Writes do
     same links changes nothing. With `delegated: %{"by", "owner" => %{"via", "relation"}}`,
     a writer may also replace the old targets with itself when the fact as stored links
     exactly them through `by` (they left it to someone) and the writer owns the fact: the
-    fact linked through `owner.via` links the writer through `owner.relation`.
+    fact linked through `owner.via` links the writer through `owner.relation`. With
+    `fields` (properties of the kinds it starts at), a write that changes one of them is
+    stored only when its writer is that relation's target too, both as stored and as the
+    write leaves it, and there is one (or the writer is named in `also`): what the target
+    alone may set (`fields_error` says why not).
   - `set_by`: only a writer named there (or `<name>/…`, a connector of a system) changes it.
     One exception, per kind: the relation its `create.producer` names is set by the create
     of a fact of that kind too, in that write only, and only to who puts the fact in
@@ -666,7 +670,7 @@ defmodule RelaDSL.Facts.Writes do
 
         reasons =
           RelaDSL.DecisionOptions.check(rules["decision_options"], op, current, values, links) ++
-            only_target(rules["only_target"], current, links, env) ++
+            only_target(rules["only_target"], current, values, links, env) ++
             requires(rules["requires"], fact) ++
             authority_reasons ++
             decides(authority_rule, current, values, fact, env["writer"], kind_of) ++
@@ -732,19 +736,56 @@ defmodule RelaDSL.Facts.Writes do
       else: {:refused, ["only the configured machine writer may write this kind"]}
   end
 
-  defp only_target(rules, current, links, env) do
+  defp only_target(rules, current, values, links, env) do
     writer = env["writer"]
 
     for {relation, rule} <- rules || %{},
-        Map.has_key?(links, relation),
-        was = List.wrap(get_in(current || %{}, ["links", relation])),
-        keys = List.wrap(links[relation]),
-        Enum.sort(was) != Enum.sort(keys),
-        not (is_binary(writer) and
-               (writer in List.wrap(rule["also"]) or
-                  Enum.all?(was ++ keys, &(&1 == writer)) or
-                  handed_on?(rule["delegated"], current, was, keys, writer, env))),
-        do: rule["error"] || "only the target sets #{relation}, to themselves"
+        reason <-
+          target_link(relation, rule, current, links, writer, env) ++
+            target_fields(relation, rule, current, values, links, writer),
+        do: reason
+  end
+
+  defp target_link(relation, rule, current, links, writer, env) do
+    was = List.wrap(get_in(current || %{}, ["links", relation]))
+    keys = List.wrap(links[relation])
+
+    if Map.has_key?(links, relation) and Enum.sort(was) != Enum.sort(keys) and
+         not (is_binary(writer) and
+                (writer in List.wrap(rule["also"]) or
+                   Enum.all?(was ++ keys, &(&1 == writer)) or
+                   handed_on?(rule["delegated"], current, was, keys, writer, env))),
+       do: [rule["error"] || "only the target sets #{relation}, to themselves"],
+       else: []
+  end
+
+  # A field only the relation's target sets: it is the target as stored and after the write.
+  defp target_fields(relation, rule, current, values, links, writer) do
+    changed = changed_fields(List.wrap(rule["fields"]), current, values)
+    was = List.wrap(get_in(current || %{}, ["links", relation]))
+    targets = was ++ if(Map.has_key?(links, relation), do: List.wrap(links[relation]), else: was)
+
+    if changed == [] or target_writer?(writer, rule, targets),
+      do: [],
+      else: [
+        rule["fields_error"] ||
+          "only the one #{relation} names sets #{Enum.join(changed, ", ")}, as themselves"
+      ]
+  end
+
+  defp changed_fields(fields, current, values) do
+    old = (current || %{})["values"] || %{}
+
+    for field <- fields,
+        Map.has_key?(values, field),
+        loose(values[field]) != loose(old[field]),
+        do: field
+  end
+
+  defp target_writer?(writer, rule, targets) do
+    is_binary(writer) and
+      (writer in List.wrap(rule["also"]) or
+         (targets != [] and Enum.all?(targets, &(&1 == writer))))
   end
 
   # Its old targets left it to someone (`delegated.by` links exactly them, as stored), and

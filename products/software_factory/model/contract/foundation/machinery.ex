@@ -6,28 +6,33 @@ defmodule Model.Machinery do
   for Flow's tasks (E1). Which Runtime does the work is not chosen here: Runtimes pull
   it, and only those whose credential's person is the run's human supervisor
   (`supervised_by`) may; a run without one waits. The credentials (Runtime → person)
-  are in Flow's configuration, never in Facts.
+  are Flow's configuration (a core secret), or registered here by their supervisor;
+  Facts never holds a credential, only a registered one's sha256.
 
   The name is not `runtime`, so it is not mistaken for the `set_by` role `:runtime`,
   the Runtime writer.
 
-  Its install (IS-Atlas-116, UC-Atlas-50): its supervisor makes it through Control
-  (`atlas runtime install`), which names the machine, links the supervisor (`runs_for`)
-  and keeps the sha256 of the Runtime's work source credential (`credential_sha256`),
-  never the credential itself. Flow's work source and Code's Git endpoint admit a
-  Runtime whose bearer token hashes to it, as the Runtime of this machinery working for
-  that supervisor, next to the credentials of the core secret: a new Runtime needs no
-  core secret and no restart. Clearing `credential_sha256` (or deleting the machinery)
-  turns the credential away within the cache time of the listeners (10 s). Flow records
-  the build and incarnation each poll reports (`runtime_build`, `runtime_incarnation`),
-  so Control shows the Runtime linked, and `applied_version` shows the configuration it
+  Its install (IS-Atlas-116, UC-Atlas-50): a supervisor makes it through Control
+  (`atlas runtime install`, as the person at their own Control client), links themselves
+  (`runs_for`) and keeps the sha256 of the Runtime's work source credential
+  (`credential_sha256`), never the credential itself. Only that person sets `runs_for`,
+  to themselves, and only the one `runs_for` names sets `credential_sha256`: no agent
+  and no other person can register, replace or take over a credential for someone else
+  (decision 2026-11-17 §3, protection 3: the holder never comes from a request). Flow's
+  work source admits a Runtime whose bearer token hashes to it, as the Runtime of this
+  machinery working for that supervisor, and Code's Git endpoint lets it fetch bases;
+  next to the credentials of the core secret, which win: a machinery whose key the core
+  secret names is never admitted by a registered credential. A new Runtime needs no core
+  secret and no restart. Clearing `credential_sha256` turns the credential away within
+  the cache time of the listeners (10 s); a machinery is never deleted. Flow records the
+  build and incarnation each poll reports (`runtime_build`, `runtime_incarnation`), so
+  Control shows the Runtime linked, and `applied_version` shows the configuration it
   runs under.
 
   Its Runtime's configuration (IS-Atlas-27): a person sets `configuration` through
   Control (the Console or `atlas set`), the whole `policy.json` of the Runtime; Flow's
   work source serves it to the Runtime whose id is this fact's key, and writes back what
-  the Runtime did with it (`applied_version`, `refused_version`, `refused_reason`). So a
-  machinery is changed by hand, never made or deleted by hand.
+  the Runtime did with it (`applied_version`, `refused_version`, `refused_reason`).
 
   Its Runtime's upgrades (IS-Atlas-26) are `runtime_upgrade` facts under it
   (`Model.RuntimeUpgrade`): its supervisor makes one naming a released build, and Flow's
@@ -54,8 +59,8 @@ defmodule Model.Machinery do
     field(:credential_sha256, :string,
       description:
         "The sha256 (64 lowercase hex) of the bearer token its Runtime is admitted with by " <>
-          "Flow's work source and Code's Git endpoint; never the token. `atlas runtime install` " <>
-          "sets it. Empty: no credential of this machinery is admitted"
+          "Flow's work source and Code's Git endpoint; never the token. Only the supervisor " <>
+          "runs_for names sets it (`atlas runtime install`). Empty: none is admitted"
     )
 
     field(:configuration, :string,
@@ -97,8 +102,9 @@ defmodule Model.Machinery do
     top(false)
     primary(:name)
 
+    # Named only: its supervisor links themselves, then registers the credential's sha256.
     create(
-      ask: [:name, :credential_sha256],
+      ask: [:name],
       id: [
         from: :name,
         pattern: "^\\s*([A-Za-z][A-Za-z0-9-]*)",
@@ -107,10 +113,15 @@ defmodule Model.Machinery do
         error: "name must start with a letter, then letters, digits or -, e.g. mac-mini"
       ]
     )
+
+    delete_error(
+      "a machinery is never deleted: its supervisor clears credential_sha256 to turn its Runtime away"
+    )
   end
 
-  # Whose work its Runtime takes: the credential's holder (decision 2026-11-17 §5.6), as
-  # Flow's work source admits it. Set when the machinery is made (`atlas runtime install`).
+  # Whose work its Runtime takes: the registered credential's holder (decision 2026-11-17
+  # §5.6), as Flow's work source admits it. The supervisor sets it, to themselves, and only
+  # they set the credential's sha256 (`atlas runtime install`).
   relation(:runs_for,
     label: "runs for",
     description:
@@ -118,6 +129,12 @@ defmodule Model.Machinery do
     from: [:machinery],
     to: [:person],
     max_outgoing: 1,
-    inverse: {:machineries, "machineries"}
+    inverse: {:machineries, "machineries"},
+    only_target: [
+      error: "only the supervisor sets runs_for, to themselves",
+      fields: [:credential_sha256],
+      fields_error:
+        "only the supervisor runs_for names sets credential_sha256, as themselves (atlas runtime install)"
+    ]
   )
 end

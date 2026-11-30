@@ -19,9 +19,9 @@ defmodule AtlasAgent.CLI do
                                                            form, submitted; prints the page
                                                            after (--help: its page, unsubmitted)
       atlas plan --on <key or path> <request ...>          what the agent proposes; writes nothing
-      atlas runtime install --machine <name> ...          make a machinery; print the command
-                                                           that installs its Runtime on a Mac
-                                                           (AtlasAgent.RuntimeInstall)
+      atlas runtime install --machine <name> ...          as yourself: make your machinery, and
+                                                           print the command that installs its
+                                                           Runtime on a Mac (AtlasAgent.RuntimeInstall)
 
   Every command takes --json: it then prints one JSON value on stdout, the item, the
   list, or `{"refused": [reasons]}` / `{"error": text}`; `actions` the actions and `do` the
@@ -68,10 +68,12 @@ defmodule AtlasAgent.CLI do
   end
 
   # The page commands act as the TUI does: as its user, for whom this machine runs them,
-  # unless ATLAS_AS names the agent that runs them (agents always do). The other commands
-  # are an agent's.
+  # unless ATLAS_AS names the agent that runs them (agents always do). `runtime install` is
+  # that user's own (it refuses ATLAS_AS): only the supervisor registers their Runtime's
+  # credential. The other commands are an agent's.
   defp client_for({:actions, _at}), do: page_client()
   defp client_for({:do, _at, _name, _values, _submit?}), do: page_client()
+  defp client_for({:runtime_install, _options}), do: "tui"
   defp client_for(_command), do: "agent"
 
   defp page_client, do: if(System.get_env("ATLAS_AS") in [nil, ""], do: "tui", else: "agent")

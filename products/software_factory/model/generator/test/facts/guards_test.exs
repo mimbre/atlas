@@ -220,6 +220,52 @@ defmodule RelaDSL.Facts.GuardsTest do
              )
   end
 
+  test "only_target with fields: only the relation's target, as stored and after, sets them" do
+    only = %{
+      "error" => "only the holder sets held_by, to themselves",
+      "fields" => ["secret_sha"],
+      "fields_error" => "only the holder sets secret_sha",
+      "also" => ["importer"]
+    }
+
+    rules = %{"only_target" => %{"held_by" => only}}
+
+    check = fn op, current_links, values, links, writer ->
+      current = current_links && %{"values" => %{"secret_sha" => "old"}, "links" => current_links}
+      Writes.check_rules(rules, op, "M-1", current, values, links, %{"writer" => writer})
+    end
+
+    held = %{"held_by" => ["P-1"]}
+    sha = %{"secret_sha" => "new"}
+    field_refusal = {:refused, ["only the holder sets secret_sha"]}
+
+    # Its holder, as stored, or linking itself in the same write; a writer named in also.
+    assert :ok = check.("change", held, sha, %{}, "P-1")
+    assert :ok = check.("change", %{}, sha, %{"held_by" => ["P-1"]}, "P-1")
+    assert :ok = check.("change", held, %{"secret_sha" => ""}, %{}, "P-1")
+    assert :ok = check.("change", held, sha, %{}, "importer")
+    # Unchanged, or another field: anyone.
+    assert :ok = check.("change", held, %{"secret_sha" => "old"}, %{}, "P-2")
+    assert :ok = check.("change", held, %{"name" => "x"}, %{}, "P-2")
+
+    # Someone else; nobody holds it (a create too); no writer.
+    assert ^field_refusal = check.("change", held, sha, %{}, "P-2")
+    assert ^field_refusal = check.("change", %{}, sha, %{}, "P-2")
+    assert ^field_refusal = check.("change", %{}, sha, %{}, nil)
+    assert ^field_refusal = check.("create", nil, sha, %{}, "P-1")
+
+    # The holder handing it to another, or removing itself, in the same write: both rules refuse.
+    assert {:refused, [_, "only the holder sets secret_sha"]} =
+             check.("change", held, sha, %{"held_by" => ["P-2"]}, "P-1")
+
+    assert {:refused, [_, "only the holder sets secret_sha"]} =
+             check.("change", held, sha, %{"held_by" => []}, "P-2")
+
+    # Taking another's: refused, the link as the field.
+    assert {:refused, ["only the holder sets held_by, to themselves", _]} =
+             check.("change", held, sha, %{"held_by" => ["P-2"]}, "P-2")
+  end
+
   test "an open fact is changed and deleted freely" do
     open = %{"values" => %{"title" => "T", "state" => "open"}, "links" => %{}}
     assert :ok = check("change", open, %{"title" => "Other"})

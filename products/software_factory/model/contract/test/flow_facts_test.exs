@@ -97,10 +97,59 @@ defmodule Model.FlowFactsTest do
                refused_version runtime_build runtime_incarnation)
   end
 
-  test "a supervisor makes a machinery with its credential's digest; what a poll says is Flow's (IS-Atlas-116)" do
+  test "a supervisor makes a machinery and registers its credential's digest for themselves alone (IS-Atlas-116)" do
     sha = String.duplicate("ab", 32)
-    made = create("machinery", "new-mac", %{"name" => "new-mac", "credential_sha256" => sha})
-    assert check(made, @session) == :ok
+    other = %{"by" => "holder-2", "writer" => "holder-2", "sender" => "control/session-2"}
+    agent = %{"by" => "coordinator", "writer" => "coordinator", "sender" => "control/session-3"}
+
+    change = fn current_links, values, links, env ->
+      current = %{"values" => %{"name" => "new-mac"}, "links" => current_links}
+      lookup = Map.put(lookup(), "current", fn -> current end)
+
+      AtlasEyra.check(
+        "machinery",
+        %{"op" => "change", "key" => "new-mac", "values" => values, "links" => links},
+        env,
+        lookup
+      )
+    end
+
+    # Made by hand, named only; never deleted by hand.
+    assert check(create("machinery", "new-mac", %{"name" => "new-mac"}), @session) == :ok
+    assert get_in(extension(), ["entities", "machinery", "delete_error"]) =~ "never deleted"
+
+    # The digest only with its supervisor linked, as themselves: never at create.
+    assert {:refuse, [why]} =
+             check(
+               create("machinery", "new-mac", %{"name" => "new-mac", "credential_sha256" => sha}),
+               @session
+             )
+
+    assert why =~ "only the supervisor runs_for names sets credential_sha256"
+
+    # The supervisor links themselves, then (or in the same write) sets the digest.
+    assert change.(%{}, %{}, %{"runs_for" => ["holder-1"]}, @session) == :ok
+
+    assert change.(%{}, %{"credential_sha256" => sha}, %{"runs_for" => ["holder-1"]}, @session) ==
+             :ok
+
+    held = %{"runs_for" => ["holder-1"]}
+    assert change.(held, %{"credential_sha256" => sha}, %{}, @session) == :ok
+    assert change.(held, %{"credential_sha256" => ""}, %{}, @session) == :ok
+
+    # Nobody else: not for another person, not over another's, not an agent; anyone may
+    # still set the configuration.
+    assert {:refuse, [_]} = change.(%{}, %{}, %{"runs_for" => ["holder-1"]}, other)
+    assert {:refuse, [_]} = change.(%{}, %{}, %{"runs_for" => ["holder-1"]}, agent)
+    assert {:refuse, [_]} = change.(held, %{"credential_sha256" => sha}, %{}, other)
+    assert {:refuse, [_]} = change.(held, %{"credential_sha256" => sha}, %{}, agent)
+    assert {:refuse, [_]} = change.(%{}, %{"credential_sha256" => sha}, %{}, @session)
+
+    assert {:refuse, [_, _]} =
+             change.(held, %{"credential_sha256" => sha}, %{"runs_for" => ["holder-2"]}, other)
+
+    assert {:refuse, [_]} = change.(held, %{}, %{"runs_for" => []}, other)
+    assert change.(held, %{"configuration" => "{}"}, %{}, other) == :ok
 
     assert get_in(extension(), ["relations", "runs_for", "set_by"]) == nil
     assert get_in(schema(), ["relations", "runs_for", "from"]) == ["machinery"]
@@ -117,7 +166,7 @@ defmodule Model.FlowFactsTest do
 
   test "every field and link of the new kinds is Flow's alone" do
     # A person sets a Runtime's configuration (IS-Atlas-27), and makes a machinery, naming
-    # it, with its credential's digest (IS-Atlas-116): no set_by.
+    # it; its supervisor registers its credential's digest (IS-Atlas-116): no set_by.
     by_hand = [
       {"machinery", "configuration"},
       {"machinery", "name"},

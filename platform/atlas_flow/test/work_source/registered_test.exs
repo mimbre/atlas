@@ -17,9 +17,11 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
   defp machinery(key, values, links),
     do: %{"key" => key, "values" => values, "links" => links, "version" => 1}
 
-  defp start(read, ttl \\ 10_000, clock \\ fn -> 0 end) do
+  # Started without the Bus, its timer an hour off: the test reads with refresh/1.
+  defp start(read) do
     name = :"registered-#{System.unique_integer([:positive])}"
-    start_supervised!({Registered, name: name, read: read, ttl: ttl, clock: clock})
+    start_supervised!({Registered, name: name, read: read, ttl: 3_600_000, endpoint: nil})
+    :ok = Registered.refresh(name)
     name
   end
 
@@ -49,41 +51,50 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
            }
   end
 
-  test "read at most once per ttl; while Facts is down the last ones stay" do
+  test "read when it starts and on each refresh, never by a caller; while Facts is down the last ones stay" do
     {:ok, agent} = Agent.start_link(fn -> [] end)
-    {:ok, clock} = Agent.start_link(fn -> 0 end)
-    pass = fn ms -> Agent.update(clock, &(&1 + ms)) end
     test = self()
 
     read = fn kind, content ->
-      send(test, :read)
+      send(test, {:read, self()})
       facts_read(agent).(kind, content)
     end
 
-    name = start(read, 50, fn -> Agent.get(clock, & &1) end)
+    name = start(read)
+    server = Process.whereis(name)
+    assert_received {:read, ^server}
+    assert_received {:read, ^server}
     assert Registered.credentials(name) == %{}
-    assert_received :read
 
-    # Registered meanwhile: seen once the ttl passed, not before.
+    # Registered meanwhile: seen at the next read, not before; a caller does not read.
     Agent.update(agent, fn _ ->
       [machinery("new-mac", %{"credential_sha256" => @sha}, %{"runs_for" => ["ada"]})]
     end)
 
-    pass.(49)
     assert Registered.credentials(name) == %{}
-    refute_received :read
-    pass.(1)
+    refute_received {:read, _}
+    :ok = Registered.refresh(name)
+    assert_received {:read, ^server}
     assert %{"new-mac" => %{holder: "ada"}} = Registered.credentials(name)
     assert Registered.digests(name) == [:crypto.hash(:sha256, @token)]
 
     Agent.update(agent, fn _ -> :down end)
-    pass.(50)
+    :ok = Registered.refresh(name)
     assert %{"new-mac" => _} = Registered.credentials(name)
 
     # Cleared: turned away at the next read.
     Agent.update(agent, fn _ -> [] end)
-    pass.(50)
+    :ok = Registered.refresh(name)
     assert Registered.credentials(name) == %{}
+  end
+
+  test "its timer reads again every ttl" do
+    test = self()
+    read = fn _kind, _content -> send(test, :read) && %{"facts" => []} end
+    name = :"registered-#{System.unique_integer([:positive])}"
+    start_supervised!({Registered, name: name, read: read, ttl: 20, endpoint: nil})
+
+    for _ <- 1..3, do: assert_receive(:read)
   end
 
   test "without its table there are none" do
@@ -133,6 +144,24 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
 
       # Without the registered table only the secret's are admitted.
       assert poll(%{state | registered: nil}, @token).status == 401
+    end
+
+    test "a registration for a Runtime id the secret names is never taken" do
+      {:ok, agent} =
+        Agent.start_link(fn ->
+          [machinery("mini", %{"credential_sha256" => @sha}, %{"runs_for" => ["ada"]})]
+        end)
+
+      name = start(facts_read(agent))
+      static = %{"mini" => %{holder: "bea", token_sha256: Credentials.token_sha256("tok-mini")}}
+      router = Router.init(source: Source, source_opts: [test: self()])
+      state = %{credentials: static, registered: name, router: router}
+
+      assert poll(state, @token).status == 401
+      refute_received {:poll, _}
+
+      poll(state, "tok-mini")
+      assert_received {:poll, {"mini", "bea"}}
     end
   end
 

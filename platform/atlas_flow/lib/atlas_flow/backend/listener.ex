@@ -18,7 +18,9 @@ defmodule AtlasFlow.Backend.Listener do
     unset or invalid, the listener refuses to start (`{:error, :credentials}`). A token
     the secret does not know is then looked up among the credentials registered in Facts
     (`AtlasFlow.WorkSource.Registered`, IS-Atlas-116: a Runtime installed through
-    Control), when that table runs; the secret's win for a token both know.
+    Control by its supervisor), when that table runs. The secret wins: a token both know
+    is the secret's, and a registered credential for a Runtime id the secret names is
+    never taken, so no registration stands in for a Runtime the secret admits.
   - **Limits.** `AtlasFlow.Backend.Listener.Limits`, one per listener, keeps the request
     rate per credential and the blob streams per Runtime (see `AtlasFlow.Backend.Router`).
   - **Bodies.** Read only through `AtlasBodyLimit` (by the router), which keeps each
@@ -134,7 +136,10 @@ defmodule AtlasFlow.Backend.Listener do
   defp lookup(credentials, registered, token) do
     case Credentials.lookup(credentials, token) do
       :unauthenticated when is_atom(registered) and registered != nil ->
-        Credentials.lookup(Registered.credentials(registered), token)
+        registered
+        |> Registered.credentials()
+        |> Map.drop(Map.keys(credentials))
+        |> Credentials.lookup(token)
 
       found ->
         found

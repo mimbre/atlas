@@ -36,6 +36,11 @@
 #                      Control's registry (ATLAS_RUNTIME_READ_TOKEN)
 #   atlas migrate-done-owner [--dry-run]     IS-Atlas-88: a done fact has no owner: removes the owner a
 #                      migration gave a fact Flow expects nothing of; never one set by hand or Flow
+#   atlas runtime install --machine <name> --workers <w1,w2> --for <you> --build <build>
+#                      --source <URL> --infisical-project-id <id> [--git <URL>] [--fly-app <app>
+#                      --fly-remote-port <port>] [--new-credential]   as yourself (no ATLAS_AS):
+#                      make your machinery with a new credential's sha256, and print the one
+#                      command that installs its Runtime on a Mac (IS-Atlas-116)
 #
 # Everything else is another command:
 #   atlas-ops          operating an environment: its processes, logs, tunnel, data moves, and
@@ -94,7 +99,7 @@ cmd=tui
 case "${1:-}" in -*|"") ;; *) cmd="$1"; shift ;; esac
 # A word that is not a command here (operating is atlas-ops) shows the usage and runs nothing.
 case "$cmd" in
-  tui|turn|put|set|get|facts|list|delete|actions|do|tools|plan|steer|help|migrate-done-owner|discover) ;;
+  tui|turn|put|set|get|facts|list|delete|actions|do|tools|plan|steer|help|runtime|migrate-done-owner|discover) ;;
   *) usage ;;
 esac
 take_env "$@"
@@ -156,7 +161,7 @@ if [ -n "$fly_app" ]; then
   on_fly="$env runs on Fly ($fly_app and $fly_rela_app); a merge to $branch deploys it"
   case "$cmd" in
     migrate-done-owner) echo "atlas: the migration reads rela on this Mac; $on_fly. Migrate a copy: docs/guides/test-on-fly.md, \"A migration\"" >&2; exit 1 ;;
-    turn|put|set|get|facts|list|delete|actions|do|tools|plan|steer|help) [ -n "$control_selected" ] || ensure_tunnel ;;
+    turn|put|set|get|facts|list|delete|actions|do|tools|plan|steer|help|runtime) [ -n "$control_selected" ] || ensure_tunnel ;;
   esac
 fi
 
@@ -183,7 +188,7 @@ case "$cmd" in
     exit $status
     ;;
   # The clients run in their own folders; a path the caller gives is read from where they called.
-  turn|put|set|get|facts|list|delete|actions|do|tools|plan|steer|help)
+  turn|put|set|get|facts|list|delete|actions|do|tools|plan|steer|help|runtime)
     # `atlas help` (not --json) starts with this script's own commands; `atlas help <kind>`
     # shows that kind only.
     kind_named=""
