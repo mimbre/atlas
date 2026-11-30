@@ -1,31 +1,32 @@
 package main
 
-// The Runtime's one update command (IS-Atlas-116, IS-Atlas-26): it installs a released
-// build of the Runtime, the build Atlas publishes, never a checkout on the machine.
+// The Runtime's one update command (IS-Atlas-26, IS-Atlas-116): service update --build BUILD
+// installs a build Atlas released, never a checkout on the machine, and restarts the
+// Runtime on it. A supervised upgrade runs it from the Runtime itself (AtlasRuntime.Upgrade,
+// with --upgrade ID --detach); a person may run it by hand. Either way it:
 //
-//	atlas-runtime update --build BUILD [--from URL|DIR] [--install PATH] [--restart auto|launchd|service|none] [--detach]
+//  1. takes the home's update.lock, or refuses while another update holds it, naming it;
+//  2. refuses while a slot is busy, naming the slots (a Runtime that is open is paused
+//     first, so no turn starts between the check and the stop, and opened again on refusal);
+//  3. downloads the release (atlas-runtime-BUILD-GOOS-GOARCH.tar.gz of the GitHub release
+//     atlas-runtime-BUILD, and its .sha256), checks its SHA-256, and unpacks it into
+//     releases/BUILD of the data folder (~/.local/share/atlas-runtime);
+//  4. checks that its CLI says it is BUILD (atlas-runtime version), and points the install
+//     path (~/.local/bin/atlas-runtime) at it, a symbolic link swapped in one rename;
+//  5. stops the Runtime (graceful: no slot is busy) and starts it again through its launch
+//     agent (com.mimbre.atlas-runtime, as at login), or with the new CLI's service start when
+//     there is none; a Runtime that was stopped stays stopped;
+//  6. waits until service status shows BUILD in a new incarnation, and opens it again when
+//     it paused it in 2. A Runtime that was draining stays draining: whoever drained it
+//     (the supervised upgrade) resumes it.
 //
-// A release is one archive per platform, atlas-runtime-BUILD-GOOS-GOARCH.tar.gz, next to its
-// .sha256, under FROM/atlas-runtime-BUILD/ (a GitHub release's download path, or a folder).
-// It holds release.json ({"build", "goos", "goarch"}), bin/atlas-runtime (built with
-// -X main.build=BUILD) and the compiled service (build/, the boot scripts and the umbrella's
-// config), so the service starts from it without Mix or Hex (see releaseLayout).
+// Every step is recorded in update.json in the home ({upgrade, build, state, step, reason}),
+// which the Runtime reports to the work source that ordered the upgrade, also after its restart.
 //
-// The steps, each refusing before anything changed when it cannot go on:
-//  1. take update.lock in the Runtime home, without waiting: another update holds it;
-//  2. read service status: refuse while a slot is busy, naming every busy slot. An open
-//     Runtime is drained first (so nothing starts meanwhile) and checked again;
-//  3. fetch the archive, check its sha256, unpack it into the releases folder and check
-//     that it is BUILD for this machine and that its binary says so (version);
-//  4. stop the service (it is idle: nothing is cancelled), point the installed command
-//     (~/.local/bin/atlas-runtime) at the release's binary, keeping the one it replaced;
-//  5. restart: through its launch agent (launchctl kickstart, the same path as at login),
-//     or with service start; then wait until service status shows BUILD;
-//  6. a Runtime the update drained itself is resumed; a mode someone else set stays.
-//
-// A start that fails puts the replaced command back and starts that again. The outcome,
-// done or the step that failed, is written to update.json in the Runtime home too (the
-// Runtime's own upgrade procedure reads it after --detach).
+// A release is a folder: BUILD (the build's name), bin/atlas-runtime (this CLI, built
+// without a checkout location) and the Atlas tree at the release's revision with its
+// dependencies. Its CLI finds its tree from its own path (atlasRoot), and gives the Runtime
+// ATLAS_RUNTIME_BUILD, which service status shows as runtime_build.
 
 import (
 	"archive/tar"
@@ -44,211 +45,333 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 )
 
-// Set at a release build with -ldflags '-X main.build=BUILD'; empty for a checkout build.
-var build string
+// The GitHub releases Atlas publishes the Runtime to (CI job deploy-runtime-release).
+const defaultReleases = "https://github.com/mimbre/atlas/releases/download"
 
 // The launch agent that starts the Runtime at login (macos/install.sh).
 const launchAgent = "com.mimbre.atlas-runtime"
 
-var buildName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+// The Code service's launch agent (macos/install.sh, IS-Atlas-116): it runs the atlas_code
+// release of the release the installed CLI points at, so an update restarts it too.
+const codeAgent = "com.mimbre.atlas-code"
 
-// Variables for the tests: how long update waits for the restarted Runtime, how it
-// restarts it, and how it reads the version of a release's binary.
-var (
-	updateRestartWait = 3 * time.Minute
-	restartRuntime    = restartWith
-	releaseVersion    = binaryVersion
-)
+// restartWait bounds how long update waits for the Runtime to answer on the new build: the
+// first start on a release compiles it. A variable for tests.
+var restartWait = 20 * time.Minute
 
-// releaseLayout says where the service's code is: the release folder the binary sits in
-// (bin/atlas-runtime next to release.json), already compiled, or the checkout the binary was
-// built with (main.repoRoot), which service start compiles.
-func releaseLayout() (root string, prebuilt bool, err error) {
-	if executable, err := os.Executable(); err == nil {
-		if resolved, err := filepath.EvalSymlinks(executable); err == nil {
-			candidate := filepath.Dir(filepath.Dir(resolved))
-			if _, err := os.Stat(filepath.Join(candidate, "release.json")); err == nil {
-				return candidate, true, nil
-			}
-		}
+// updatePoll is how often update reads service status while it waits. A variable for tests.
+var updatePoll = time.Second
+
+var buildName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+const updateUsage = "use service update --build BUILD [--upgrade ID] [--detach] [--releases URL|DIR] [--install PATH] [--restart auto|launchd|direct|none]"
+
+// atlasRoot is the Atlas tree the Runtime runs from, and the release's build: the checkout
+// the CLI was built with (-X main.repoRoot, no build), or the release this CLI is part of
+// (RELEASE/bin/atlas-runtime with RELEASE/BUILD). Neither: "".
+func atlasRoot() (root, build string) {
+	if repoRoot != "" {
+		return repoRoot, ""
 	}
-	if repoRoot == "" {
-		return "", false, errors.New("CLI was not built with the Atlas checkout location and is not in a release")
+	executable, err := os.Executable()
+	if err != nil {
+		return "", ""
 	}
-	return repoRoot, false, nil
-}
-
-// runtimeBuild is the build this binary reports: its release's, or "checkout".
-func runtimeBuild() string {
-	if build != "" {
-		return build
+	if executable, err = filepath.EvalSymlinks(executable); err != nil {
+		return "", ""
 	}
-	return "checkout"
-}
-
-func version() map[string]any {
-	root, prebuilt, err := releaseLayout()
-	result := map[string]any{"build": runtimeBuild(), "release": prebuilt, "goos": runtime.GOOS, "goarch": runtime.GOARCH}
-	if err == nil {
-		result["root"] = root
+	release := filepath.Dir(filepath.Dir(executable))
+	content, err := os.ReadFile(filepath.Join(release, "BUILD"))
+	if err != nil {
+		return "", ""
 	}
-	return result
-}
-
-// updateRefused is a refusal before anything changed; slots names the busy ones.
-type updateRefused struct {
-	reason string
-	slots  []string
-	text   string
-}
-
-func (e *updateRefused) Error() string { return e.text }
-func (e *updateRefused) Result() map[string]any {
-	result := map[string]any{"reason": e.reason, "step": "check"}
-	if e.slots != nil {
-		result["busy"] = e.slots
+	build = strings.TrimSpace(string(content))
+	if !buildName.MatchString(build) {
+		return "", ""
 	}
-	return result
+	return release, build
 }
 
-// updateFailed is a failure at a step after the checks.
-type updateFailed struct {
-	step string
-	err  error
+// version: the build this CLI is of and the tree it runs the Runtime from.
+func version() (map[string]any, error) {
+	root, build := atlasRoot()
+	if build == "" {
+		build = "checkout"
+	}
+	return map[string]any{"build": build, "root": root}, nil
 }
-
-func (e *updateFailed) Error() string          { return e.step + ": " + e.err.Error() }
-func (e *updateFailed) Unwrap() error          { return e.err }
-func (e *updateFailed) Result() map[string]any { return map[string]any{"step": e.step} }
 
 type updateOptions struct {
-	build, from, install, restart, releases string
+	build, upgrade, releases, install, restart string
+	detach                                     bool
 }
 
-func update(dir string, args []string) (map[string]any, error) {
-	flags := flag.NewFlagSet("update", flag.ContinueOnError)
+// updateRecord is update.json: what the update command did, for the Runtime's report.
+type updateRecord struct {
+	Upgrade   string `json:"upgrade"`
+	Build     string `json:"build"`
+	State     string `json:"state"`
+	Step      string `json:"step,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	FromBuild string `json:"from_build,omitempty"`
+	Previous  string `json:"previous,omitempty"`
+	PID       int    `json:"pid,omitempty"`
+	At        string `json:"at"`
+}
+
+func writeRecord(dir string, record updateRecord) {
+	record.At = time.Now().UTC().Format(time.RFC3339)
+	content, _ := json.Marshal(record)
+	path := filepath.Join(dir, "update.json")
+	tmp := path + ".tmp"
+	if os.WriteFile(tmp, content, 0600) == nil {
+		os.Rename(tmp, path)
+	}
+}
+
+// updateFailure is a refusal or failure at a step, recorded before it is returned.
+type updateFailure struct {
+	state, step, reason string
+}
+
+func (e *updateFailure) Error() string { return e.reason }
+
+func (e *updateFailure) Result() map[string]any {
+	return map[string]any{"update": e.state, "step": e.step}
+}
+
+func parseUpdate(args []string) (updateOptions, error) {
+	flags := flag.NewFlagSet("service update", flag.ContinueOnError)
 	options := updateOptions{}
-	flags.StringVar(&options.build, "build", "", "the released build to install, as Atlas published it")
-	flags.StringVar(&options.from, "from", os.Getenv("ATLAS_RUNTIME_RELEASES"), "where the releases are: a URL (https://github.com/OWNER/REPO/releases/download) or a folder; default $ATLAS_RUNTIME_RELEASES")
-	flags.StringVar(&options.install, "install", "", "the installed command to point at the release; default ~/.local/bin/atlas-runtime")
-	flags.StringVar(&options.restart, "restart", "auto", "how the Runtime is started again: launchd (its launch agent), service (service start), auto (launchd when its agent is loaded) or none")
-	detach := flags.Bool("detach", false, "run the update in the background, writing update.log and update.json in the Runtime home, and return at once")
+	flags.StringVar(&options.build, "build", "", "the released build to install (the GitHub release atlas-runtime-BUILD)")
+	flags.StringVar(&options.upgrade, "upgrade", "", "the supervised upgrade this update is of (set by the Runtime)")
+	flags.BoolVar(&options.detach, "detach", false, "run in the background, in its own session, logging to update.log in the home")
+	releases := os.Getenv("ATLAS_RUNTIME_RELEASES")
+	if releases == "" {
+		releases = defaultReleases
+	}
+	flags.StringVar(&options.releases, "releases", releases, "where the releases are: a URL, or a folder with atlas-runtime-BUILD/ in it")
+	user, _ := os.UserHomeDir()
+	flags.StringVar(&options.install, "install", filepath.Join(user, ".local", "bin", "atlas-runtime"), "the installed CLI, pointed at the release's")
+	flags.StringVar(&options.restart, "restart", "auto", "how the Runtime is started again: launchd (its launch agent), direct (service start), auto (launchd when the agent is installed) or none")
 	if err := flags.Parse(args); err != nil {
-		return nil, err
+		return options, err
 	}
-	if flags.NArg() != 0 {
-		return nil, errors.New("use update --build BUILD [--from URL|DIR] [--install PATH] [--restart auto|launchd|service|none] [--detach]")
+	if flags.NArg() != 0 || !buildName.MatchString(options.build) {
+		return options, errors.New(updateUsage)
 	}
-	if !buildName.MatchString(options.build) {
-		return nil, errors.New("update needs --build BUILD: the released build (letters, digits, '.', '_' or '-')")
-	}
-	if options.from == "" {
-		return nil, errors.New("update needs --from URL|DIR or ATLAS_RUNTIME_RELEASES: where Atlas publishes the Runtime's releases")
+	if options.upgrade != "" && !buildName.MatchString(options.upgrade) {
+		return options, errors.New("--upgrade must be an upgrade id such as RU-01")
 	}
 	switch options.restart {
-	case "auto", "launchd", "service", "none":
+	case "auto", "launchd", "direct", "none":
 	default:
-		return nil, errors.New("--restart is auto, launchd, service or none")
+		return options, errors.New(updateUsage)
 	}
-	if options.install == "" {
-		user, err := os.UserHomeDir()
-		if err != nil {
-			return nil, err
+	return options, nil
+}
+
+func serviceUpdate(dir string, args []string) (map[string]any, error) {
+	options, err := parseUpdate(args)
+	if err != nil {
+		return nil, err
+	}
+	lock, holder, err := updateLock(dir)
+	if err != nil {
+		return nil, err
+	}
+	if lock == nil {
+		return nil, &updateFailure{state: "refused", step: "update", reason: "another update holds the lock: " + holder}
+	}
+	defer lock.Close()
+	if options.detach {
+		return detach(dir, lock, args, options)
+	}
+	return runUpdate(dir, lock, options)
+}
+
+// updateLock takes update.lock, or names who holds it (lock nil). A detached update gets
+// the lock its parent took as file descriptor 3.
+func updateLock(dir string) (lock *os.File, holder string, err error) {
+	if os.Getenv("ATLAS_RUNTIME_UPDATE_LOCKED") == "3" {
+		os.Unsetenv("ATLAS_RUNTIME_UPDATE_LOCKED")
+		return os.NewFile(3, "update.lock"), "", nil
+	}
+	path := filepath.Join(dir, "update.lock")
+	lock, err = os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, "", err
+	}
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		content, _ := os.ReadFile(path)
+		lock.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			holder = strings.TrimSpace(string(content))
+			if holder == "" {
+				holder = "an update that has not said which"
+			}
+			return nil, holder, nil
 		}
-		options.install = filepath.Join(user, ".local", "bin", "atlas-runtime")
+		return nil, "", err
 	}
-	options.releases = releasesDir()
-	if *detach {
-		return detachUpdate(dir, args)
-	}
-	return runUpdate(dir, options)
+	return lock, "", nil
 }
 
-func releasesDir() string {
-	if value := os.Getenv("ATLAS_RUNTIME_RELEASES_DIR"); value != "" {
-		return value
+func holdLock(lock *os.File, options updateOptions) {
+	lock.Truncate(0)
+	lock.Seek(0, io.SeekStart)
+	who := "build " + options.build
+	if options.upgrade != "" {
+		who = "upgrade " + options.upgrade + " to " + who
 	}
-	user, _ := os.UserHomeDir()
-	return filepath.Join(user, ".local", "share", "atlas-runtime", "releases")
+	fmt.Fprintf(lock, "%s (pid %d, since %s)\n", who, os.Getpid(), time.Now().UTC().Format(time.RFC3339))
 }
 
-// detachUpdate checks the lock and the slots as the update will, so a refusal is answered
-// at once, then runs the same update in a new session and returns.
-func detachUpdate(dir string, args []string) (map[string]any, error) {
-	unlock, err := takeUpdateLock(dir)
-	if err != nil {
-		return nil, err
-	}
-	_, err = busyCheck(dir)
-	unlock()
-	if err != nil {
-		return nil, err
-	}
+// detach records the update running and runs it again in its own session, holding the lock
+// it took; it returns at once.
+func detach(dir string, lock *os.File, args []string, options updateOptions) (map[string]any, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
-	rest := []string{"update"}
-	for _, arg := range args {
-		if arg != "--detach" && arg != "-detach" {
-			rest = append(rest, arg)
-		}
-	}
-	logPath := filepath.Join(dir, "update.log")
-	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	log, err := os.OpenFile(filepath.Join(dir, "update.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return nil, err
 	}
 	defer log.Close()
-	os.Remove(filepath.Join(dir, "update.json"))
-	cmd := exec.Command(executable, rest...)
-	cmd.Env = os.Environ()
+	rest := []string{}
+	for _, arg := range args {
+		if arg != "--detach" && arg != "-detach" && arg != "--detach=true" {
+			rest = append(rest, arg)
+		}
+	}
+	holdLock(lock, options)
+	writeRecord(dir, updateRecord{Upgrade: options.upgrade, Build: options.build, State: "running", Step: "update"})
+	cmd := exec.Command(executable, append([]string{"service", "update"}, rest...)...)
+	cmd.Env = append(os.Environ(), "ATLAS_RUNTIME_HOME="+dir, "ATLAS_RUNTIME_UPDATE_LOCKED=3")
 	cmd.Stdout, cmd.Stderr = log, log
-	// Its own session: the update stops the service that may have started it. The outcome
-	// file is the new update's from here; an older one would read as its outcome.
+	cmd.ExtraFiles = []*os.File{lock}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err = cmd.Start(); err != nil {
+		writeRecord(dir, updateRecord{Upgrade: options.upgrade, Build: options.build, State: "failed", Step: "update", Reason: err.Error()})
 		return nil, err
 	}
 	pid := cmd.Process.Pid
 	cmd.Process.Release()
-	return map[string]any{"update": "started", "pid": pid, "log": logPath, "outcome": filepath.Join(dir, "update.json")}, nil
+	return map[string]any{"update": "started", "build": options.build, "pid": pid, "log": filepath.Join(dir, "update.log")}, nil
 }
 
-// takeUpdateLock holds update.lock until the returned function runs; another update that
-// holds it is a refusal, never a wait.
-func takeUpdateLock(dir string) (func(), error) {
-	lock, err := os.OpenFile(filepath.Join(dir, "update.lock"), os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return nil, err
+func runUpdate(dir string, lock *os.File, options updateOptions) (map[string]any, error) {
+	holdLock(lock, options)
+	record := updateRecord{Upgrade: options.upgrade, Build: options.build, State: "running", Step: "update", PID: os.Getpid()}
+	writeRecord(dir, record)
+	fail := func(state, step, reason string) (map[string]any, error) {
+		record.State, record.Step, record.Reason = state, step, reason
+		writeRecord(dir, record)
+		fmt.Fprintf(os.Stderr, "%s update %s at %s: %s\n", time.Now().UTC().Format(time.RFC3339), state, step, reason)
+		return nil, &updateFailure{state: state, step: step, reason: reason}
 	}
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		holder, _ := io.ReadAll(io.LimitReader(lock, 64))
-		lock.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			text := "update refused: another update holds update.lock"
-			if pid := strings.TrimSpace(string(holder)); pid != "" {
-				text += " (pid " + pid + ")"
-			}
-			return nil, &updateRefused{reason: "update_running", text: text + "; wait until it ends"}
+
+	// 2. No busy slot, and none starting meanwhile.
+	info, err := runtimeInfo(dir)
+	running := err == nil
+	if err != nil && !errors.Is(err, errStopped) {
+		return fail("failed", "update", "service status: "+err.Error())
+	}
+	paused := false
+	if running {
+		if busy := busySlots(info); len(busy) > 0 {
+			return fail("refused", "update", busyReason(busy))
 		}
-		return nil, err
+		if info["mode"] == "open" {
+			if _, err = callBackend(dir, workCall{method: http.MethodPost, path: "/v1/control/pause"}); err != nil {
+				return fail("failed", "update", "pause: "+err.Error())
+			}
+			paused = true
+			if info, err = runtimeInfo(dir); err != nil {
+				return fail("failed", "update", "service status: "+err.Error())
+			}
+			if busy := busySlots(info); len(busy) > 0 {
+				callBackend(dir, workCall{method: http.MethodPost, path: "/v1/control/resume"})
+				return fail("refused", "update", busyReason(busy))
+			}
+		}
+		record.FromBuild, _ = info["runtime_build"].(string)
 	}
-	lock.Truncate(0)
-	lock.WriteAt([]byte(fmt.Sprintf("%d\n", os.Getpid())), 0)
-	return func() {
-		lock.Truncate(0)
-		syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-		lock.Close()
-	}, nil
+	reopen := func() {
+		if paused {
+			callBackend(dir, workCall{method: http.MethodPost, path: "/v1/control/resume"})
+		}
+	}
+
+	// 3, 4. The release, checked and installed.
+	release, err := fetchRelease(options)
+	if err != nil {
+		reopen()
+		return fail("failed", "update", err.Error())
+	}
+	binary := filepath.Join(release, "bin", "atlas-runtime")
+	out, err := exec.Command(binary, "version").Output()
+	var said map[string]any
+	if err != nil || json.Unmarshal(out, &said) != nil || said["build"] != options.build {
+		reopen()
+		return fail("failed", "update", fmt.Sprintf("the release's CLI does not say it is build %s: %s", options.build, strings.TrimSpace(string(out))))
+	}
+	if previous, err := os.Readlink(options.install); err == nil {
+		record.Previous = previous
+	}
+	if err = pointAt(options.install, binary); err != nil {
+		reopen()
+		return fail("failed", "update", "install: "+err.Error())
+	}
+	if !running {
+		record.State, record.Step, record.Reason = "installed", "update", ""
+		writeRecord(dir, record)
+		return map[string]any{"update": "installed", "build": options.build, "release": release, "service": "stopped"}, nil
+	}
+
+	// 5. Stop, and start again on the release.
+	record.Step = "restart"
+	writeRecord(dir, record)
+	incarnation, _ := info["incarnation"].(string)
+	if _, err = service(dir, []string{"stop"}); err != nil {
+		return fail("failed", "restart", "service stop: "+err.Error())
+	}
+	how, err := restart(dir, options)
+	if err != nil {
+		return fail("failed", "restart", err.Error())
+	}
+
+	// 6. Back on the release, in a new incarnation.
+	for deadline := time.Now().Add(restartWait); ; time.Sleep(updatePoll) {
+		info, err = runtimeInfo(dir)
+		if err == nil && info["incarnation"] != incarnation && info["incarnation"] != "stopped" {
+			if info["runtime_build"] != options.build {
+				return fail("failed", "restart", fmt.Sprintf("the Runtime came back on build %v, not %s", info["runtime_build"], options.build))
+			}
+			break
+		}
+		if !time.Now().Before(deadline) {
+			return fail("failed", "restart", fmt.Sprintf("the Runtime did not come back on build %s within %s (started by %s); see service.log in the Runtime home", options.build, restartWait, how))
+		}
+	}
+	if paused {
+		if info, err = callBackend(dir, workCall{method: http.MethodPost, path: "/v1/control/resume"}); err != nil {
+			return fail("failed", "restart", "resume: "+err.Error())
+		}
+	}
+	record.State, record.Reason = "installed", ""
+	writeRecord(dir, record)
+	return map[string]any{"update": "installed", "build": options.build, "release": release, "started_by": how,
+		"from_build": record.FromBuild, "incarnation": info["incarnation"], "mode": info["mode"]}, nil
 }
 
-// busySlots are the slots service status shows busy, sorted.
 func busySlots(info map[string]any) []string {
 	busy := []string{}
 	slots, _ := info["slots"].([]any)
@@ -263,239 +386,153 @@ func busySlots(info map[string]any) []string {
 	return busy
 }
 
-func slotsBusy(busy []string) error {
-	return &updateRefused{reason: "slot_busy", slots: busy,
-		text: fmt.Sprintf("update refused: slot busy: %s; drain the Runtime (atlas-runtime service drain) and wait until service status shows no busy slot",
-			strings.Join(busy, ", "))}
+func busyReason(busy []string) string {
+	return "slot busy: " + strings.Join(busy, ", ") + "; the update runs once no slot runs a turn (service drain, then wait)"
 }
 
-// busyCheck reads service status: nil info when the service is stopped, a refusal naming
-// the busy slots.
-func busyCheck(dir string) (map[string]any, error) {
-	info, err := runtimeInfo(dir)
-	if errors.Is(err, errStopped) {
-		return nil, nil
+// pointAt makes path a symbolic link to target, swapped in with one rename.
+func pointAt(path, target string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
 	}
-	if err != nil {
-		return nil, &updateFailed{step: "check", err: err}
+	tmp := path + ".new"
+	os.Remove(tmp)
+	if err := os.Symlink(target, tmp); err != nil {
+		return err
 	}
-	if busy := busySlots(info); len(busy) != 0 {
-		return nil, slotsBusy(busy)
-	}
-	return info, nil
+	return os.Rename(tmp, path)
 }
 
-// runUpdate holds update.lock and records its outcome in update.json; an update refused
-// for the lock records nothing there, since that file is the lock holder's.
-func runUpdate(dir string, options updateOptions) (map[string]any, error) {
-	unlock, err := takeUpdateLock(dir)
-	if err != nil {
-		return nil, err
+// restart starts the stopped Runtime again: through its launch agent, as at login, or with
+// the installed (new) CLI's service start.
+func restart(dir string, options updateOptions) (string, error) {
+	how := options.restart
+	if how == "none" {
+		return how, nil
 	}
-	defer unlock()
-	result, err := updateLocked(dir, options)
-	record(dir, options.build, result, err)
-	return result, err
-}
-
-func updateLocked(dir string, options updateOptions) (map[string]any, error) {
-	info, err := busyCheck(dir)
-	if err != nil {
-		return nil, err
+	user, _ := os.UserHomeDir()
+	plist := filepath.Join(user, "Library", "LaunchAgents", launchAgent+".plist")
+	if how == "auto" {
+		how = "direct"
+		if _, err := os.Stat(plist); err == nil && runtime.GOOS == "darwin" {
+			how = "launchd"
+		}
 	}
-	previous, mode := "", ""
-	drained := false
-	if info != nil {
-		previous, _ = info["runtime_build"].(string)
-		mode, _ = info["mode"].(string)
-		if mode == "open" {
-			// Nothing may start between the check and the stop.
-			if info, err = callBackend(dir, workCall{method: http.MethodPost, path: "/v1/control/drain"}); err != nil {
-				return nil, &updateFailed{step: "drain", err: err}
-			}
-			drained = true
-			if busy := busySlots(info); len(busy) != 0 {
-				callBackend(dir, workCall{method: http.MethodPost, path: "/v1/control/resume"})
-				return nil, slotsBusy(busy)
+	var cmd *exec.Cmd
+	if how == "launchd" {
+		// Code first, on the new release (-k: stop the running one), then the Runtime.
+		if _, err := os.Stat(filepath.Join(user, "Library", "LaunchAgents", codeAgent+".plist")); err == nil {
+			code := exec.Command("launchctl", "kickstart", "-k", "gui/"+strconv.Itoa(os.Getuid())+"/"+codeAgent)
+			code.Stdout, code.Stderr = os.Stderr, os.Stderr
+			if err := code.Run(); err != nil {
+				return how, fmt.Errorf("restart Code by launchd: %w", err)
 			}
 		}
+		cmd = exec.Command("launchctl", "kickstart", "gui/"+strconv.Itoa(os.Getuid())+"/"+launchAgent)
+	} else {
+		cmd = exec.Command(options.install, "service", "start")
+		cmd.Env = append(os.Environ(), "ATLAS_RUNTIME_HOME="+dir)
 	}
-	if previous == options.build {
-		if drained {
-			callBackend(dir, workCall{method: http.MethodPost, path: "/v1/control/resume"})
-		}
-		info, _ = runtimeInfo(dir)
-		return map[string]any{"build": options.build, "previous_build": previous, "state": "current", "runtime": info}, nil
+	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return how, fmt.Errorf("start by %s: %w", how, err)
 	}
-	reopen := func() {
-		if drained {
-			callBackend(dir, workCall{method: http.MethodPost, path: "/v1/control/resume"})
-		}
-	}
-	release, err := fetchRelease(options)
-	if err != nil {
-		reopen()
-		return nil, &updateFailed{step: "fetch", err: err}
-	}
-	if info != nil {
-		if _, err = service(dir, []string{"stop"}); err != nil {
-			reopen()
-			return nil, &updateFailed{step: "stop", err: err}
-		}
-	}
-	replaced, err := installCommand(options.install, filepath.Join(release, "bin", "atlas-runtime"))
-	if err != nil {
-		// installCommand put the old command back: start that again.
-		if info != nil {
-			restartRuntime(dir, options)
-		}
-		return nil, &updateFailed{step: "install", err: err}
-	}
-	started, err := restartAndWait(dir, options, options.build)
-	if err != nil {
-		// Back to the command it replaced, started again, so the machine keeps a Runtime.
-		if restoreErr := restoreCommand(options.install, replaced); restoreErr == nil {
-			restartRuntime(dir, options)
-		}
-		return nil, &updateFailed{step: "restart", err: err}
-	}
-	if drained {
-		if resumed, err := callBackend(dir, workCall{method: http.MethodPost, path: "/v1/control/resume"}); err == nil {
-			started = resumed
-		}
-	}
-	return map[string]any{"build": options.build, "previous_build": previous, "state": "updated",
-		"installed": options.install, "release": release, "runtime": started}, nil
+	return how, nil
 }
 
-// fetchRelease puts the release of options.build for this machine in the releases folder,
-// checked, and answers its folder. A release already there and complete is reused.
+// dataDir is where releases are unpacked.
+func dataDir() string {
+	if value := os.Getenv("XDG_DATA_HOME"); value != "" && filepath.IsAbs(value) {
+		return filepath.Join(value, "atlas-runtime")
+	}
+	user, _ := os.UserHomeDir()
+	return filepath.Join(user, ".local", "share", "atlas-runtime")
+}
+
+func archiveName(build string) string {
+	return fmt.Sprintf("atlas-runtime-%s-%s-%s.tar.gz", build, runtime.GOOS, runtime.GOARCH)
+}
+
+// fetchRelease downloads, checks and unpacks the release once: releases/BUILD, reused when
+// it is there already with its BUILD.
 func fetchRelease(options updateOptions) (string, error) {
-	target := filepath.Join(options.releases, options.build)
-	if checkRelease(target, options.build) == nil {
+	releases := filepath.Join(dataDir(), "releases")
+	target := filepath.Join(releases, options.build)
+	if content, err := os.ReadFile(filepath.Join(target, "BUILD")); err == nil && strings.TrimSpace(string(content)) == options.build {
 		return target, nil
 	}
-	asset := fmt.Sprintf("atlas-runtime-%s-%s-%s.tar.gz", options.build, runtime.GOOS, runtime.GOARCH)
-	base := strings.TrimSuffix(options.from, "/") + "/atlas-runtime-" + options.build + "/"
-	if err := os.MkdirAll(options.releases, 0700); err != nil {
+	if err := os.MkdirAll(releases, 0755); err != nil {
 		return "", err
 	}
-	archive, err := os.CreateTemp(options.releases, ".download-")
+	name := archiveName(options.build)
+	base := strings.TrimSuffix(options.releases, "/") + "/atlas-runtime-" + options.build + "/"
+	sum, err := fetch(base+name+".sha256", 1024)
+	if err != nil {
+		return "", fmt.Errorf("release %s: %w", options.build, err)
+	}
+	fields := strings.Fields(string(sum))
+	if len(fields) == 0 || len(fields[0]) != 64 {
+		return "", fmt.Errorf("release %s: %s.sha256 holds no SHA-256", options.build, name)
+	}
+	archive, err := fetch(base+name, 2<<30)
+	if err != nil {
+		return "", fmt.Errorf("release %s: %w", options.build, err)
+	}
+	digest := sha256.Sum256(archive)
+	if hex.EncodeToString(digest[:]) != strings.ToLower(fields[0]) {
+		return "", fmt.Errorf("release %s: %s does not have the SHA-256 its .sha256 names", options.build, name)
+	}
+	tmp, err := os.MkdirTemp(releases, "."+options.build+"-")
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(archive.Name())
-	defer archive.Close()
-	digest := sha256.New()
-	if err = fetch(base+asset, io.MultiWriter(archive, digest), 512<<20); err != nil {
-		return "", err
+	defer os.RemoveAll(tmp)
+	if err = unpack(archive, tmp); err != nil {
+		return "", fmt.Errorf("release %s: %w", options.build, err)
 	}
-	var sum strings.Builder
-	if err = fetch(base+asset+".sha256", &sum, 4096); err != nil {
-		return "", err
-	}
-	want := strings.Fields(sum.String())
-	if len(want) == 0 || !strings.EqualFold(want[0], hex.EncodeToString(digest.Sum(nil))) {
-		return "", fmt.Errorf("%s does not match its sha256", asset)
-	}
-	unpacked, err := os.MkdirTemp(options.releases, ".unpack-")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(unpacked)
-	if _, err = archive.Seek(0, io.SeekStart); err != nil {
-		return "", err
-	}
-	if err = untar(archive, unpacked); err != nil {
-		return "", fmt.Errorf("%s: %w", asset, err)
-	}
-	if err = checkRelease(unpacked, options.build); err != nil {
-		return "", err
+	content, err := os.ReadFile(filepath.Join(tmp, "BUILD"))
+	if err != nil || strings.TrimSpace(string(content)) != options.build {
+		return "", fmt.Errorf("release %s: its BUILD does not name it", options.build)
 	}
 	os.RemoveAll(target)
-	if err = os.Rename(unpacked, target); err != nil {
+	if err = os.Rename(tmp, target); err != nil {
 		return "", err
 	}
 	return target, nil
 }
 
-// checkRelease: release.json names build for this machine, and its binary says so.
-func checkRelease(folder, wanted string) error {
-	data, err := os.ReadFile(filepath.Join(folder, "release.json"))
-	if err != nil {
-		return fmt.Errorf("the release has no release.json: %w", err)
-	}
-	var described struct{ Build, Goos, Goarch string }
-	if err = json.Unmarshal(data, &described); err != nil {
-		return fmt.Errorf("release.json: %w", err)
-	}
-	if described.Build != wanted {
-		return fmt.Errorf("the release is build %q, not %q", described.Build, wanted)
-	}
-	if described.Goos != runtime.GOOS || described.Goarch != runtime.GOARCH {
-		return fmt.Errorf("the release is for %s/%s, not %s/%s", described.Goos, described.Goarch, runtime.GOOS, runtime.GOARCH)
-	}
-	said, err := releaseVersion(filepath.Join(folder, "bin", "atlas-runtime"))
-	if err != nil {
-		return fmt.Errorf("the release's atlas-runtime does not run: %w", err)
-	}
-	if said != wanted {
-		return fmt.Errorf("the release's atlas-runtime is build %q, not %q", said, wanted)
-	}
-	return nil
-}
-
-func binaryVersion(path string) (string, error) {
-	output, err := exec.Command(path, "version").Output()
-	if err != nil {
-		return "", err
-	}
-	var said struct{ Build string }
-	if err = json.Unmarshal(output, &said); err != nil {
-		return "", err
-	}
-	return said.Build, nil
-}
-
-// fetch copies a URL (http or https) or a file of a folder to out, at most limit bytes.
-func fetch(location string, out io.Writer, limit int64) error {
-	var body io.ReadCloser
-	if strings.HasPrefix(location, "https://") || strings.HasPrefix(location, "http://") {
-		client := &http.Client{Timeout: 10 * time.Minute}
-		response, err := client.Get(location)
+// fetch reads a URL, or a file when the releases are a folder.
+func fetch(location string, limit int64) ([]byte, error) {
+	if !strings.Contains(location, "://") || strings.HasPrefix(location, "file://") {
+		file, err := os.Open(strings.TrimPrefix(location, "file://"))
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if response.StatusCode != http.StatusOK {
-			response.Body.Close()
-			return fmt.Errorf("%s: HTTP %d", location, response.StatusCode)
-		}
-		body = response.Body
-	} else {
-		file, err := os.Open(location)
-		if err != nil {
-			return err
-		}
-		body = file
+		defer file.Close()
+		return io.ReadAll(io.LimitReader(file, limit))
 	}
-	defer body.Close()
-	written, err := io.Copy(out, io.LimitReader(body, limit+1))
-	if err == nil && written > limit {
-		err = fmt.Errorf("%s is larger than %d bytes", location, limit)
+	client := &http.Client{Timeout: 10 * time.Minute}
+	response, err := client.Get(location)
+	if err != nil {
+		return nil, err
 	}
-	return err
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s: %s", location, response.Status)
+	}
+	return io.ReadAll(io.LimitReader(response.Body, limit))
 }
 
-// untar unpacks a gzipped tar of regular files, folders and symlinks into dest; an entry
-// outside dest is refused.
-func untar(in io.Reader, dest string) error {
-	compressed, err := gzip.NewReader(in)
+// unpack writes a .tar.gz into dir: directories, regular files and symbolic links that stay
+// inside it, nothing else.
+func unpack(archive []byte, dir string) error {
+	gz, err := gzip.NewReader(strings.NewReader(string(archive)))
 	if err != nil {
 		return err
 	}
-	archive := tar.NewReader(compressed)
+	reader := tar.NewReader(gz)
 	for {
-		header, err := archive.Next()
+		header, err := reader.Next()
 		if err == io.EOF {
 			return nil
 		}
@@ -503,10 +540,13 @@ func untar(in io.Reader, dest string) error {
 			return err
 		}
 		name := filepath.Clean(header.Name)
-		if filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") {
-			return fmt.Errorf("entry %q leaves the release", header.Name)
+		if name == "." {
+			continue
 		}
-		path := filepath.Join(dest, name)
+		if filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") {
+			return fmt.Errorf("the archive names %q, outside the release", header.Name)
+		}
+		path := filepath.Join(dir, name)
 		switch header.Typeflag {
 		case tar.TypeDir:
 			if err = os.MkdirAll(path, 0755); err != nil {
@@ -516,18 +556,19 @@ func untar(in io.Reader, dest string) error {
 			if err = os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 				return err
 			}
-			file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, os.FileMode(header.Mode)&0755|0400)
+			file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(header.Mode)&0755|0600)
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(file, archive)
+			_, err = io.Copy(file, reader)
 			file.Close()
 			if err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
-			if filepath.IsAbs(header.Linkname) || strings.HasPrefix(filepath.Clean(filepath.Join(filepath.Dir(name), header.Linkname)), "..") {
-				return fmt.Errorf("symlink %q leaves the release", header.Name)
+			resolved := filepath.Clean(filepath.Join(filepath.Dir(name), header.Linkname))
+			if filepath.IsAbs(header.Linkname) || resolved == ".." || strings.HasPrefix(resolved, "../") {
+				return fmt.Errorf("the archive links %q outside the release", header.Name)
 			}
 			if err = os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 				return err
@@ -535,95 +576,9 @@ func untar(in io.Reader, dest string) error {
 			if err = os.Symlink(header.Linkname, path); err != nil {
 				return err
 			}
+		case tar.TypeXGlobalHeader:
 		default:
-			return fmt.Errorf("entry %q is not a file, folder or symlink", header.Name)
+			return fmt.Errorf("the archive holds %q, which is not a file, folder or link", header.Name)
 		}
 	}
-}
-
-// installCommand points install at binary (a symlink, swapped by a rename) and answers
-// where the command it replaced is kept: install.previous, or "" when there was none.
-func installCommand(install, binary string) (string, error) {
-	if err := os.MkdirAll(filepath.Dir(install), 0755); err != nil {
-		return "", err
-	}
-	kept := ""
-	if _, err := os.Lstat(install); err == nil {
-		kept = install + ".previous"
-		os.Remove(kept)
-		if err = os.Rename(install, kept); err != nil {
-			return "", err
-		}
-	}
-	link := install + ".new"
-	os.Remove(link)
-	if err := os.Symlink(binary, link); err != nil {
-		restoreCommand(install, kept)
-		return "", err
-	}
-	if err := os.Rename(link, install); err != nil {
-		restoreCommand(install, kept)
-		return "", err
-	}
-	return kept, nil
-}
-
-func restoreCommand(install, kept string) error {
-	if kept == "" {
-		return os.Remove(install)
-	}
-	return os.Rename(kept, install)
-}
-
-// restartAndWait starts the Runtime again and waits until service status shows wanted.
-func restartAndWait(dir string, options updateOptions, wanted string) (map[string]any, error) {
-	if options.restart == "none" {
-		return map[string]any{"service": "stopped"}, nil
-	}
-	if err := restartRuntime(dir, options); err != nil {
-		return nil, err
-	}
-	var last error
-	for deadline := time.Now().Add(updateRestartWait); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
-		info, err := runtimeInfo(dir)
-		if err != nil {
-			last = err
-			continue
-		}
-		if got, _ := info["runtime_build"].(string); got == wanted {
-			return info, nil
-		} else {
-			last = fmt.Errorf("service status shows build %q, not %q", got, wanted)
-		}
-	}
-	return nil, fmt.Errorf("the Runtime did not come back on build %s within %s: %v", wanted, updateRestartWait, last)
-}
-
-// restartWith starts the Runtime through its launch agent, or with the installed command's
-// service start.
-func restartWith(dir string, options updateOptions) error {
-	how := options.restart
-	label := os.Getenv("ATLAS_RUNTIME_LAUNCH_AGENT")
-	if label == "" {
-		label = launchAgent
-	}
-	domain := fmt.Sprintf("gui/%d/%s", os.Getuid(), label)
-	if how == "auto" {
-		how = "service"
-		if runtime.GOOS == "darwin" && exec.Command("launchctl", "print", domain).Run() == nil {
-			how = "launchd"
-		}
-	}
-	var cmd *exec.Cmd
-	if how == "launchd" {
-		cmd = exec.Command("launchctl", "kickstart", domain)
-	} else {
-		cmd = exec.Command(options.install, "service", "start")
-		cmd.Env = append(os.Environ(), "ATLAS_RUNTIME_HOME="+dir)
-	}
-	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("%s: %w", strings.Join(cmd.Args, " "), err)
-	}
-	return nil
 }

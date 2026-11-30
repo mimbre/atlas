@@ -19,13 +19,13 @@ final class PagePresentationTests: XCTestCase {
         ids.map { block("list", ["rows": .array([])], id: $0) }
     }
 
-    /// Groups as ids: a block's id, or "title[ids]" (with "▸" when it folds) for a section.
+    /// Groups as ids: a block's id, or "title[ids]" for a section.
     private func shape(_ presentation: PagePresentation) -> [String] {
         presentation.groups.map { group in
             switch group {
             case .entry(let entry): entry.id
             case .section(let section):
-                (section.collapsible ? "▸" : "") + section.title + "[" + section.entries.map(\.id).joined(separator: ",") + "]"
+                section.title + "[" + section.entries.map(\.id).joined(separator: ",") + "]"
             }
         }
     }
@@ -51,10 +51,24 @@ final class PagePresentationTests: XCTestCase {
 
         XCTAssertEqual(presentation.entries.map(\.id), ["list"])
         guard case .list(let list) = presentation.entries[0].item else { return XCTFail("not a list") }
-        XCTAssertEqual(list.rows.map(\.to), ["/k/widget/W-01"])
+        XCTAssertEqual(list.rows?.map(\.to), ["/k/widget/W-01"])
     }
 
-    func testValidItemsKeepFullFieldsAlongsideMalformedAndUnknownBlocks() throws {
+    func testRelatedRowsKeepTheControlCardFieldsAndLink() throws {
+        let rows: JSONValue = .array([.object([
+            "id": .string("K-1"), "label": .string("Keeper"), "kind": .string("Keeper"),
+            "to": .string("/k/keeper/K-1"),
+        ])])
+        let presentation = PagePresentation(try page([block("list", ["rows": rows], id: "parent:held_by")]))
+        guard case .list(let list) = presentation.entries[0].item, let row = list.rows?.first
+        else { return XCTFail("related row lost") }
+        XCTAssertEqual(RowCardText.top(row).text, "KEEPER · K-1")
+        XCTAssertEqual(row.label, "Keeper")
+        XCTAssertEqual(row.to, "/k/keeper/K-1")
+        XCTAssertNil(row.since)
+    }
+
+    func testValidItemsKeepFullFieldsAlongsideIncompleteAndUnknownBlocks() throws {
         let full = "First line\n\n" + String(repeating: "complete detail ", count: 100) + "\nLast line"
         let item = block("item", [
             "title": .string(full),
@@ -75,21 +89,23 @@ final class PagePresentationTests: XCTestCase {
         ])])], id: "list")
         let presentation = PagePresentation(try page([item, broken, unknown, list]))
         guard case .item(let detail) = presentation.entries[0].item,
-              case .fallback(let malformed) = presentation.entries[1].item,
+              case .item(let incomplete) = presentation.entries[1].item,
               case .fallback(let future) = presentation.entries[2].item,
               case .list(let summary) = presentation.entries[3].item
         else { return XCTFail("valid blocks lost") }
         XCTAssertEqual(detail.title, full)
-        XCTAssertEqual(detail.fields[1].label, "")
-        XCTAssertEqual(detail.fields[1].value, full)
-        XCTAssertNil(detail.fields[2].value)
+        XCTAssertEqual(detail.fields?[1].label, "")
+        XCTAssertEqual(detail.fields?[1].value, full)
+        XCTAssertNil(detail.fields?[2].value)
         XCTAssertEqual(detail.actions?.map(\.label), ["Unsupported operation"])
-        XCTAssertEqual(malformed.reason, .missing(path: ["fields"]))
+        // An item without its fields is still an item (D-0105): what it has shows.
+        XCTAssertEqual(incomplete.title, "Broken")
+        XCTAssertNil(incomplete.fields)
         XCTAssertEqual(future.reason, .unknownType)
-        XCTAssertEqual(summary.rows[0].id, full)
-        XCTAssertEqual(summary.rows[0].label, full)
-        XCTAssertEqual(summary.rows[0].detail, full)
-        XCTAssertEqual(summary.rows[0].to, "/workers/example")
+        XCTAssertEqual(summary.rows?[0].id, full)
+        XCTAssertEqual(summary.rows?[0].label, full)
+        XCTAssertEqual(summary.rows?[0].detail, full)
+        XCTAssertEqual(summary.rows?[0].to, "/workers/example")
     }
 
     private func action(_ label: String, _ key: String, _ to: String, page: Bool? = nil) -> JSONValue {
@@ -106,7 +122,6 @@ final class PagePresentationTests: XCTestCase {
             ])], id: "parts"),
             block("item", ["title": .string("W-01"), "fields": .array([]), "actions": .array([
                 action("Pick up", "p", "/k/widget/W-01/pick_up", page: true),
-                action("More…", "m", "/k/widget/W-01/more", page: true),
                 action("Note", "o", "/k/widget/W-01/note", page: false),
             ])], id: "item"),
         ])
@@ -115,7 +130,7 @@ final class PagePresentationTests: XCTestCase {
         else { return XCTFail("not a list and an item") }
 
         // The page's, in block order, shown with its title; the rest stay under their block.
-        XCTAssertEqual(PageActions.ofPage(widget).map(\.label), ["New widget", "Pick up", "More…"])
+        XCTAssertEqual(PageActions.ofPage(widget).map(\.label), ["New widget", "Pick up"])
         XCTAssertEqual(PageActions.ofBlock(list.actions).map(\.label), ["Add a part"])
         XCTAssertEqual(PageActions.ofBlock(item.actions).map(\.label), ["Note"])
         // A key takes its action wherever its button shows.
@@ -134,27 +149,43 @@ final class PagePresentationTests: XCTestCase {
         }
         XCTAssertEqual(items.count, 4)
         XCTAssertEqual(items.map(\.title), ["Example task", "Worker messages", "Output stream", "Execution"])
-        XCTAssertEqual(items.map { $0.fields.count }, [10, 1, 1, 6])
-        XCTAssertEqual(items[0].fields[0], PairModel(label: "State", value: "running"))
-        XCTAssertEqual(items[1].fields[0], PairModel(label: "", value: "Reading the worker's output…"))
-        XCTAssertEqual(items[2].fields[0].value, "available for this exact execution")
+        XCTAssertEqual(items.map { $0.fields?.count }, [10, 1, 1, 6])
+        XCTAssertEqual(items[0].fields?[0], PairModel(label: "State", value: "running"))
+        XCTAssertEqual(items[1].fields?[0], PairModel(label: "", value: "Reading the worker's output…"))
+        XCTAssertEqual(items[2].fields?[0].value, "available for this exact execution")
         guard case .list(let guidance) = presentation.entries[3].item else {
             return XCTFail("guidance list lost")
         }
         XCTAssertEqual(guidance.empty, "No durable guidance is recorded.")
-        XCTAssertTrue(guidance.rows.isEmpty)
-        // Details nests in the Conversation part and folds output details through the record.
+        XCTAssertEqual(guidance.rows?.isEmpty, true)
+        // Details nests in the Conversation part and includes output details through the record.
         XCTAssertEqual(shape(presentation),
-                       ["worker", "worker-output", "▸Details[worker-output-details,guidance-history,worker-record]"])
+                       ["worker", "worker-output", "Details[worker-output-details,guidance-history,worker-record]"])
     }
 
-    func testSectionsGroupTheirBlocksAndOnlyCollapsibleOnesFold() throws {
+    func testSectionsGroupTheirBlocksIncludingLegacyCollapsibleSections() throws {
         let presentation = PagePresentation(try page(lists(["a", "b", "c", "d", "e"]), markup: [
             section("b", "c", "Related"),
             section("e", "e", "Details", collapsible: true),
         ]))
-        XCTAssertEqual(shape(presentation), ["a", "Related[b,c]", "d", "▸Details[e]"])
+        XCTAssertEqual(shape(presentation), ["a", "Related[b,c]", "d", "Details[e]"])
         XCTAssertEqual(presentation.entries.map(\.id), ["a", "b", "c", "d", "e"])
+    }
+
+    func testDetailsPartKeepsMultipleSectionBlocksTogether() throws {
+        let part: JSONValue = .object([
+            "kind": .string("part"), "start": .string("b"), "end": .string("d"),
+            "props": .object(["title": .string("Details"), "role": .string("details")]),
+        ])
+        let presentation = PagePresentation(try page(lists(["a", "b", "c", "d"]), markup: [
+            part, section("c", "d", "Technical details", collapsible: true),
+        ]))
+        guard let details = presentation.details else { return XCTFail("no details") }
+        XCTAssertEqual(details.groups.count, 2)
+        guard case .section(let technical) = details.groups[1] else { return XCTFail("no section") }
+        XCTAssertEqual(technical.title, "Technical details")
+        XCTAssertEqual(technical.entries.map(\.id), ["c", "d"])
+        XCTAssertEqual(presentation.groups.count, 1)
     }
 
     func testASectionWithoutCollapsibleOrWithFalseIsAHeading() throws {
@@ -170,7 +201,7 @@ final class PagePresentationTests: XCTestCase {
             section("c", "c", "Inner", collapsible: true),
             section("b", "d", "Outer", collapsible: true),
         ]))
-        XCTAssertEqual(shape(presentation), ["a", "▸Outer[b,c,d]"])
+        XCTAssertEqual(shape(presentation), ["a", "Outer[b,c,d]"])
     }
 
     func testOtherKindsOfMarkupLeaveTheBlocksFlat() throws {
@@ -212,37 +243,29 @@ final class PagePresentationTests: XCTestCase {
 
     func testABlockLeftOutOfTheViewDoesNotShiftASection() throws {
         let action = ConsoleActionBlock(
-            label: "Show or hide details", keys: ["d"], operation: ConsoleOperationModel(name: "sections_toggle"),
+            label: "Refresh", keys: ["r"], operation: ConsoleOperationModel(name: "refresh"),
             scope: ConsoleScopeModel(page: "/k/widget", revision: "r", context: "page"), available: true)
         var page = try self.page(lists(["a", "b", "c"]), markup: [section("b", "c", "Details", collapsible: true)])
-        page.blocks.insert(Block(id: "action", content: .consoleAction(action)), at: 1)
-        XCTAssertEqual(shape(PagePresentation(page)), ["a", "▸Details[b,c]"])
+        page.blocks?.insert(Block(id: "action", content: .consoleAction(action)), at: 1)
+        XCTAssertEqual(shape(PagePresentation(page)), ["a", "Details[b,c]"])
     }
 
-    func testTheSectionKeyIsThePagePathAndItsStartBlock() throws {
-        let markup = [section("details", "details", "Details", collapsible: true)]
-        let one = PagePresentation(try page(lists(["details"]), markup: markup, path: "/"))
-        let other = PagePresentation(try page(lists(["details"]), markup: markup, path: "/workers"))
-        guard case .section(let section) = one.groups[0] else { return XCTFail("no section") }
-        XCTAssertEqual(section.id, "details")
-        XCTAssertNotEqual(one.path, other.path)
-    }
 
-    func testTheCalmStartPageIsASummaryACalmListAndFoldedDetails() throws {
+    func testTheCalmStartPageIsASummaryACalmListAndVisibleDetails() throws {
         let page = try JSONDecoder().decode(PageMessage.self, from: Data(calmStartPage.utf8))
         let presentation = PagePresentation(page)
-        XCTAssertEqual(shape(presentation), ["summary", "list", "▸Details[details]"])
+        XCTAssertEqual(shape(presentation), ["summary", "list", "Details[details]"])
         guard case .entry(let first) = presentation.groups[0], case .item(let summary) = first.item,
               case .entry(let second) = presentation.groups[1], case .list(let list) = second.item,
               case .section(let details) = presentation.groups[2], case .item(let technical) = details.entries[0].item
         else { return XCTFail("\(presentation.groups)") }
         XCTAssertEqual(summary.title, "Overview")
         XCTAssertEqual(summary.fields, [PairModel(label: "To do", value: "2"), PairModel(label: "Late", value: "1")])
-        XCTAssertEqual(list.rows.map(\.id), [nil, nil])
-        XCTAssertEqual(list.rows.map(\.label), ["Write the summary", "Check the import"])
-        XCTAssertEqual(list.rows[0].detail, "review · Expected: a decision · late")
+        XCTAssertEqual(list.rows?.map(\.id), [nil, nil])
+        XCTAssertEqual(list.rows?.map(\.label), ["Write the summary", "Check the import"])
+        XCTAssertEqual(list.rows?[0].detail, "review · Expected: a decision · late")
         XCTAssertEqual(technical.title, "Technical details")
-        XCTAssertEqual(technical.fields.map(\.label), ["W-1", "W-2"])
+        XCTAssertEqual(technical.fields?.map(\.label), ["W-1", "W-2"])
     }
 
     func testAPageWithoutRowsHasNoDetailsToFold() throws {
@@ -250,19 +273,62 @@ final class PagePresentationTests: XCTestCase {
         XCTAssertEqual(shape(PagePresentation(page)), ["summary", "list"])
     }
 
-    func testAnUnknownOrBrokenBlockIsAFallbackAndTheRestStillShows() throws {
-        let unknown = block("chart", [:], id: "chart")
-        let broken = block("list", [:], id: "broken")
+    func testAnUnknownBlockShowsItsPlainWordsAndTheRestStillShows() throws {
+        let unknown = block("chart", ["title": .string("Sales"), "text": .string("Up 3%")], id: "chart")
         let good = block("list", ["rows": .array([])], id: "good")
-        let presentation = PagePresentation(try page([unknown, broken, good]))
+        let presentation = PagePresentation(try page([unknown, good]))
 
-        XCTAssertEqual(presentation.entries.map(\.id), ["chart", "broken", "good"])
-        guard case .fallback(let first) = presentation.entries[0].item,
-              case .fallback(let second) = presentation.entries[1].item,
-              case .list = presentation.entries[2].item
+        XCTAssertEqual(presentation.entries.map(\.id), ["chart", "good"])
+        guard case .fallback(let chart) = presentation.entries[0].item,
+              case .list = presentation.entries[1].item
         else { return XCTFail("\(presentation.entries)") }
-        XCTAssertEqual(first.reason, .unknownType)
-        XCTAssertEqual(second.reason, .missing(path: ["rows"]))
+        XCTAssertEqual(chart.reason, .unknownType)
+        XCTAssertEqual(chart.plain.title, "Sales")
+        XCTAssertEqual(chart.plain.lines, ["Up 3%"])
+    }
+
+    func testDefinedUnknownUsesTheSameFallbackPresentationAsAnUnrecognizedType() throws {
+        let props: [String: JSONValue] = [
+            "title": .string("Example"), "text": .string("First"),
+            "lines": .array([.string("Second"), .string("Third")]),
+        ]
+        let defined = block("unknown", props, id: "defined")
+        let future = block("future_block", props, id: "future")
+        let empty = block("unknown", [:], id: "empty")
+        guard case .unknown = Block(raw: defined).content,
+              case .fallback(let wireFallback) = Block(raw: future).content
+        else { return XCTFail("wire types did not decode distinctly") }
+        XCTAssertEqual(wireFallback.reason, .unknownType)
+        XCTAssertEqual(wireFallback.raw, future)
+
+        let presentation = PagePresentation(try page([defined, future, empty, block("list", ["rows": .array([])])]))
+        guard case .fallback(let shown) = presentation.entries[0].item,
+              case .fallback(let unrecognized) = presentation.entries[1].item,
+              case .fallback(let placeholder) = presentation.entries[2].item,
+              case .list = presentation.entries[3].item
+        else { return XCTFail("fallbacks or following block lost") }
+        XCTAssertEqual(shown.type, "unknown")
+        XCTAssertEqual(shown.reason, .unknownType)
+        XCTAssertEqual(shown.plain.title, unrecognized.plain.title)
+        XCTAssertEqual(shown.plain.lines, ["First", "Second", "Third"])
+        XCTAssertEqual(shown.plain.lines, unrecognized.plain.lines)
+        XCTAssertNil(placeholder.plain.title)
+        XCTAssertTrue(placeholder.plain.lines.isEmpty)
+    }
+
+    func testAKnownBlockMissingAPropertyStillShows() throws {
+        let rowless = block("list", ["title": .string("Work")], id: "rowless")
+        let textless = block("text", ["label": .string("Why")], id: "textless")
+        let presentation = PagePresentation(try page([rowless, textless]))
+
+        XCTAssertEqual(presentation.entries.map(\.id), ["rowless", "textless"])
+        guard case .list(let list) = presentation.entries[0].item,
+              case .text(let text) = presentation.entries[1].item
+        else { return XCTFail("\(presentation.entries)") }
+        XCTAssertEqual(list.title, "Work")
+        XCTAssertNil(list.rows)
+        XCTAssertNil(text.text)
+        XCTAssertEqual(TextLine.line(text, now: Date()), "Why")
     }
 
     func testConsoleActionsAreNotBlocksOnThePage() throws {
@@ -270,7 +336,7 @@ final class PagePresentationTests: XCTestCase {
             label: "Open", keys: ["enter"], operation: ConsoleOperationModel(name: "open"),
             scope: ConsoleScopeModel(page: "/k/widget", revision: "r", context: "page"), available: true)
         var page = try self.page([block("list", ["rows": .array([])], id: "list")])
-        page.blocks.append(Block(id: "action", content: .consoleAction(action)))
+        page.blocks?.append(Block(id: "action", content: .consoleAction(action)))
 
         XCTAssertEqual(PagePresentation(page).entries.map(\.id), ["list"])
     }
@@ -288,7 +354,7 @@ final class PagePresentationTests: XCTestCase {
             "cancel_to": .string("/k/widget/W-01"),
         ], id: "confirm")
         let page = try page([confirm])
-        guard case .confirm(let value) = page.blocks[0].content else {
+        guard case .confirm(let value)? = page.blocks?.first?.content else {
             return XCTFail("confirmation did not decode against the generated contract")
         }
         XCTAssertNil(value.confirmLabel)

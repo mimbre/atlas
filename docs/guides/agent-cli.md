@@ -13,6 +13,12 @@ atlas put pull_request --url https://github.com/mimbre/atlas/pull/14 --in IS-Atl
 
 `--in <code>` names the parent, `--<field>-file <path>` or `--<field> -` (stdin) reads text of several lines, and `atlas get <code>` and `atlas list <kind> [--in <code>]` read.
 
+For Scene, use case and issue descriptions, use Markdown to structure longer text; keep concise descriptions plain.
+
+For its owner, `atlas get` (and `set`, which prints the item after) first prints what there is to do: a decision's choice (its question, the recommendation and each option by its key), a to-do's steps (its why, every step in full, then its answers on their keys), or the to-do's own fields. Blocks, fields and step lines this client does not know yet are left out, never fatal; `--json` keeps them as Control sent them.
+
+When a fact's page groups its fields into several item blocks, `atlas get` combines their fields and relation origins in page order; the exact edit-form values remain unchanged.
+
 Control connections optionally accept
 `ATLAS_CONTROL_ENDPOINT=tls://<full-node-name>.tail8263c4.ts.net:<port>`. This selection
 also reaches discovery, the TUI's `steer` child and worker-output sockets. System CA
@@ -30,7 +36,7 @@ An agent that plans gets the same actions as tools: `atlas tools` lists them, ma
 
 ## A page's actions
 
-Whatever a page in the TUI offers works from the command line too, without a command of its own. `atlas actions <code>` lists the actions Control offers on its page (label, key and where it goes). `atlas do <code> "<label or key>"` does one as the TUI does: it opens the action's page and submits its confirm, or its form with the values the form holds and those given as `--<input> <text>` (`--<input>-file <path>` and `-` read as for `put`). It prints the page Control shows after it, its blocks as the contract lays them out, or with `--json` the page as Control sent it. `--help` prints the action's page, with the inputs its form asks, and submits nothing; a name the form does not ask is answered with the inputs it does.
+Whatever a page in the TUI offers works from the command line too, without a command of its own. `atlas actions <code>` lists the actions Control offers on its page, its answers among them (an option's Choose, Decline, Ask, Delegate, Propose again; label, key, `help` and where it goes). `atlas do <code> "<label or key>"` does one as the TUI does: it submits an answer's own call (Choose), or opens the action's page and submits its confirm, or its form with the values the form holds and those given as `--<input> <text>` (`--<input>-file <path>` and `-` read as for `put`; a Decline's alternative is `--note`). It prints the page Control shows after it, its blocks as the contract lays them out, or with `--json` the page as Control sent it. `--help` prints the action's page, with the inputs its form asks, and submits nothing; a name the form does not ask is answered with the inputs it does.
 
 ```sh
 atlas actions IS-Atlas-07
@@ -52,6 +58,8 @@ Hand over… stays the supervisor's own; an agent that assists nobody picks noth
 
 The scene pipeline's flows a person picks up are **Design** (Scene → Use cases), **Plan** (Use case → Issues) and **Build** (Issue → Pull request): each is a group of Open for you and of Supervised by you. A use case is design (D-0099): Design makes it with its Design part, and there is no design step or design status after it. A use case has no Accept of its own: it is accepted by itself once all its issues are done. **Accept** (Accept the scene) goes to the scene's producer once all its use cases are accepted. What Flow writes names the flow so too: `Assigned to: melle (since …, by flow: Flow Design: its agent's break-down is done → melle)`.
 
+Open for you shows one continuous list; its group filters navigate to each flow's work.
+
 ## Retrying or removing a stuck scene, use case or issue
 
 Its supervisor (or an agent that assists them) handles a stuck or failed item from its page, in the Console or with `atlas do` (IS-Atlas-09):
@@ -64,7 +72,7 @@ ATLAS_AS=coordinator atlas do IS-Atlas-07 Remove   # deleted, with its tasks and
 - **Retry** (`y`), while its flow is in a supervised part: the run goes back to the first step of that part (an issue to Working, a scene or use case to its break-down), the task it held is cancelled, and a fresh task is offered to the supervisor's Runtimes. Facts and Flow check again that it comes from the supervisor.
 - **Remove** (`m`), in any state: its tasks and their attempts are deleted, then the item itself, which ends its run (IS-Atlas-16). While nobody supervises it, the environment's decider removes it. An item with anything else under it (the issues of a use case, the use cases of a scene) is refused: remove those first. Its pull request, if it has one, stays open on GitHub: close it there.
 
-An issue whose Build work failed never ends without its supervisor (IS-Atlas-134): when an agent task of it ends without a result (stuck or abandoned), or Code refuses its pull request, the issue stays with its supervisor as **Decide what to do with it**, with what failed (which task, in which step, how it ended and why). There its own **Retry** (`r`) runs that step again with a fresh task (its author on a fresh base of develop, any other on its latest result; a step it does not know is built again), and stands for the Retry above; **Close it** (`c`) ends it, and Remove stays under More…. A failed review also offers **Publish without review** (`p`): Code opens its pull request from the author's result, its body saying no review was made. Issues that had already ended stuck came back to their supervisor this way with the release that brought it. Work interrupted by an update, a Runtime stop or crash, or a restart of its machine is not a failure and never comes to Decide: it runs again by itself from the step it was in.
+An issue whose Build work failed never ends without its supervisor (IS-Atlas-134): when an agent task of it ends without a result (stuck or abandoned), or Code refuses its pull request, the issue stays with its supervisor as **Decide what to do with it**, with what failed (which task, in which step, how it ended and why). There its own **Retry** (`r`) runs that step again with a fresh task (its author on a fresh base of develop, a fix of its CI on its pull request's head, any other on its latest result; a step it does not know is built again), and stands for the Retry above; **Close it** (`c`) ends it, and Remove stays among the page's other actions. A failed review also offers **Publish without review** (`p`): Code opens its pull request from the author's result, its body saying no review was made. Issues that had already ended stuck came back to their supervisor this way with the release that brought it. Work interrupted by an update, a Runtime stop or crash, or a restart of its machine is not a failure and never comes to Decide: it runs again by itself from the step it was in.
 
 ## Restarting a completed scene or use case
 

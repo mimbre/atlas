@@ -1,255 +1,202 @@
 defmodule AtlasRuntime.Upgrade do
   @moduledoc """
-  The Runtime's side of an upgrade its supervisor started through Control (IS-Atlas-26):
-  a work source serves it in its poll answer (`polled.upgrade`: `id`, `build`), and the
-  source's puller hands it here. The Runtime upgrades itself in steps, kept in
-  `upgrade.json` in its home so they outlast the restart, and every poll reports where it
-  is (`report/1`, `poll_input.upgrade`):
+  A supervised upgrade of this Runtime (IS-Atlas-26), as a work source orders it in a poll
+  answer (`work_source` `polled.upgrade`: `id`, `build`, `action`), and what the puller
+  reports of it with every poll while there is one (`poll_input.upgrade`).
 
-  1. **draining**: the Runtime takes no new work (`AtlasRuntime.Work.set_mode/2`, drain:
-     unstarted work goes back to its source) and waits until no slot is busy; the report
-     names the busy slots, so Control shows what it waits for;
-  2. **updating**: with no slot busy, it runs its own update command in the background
-     (`atlas-runtime update --build BUILD --detach`, the binary it runs on), which refuses
-     while a slot is busy or another update holds its lock, installs the released build,
-     stops this Runtime and has its launch agent start it again;
-  3. **restarted**: the Runtime the update started finds `upgrade.json` with another
-     incarnation. On the served build it opens again (resume) and says so; the source
-     verifies it (the build, a new incarnation, mode open, an offer) and ends the upgrade;
-  4. **failed**: the update command failed (`update.json`) or the Runtime came back on
-     another build: `failed_step` (`update` or `restart`) and `reason`, and the Runtime is
-     opened again on the build it runs.
+  The orders:
 
-  Once the source no longer serves it after `restarted` or `failed`, `upgrade.json` goes.
-  While `draining`, an answer without it (ended at the source, or the source could not
-  read it) takes no step: the Runtime is not drained again nor updated, and goes on when
-  it is served again; while `updating`, the restart is still taken. A served upgrade with another id starts again from draining. The
-  upgrade is the source's that served it (`source`, its name): only that source's puller
-  reports it and takes its steps, so another source's answers never end it.
+    * `drain`: the mode `draining` (`AtlasRuntime.Work.set_mode/2`): no new work, the
+      unstarted work returned, running turns finish;
+    * `update`: once per upgrade, the update command in the background:
+      `atlas-runtime service update --build BUILD --upgrade ID --detach` (the host CLI,
+      `$ATLAS_RUNTIME_EXECUTABLE`). It takes the home's `update.lock` (refused while
+      another update holds it), refuses while a slot is busy, installs the release,
+      stops this Runtime and has its launch agent start it again; it records what it
+      did in `update.json` in the home, which outlasts the restart;
+    * `resume`: the mode `open` again, once the source saw the Runtime back.
+
+  The report (`report/3`): the Runtime's mode, its busy slots, and `update.json` when it
+  is of this upgrade (`update` none, running, refused, failed or installed, with its
+  `step` and `reason`). After a restart the new puller has no order yet: `pending/1` names
+  the upgrade `update.json` is of, so the first poll reports it.
+
+  `update.json` is the update command's. A failed, refused or running update is retained
+  and reported even when a source answers without an order: that answer can also mean
+  Facts was unavailable, before Flow recorded the outcome. A later upgrade replaces it.
   """
 
   require Logger
 
   alias AtlasRuntime.Work
 
-  @file_name "upgrade.json"
-  @by "upgrade"
-
-  @steps %{
-    "draining" => :draining,
-    "updating" => :updating,
-    "restarted" => :restarted,
-    "failed" => :failed
+  @record "update.json"
+  @updates %{
+    "running" => :running,
+    "refused" => :refused,
+    "failed" => :failed,
+    "installed" => :installed
   }
-  @failed_steps %{"drain" => :drain, "update" => :update, "restart" => :restart}
+  @steps %{"update" => :update, "restart" => :restart}
 
-  @doc """
-  Where the Runtime is with the upgrade source `source` served, for that source's poll
-  (`poll_input.upgrade`), or nil.
-  """
-  @spec report(Path.t() | nil, String.t()) :: map() | nil
-  def report(nil, _source), do: nil
+  @doc "The path of `update.json` in `home`."
+  def path(home), do: Path.join(home, @record)
 
-  def report(home, source) do
-    with %{"id" => id, "step" => step, "source" => ^source} = kept <- read(home),
-         %{} = runtime <- Work.runtime() do
-      %{id: id, step: @steps[step], busy: busy(runtime), mode: runtime.mode}
-      |> put(:failed_step, @failed_steps[kept["failed_step"]])
-      |> put(:reason, kept["reason"])
+  @doc "What the update command recorded in `home` (string keys), or nil."
+  def record(home) do
+    with {:ok, text} <- File.read(path(home)),
+         {:ok, %{"upgrade" => id} = record} when is_binary(id) <- JSON.decode(text) do
+      record
     else
+      _ -> nil
+    end
+  end
+
+  @doc "The upgrade `update.json` in `home` is of, or nil."
+  def pending(nil), do: nil
+
+  def pending(home) do
+    case record(home) do
+      %{"upgrade" => id} when id != "" -> id
       _ -> nil
     end
   end
 
   @doc """
-  One poll answer of source `source` and its upgrade (`order`, nil when it served none):
-  takes the next step. Run outside the puller's own process; at most one at a time.
+  The poll's report of upgrade `id`: `runtime` is `AtlasRuntime.Work.runtime/0`.
   """
-  @spec served(Path.t(), String.t(), map() | nil) :: :ok
-  def served(home, source, order) do
-    order = order && Map.new(order, fn {key, value} -> {to_string(key), value} end)
+  def report(home, runtime, id) do
+    busy = for {slot, true} <- runtime.slots, do: slot
 
-    case {read(home), order, Work.runtime()} do
-      {_, _, nil} ->
-        :ok
+    base = %{id: id, mode: runtime.mode, busy: busy, update: :none}
 
-      {nil, nil, _runtime} ->
-        :ok
+    case home && record(home) do
+      %{"upgrade" => ^id, "state" => state} = record when is_map_key(@updates, state) ->
+        base
+        |> Map.put(:update, Map.fetch!(@updates, state))
+        |> put_step(record["step"])
+        |> put_reason(record["reason"])
 
-      # Another source's upgrade: only its own answers move it.
-      {%{"source" => other}, _order, _runtime} when other != source ->
-        :ok
-
-      {%{"step" => step}, nil, _runtime} when step in ["restarted", "failed"] ->
-        File.rm(path(home))
-        :ok
-
-      # Not served now (ended at the source, or the source could not read it): an update
-      # under way still opens the Runtime after its restart; a drain takes no step.
-      {%{"step" => "updating"} = kept, nil, runtime} ->
-        step(home, kept, runtime)
-
-      {_draining, nil, _runtime} ->
-        :ok
-
-      {%{"id" => id} = kept, %{"id" => id}, runtime} ->
-        step(home, kept, runtime)
-
-      {_other, %{"id" => id, "build" => build}, runtime}
-      when is_binary(id) and is_binary(build) ->
-        Logger.info("upgrade #{id}: to build #{build}, draining")
-        kept = %{"id" => id, "build" => build, "step" => "draining", "source" => source}
-        write(home, kept)
-        step(home, kept, runtime)
-
-      _invalid ->
-        :ok
+      _ ->
+        base
     end
   end
 
-  defp step(home, %{"step" => "draining"} = kept, runtime) do
-    if runtime.mode not in [:draining, :stopping], do: Work.set_mode(:draining, by(kept))
+  defp put_step(report, step) when is_map_key(@steps, step),
+    do: Map.put(report, :step, Map.fetch!(@steps, step))
 
-    case busy(runtime) do
-      [] -> update(home, kept, runtime)
-      _busy -> :ok
-    end
-  end
+  defp put_step(report, _step), do: report
 
-  defp step(home, %{"step" => "updating"} = kept, runtime) do
-    cond do
-      # The Runtime the update started.
-      runtime.incarnation != kept["incarnation"] and runtime.runtime_build == kept["build"] ->
-        Work.set_mode(:open, by(kept))
-        Logger.info("upgrade #{kept["id"]}: restarted on build #{kept["build"]}, open")
-        write(home, Map.put(kept, "step", "restarted"))
+  defp put_reason(report, reason) when is_binary(reason) and reason != "",
+    do: Map.put(report, :reason, String.slice(reason, 0, 2_000))
 
-      runtime.incarnation != kept["incarnation"] ->
-        fail(home, kept, "restart", "the Runtime came back on build #{runtime.runtime_build}")
+  defp put_reason(report, _reason), do: report
 
-      true ->
-        case outcome(home) do
-          %{"state" => "failed"} = failed ->
-            fail(home, kept, failed_step(failed["step"]), failed["error"] || "update failed")
+  @doc "An order as the answer carries it (atom or string keys and action), or nil."
+  def order(order) when is_map(order) do
+    get = fn key -> Map.get(order, key, Map.get(order, Atom.to_string(key))) end
+    action = get.(:action)
 
-          %{"state" => "done", "result" => "current"} ->
-            Work.set_mode(:open, by(kept))
-            write(home, Map.put(kept, "step", "restarted"))
+    action =
+      if is_binary(action),
+        do: Enum.find([:drain, :update, :resume], &(Atom.to_string(&1) == action)),
+        else: action
 
-          _running ->
-            :ok
-        end
-    end
-  end
-
-  defp step(_home, _restarted_or_failed, _runtime), do: :ok
-
-  # No slot is busy: the update command, in the background (it stops this Runtime).
-  defp update(home, kept, runtime) do
-    File.rm(Path.join(home, "update.json"))
-
-    case run_update(home, kept["build"]) do
-      {:started, _printed} ->
-        Logger.info("upgrade #{kept["id"]}: updating to build #{kept["build"]}")
-
-        write(
-          home,
-          Map.merge(kept, %{"step" => "updating", "incarnation" => runtime.incarnation})
-        )
-
-      {:refused, %{"reason" => reason}} when reason in ["slot_busy", "update_running"] ->
-        :ok
-
-      {:refused, printed} ->
-        fail(home, kept, "update", printed["error"] || "the update command refused")
-    end
-  end
-
-  # The binary this Runtime runs on (`:update_command` in the application's environment
-  # takes its place, for a test).
-  defp run_update(home, build) do
-    executable =
-      Application.get_env(:atlas_runtime, :update_command) ||
-        System.get_env("ATLAS_RUNTIME_EXECUTABLE")
-
-    if is_binary(executable) and File.regular?(executable) do
-      {output, status} =
-        System.cmd(executable, ["update", "--build", build, "--detach"],
-          env: [{"ATLAS_RUNTIME_HOME", home}],
-          stderr_to_stdout: true
-        )
-
-      printed =
-        case JSON.decode(output |> String.split("\n", trim: true) |> List.last() || "") do
-          {:ok, %{} = printed} -> printed
-          _ -> %{"error" => String.slice(output, 0, 500)}
-        end
-
-      if status == 0, do: {:started, printed}, else: {:refused, printed}
-    else
-      {:refused, %{"error" => "the Runtime does not know its atlas-runtime binary"}}
-    end
-  end
-
-  defp fail(home, kept, failed_step, reason) do
-    Logger.warning("upgrade #{kept["id"]}: failed at #{failed_step}: #{reason}")
-    Work.set_mode(:open, by(kept))
-
-    write(
-      home,
-      Map.merge(kept, %{
-        "step" => "failed",
-        "failed_step" => failed_step,
-        "reason" => String.slice(scrub(reason, home), 0, 2_000)
-      })
-    )
-  end
-
-  # The update's steps, as the source's failed_step names them.
-  defp failed_step("restart"), do: "restart"
-  defp failed_step(_check_fetch_stop_or_install), do: "update"
-
-  # A reason names no path of this machine.
-  defp scrub(reason, home) do
-    user = System.user_home() || "/nonexistent-home"
-
-    reason
-    |> String.replace(home, "<runtime home>")
-    |> String.replace(user, "~")
-  end
-
-  defp busy(%{slots: slots}), do: for({name, true} <- slots, do: name) |> Enum.sort()
-
-  defp by(kept), do: "#{@by}:#{kept["id"]}"
-
-  defp put(map, _key, nil), do: map
-  defp put(map, key, value), do: Map.put(map, key, value)
-
-  defp outcome(home) do
-    with {:ok, data} <- File.read(Path.join(home, "update.json")),
-         {:ok, %{} = outcome} <- JSON.decode(data) do
-      outcome
+    with id when is_binary(id) and id != "" <- get.(:id),
+         build when is_binary(build) and build != "" <- get.(:build),
+         true <- action in [:drain, :update, :resume] do
+      %{id: id, build: build, action: action}
     else
       _ -> nil
     end
   end
 
-  defp path(home), do: Path.join(home, @file_name)
+  def order(_order), do: nil
 
-  defp read(home) do
-    with {:ok, data} <- File.read(path(home)),
-         {:ok, %{"id" => id, "build" => build, "step" => step, "source" => source} = kept}
-         when is_binary(id) and is_binary(build) and is_binary(source) and
-                is_map_key(@steps, step) <- JSON.decode(data) do
-      kept
-    else
-      _ -> nil
+  @doc """
+  Carries out `order` (`%{id, build, action}`) for source `source`. `opts`: `:spawn`, a
+  function of `(executable, args, env)` that starts the update command (tests).
+  """
+  def handle(home, order, source, opts \\ [])
+
+  def handle(_home, %{action: :drain, id: id}, source, _opts),
+    do: mode(:draining, id, source)
+
+  def handle(_home, %{action: :resume, id: id}, source, _opts),
+    do: mode(:open, id, source)
+
+  def handle(home, %{action: :update, id: id, build: build}, source, opts) when is_binary(home) do
+    case record(home) do
+      %{"upgrade" => ^id} ->
+        # Started already for this upgrade: its record says how it went.
+        :ok
+
+      _ ->
+        spawn = Keyword.get(opts, :spawn, &spawn_update/3)
+        args = ["service", "update", "--build", build, "--upgrade", id, "--detach"]
+
+        case spawn.(System.get_env("ATLAS_RUNTIME_EXECUTABLE"), args, [
+               {"ATLAS_RUNTIME_HOME", home}
+             ]) do
+          :ok ->
+            Logger.info("work source #{source}: upgrade #{id}: update to #{build} started")
+
+          {:error, reason} ->
+            Logger.warning("work source #{source}: upgrade #{id}: update not started: #{reason}")
+
+            write(home, %{
+              "upgrade" => id,
+              "build" => build,
+              "state" => "refused",
+              "step" => "update",
+              "reason" => reason
+            })
+        end
     end
   end
 
-  defp write(home, kept) do
-    temporary = path(home) <> ".tmp"
-    File.write!(temporary, JSON.encode!(kept))
-    File.rename!(temporary, path(home))
+  def handle(_home, _order, _source, _opts), do: :ok
+
+  @doc "Forget an ended update, but keep an unconfirmed outcome available to the source."
+  def ended(nil, _id), do: :ok
+
+  def ended(home, id) do
+    case record(home) do
+      %{"upgrade" => ^id, "state" => state} when state in ["running", "refused", "failed"] ->
+        :pending
+
+      %{"upgrade" => ^id} ->
+        _ = File.rm(path(home))
+        :ok
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp mode(mode, id, source) do
+    _ = Work.set_mode(mode, "upgrade #{id} (#{source})")
+    :ok
+  end
+
+  # --detach returns once the command runs on its own, in its own session.
+  defp spawn_update(nil, _args, _env), do: {:error, "ATLAS_RUNTIME_EXECUTABLE is not set"}
+
+  defp spawn_update(executable, args, env) do
+    case System.cmd(executable, args, env: env, stderr_to_stdout: true) do
+      {_out, 0} ->
+        :ok
+
+      {out, status} ->
+        {:error, "update command exited #{status}: #{String.slice(String.trim(out), 0, 500)}"}
+    end
+  rescue
+    error -> {:error, Exception.message(error)}
+  end
+
+  defp write(home, record) do
+    tmp = path(home) <> ".tmp"
+    File.write!(tmp, JSON.encode!(record))
+    File.rename!(tmp, path(home))
   end
 end

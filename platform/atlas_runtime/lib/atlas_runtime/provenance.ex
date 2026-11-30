@@ -47,9 +47,9 @@ defmodule AtlasRuntime.Provenance do
   end
 
   @doc """
-  This machine and Runtime build, for `record/3`. The build is the release's the service
-  runs from (`ATLAS_RUNTIME_BUILD`, set by `atlas-runtime service start` from a release,
-  IS-Atlas-26), else the application's version.
+  This machine and Runtime build, for `record/3`. The build is the release's
+  (`ATLAS_RUNTIME_BUILD`, which the host CLI sets from the release it runs from,
+  IS-Atlas-26), else the application's version (a checkout).
   """
   def context do
     {:ok, host} = :inet.gethostname()

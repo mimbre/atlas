@@ -34,6 +34,11 @@ defmodule RelaDSL.Control.ModelTest do
       refute Enum.find(kind("letter").fields, &(&1.name == "gate_result")).settable
     end
 
+    test "field syntaxes pass through from the declaration" do
+      assert Enum.find(kind("letter").fields, &(&1.name == "body")).syntax == "markdown"
+      assert Enum.find(kind("letter").fields, &(&1.name == "title")).syntax == nil
+    end
+
     test "the relations that start at a kind, and the fields a flow keeps to itself" do
       assert Enum.map(kind("letter").relations, & &1.name) == ["desk", "replies_to", "written_by"]
       desk = Enum.find(kind("letter").relations, &(&1.name == "desk"))
@@ -162,6 +167,39 @@ defmodule RelaDSL.Control.ModelTest do
 
     assert {:write, %{"on_behalf" => nil}} = Rules.answer(flow, "a", item, %{key: "ada"})
     assert {:refuse, _} = Rules.answer(flow, "s", item, agent)
+  end
+
+  test "each answer weighs main, no or other: as the model says, else the first and the first other note" do
+    flow = %{on: nil, on_kind: nil, owner_relation: "held_by", words: %{title: "Letter"}}
+    change = %{"values" => %{"verdict" => "x"}}
+
+    weights = fn answers ->
+      letter = %{
+        "key" => "LE-01",
+        "values" => %{},
+        "presentation" => %{
+          "owner" => ["ada"],
+          "actionable" => true,
+          "todo" => %{"answers" => answers}
+        }
+      }
+
+      for a <- Rules.todo(flow, letter, %{}, %{key: "ada"}).answers, do: {a.label, a.weight}
+    end
+
+    # Not declared: Done (the first, though it asks a note) main, Won't do no, Later other.
+    assert weights.([
+             %{"key" => "x", "label" => "Done", "note" => true, "change" => change},
+             %{"key" => "n", "label" => "Won't do", "note" => true, "change" => change},
+             %{"key" => "l", "label" => "Later", "change" => change}
+           ]) == [{"Done", "main"}, {"Won't do", "decline"}, {"Later", "other"}]
+
+    # Declared: a no without a note, and the main one after it.
+    assert weights.([
+             %{"key" => "c", "label" => "Close it", "weight" => "decline", "change" => change},
+             %{"key" => "p", "label" => "Publish", "change" => change},
+             %{"key" => "r", "label" => "Retry", "weight" => "main", "change" => change}
+           ]) == [{"Close it", "decline"}, {"Publish", "other"}, {"Retry", "main"}]
   end
 
   test "a section shows the part of a field under its heading, or all of it under a label" do

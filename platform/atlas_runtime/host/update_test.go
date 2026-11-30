@@ -22,52 +22,43 @@ import (
 	"time"
 )
 
-// fakeRuntime is a Runtime on backend.sock with a mode and busy slots, that stops on
-// POST /v1/control/stop as the real one does (its socket goes).
+// fakeRuntime is a Runtime on backend.sock whose mode follows pause, resume and drain, and
+// which goes away on stop.
 type fakeRuntime struct {
-	mu     sync.Mutex
-	build  string
-	mode   string
-	busy   map[string]bool
-	calls  []string
-	server *httptest.Server
+	mu       sync.Mutex
+	info     map[string]any
+	requests []string
+	server   *httptest.Server
 }
 
-func startFake(t *testing.T, dir, build, mode string, busy map[string]bool) *fakeRuntime {
+func startFakeRuntime(t *testing.T, dir string, info map[string]any) *fakeRuntime {
 	t.Helper()
-	fake := &fakeRuntime{build: build, mode: mode, busy: busy}
 	listener, err := net.Listen("unix", filepath.Join(dir, backendSocket))
 	if err != nil {
 		t.Fatal(err)
 	}
+	fake := &fakeRuntime{info: info}
 	fake.server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fake.mu.Lock()
-		fake.calls = append(fake.calls, r.Method+" "+r.URL.Path)
+		fake.requests = append(fake.requests, r.Method+" "+r.URL.Path)
 		status := http.StatusOK
-		stop := false
 		switch r.URL.Path {
-		case "/v1/control/drain":
-			fake.mode = "draining"
+		case "/v1/control/pause":
+			fake.info["mode"] = "paused"
 		case "/v1/control/resume":
-			fake.mode = "open"
+			fake.info["mode"] = "open"
+		case "/v1/control/drain":
+			fake.info["mode"] = "draining"
 		case "/v1/control/stop":
-			status, stop = http.StatusAccepted, true
+			status = http.StatusAccepted
+			go fake.server.Close()
 		}
-		slots := []any{}
-		for _, name := range []string{"dev1", "dev2"} {
-			slots = append(slots, map[string]any{"name": name, "busy": fake.busy[name]})
-		}
-		reply := map[string]any{"runtime_build": fake.build, "incarnation": "inc-" + fake.build, "mode": fake.mode,
-			"policy_version": 1, "slots": slots}
+		reply, _ := json.Marshal(fake.info)
 		fake.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
-		json.NewEncoder(w).Encode(reply)
-		if stop {
-			go fake.server.Close()
-		}
+		w.Write(reply)
 	}))
-	fake.server.Listener.Close()
 	fake.server.Listener = listener
 	fake.server.Start()
 	t.Cleanup(fake.server.Close)
@@ -77,216 +68,202 @@ func startFake(t *testing.T, dir, build, mode string, busy map[string]bool) *fak
 func (f *fakeRuntime) seen() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]string{}, f.calls...)
+	return append([]string{}, f.requests...)
 }
 
-// publish writes the release of build for this machine under from/atlas-runtime-BUILD/, as
-// CI publishes it; its binary is a script that answers version. corrupt spoils the sha256.
-func publish(t *testing.T, from, build string, corrupt bool) {
+func runtimeInfoWith(build, incarnation, mode string, busy bool) map[string]any {
+	return map[string]any{"runtime_build": build, "incarnation": incarnation, "mode": mode, "policy_version": float64(3),
+		"slots": []any{map[string]any{"name": "dev1", "busy": busy}, map[string]any{"name": "dev2", "busy": false}}}
+}
+
+// publish writes the release BUILD as Atlas publishes it, into releases/atlas-runtime-BUILD/:
+// a CLI that says its build and, for service start, leaves a mark in the Runtime home.
+func publish(t *testing.T, releases, build string, extra ...*tar.Header) {
 	t.Helper()
+	script := "#!/bin/sh\ncase \"$1\" in\n  version) echo '{\"build\":\"" + build + "\",\"root\":\"release\"}' ;;\n" +
+		"  service) touch \"$ATLAS_RUNTIME_HOME/started\" ;;\nesac\n"
 	var archive bytes.Buffer
-	compressed := gzip.NewWriter(&archive)
-	writer := tar.NewWriter(compressed)
-	release, _ := json.Marshal(map[string]string{"build": build, "goos": runtime.GOOS, "goarch": runtime.GOARCH})
-	for _, file := range []struct {
-		name string
-		mode int64
-		data string
-	}{
-		{"release.json", 0644, string(release)},
-		{"bin/atlas-runtime", 0755, fmt.Sprintf("#!/bin/sh\necho '{\"build\":\"%s\"}'\n", build)},
-		{"platform/atlas_runtime/host/service.exs", 0644, "# service\n"},
-	} {
-		writer.WriteHeader(&tar.Header{Name: file.name, Mode: file.mode, Size: int64(len(file.data)), Typeflag: tar.TypeReg})
-		writer.Write([]byte(file.data))
+	gz := gzip.NewWriter(&archive)
+	writer := tar.NewWriter(gz)
+	files := []struct {
+		name, content string
+		mode          int64
+	}{{"BUILD", build + "\n", 0644}, {"bin/atlas-runtime", script, 0755}, {"platform/README", "tree\n", 0644}}
+	for _, file := range files {
+		writer.WriteHeader(&tar.Header{Name: file.name, Mode: file.mode, Size: int64(len(file.content)), Typeflag: tar.TypeReg})
+		writer.Write([]byte(file.content))
+	}
+	for _, header := range extra {
+		writer.WriteHeader(header)
 	}
 	writer.Close()
-	compressed.Close()
-	asset := fmt.Sprintf("atlas-runtime-%s-%s-%s.tar.gz", build, runtime.GOOS, runtime.GOARCH)
-	folder := filepath.Join(from, "atlas-runtime-"+build)
+	gz.Close()
+	folder := filepath.Join(releases, "atlas-runtime-"+build)
 	os.MkdirAll(folder, 0755)
-	if err := os.WriteFile(filepath.Join(folder, asset), archive.Bytes(), 0644); err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256(archive.Bytes())
-	if corrupt {
-		sum[0] ^= 0xff
-	}
-	os.WriteFile(filepath.Join(folder, asset+".sha256"), []byte(hex.EncodeToString(sum[:])+"  "+asset+"\n"), 0644)
+	name := fmt.Sprintf("atlas-runtime-%s-%s-%s.tar.gz", build, runtime.GOOS, runtime.GOARCH)
+	digest := sha256.Sum256(archive.Bytes())
+	os.WriteFile(filepath.Join(folder, name), archive.Bytes(), 0644)
+	os.WriteFile(filepath.Join(folder, name+".sha256"), []byte(hex.EncodeToString(digest[:])+"  "+name+"\n"), 0644)
 }
 
-// updateSetup: a Runtime home, a releases folder, an installed command and a restart
-// that starts a fake Runtime on the build the installed command's release names.
-func updateSetup(t *testing.T) (dir, from, install string, restarts *int) {
+func readRecord(t *testing.T, dir string) updateRecord {
 	t.Helper()
+	var record updateRecord
+	content, err := os.ReadFile(filepath.Join(dir, "update.json"))
+	if err != nil || json.Unmarshal(content, &record) != nil {
+		t.Fatalf("update.json: %s, %v", content, err)
+	}
+	return record
+}
+
+func updateBench(t *testing.T) (dir, releases, install string) {
 	dir = socketDirectory(t)
 	t.Setenv("ATLAS_RUNTIME_HOME", dir)
-	work := t.TempDir()
-	from = filepath.Join(work, "published")
-	install = filepath.Join(work, "bin", "atlas-runtime")
-	os.MkdirAll(filepath.Dir(install), 0755)
-	os.WriteFile(install, []byte("#!/bin/sh\necho '{\"build\":\"b1\"}'\n"), 0755)
-	t.Setenv("ATLAS_RUNTIME_RELEASES_DIR", filepath.Join(work, "releases"))
-	restarts = new(int)
-	savedRestart, savedWait := restartRuntime, updateRestartWait
-	updateRestartWait = 5 * time.Second
-	restartRuntime = func(dir string, options updateOptions) error {
-		*restarts++
-		said, err := binaryVersion(options.install)
-		if err != nil {
-			return err
+	other := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", filepath.Join(other, "data"))
+	releases = filepath.Join(other, "releases")
+	install = filepath.Join(other, "bin", "atlas-runtime")
+	saved, savedPoll := restartWait, updatePoll
+	restartWait, updatePoll = 10*time.Second, 20*time.Millisecond
+	t.Cleanup(func() { restartWait, updatePoll = saved, savedPoll })
+	return dir, releases, install
+}
+
+func TestUpdateInstallsTheReleaseAndRestartsOnIt(t *testing.T) {
+	dir, releases, install := updateBench(t)
+	publish(t, releases, "b2")
+	before := startFakeRuntime(t, dir, runtimeInfoWith("b1", "inc-1", "open", false))
+
+	// The new CLI's service start: the Runtime comes back on b2, in a new incarnation, still
+	// paused (the mode outlasts a restart).
+	var after *fakeRuntime
+	go func() {
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
+				after = startFakeRuntime(t, dir, runtimeInfoWith("b2", "inc-2", "paused", false))
+				return
+			}
 		}
-		startFake(t, dir, said, "draining", nil)
-		return nil
+	}()
+
+	result, err := execute([]string{"service", "update", "--build", "b2", "--upgrade", "RU-01",
+		"--releases", releases, "--install", install, "--restart", "direct"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { restartRuntime, updateRestartWait = savedRestart, savedWait })
-	return dir, from, install, restarts
+	if result["update"] != "installed" || result["incarnation"] != "inc-2" || result["mode"] != "open" || result["from_build"] != "b1" {
+		t.Fatalf("result: %#v", result)
+	}
+	target, err := os.Readlink(install)
+	if err != nil || target != filepath.Join(dataDir(), "releases", "b2", "bin", "atlas-runtime") {
+		t.Fatalf("install points at %q (%v)", target, err)
+	}
+	if got := strings.Join(before.seen(), ","); !strings.Contains(got, "POST /v1/control/pause") || !strings.HasSuffix(got, "POST /v1/control/stop") {
+		t.Fatalf("before the restart: %s", got)
+	}
+	if got := after.seen(); got[len(got)-1] != "POST /v1/control/resume" {
+		t.Fatalf("after the restart: %v", got)
+	}
+	if record := readRecord(t, dir); record.State != "installed" || record.Step != "restart" || record.Upgrade != "RU-01" || record.Build != "b2" {
+		t.Fatalf("record: %#v", record)
+	}
 }
 
-func outcome(t *testing.T, dir string) map[string]any {
-	t.Helper()
-	var recorded map[string]any
-	data, err := os.ReadFile(filepath.Join(dir, "update.json"))
-	if err != nil || json.Unmarshal(data, &recorded) != nil {
-		t.Fatalf("update.json: %s, %v", data, err)
-	}
-	return recorded
-}
+func TestUpdateRefusesWhileASlotIsBusy(t *testing.T) {
+	dir, releases, install := updateBench(t)
+	publish(t, releases, "b2")
+	fake := startFakeRuntime(t, dir, runtimeInfoWith("b1", "inc-1", "open", true))
 
-func TestUpdateRefusesWhileASlotIsBusyAndNamesIt(t *testing.T) {
-	dir, from, install, restarts := updateSetup(t)
-	publish(t, from, "b2", false)
-	fake := startFake(t, dir, "b1", "draining", map[string]bool{"dev2": true})
-
-	printed, code := cli(t, dir, "update", "--build", "b2", "--from", from, "--install", install, "--restart", "none")
-	if code != 1 || printed["reason"] != "slot_busy" || !strings.Contains(printed["error"].(string), "slot busy: dev2") {
-		t.Fatalf("busy slot: exit %d, %v", code, printed)
-	}
-	if busy, _ := printed["busy"].([]any); len(busy) != 1 || busy[0] != "dev2" {
-		t.Fatalf("busy slots named: %v", printed["busy"])
+	_, err := execute([]string{"service", "update", "--build", "b2", "--releases", releases, "--install", install})
+	var failure *updateFailure
+	if !errors.As(err, &failure) || failure.state != "refused" || !strings.HasPrefix(err.Error(), "slot busy: dev1;") {
+		t.Fatalf("err: %v", err)
 	}
 	if got := fake.seen(); len(got) != 1 || got[0] != "GET /v1/runtime" {
-		t.Fatalf("a refused update only reads status: %v", got)
+		t.Fatalf("a busy Runtime is only asked its status: %v", got)
 	}
-	if target, _ := os.Readlink(install); target != "" || *restarts != 0 {
-		t.Fatalf("a refused update installs nothing: %q, %d restarts", target, *restarts)
+	if _, err := os.Lstat(install); !os.IsNotExist(err) {
+		t.Fatalf("nothing is installed: %v", err)
 	}
-	if recorded := outcome(t, dir); recorded["state"] != "failed" || recorded["reason"] != "slot_busy" {
-		t.Fatalf("update.json: %v", recorded)
+	if record := readRecord(t, dir); record.State != "refused" || record.Step != "update" || !strings.Contains(record.Reason, "dev1") {
+		t.Fatalf("record: %#v", record)
+	}
+
+	// As the CLI prints it: the refusal, its step and the slot, exit 1.
+	printed, code := cli(t, dir, "service", "update", "--build", "b2", "--releases", releases, "--install", install)
+	if code != 1 || printed["update"] != "refused" || printed["step"] != "update" || !strings.Contains(printed["error"].(string), "slot busy: dev1") {
+		t.Fatalf("cli: %#v, %d", printed, code)
 	}
 }
 
 func TestUpdateRefusesWhileAnotherUpdateHoldsTheLock(t *testing.T) {
-	dir, from, install, _ := updateSetup(t)
-	publish(t, from, "b2", false)
-	startFake(t, dir, "b1", "open", nil)
+	dir, releases, install := updateBench(t)
 	lock, err := os.OpenFile(filepath.Join(dir, "update.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		t.Fatal(err)
 	}
-	lock.WriteString("4242\n")
+	lock.WriteString("upgrade RU-01 to build b2 (pid 1, since now)\n")
 
-	printed, code := cli(t, dir, "update", "--build", "b2", "--from", from, "--install", install)
-	if code != 1 || printed["reason"] != "update_running" || !strings.Contains(printed["error"].(string), "another update holds update.lock (pid 4242)") {
-		t.Fatalf("held lock: exit %d, %v", code, printed)
+	_, err = execute([]string{"service", "update", "--build", "b3", "--releases", releases, "--install", install})
+	if err == nil || err.Error() != "another update holds the lock: upgrade RU-01 to build b2 (pid 1, since now)" {
+		t.Fatalf("err: %v", err)
 	}
-	printed, code = cli(t, dir, "update", "--build", "b2", "--from", from, "--install", install, "--detach")
-	if code != 1 || printed["reason"] != "update_running" {
-		t.Fatalf("held lock, detached: exit %d, %v", code, printed)
-	}
-	// update.json is the lock holder's: a refusal for the lock writes nothing there.
 	if _, err := os.Stat(filepath.Join(dir, "update.json")); !os.IsNotExist(err) {
-		t.Fatalf("a refusal for the lock wrote update.json: %v", err)
+		t.Fatalf("the holder's record is left alone: %v", err)
 	}
 }
 
-func TestUpdateInstallsTheReleasedBuildAndRestartsIt(t *testing.T) {
-	dir, from, install, restarts := updateSetup(t)
-	publish(t, from, "b2", false)
-	old := startFake(t, dir, "b1", "open", nil)
-
-	result, err := execute([]string{"update", "--build", "b2", "--from", from, "--install", install})
-	if err != nil {
-		t.Fatal(err)
+func TestUpdateOfAStoppedRuntimeOnlyInstalls(t *testing.T) {
+	dir, releases, install := updateBench(t)
+	publish(t, releases, "b2")
+	result, err := execute([]string{"service", "update", "--build", "b2", "--releases", releases, "--install", install})
+	if err != nil || result["update"] != "installed" || result["service"] != "stopped" {
+		t.Fatalf("%#v, %v", result, err)
 	}
-	// Drained before the stop, so nothing started in between.
-	if got := strings.Join(old.seen(), ","); got != "GET /v1/runtime,POST /v1/control/drain,POST /v1/control/stop" {
-		t.Fatalf("old Runtime: %s", got)
-	}
-	release := filepath.Join(os.Getenv("ATLAS_RUNTIME_RELEASES_DIR"), "b2")
-	if target, _ := os.Readlink(install); target != filepath.Join(release, "bin", "atlas-runtime") {
-		t.Fatalf("installed command points at %q", target)
-	}
-	if said, _ := binaryVersion(install + ".previous"); said != "b1" {
-		t.Fatalf("the replaced command is kept: %q", said)
-	}
-	started, _ := result["runtime"].(map[string]any)
-	// It drained an open Runtime itself, so it opens the new one again.
-	if *restarts != 1 || result["state"] != "updated" || result["previous_build"] != "b1" ||
-		started["runtime_build"] != "b2" || started["mode"] != "open" {
-		t.Fatalf("result: %v (%d restarts)", result, *restarts)
-	}
-	if recorded := outcome(t, dir); recorded["state"] != "done" || recorded["build"] != "b2" {
-		t.Fatalf("update.json: %v", recorded)
-	}
-
-	// The same build again: nothing to do, and the Runtime is not stopped.
-	result, err = execute([]string{"update", "--build", "b2", "--from", from, "--install", install})
-	if err != nil || result["state"] != "current" || *restarts != 1 {
-		t.Fatalf("again: %v, %v", result, err)
+	if _, err := os.Stat(filepath.Join(dir, "started")); !os.IsNotExist(err) {
+		t.Fatal("a stopped Runtime is not started")
 	}
 }
 
-func TestUpdateLeavesAModeItDidNotSet(t *testing.T) {
-	dir, from, install, _ := updateSetup(t)
-	publish(t, from, "b2", false)
-	startFake(t, dir, "b1", "draining", nil)
-
-	result, err := execute([]string{"update", "--build", "b2", "--from", from, "--install", install})
-	if started, _ := result["runtime"].(map[string]any); err != nil || started["mode"] != "draining" {
-		t.Fatalf("drained by someone else stays drained: %v, %v", result, err)
+func TestUpdateRefusesAReleaseItCannotCheck(t *testing.T) {
+	for name, setup := range map[string]func(releases string){
+		"missing": func(string) {},
+		"bad sum": func(releases string) {
+			publish(t, releases, "b2")
+			path := filepath.Join(releases, "atlas-runtime-b2", archiveName("b2")+".sha256")
+			os.WriteFile(path, []byte(strings.Repeat("0", 64)+"\n"), 0644)
+		},
+		"escapes": func(releases string) {
+			publish(t, releases, "b2", &tar.Header{Name: "../evil", Typeflag: tar.TypeSymlink, Linkname: "x"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, releases, install := updateBench(t)
+			setup(releases)
+			_, err := execute([]string{"service", "update", "--build", "b2", "--releases", releases, "--install", install})
+			var failure *updateFailure
+			if !errors.As(err, &failure) || failure.state != "failed" || !strings.HasPrefix(err.Error(), "release b2: ") {
+				t.Fatalf("err: %v", err)
+			}
+			if _, err := os.Lstat(install); !os.IsNotExist(err) {
+				t.Fatal("nothing is installed")
+			}
+			if readRecord(t, dir).State != "failed" {
+				t.Fatal("recorded failed")
+			}
+		})
 	}
 }
 
-func TestUpdateWithABadReleaseChangesNothing(t *testing.T) {
-	dir, from, install, restarts := updateSetup(t)
-	publish(t, from, "b2", true)
-	fake := startFake(t, dir, "b1", "open", nil)
-
-	_, err := execute([]string{"update", "--build", "b2", "--from", from, "--install", install})
-	var failed *updateFailed
-	if !errors.As(err, &failed) || failed.step != "fetch" || !strings.Contains(err.Error(), "does not match its sha256") {
-		t.Fatalf("bad sha256: %v", err)
-	}
-	if got := strings.Join(fake.seen(), ","); got != "GET /v1/runtime,POST /v1/control/drain,POST /v1/control/resume" {
-		t.Fatalf("the Runtime is opened again and never stopped: %s", got)
-	}
-	if said, _ := binaryVersion(install); said != "b1" || *restarts != 0 {
-		t.Fatalf("installed command unchanged: %q, %d restarts", said, *restarts)
-	}
-	if recorded := outcome(t, dir); recorded["state"] != "failed" || recorded["step"] != "fetch" {
-		t.Fatalf("update.json: %v", recorded)
-	}
-
-	// A release that is another build than it says is refused too.
-	publish(t, from, "b3", false)
-	os.Rename(filepath.Join(from, "atlas-runtime-b3"), filepath.Join(from, "atlas-runtime-b4"))
-	for _, name := range []string{"", ".sha256"} {
-		os.Rename(filepath.Join(from, "atlas-runtime-b4", fmt.Sprintf("atlas-runtime-b3-%s-%s.tar.gz%s", runtime.GOOS, runtime.GOARCH, name)),
-			filepath.Join(from, "atlas-runtime-b4", fmt.Sprintf("atlas-runtime-b4-%s-%s.tar.gz%s", runtime.GOOS, runtime.GOARCH, name)))
-	}
-	if _, err = execute([]string{"update", "--build", "b4", "--from", from, "--install", install}); err == nil ||
-		!strings.Contains(err.Error(), `the release is build "b3", not "b4"`) {
-		t.Fatalf("mislabelled release: %v", err)
-	}
-}
-
-func TestVersionOfACheckoutBuild(t *testing.T) {
-	if got := version(); got["build"] != "checkout" || got["release"] != false {
-		t.Fatalf("version: %v", got)
+func TestUpdateNeedsABuild(t *testing.T) {
+	updateBench(t)
+	for _, args := range [][]string{{"service", "update"}, {"service", "update", "--build", "../x"}, {"service", "update", "--build", "b2", "extra"}} {
+		if _, err := execute(args); err == nil || err.Error() != updateUsage {
+			t.Fatalf("%q: %v", args, err)
+		}
 	}
 }

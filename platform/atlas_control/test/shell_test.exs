@@ -1,6 +1,8 @@
 defmodule AtlasControl.ShellTest do
   use ExUnit.Case, async: false
   alias AtlasControl.{FakeStore, Shell, Shop}
+  # The contract version Control speaks, as its contract says it.
+  @version AtlasControl.Blocks.version()
 
   defmodule Protocol do
     use AtlasBFF.Targets.Protocol, contract: AtlasBFFContract.Contract, channel: :control
@@ -51,7 +53,7 @@ defmodule AtlasControl.ShellTest do
     send_message(
       s,
       Map.merge(
-        Protocol.message(:hello, :hello, env: "test", client: "test", spec: "0.24.0"),
+        Protocol.message(:hello, :hello, env: "test", client: "test", spec: @version),
         overrides
       )
     )
@@ -60,7 +62,7 @@ defmodule AtlasControl.ShellTest do
   defp connected(port) do
     s = socket(port)
     hello(s)
-    assert %{"op" => "welcome", "spec" => "0.24.0"} = receive_message(s)
+    assert %{"op" => "welcome", "spec" => @version} = receive_message(s)
     assert %{"op" => "page"} = receive_message(s)
     s
   end
@@ -111,12 +113,32 @@ defmodule AtlasControl.ShellTest do
     assert {:error, _} = Shell.boot(duplicate, nil)
   end
 
-  test "a member is greeted by its name; an agent, or a model without a greeting, is not" do
+  test "a tab's icon: the model's, else derived from its page; only what is assigned counts for you" do
+    d = description(Shop.ShelledAssigned)
+    assert {:ok, shell} = Shell.boot(d, "member")
+    tabs = Map.new(shell["tabs"], &{&1["to"], &1})
+
+    assert %{"icon" => "assigned", "for_you" => true} = tabs["/"]
+    assert %{"for_you" => false} = tabs["/k/part"]
+    assert Enum.all?(shell["tabs"], &(not Map.has_key?(&1, "groups")))
+  end
+
+  test "a tab of one kind has that kind's icon, as its rows; a kind without one has none" do
+    d = description(Shop.ShelledAssigned)
+    assert {:ok, shell} = Shell.boot(d, "member")
+    tabs = Map.new(shell["tabs"], &{&1["to"], &1})
+
+    assert tabs["/k/widget"]["icon"] == "widget"
+    refute Map.has_key?(tabs["/k/part"], "icon")
+  end
+
+  test "a member is greeted and named by its name; an agent, or a model without a greeting, is not greeted" do
     d = description(Shop.ShelledGreeted)
     assert d.start.assigned.greeting == "Hello, {name}."
 
     assert {:ok, greeted} = Shell.boot(d, "member", nil, nil, "Ada")
     assert greeted["greeting"] == "Hello, Ada."
+    assert greeted["name"] == "Ada"
 
     assert {:reply, %{effect: :complete}} =
              Protocol.classify(:boot, Map.put(greeted, "op", "boot"))
@@ -126,20 +148,24 @@ defmodule AtlasControl.ShellTest do
     assert renamed["greeting"] == "Hello, Ada B."
     refute renamed["revision"] == greeted["revision"]
 
-    # A name of more than one line is greeted on one.
-    assert {:ok, %{"greeting" => "Hello, Ada B."}} = Shell.boot(d, "member", nil, nil, "Ada\nB")
+    # A name of more than one line is greeted and named on one.
+    assert {:ok, %{"greeting" => "Hello, Ada B.", "name" => "Ada B"}} =
+             Shell.boot(d, "member", nil, nil, "Ada\nB")
 
     # An agent or a migration (no fact of a kind the relation points at), or no name.
     for {by_kind, name} <- [{nil, "agent"}, {nil, nil}, {"member", nil}, {"member", " "}] do
       assert {:ok, shell} = Shell.boot(d, by_kind, nil, nil, name)
       refute Map.has_key?(shell, "greeting"), inspect({by_kind, name})
+      refute Map.has_key?(shell, "name"), inspect({by_kind, name})
     end
 
-    # Without the model's words there is none, and the shell is as it was.
+    # Without the model's words there is no greeting; the name is still said.
     plain = description(Shop.ShelledAssigned)
     assert {:ok, shell} = Shell.boot(plain, "member", nil, nil, "Ada")
     refute Map.has_key?(shell, "greeting")
-    assert {:ok, shell} == Shell.boot(plain, "member")
+    assert shell["name"] == "Ada"
+    assert {:ok, unnamed} = Shell.boot(plain, "member")
+    refute Map.has_key?(unnamed, "name")
   end
 
   test "removed indexes and unknown targets fall back; detail links remain" do
@@ -154,6 +180,20 @@ defmodule AtlasControl.ShellTest do
     assert {:ok, detail} = Shell.boot(d, nil, "/k/widget/W-01")
     assert detail["initial_to"] == "/k/widget/W-01"
     refute Map.has_key?(detail, "active_tab")
+  end
+
+  test "the Machines tab does not claim an assistant connection" do
+    m = description(Shop.Benched)
+    assert {:ok, shell} = Shell.boot(m, "member", nil, nil, "Ada")
+    assert shell["name"] == "Ada"
+    refute Map.has_key?(shell, "assistant")
+
+    assert %{"label" => "Machines", "to" => "/machines", "section" => "browse", "icon" => "gears"} =
+             List.last(shell["tabs"])
+
+    # A shop without machines has no such tab.
+    machines = %{"id" => "machines", "label" => "Machines", "to" => "/machines"}
+    assert {:error, _} = Shell.boot(description(Shop.Shelled, %{"tabs" => [machines]}), nil)
   end
 
   test "invalid and unbounded configuration never becomes authoritative empty tabs" do
@@ -173,14 +213,16 @@ defmodule AtlasControl.ShellTest do
     end
 
     # A tab the environment adds that is valid is the last.
-    workers = %{"id" => "workers", "label" => "Workers", "to" => "/workers"}
-    assert {:ok, shell} = Shell.boot(description(Shop.Shelled, %{"tabs" => [workers]}), nil)
-    assert Enum.map(shell["tabs"], & &1["id"]) == ["parts", "widgets", "workers"]
+    health = %{"id" => "health", "label" => "Health", "to" => "/health"}
+    assert {:ok, shell} = Shell.boot(description(Shop.Shelled, %{"tabs" => [health]}), nil)
+    assert Enum.map(shell["tabs"], & &1["id"]) == ["parts", "widgets", "health"]
 
     assert {:error, _} = Shell.boot(description(), nil, String.duplicate("x", 2_049))
   end
 
-  test "legacy negotiation precedes boot; wrong env and old clients close", %{port: port} do
+  test "legacy negotiation precedes boot; wrong env closes, old clients are welcomed", %{
+    port: port
+  } do
     s = socket(port)
     send_message(s, Protocol.message(:boot, :boot))
     assert %{"op" => "notice", "text" => "Say hello first."} = receive_message(s)
@@ -189,12 +231,15 @@ defmodule AtlasControl.ShellTest do
     assert %{"op" => "page"} = receive_message(s)
     assert %{"op" => "boot", "env" => "test"} = boot(s)
 
-    for override <- [%{"env" => "prod"}, %{"spec" => "0.1.0"}] do
-      rejected = socket(port)
-      hello(rejected, override)
-      assert %{"op" => "bye"} = receive_message(rejected)
-      assert {:error, :closed} = :gen_tcp.recv(rejected, 0, 1_000)
-    end
+    rejected = socket(port)
+    hello(rejected, %{"env" => "prod"})
+    assert %{"op" => "bye"} = receive_message(rejected)
+    assert {:error, :closed} = :gen_tcp.recv(rejected, 0, 1_000)
+
+    # D-0105: an older client is welcomed with Control's version.
+    old = socket(port)
+    hello(old, %{"spec" => "0.1.0"})
+    assert %{"op" => "welcome", "spec" => @version} = receive_message(old)
   end
 
   test "boot separates queued pages and preserves the edit form", %{port: port} do
@@ -205,6 +250,7 @@ defmodule AtlasControl.ShellTest do
     assert %{"op" => "page", "path" => "/k/widget/W-01/edit"} = receive_message(s)
     shell = receive_message(s)
     assert {:reply, %{effect: :complete}} = Protocol.classify(:boot, shell)
+    refute Map.has_key?(shell, "assistant")
     assert shell["initial_to"] == "/k/part"
 
     send_message(s, %{
@@ -403,5 +449,28 @@ defmodule AtlasControl.ShellTest do
       tab = %{"id" => "screen", "label" => "Screen", "to" => to}
       assert {:error, _} = Shell.boot(description(Shop.Shelled, %{"tabs" => [tab]}), nil)
     end
+  end
+
+  test "group boot targets select their parent tab without exposing group destinations" do
+    d = description(Shop.Supervised)
+
+    for {screen, parent} <- [
+          {:assigned, "/"},
+          {:open_for_you, "/_open"},
+          {:supervised_by_you, "/_supervised"}
+        ] do
+      assert [{key, _} | _] = AtlasControl.Pages.groups(d, screen)
+      to = AtlasControl.Pages.path({:group, screen, key, nil})
+      assert {:ok, shell} = Shell.boot(d, "member", to)
+      assert shell["initial_to"] == to
+      assert Enum.find(shell["tabs"], &(&1["id"] == shell["active_tab"]))["to"] == parent
+      assert Enum.all?(shell["tabs"], &(not Map.has_key?(&1, "groups")))
+    end
+
+    assert [{key, _} | _] = AtlasControl.Pages.groups(d, :assigned)
+    to = AtlasControl.Pages.path({:group, :assigned, key, nil})
+    assert {:ok, shell} = Shell.boot(d, nil, to)
+    assert shell["initial_to"] == to
+    refute Map.has_key?(shell, "active_tab")
   end
 end

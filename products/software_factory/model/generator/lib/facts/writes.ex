@@ -52,8 +52,21 @@ defmodule RelaDSL.Facts.Writes do
 
   - `only_target`: only the linked fact itself, or a writer named in `also`, changes the
     relation. Replacing or removing a link requires being its old target too; sending the
-    same links changes nothing.
+    same links changes nothing. With `delegated: %{"by", "owner" => %{"via", "relation"}}`,
+    a writer may also replace the old targets with itself when the fact as stored links
+    exactly them through `by` (they left it to someone) and the writer owns the fact: the
+    fact linked through `owner.via` links the writer through `owner.relation`.
   - `set_by`: only a writer named there (or `<name>/…`, a connector of a system) changes it.
+    One exception, per kind: the relation its `create.producer` names is set by the create
+    of a fact of that kind too, in that write only, and only to who puts the fact in
+    (IS-Atlas-70): whom the writer assists (the actor's `assists`, IS-Atlas-47), or else
+    the writer itself, when it is a fact of the kind the relation leads to. Any other
+    keys on that create, and any change after, are refused as for any `set_by`. Nothing
+    writes such a fact with that relation empty (UC-Atlas-23): a create that links nobody
+    through it is refused, whoever writes it (Flow too), and says so. Likewise the relation
+    its `create.proposer` names, but only to the writer itself, when it is a fact of the
+    kind the relation leads to and assists nobody (who puts it in themselves); a
+    create that links nobody through it is not refused (an agent's proposal names none).
   - `limit`: `%{"max", "field", "values", "error"}`: a new link to a parent through it is
     refused while `max` facts of the kind whose `field` is one of `values` point at that
     parent already ({parent}, {child}, {value}).
@@ -230,6 +243,9 @@ defmodule RelaDSL.Facts.Writes do
       List.wrap(links[relation]) -- List.wrap(get_in(current.(), ["links", relation]))
     end
 
+    producer = if op == "create", do: get_in(d, ["entities", kind, "create", "producer"])
+    proposer = if op == "create", do: get_in(d, ["entities", kind, "create", "proposer"])
+
     set_by =
       for {relation, keys} <- Enum.sort(links),
           %{"set_by" => names} <- [rels[relation]],
@@ -237,21 +253,100 @@ defmodule RelaDSL.Facts.Writes do
           Enum.sort(List.wrap(keys)) !=
             Enum.sort(List.wrap(get_in(current.(), ["links", relation]))),
           not named?(by, names),
-          do: "only a #{Enum.join(names, " or ")} sets #{relation}"
+          reason =
+            set_by_reason(relation, names, {producer, proposer}, keys, rels, actor, lookup),
+          reason != nil,
+          do: reason
 
     reasons =
-      if set_by != [] do
-        set_by
-      else
-        closed(d, kind, links, new, lookup) ++
-          limits(d, kind, key, links, new, lookup) ++
-          completed_children(d, kind, key, links, new, lookup)
+      cond do
+        set_by != [] ->
+          set_by
+
+        producer && List.wrap(links[producer]) == [] ->
+          [no_producer(d, kind, producer, actor)]
+
+        true ->
+          closed(d, kind, links, new, lookup) ++
+            limits(d, kind, key, links, new, lookup) ++
+            completed_children(d, kind, key, links, new, lookup)
       end
 
     if reasons == [], do: :ok, else: {:refused, reasons}
   end
 
   defp relations(_d, _kind, _op, _key, _links, _actor, _lookup), do: :ok
+
+  # Why a writer the relation does not name may not set it; nil on the create its kind's
+  # `create.producer` names, linking the one who puts the fact in, or its `create.proposer`
+  # names, linking the writer itself.
+  defp set_by_reason(relation, names, {relation, _proposer}, keys, rels, actor, lookup) do
+    case put_in_by(rels[relation], actor, lookup) do
+      nil ->
+        "only a #{Enum.join(names, " or ")} sets #{relation}, and a create by a person, or by an agent for whom it assists"
+
+      who ->
+        if List.wrap(keys) == [who],
+          do: nil,
+          else:
+            "#{relation} is who puts it in (#{who}), never chosen: only a #{Enum.join(names, " or ")} sets it otherwise"
+    end
+  end
+
+  defp set_by_reason(relation, names, {_producer, relation}, keys, rels, actor, lookup) do
+    case proposed_by(rels[relation], actor, lookup) do
+      nil ->
+        "only a #{Enum.join(names, " or ")} sets #{relation}, and a create by the person who proposes it"
+
+      who ->
+        if List.wrap(keys) == [who],
+          do: nil,
+          else:
+            "#{relation} is who proposes it (#{who}), never chosen: only a #{Enum.join(names, " or ")} sets it otherwise"
+    end
+  end
+
+  defp set_by_reason(relation, names, _creates, _keys, _rels, _actor, _lookup),
+    do: "only a #{Enum.join(names, " or ")} sets #{relation}"
+
+  # Who proposes a fact, as the proposer relation `spec` names them: the writer itself,
+  # when it assists nobody and is a fact of the one kind the relation leads to.
+  defp proposed_by(spec, actor, lookup) do
+    by = actor["by"]
+
+    if actor["assists"] in [nil, ""] and is_binary(by) and by != "" and
+         match?([_], spec["to"] || []) and is_map(lookup["fact"].(hd(spec["to"]), by)),
+       do: by
+  end
+
+  # Why a create of a kind whose `create.producer` names `relation` and that links nobody
+  # through it is refused: every such fact records its producer (UC-Atlas-23).
+  defp no_producer(d, kind, relation, actor) do
+    by = actor["by"]
+    by = if is_binary(by) and by != "", do: by, else: "its writer"
+
+    "a new #{String.downcase(label(d, kind))} records its producer (#{relation}): the person who puts it in, whom the agent that creates it assists, or the supervisor of the run that makes it; this create by #{by} links nobody"
+  end
+
+  # Who puts a fact in, as the producer relation `spec` names them: whom the writer
+  # assists, or the writer itself when it is a fact of the kind the relation leads to.
+  defp put_in_by(spec, actor, lookup) do
+    by = actor["by"]
+    assists = actor["assists"]
+
+    cond do
+      is_binary(assists) and assists != "" ->
+        assists
+
+      is_binary(by) and by != "" and
+        match?([_], spec["to"] || []) and
+          is_map(lookup["fact"].(hd(spec["to"]), by)) ->
+        by
+
+      true ->
+        nil
+    end
+  end
 
   defp named?(by, names),
     do: is_binary(by) and Enum.any?(names, &(by == &1 or String.starts_with?(by, &1 <> "/")))
@@ -376,14 +471,22 @@ defmodule RelaDSL.Facts.Writes do
         current = if op == "create", do: nil, else: lookup["current"].()
         values = normalized(values)
 
+        kind_of = fn relation, linked ->
+          Enum.find(
+            get_in(d, ["relations", relation, "to"]) || [],
+            &(lookup["fact"].(&1, linked) != nil)
+          )
+        end
+
         check_rules(rules, op, key, current, values, links, %{
           "writer" => actor["by"],
           "sender" => actor["sender"],
-          "kind_of" => fn relation, linked ->
-            Enum.find(
-              get_in(d, ["relations", relation, "to"]) || [],
-              &(lookup["fact"].(&1, linked) != nil)
-            )
+          "kind_of" => kind_of,
+          "links_of" => fn relation, linked ->
+            with kind when is_binary(kind) <- kind_of.(relation, linked),
+                 %{links: %{} = links} <- lookup["fact"].(kind, linked),
+                 do: links,
+                 else: (_ -> %{})
           end,
           "verdict" => fn gate, subject ->
             config = get_in(rules, ["authority", "decider"]) || %{}
@@ -500,9 +603,10 @@ defmodule RelaDSL.Facts.Writes do
   `{:refused, reasons}`. `current` is the fact as stored (nil for a new one), `values` and
   `links` what the write sets, `env` what the rules may look up: `"writer"` (who sends
   the write), `"sender"` (its endpoint), `"kind_of"` (`fn relation, key -> kind`),
-  `"fetch"` (`fn key -> values`, a fact of the same kind), `"incoming"` (`fn relation ->
-  [key]`), `"verdict"` (`fn gate, key -> verdict`, the newest decider verdict) and
-  `"fingerprint"` (`fn fact, spec -> digest`).
+  `"links_of"` (`fn relation, key -> links`, of the fact a relation leads to), `"fetch"`
+  (`fn key -> values`, a fact of the same kind), `"incoming"` (`fn relation -> [key]`),
+  `"verdict"` (`fn gate, key -> verdict`, the newest decider verdict) and `"fingerprint"`
+  (`fn fact, spec -> digest`).
   """
   def check_rules(rules, _op, _key, _current, _values, _links, _env) when rules == %{}, do: :ok
 
@@ -562,7 +666,7 @@ defmodule RelaDSL.Facts.Writes do
 
         reasons =
           RelaDSL.DecisionOptions.check(rules["decision_options"], op, current, values, links) ++
-            only_target(rules["only_target"], current, links, env["writer"]) ++
+            only_target(rules["only_target"], current, links, env) ++
             requires(rules["requires"], fact) ++
             authority_reasons ++
             decides(authority_rule, current, values, fact, env["writer"], kind_of) ++
@@ -628,7 +732,9 @@ defmodule RelaDSL.Facts.Writes do
       else: {:refused, ["only the configured machine writer may write this kind"]}
   end
 
-  defp only_target(rules, current, links, writer) do
+  defp only_target(rules, current, links, env) do
+    writer = env["writer"]
+
     for {relation, rule} <- rules || %{},
         Map.has_key?(links, relation),
         was = List.wrap(get_in(current || %{}, ["links", relation])),
@@ -636,9 +742,31 @@ defmodule RelaDSL.Facts.Writes do
         Enum.sort(was) != Enum.sort(keys),
         not (is_binary(writer) and
                (writer in List.wrap(rule["also"]) or
-                  Enum.all?(was ++ keys, &(&1 == writer)))),
+                  Enum.all?(was ++ keys, &(&1 == writer)) or
+                  handed_on?(rule["delegated"], current, was, keys, writer, env))),
         do: rule["error"] || "only the target sets #{relation}, to themselves"
   end
+
+  # Its old targets left it to someone (`delegated.by` links exactly them, as stored), and
+  # the writer, who owns the fact, takes their place.
+  defp handed_on?(
+         %{"by" => by, "owner" => %{"via" => via, "relation" => relation}},
+         %{} = current,
+         [_ | _] = was,
+         [writer],
+         writer,
+         env
+       ) do
+    links_of = env["links_of"] || fn _, _ -> %{} end
+
+    Enum.sort(List.wrap(get_in(current, ["links", by]))) == Enum.sort(was) and
+      Enum.any?(
+        List.wrap(get_in(current, ["links", via])),
+        &(writer in List.wrap(links_of.(via, &1)[relation]))
+      )
+  end
+
+  defp handed_on?(_delegated, _current, _was, _keys, _writer, _env), do: false
 
   defp frozen(%{"when" => condition} = rule, op, key, %{} = current, values, links) do
     if holds?(condition, current["values"]) do

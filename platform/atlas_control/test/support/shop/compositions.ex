@@ -435,6 +435,13 @@ defmodule Shop.ShelledKeepers do
   )
 end
 
+defmodule Shop.PutIn do
+  @moduledoc "A widget's create links who puts it in (`Shop.PutInWidget`)."
+  use Shop.Composition,
+    name: "shop-put-in",
+    concepts: [Shop.PutInWidget, Shop.Part, Shop.Tag, Shop.Member, Shop.Links]
+end
+
 defmodule Shop.Supervised do
   @moduledoc """
   Members supervise the work on widgets (`Shop.Supervision`): the two supervision screens
@@ -484,4 +491,66 @@ defmodule Shop.SupervisedOnCard do
   )
 
   supervised_work(kind: :job, of: :job_of, for: :job_for, ended: :outcome)
+end
+
+defmodule Shop.Stepped do
+  @moduledoc "A widget's notes shown step by step to its card's holder (`Shop.InstructedWidget`)."
+  use Shop.Composition,
+    name: "shop-stepped",
+    concepts: [
+      Shop.InstructedWidget,
+      Shop.Part,
+      Shop.Tag,
+      Shop.Member,
+      Shop.Links,
+      Shop.Card,
+      Shop.Runs
+    ],
+    subflows: [AtlasControl.Shop.InstructedWidget]
+
+  todo_words(title: "Your move", why: "Because", instructions: "How", answers: "Keys")
+end
+
+defmodule Shop.Benched do
+  @moduledoc "The shelled shop with benches (`Shop.Benches`): the Machines tab."
+  use Shop.Composition,
+    name: "shop-benched",
+    concepts: Shop.Base.concepts() ++ [Shop.Benches]
+
+  start_page(assigned: [relation: :checked_by])
+
+  machines(
+    kind: :bench,
+    configuration: :setup,
+    policy_version: :setup_version,
+    upgrades: [
+      kind: :refit,
+      of: :refit_of,
+      build: :build,
+      step: :step,
+      ended: [:done, :failed],
+      failed_step: :failed_step,
+      reason: :reason
+    ],
+    attempts: [
+      kind: :shift,
+      on: :shift_on,
+      of: :shift_of,
+      slot: :slot,
+      machine: :host,
+      started: :began,
+      ended: :finished,
+      result: :result
+    ],
+    work: [of: :order_of, stage: :phase]
+  )
+
+  shell(
+    title: "Private Console",
+    tabs: [
+      [id: "assigned", label: "Assigned", to: "/", assigned: true],
+      [id: "widgets", label: "Widgets", to: "/k/widget"],
+      [id: "machines", label: "Machines", to: "/machines", section: :browse, key: "g m"]
+    ]
+  )
 end

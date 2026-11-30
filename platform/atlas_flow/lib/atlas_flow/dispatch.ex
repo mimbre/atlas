@@ -54,18 +54,31 @@ defmodule AtlasFlow.Dispatch do
     attempt; the second silence in a row ends the task `abandoned`;
   - on a supervisor or span change (`done_for` no longer the supervisor): an `offered`
     lease → `lost`; an `accepted` or `started` one → `cancel_requested`, named in its
-    holder's next poll's `cancel`; an `ended` one stands.
+    holder's next poll's `cancel`; an `ended` one stands;
+  - for a lease that was live when Dispatch booted (`restart`, see **Boot**): the same
+    cancel, cause `restart`. An `offered` lease → `lost`, an `accepted` or `started` one
+    → `cancel_requested`; the Runtime's `cancelled` ending is no result
+    (`Translate.no_result?/1`), so the task is offered again on a fresh attempt. An
+    `ended` one stands.
 
   Each `expired` or `lost` write, once stored, is cast to Delivery
   (`AtlasFlow.Delivery.lease_fenced/4`, never a call), which ends that lease's running
   `task_attempt` (F10). A `cancel_requested` write is not: the lease's work goes on until
   its Runtime ends it.
 
-  **Boot.** Every live lease on a task fact counts as renewed at boot (§5.3 item 5). When
-  Facts does not answer that read (a deploy that restarts rela with the core), every sweep
-  reads again (in the sweep's process) until it does; until then a poll loses no holding,
-  since Dispatch cannot tell a live one from a lost one. Otherwise each Runtime would cancel its running work, and the
-  leases on the task facts would never be swept: their tasks leased forever.
+  **Boot.** An update or an outage stops running work; afterwards it restarts by itself
+  from its step (D-0102). Every live lease on a task fact is read at boot and counts as
+  renewed, so no holding is lost meanwhile; one that is `offered`, `accepted` or `started`
+  is marked `restart`, and the first sweep stops it as above. A lease granted after the
+  boot is never marked. When Facts does not answer that read (a deploy that restarts rela
+  with the core), every sweep reads again (in the sweep's process) until it does; until
+  then a poll loses no holding, since Dispatch cannot tell a live one from a lost one.
+  Otherwise each Runtime would drop its running work as lost while the leases on the task
+  facts stayed live and were never swept: their tasks leased forever.
+
+  The health queue is the ready work not held by a known lease; it is updated when the
+  ready set or held leases change, including after parked polls and lease recovery. It is
+  unknown until leases are recovered and the latest ready-set read succeeds.
 
   Options of `start_link/1`: `name` (default `AtlasFlow.Dispatch`), `model` (default the
   configured one), `clock`, `delivery` (the server fences are cast to, default
@@ -175,6 +188,7 @@ defmodule AtlasFlow.Dispatch do
       sweep_ms: conf[:sweep_ms],
       resync_ms: conf[:resync_ms],
       ready: %{},
+      ready_loaded: false,
       leases: %{},
       parked: %{},
       polls: %{},
@@ -190,7 +204,7 @@ defmodule AtlasFlow.Dispatch do
 
   @impl true
   def handle_continue(:boot, state) do
-    state = state |> resync_ready() |> boot_leases()
+    state = state |> note_queue() |> resync_ready() |> boot_leases() |> note_queue()
     every(state, :sweep_ms, :tick)
     every(state, :resync_ms, :resync_tick)
     {:noreply, state}
@@ -204,12 +218,20 @@ defmodule AtlasFlow.Dispatch do
         # No sweep here (IS-Atlas-110): it runs on its own, in `Sweep`.
         budget = budget(state)
         state = put_in(state.polls[runtime_id], now(state))
-        # Each Runtime's last poll, for Control's health page; never waits.
-        AtlasFlow.Health.polled(runtime_id, state.polls[runtime_id], state.health)
+        # Each Runtime's last poll and what it said of the Runtime, for Control's health
+        # and machines pages; never waits.
+        AtlasFlow.Health.polled(
+          runtime_id,
+          state.polls[runtime_id],
+          about(input, state),
+          state.health
+        )
+
         state = late_accepts(state, runtime_id, holdings, budget)
         {renewed, lost, state} = renew(state, runtime_id, holdings)
         cancel = for id <- renewed, state.leases[id].cancel, do: id
         {leases, state} = grant_offer(state, client, offer, budget)
+        note_queue(state)
 
         answer = %{leases: leases, cancel: cancel, lease_lost: lost, timing: timing(state)}
 
@@ -271,8 +293,11 @@ defmodule AtlasFlow.Dispatch do
     do: {:noreply, state |> resync_ready() |> serve_parked()}
 
   # The lease is cancelled once the task fact says so (`cancel/3`); here only the ready set.
-  def handle_cast({:cancel, task_key, _cause}, state),
-    do: {:noreply, %{state | ready: Map.delete(state.ready, task_key)}}
+  def handle_cast({:cancel, task_key, _cause}, state) do
+    state = %{state | ready: Map.delete(state.ready, task_key)}
+    note_queue(state)
+    {:noreply, state}
+  end
 
   def handle_cast({:swept, id, what}, state), do: {:noreply, learn(state, id, what)}
 
@@ -340,6 +365,48 @@ defmodule AtlasFlow.Dispatch do
   end
 
   defp timing(state), do: %{lease_ttl: state.ttl, poll_max: state.poll_max}
+
+  # What a poll says of its Runtime, for the health table: its build and incarnation, and
+  # the longest this Dispatch holds a poll.
+  defp about(input, state) do
+    input = Translate.normal(input)
+    text = fn value -> if is_binary(value) and value != "", do: value end
+
+    %{
+      "build" => text.(input["build"]),
+      "incarnation" => text.(input["incarnation"]),
+      "poll_max" => state.poll_max
+    }
+  end
+
+  # The work waiting for a Runtime, for the health table: the ready set less what a lease
+  # holds, oldest first.
+  defp note_queue(%{booted: booted, ready_loaded: ready_loaded} = state)
+       when not booted or not ready_loaded do
+    AtlasFlow.Health.queue(nil, state.health)
+    state
+  end
+
+  defp note_queue(state) do
+    held = MapSet.new(Map.values(state.leases), & &1.task_key)
+
+    state.ready
+    |> Map.values()
+    |> Enum.reject(&MapSet.member?(held, &1.key))
+    |> Enum.sort_by(&{&1.intent["created_at"], &1.key})
+    |> Enum.map(
+      &%{
+        task: &1.key,
+        title: &1.intent["work"]["title"],
+        profile: &1.intent["work"]["profile"],
+        subject: &1.subject,
+        since: &1.intent["created_at"]
+      }
+    )
+    |> AtlasFlow.Health.queue(state.health)
+
+    state
+  end
 
   # Holdings this Runtime holds a live lease of are renewed; every other is lost to it, once
   # Dispatch has read the leases (before that, an unknown holding is neither).
@@ -428,16 +495,20 @@ defmodule AtlasFlow.Dispatch do
   defp serve_parked(state) do
     budget = budget(state)
 
-    Enum.reduce(state.parked, state, fn {runtime_id, parked}, state ->
-      case grant_offer(state, parked.client, parked.offer, budget) do
-        {[], state} ->
-          state
+    state =
+      Enum.reduce(state.parked, state, fn {runtime_id, parked}, state ->
+        case grant_offer(state, parked.client, parked.offer, budget) do
+          {[], state} ->
+            state
 
-        {leases, state} ->
-          GenServer.reply(parked.from, {:polled, %{parked.answer | leases: leases}})
-          %{state | parked: Map.delete(state.parked, runtime_id)}
-      end
-    end)
+          {leases, state} ->
+            state = note_queue(state)
+            GenServer.reply(parked.from, {:polled, %{parked.answer | leases: leases}})
+            %{state | parked: Map.delete(state.parked, runtime_id)}
+        end
+      end)
+
+    note_queue(state)
   end
 
   ## Grants
@@ -546,7 +617,8 @@ defmodule AtlasFlow.Dispatch do
         granted_at: now(state),
         expires_at: DateTime.add(now(state), state.ttl, :second),
         state: :offered,
-        cancel: false
+        cancel: false,
+        restart: false
       }
 
       wire = %{
@@ -703,7 +775,7 @@ defmodule AtlasFlow.Dispatch do
     end
   end
 
-  defp drop(state, id), do: %{state | leases: Map.delete(state.leases, id)}
+  defp drop(state, id), do: state |> Map.update!(:leases, &Map.delete(&1, id)) |> note_queue()
 
   ## Ready set and boot
 
@@ -732,16 +804,18 @@ defmodule AtlasFlow.Dispatch do
             {id, %{l | subject: l.subject || (ready[l.task_key] && ready[l.task_key].subject)}}
           end)
 
-        %{state | ready: ready, leases: leases}
+        %{state | ready: ready, leases: leases, ready_loaded: true}
 
       other ->
         Logger.warning("flow dispatch could not read the runs: #{inspect(other)}")
-        state
+        %{state | ready_loaded: false}
     end
   end
 
-  # Every live lease on a task fact counts as renewed now (§5.3 item 5); read once, at boot,
-  # and again by each sweep while Facts did not answer it.
+  # The live leases on the task facts, read once, at boot, and again by each sweep while
+  # Facts did not answer it. Each counts as renewed until the sweep ends it: one that is
+  # `offered`, `accepted` or `started` is marked `restart` (D-0102), so the sweep stops its
+  # work and the task is offered again on a fresh attempt.
   defp boot_leases(state) do
     case Leases.all() do
       {:ok, facts} ->
@@ -782,11 +856,12 @@ defmodule AtlasFlow.Dispatch do
                "expired" -> :expired
                _ -> :live
              end,
-           cancel: lease_state == "cancel_requested"
+           cancel: lease_state == "cancel_requested",
+           restart: lease_state in ~w(offered accepted started)
          }}
       end
 
-    %{state | leases: Map.merge(leases, state.leases), booted: true}
+    %{state | leases: Map.merge(leases, state.leases), booted: true} |> note_queue()
   end
 
   defp parse(%DateTime{} = at), do: at

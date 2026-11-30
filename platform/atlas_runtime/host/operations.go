@@ -27,7 +27,7 @@ var stopWait = 60 * time.Second
 // startWait bounds how long service start waits for backend.sock to answer.
 var startWait = 15 * time.Second
 
-const serviceUsage = "use service start|status|stop [--force]|pause|resume|drain"
+const serviceUsage = "use service start|status|stop [--force]|pause|resume|drain|update --build BUILD"
 
 // runtimeInfo is GET /v1/runtime: mode, incarnation, runtime_build, policy_version, slots.
 func runtimeInfo(dir string) (map[string]any, error) {
@@ -48,6 +48,9 @@ func service(dir string, args []string) (map[string]any, error) {
 		return nil, errors.New(serviceUsage)
 	}
 	action := args[0]
+	if action == "update" {
+		return serviceUpdate(dir, args[1:])
+	}
 	if action != "stop" && len(args) != 1 {
 		return nil, errors.New(serviceUsage)
 	}
@@ -132,8 +135,8 @@ func serviceStart(dir string) (map[string]any, error) {
 	} else if !absent(dialErr) {
 		return nil, fmt.Errorf("existing service is not responding: %w", dialErr)
 	}
-	if _, _, err = releaseLayout(); err != nil {
-		return nil, err
+	if root, _ := atlasRoot(); root == "" {
+		return nil, errors.New("CLI was not built with the Atlas checkout location")
 	}
 	if err = os.Remove(commandSocket); err != nil && !os.IsNotExist(err) {
 		return nil, err
@@ -142,18 +145,11 @@ func serviceStart(dir string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The binary itself, not the installed command's link: update may point that at
-	// another release while this daemon runs, and its workers run through this one.
-	if resolved, resolveErr := filepath.EvalSymlinks(executable); resolveErr == nil {
-		executable = resolved
-	}
 	build, cmd := serviceCommands(dir, executable)
-	if build != nil {
-		build.Stdout = os.Stderr
-		build.Stderr = os.Stderr
-		if err = build.Run(); err != nil {
-			return nil, fmt.Errorf("Runtime build: %w", err)
-		}
+	build.Stdout = os.Stderr
+	build.Stderr = os.Stderr
+	if err = build.Run(); err != nil {
+		return nil, fmt.Errorf("Runtime build: %w", err)
 	}
 	log, err := os.OpenFile(filepath.Join(dir, "service.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {

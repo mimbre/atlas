@@ -103,16 +103,13 @@ defmodule AtlasTui.ConsoleTest do
     refute text =~ "tab next part"
   end
 
-  test "only an explicit compatible welcome enables Console" do
-    for welcome <- [
-          Map.delete(welcome(), "surface"),
-          Map.put(welcome(), "env", "prod"),
-          Map.put(welcome(), "spec", "999.0.0")
-        ] do
+  test "only an explicit Console welcome of this environment enables Console" do
+    for welcome <- [Map.delete(welcome(), "surface"), Map.put(welcome(), "env", "prod")] do
       {model, []} = Console.receive(fresh(), welcome)
       refute model.connected
       assert model.console.phase == :unsupported
-      assert screen(model) =~ "did not acknowledge"
+      assert model.offline == :refused
+      assert screen(model) =~ "○ not connected · Control test refused this TUI as its Console"
       {model, []} = Console.receive(model, page())
       assert model.path == nil
     end
@@ -347,6 +344,33 @@ defmodule AtlasTui.ConsoleTest do
     assert back.selected == 0
     {detail, []} = Console.receive(back, page("/k/widget/W2"))
     assert detail.console.active == "widgets"
+  end
+
+  test "an item opened from a work tab keeps its tab and shows its path on a narrow screen" do
+    model =
+      ready()
+      |> Map.put(:path, "/")
+      |> put_in([Access.key(:console), Access.key(:shell), "tabs", Access.at(0), "to"], "/")
+      |> put_in(
+        [Access.key(:console), Access.key(:shell), "tabs", Access.at(0), "label"],
+        "Assigned to you"
+      )
+
+    {pending, [_]} = Console.open(model, "/k/decision/D-1")
+    detail = Map.put(page("/k/decision/D-1"), "title", "Decision D-1")
+    {opened, []} = Console.receive(pending, detail)
+
+    assert opened.console.active == "widgets"
+    assert screen(opened) =~ "▸ Assigned to you"
+    assert screen(opened) =~ "Assigned to you › Decision D-1"
+    assert screen(opened, 20) =~ "…"
+    assert screen(opened, 20) =~ "Decision D-1"
+    wide_title = %{opened | title: "決定事項界面"}
+    assert screen(wide_title, 20) =~ "…"
+    assert screen(wide_title, 20) =~ "決定事項界面"
+    {returning, [_]} = Console.back(opened)
+    {returned, []} = Console.receive(returning, page("/"))
+    assert returned.console.active == "widgets"
   end
 
   test "narrow viewport follows active tab and resize preserves shell and content" do
@@ -715,9 +739,17 @@ defmodule AtlasTui.ConsoleTest do
     assert Interactions.context(saved) == "plan_proposed"
   end
 
-  test "unknown operations, tokens and inconsistent scopes disable projection visibly" do
+  test "unknown operations remain visible but unavailable; invalid tokens and scopes disable projection" do
+    unknown = declared(page(), "browse", [action("next", "Tab", "system_eval")])
+    {model, []} = Console.receive(ready(), unknown)
+    assert model.console.projection != nil
+
+    assert [%{"props" => %{"available" => false, "reason" => "Unsupported action"}}] =
+             model.console.projection.actions
+
+    assert Model.key(model, :tab) == {model, []}
+
     for {field, value} <- [
-          {"operation", %{"name" => "system_eval"}},
           {"keys", ["NoSuchKey"]},
           {"scope", %{"page" => "/k/part", "revision" => "r", "context" => "browse"}}
         ] do

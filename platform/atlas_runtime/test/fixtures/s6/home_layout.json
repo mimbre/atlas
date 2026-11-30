@@ -33,10 +33,9 @@
     "sources",
     "local-source",
     "bases",
-    "update.lock",
-    "update.log",
     "update.json",
-    "upgrade.json"
+    "update.lock",
+    "update.log"
   ],
   "atomic_temps": [
     "code.json.tmp",
@@ -48,7 +47,8 @@
     "mode.json.tmp",
     "clients.json.tmp",
     "update.json.tmp",
-    "upgrade.json.tmp"
+    "update.lock.tmp",
+    "update.log.tmp"
   ],
   "chain": [
     "workers"

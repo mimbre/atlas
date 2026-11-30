@@ -17,8 +17,9 @@ defmodule Model.Machinery do
   the Runtime did with it (`applied_version`, `refused_version`, `refused_reason`). So a
   machinery is changed by hand, never made or deleted by hand.
 
-  Its Runtime's upgrades (IS-Atlas-26) are under it: `Model.RuntimeUpgrade`, one open at a
-  time.
+  Its Runtime's upgrades (IS-Atlas-26) are `runtime_upgrade` facts under it
+  (`Model.RuntimeUpgrade`): its supervisor makes one naming a released build, and Flow's
+  work source drains, updates, restarts and verifies the Runtime.
   """
   use RelaDSL
 
@@ -31,6 +32,8 @@ defmodule Model.Machinery do
     tasks as work. The id is short and lower case, its name in Flow's configuration,
     e.g. mac-mini.
     """ do
+    icon(:gears)
+
     field(:name, :string,
       required: true,
       description: "As it is shown; its name in Flow's configuration",

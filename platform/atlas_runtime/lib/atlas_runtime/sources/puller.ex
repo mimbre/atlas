@@ -65,10 +65,11 @@ defmodule AtlasRuntime.Sources.Puller do
     once the rest of the answer is handled. A refusal (`%{version, reason}`) goes with
     every later poll as `configuration_refused` until a configuration is applied; the next
     poll after an applied one carries its version as `policy_version`.
-  - `upgrade`, when the source serves one (IS-Atlas-26): the upgrade its supervisor
-    started through Control, taken a step further by `AtlasRuntime.Upgrade` in a task
-    (drain, wait until no slot is busy, the update command, open again after the
-    restart). Every later poll of this source carries where it is as `upgrade`.
+  - `upgrade`, when the source ordered one (IS-Atlas-26): drain, update or resume,
+    carried out by `AtlasRuntime.Upgrade` once the rest of the answer is handled. Later
+    polls report it; a running, refused or failed update is reported even after a no-order
+    answer because the source may be temporarily unable to read the outcome. After a
+    restart, the upgrade `update.json` names is reported from the first poll on.
   - Every holding it carried that is not in `lease_lost` is renewed **at the poll's send
     time** (`LeaseClock.stamp/1` read just before the poll left), never at the reply's.
   - `lease_lost`: the attempt is cancelled (never started when it had not), and nothing of
@@ -93,8 +94,9 @@ defmodule AtlasRuntime.Sources.Puller do
   **Reports.** The revision of a lease's report follows from its attempt, so nothing more is
   persisted and a restart sends the same revisions again (each is idempotent at the source):
   `accepted` 1; `started` 2, once the attempt reached `running`; `ended` 3 after a start, 2
-  for an attempt that never started (cancelled, returned). `ended` and the result's blobs go
-  through `AtlasRuntime.Sources.Upload` once the attempt is terminal and quiescent.
+  for an attempt that never started (cancelled, returned). `ended` goes through
+  `AtlasRuntime.Sources.Upload` once the attempt is terminal and quiescent: a writable
+  lease's result is first pushed over Git to its `result_ref`; no blob is ever uploaded.
   A report the source could not be reached for is sent again at the next check. An
   `accepted` that is not `recorded` within the accept deadline (30 s, §5.3 item 1) is given
   up: the attempt is cancelled and never starts.
@@ -245,8 +247,10 @@ defmodule AtlasRuntime.Sources.Puller do
           # The last configuration this source served that was refused (IS-Atlas-27):
           # %{version, reason}, sent on every poll until another one is applied; or nil.
           configuration_refused: nil,
-          # The task taking the upgrade's next step (IS-Atlas-26), while one runs.
-          upgrade_task: nil
+          # The upgrade this source ordered (IS-Atlas-26), reported on every poll while
+          # it lasts; after a restart, the one update.json is of. Or nil.
+          upgrade: Upgrade.pending(runtime_home()),
+          upgrade_opts: Keyword.get(opts, :upgrade, [])
         }
 
         if is_integer(state.tick), do: Process.send_after(self(), :tick, state.tick)
@@ -581,11 +585,11 @@ defmodule AtlasRuntime.Sources.Puller do
             refused -> Map.put(input, :configuration_refused, refused)
           end
 
-        # Only while this source's upgrade is under way, as for the refusal above.
+        # Only while an upgrade lasts (IS-Atlas-26): the same discipline as above.
         input =
-          case Upgrade.report(Map.get(runtime, :home), state.name) do
+          case state.upgrade do
             nil -> input
-            report -> Map.put(input, :upgrade, report)
+            id -> Map.put(input, :upgrade, Upgrade.report(runtime.home, runtime, id))
           end
 
         # The send time: a renewal counts from here, however late the answer comes.
@@ -718,26 +722,25 @@ defmodule AtlasRuntime.Sources.Puller do
     |> upgrade(Map.get(polled, :upgrade))
   end
 
-  # IS-Atlas-26: the upgrade its supervisor started through Control, when the source serves
-  # one (`AtlasRuntime.Upgrade`). Its next step (drain, the update command, opening again
-  # after the restart) runs in a task, never in the puller itself, one at a time; the next
-  # poll reports where it is.
-  defp upgrade(%{upgrade_task: pid} = state, order) when is_pid(pid) do
-    if Process.alive?(pid), do: state, else: upgrade(%{state | upgrade_task: nil}, order)
-  end
+  # IS-Atlas-26: an upgrade its supervisor started (`AtlasRuntime.Upgrade`): drain, update
+  # or resume. Keep reporting an outcome that a no-order answer may not have recorded.
+  defp upgrade(state, %{} = order) do
+    case Upgrade.order(order) do
+      %{id: id} = order ->
+        :ok = Upgrade.handle(runtime_home(), order, state.name, state.upgrade_opts)
+        %{state | upgrade: id}
 
-  defp upgrade(state, order) do
-    case runtime_home() do
       nil ->
         state
+    end
+  end
 
-      home ->
-        name = state.name
+  defp upgrade(%{upgrade: nil} = state, _none), do: state
 
-        case Task.Supervisor.start_child(state.tasks, fn -> Upgrade.served(home, name, order) end) do
-          {:ok, pid} -> %{state | upgrade_task: pid}
-          _ -> state
-        end
+  defp upgrade(state, _none) do
+    case Upgrade.ended(runtime_home(), state.upgrade) do
+      :pending -> state
+      :ok -> %{state | upgrade: nil}
     end
   end
 
@@ -1169,7 +1172,8 @@ defmodule AtlasRuntime.Sources.Puller do
   end
 
   # A lease whose input names a result_ref: the result goes back to the source's Code as a
-  # commit on the base, pushed from the source's Git cache, instead of as a change set.
+  # commit on the base, pushed from the source's Git cache (IS-Atlas-100: the only way a
+  # result travels).
   defp git_result(state, id, work_id) do
     name = state.name
 

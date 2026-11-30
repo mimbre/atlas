@@ -1,6 +1,6 @@
 defmodule Model.Foundation do
   @moduledoc """
-  Foundation: the actors (people, agents and machinery) and a Runtime's upgrades,
+  Foundation: the actors (people, agents and machinery), a machinery's upgrades,
   Assignments and turns, the
   tasks Flow defines and their attempts, guidance records,
   the decision ledger with its gate verdicts, To-Dos (work no flow covers), and the
@@ -19,6 +19,7 @@ defmodule Model.Foundation do
       Model.Task,
       Model.TaskAttempt,
       Model.Guidance,
+      Model.Inbox,
       Model.Decision,
       Model.ToDo,
       Model.GateVerdict,

@@ -108,10 +108,15 @@ defmodule AtlasTuiTest do
     assert Keys.parse("\e[H\e[F\e[1~\e[4~") == {[:home, :end, :home, :end], ""}
   end
 
-  test "an unknown or broken block becomes a fallback, and the rest still renders" do
-    assert %Blocks.Fallback{type: "chart"} = Blocks.decode(%{"type" => "chart", "props" => %{}})
+  test "an unknown block shows plainly, a missing property is left out, the rest still renders" do
+    assert %Blocks.Fallback{type: "chart", title: "Sales", lines: ["Up 3%"]} =
+             Blocks.decode(%{
+               "type" => "chart",
+               "props" => %{"title" => "Sales", "text" => "Up 3%"}
+             })
 
-    assert %Blocks.Fallback{type: "item"} =
+    # Every property is optional to a client (D-0105).
+    assert %Blocks.Item{title: nil, fields: []} =
              Blocks.decode(%{"type" => "item", "props" => %{"fields" => []}})
 
     assert %Blocks.Item{title: "T", fields: []} =
@@ -120,9 +125,15 @@ defmodule AtlasTuiTest do
                "props" => %{"title" => "T", "fields" => [], "extra" => 1}
              })
 
+    chart = %{"type" => "chart", "props" => %{"title" => "Sales", "text" => "Up 3%"}}
+    page = %{@list | "blocks" => [chart | @list["blocks"]]}
+    assert screen(model(page)) =~ "Sales"
+    assert screen(model(page)) =~ "Up 3%"
+    assert screen(model(page)) =~ "Second"
+
+    # One that says nothing in words says what it is.
     page = %{@list | "blocks" => [%{"type" => "chart", "props" => %{}} | @list["blocks"]]}
     assert screen(model(page)) =~ "(a chart block this TUI cannot show)"
-    assert screen(model(page)) =~ "Second"
   end
 
   test "a list: move, open a row, run an action from Control's keys" do
@@ -635,8 +646,9 @@ defmodule AtlasTuiTest do
     assert screen(m) |> String.split("abcdefghij") |> length() == 13
   end
 
-  @notes_form update_in(@form, ["blocks", Access.at(0), "props", "inputs"], fn inputs ->
-                inputs ++
+  # Its required id filled in, so it may be sent.
+  @notes_form update_in(@form, ["blocks", Access.at(0), "props", "inputs"], fn [key | rest] ->
+                [Map.put(key, "value", "T-1") | rest] ++
                   [%{"name" => "notes", "label" => "Notes", "kind" => "multiline", "value" => ""}]
               end)
 
@@ -676,6 +688,75 @@ defmodule AtlasTuiTest do
     assert Model.focusable(Model.form(m2)) |> Enum.at(m2.focus) |> Map.get(:name) == "state"
     {m3, _} = press(m, [:tab])
     assert Enum.at(Model.focusable(Model.form(m3)), m3.focus) == :submit
+  end
+
+  # A Delegate's form (D-0106): nothing chosen until the user chooses; whom only once
+  # "Someone else" is chosen; nothing sent until each shown required input has a value.
+  @delegate_form put_in(@form, ["blocks", Access.at(0), "props"], %{
+                   "title" => "Delegate D-1 to…",
+                   "submit_label" => "Delegate",
+                   "submit_to" => %{
+                     "endpoint" => "answer",
+                     "params" => %{"kind" => "decision", "key" => "D-1", "answer" => "l"}
+                   },
+                   "cancel_to" => "/k/decision/D-1",
+                   "inputs" => [
+                     %{
+                       "name" => "to",
+                       "label" => "To",
+                       "kind" => "choice",
+                       "required" => true,
+                       "choices" => [
+                         %{
+                           "value" => "proposer",
+                           "label" => "The proposer (melle) — decides on your behalf",
+                           "help" => "The proposer decides, as you delegate"
+                         },
+                         %{"value" => "other", "label" => "Someone else"}
+                       ]
+                     },
+                     %{
+                       "name" => "whom",
+                       "label" => "Whom",
+                       "kind" => "choice",
+                       "required" => true,
+                       "shown_when" => %{"name" => "to", "value" => "other"},
+                       "choices" => [
+                         %{"value" => "bob", "label" => "bob: Bob"},
+                         %{"value" => "zoe", "label" => "zoe: Zoe"}
+                       ]
+                     }
+                   ]
+                 })
+
+  test "a form's required choice starts unchosen; an input shown only for a choice; no send before" do
+    m = model(@delegate_form)
+    form = Model.form(m)
+    assert [%{name: "to"}, :submit, :cancel] = Model.focusable(form, m.values)
+    refute Model.ready?(form, m.values)
+    assert screen(m) =~ "‹ choose ›"
+    refute screen(m) =~ "Whom"
+
+    # Nothing is sent while nothing is chosen.
+    assert {_, []} = press(m, [:ctrl_s])
+
+    # The proposer: what it means under it, and sent alone.
+    {m, _} = press(m, [:right])
+    assert m.values["to"] == "proposer"
+    assert screen(m) =~ "The proposer decides, as you delegate"
+
+    assert {_, [{:send, %{"values" => %{"to" => "proposer"} = values}}]} = press(m, [:ctrl_s])
+    refute Map.has_key?(values, "whom")
+
+    # Someone else: then whom, required too.
+    {m, _} = press(m, [:right])
+    assert m.values["to"] == "other"
+    assert [%{name: "to"}, %{name: "whom"}, :submit, :cancel] = Model.focusable(form, m.values)
+    assert {_, []} = press(m, [:ctrl_s])
+    {m, _} = press(m, [:down, :right])
+
+    assert {_, [{:send, %{"values" => %{"to" => "other", "whom" => "bob"}}}]} =
+             press(m, [:ctrl_s])
   end
 
   test "a multi-line value: entering it starts on its first line; End goes to the end of the cursor's line" do
@@ -889,8 +970,8 @@ defmodule AtlasTuiTest do
 
     assert screen(m) =~ "… Sent to Facts"
 
-    gone = Model.disconnected(m)
-    assert screen(gone) =~ "Not connected to Control. Retrying…"
+    gone = Model.disconnected(m, :silent)
+    assert screen(gone) =~ "○ not connected · Control is down or restarting"
     refute screen(gone) =~ "First"
   end
 
@@ -936,7 +1017,7 @@ defmodule AtlasTuiTest do
     }
 
     test "Console content preserves part and section markup around row content" do
-      text = model(@marked) |> View.render(40, 30, 5) |> View.plain()
+      text = model(@marked) |> View.render(80, 30, 5) |> View.plain()
       assert text =~ "┌─ Content"
       assert text =~ "Thing T-1: First"
       assert text =~ "Parts ─"
@@ -987,6 +1068,54 @@ defmodule AtlasTuiTest do
     test "Console assigns stable content ids when the page omits them" do
       assert %Model{ids: ["#0"], markup: []} = model(@list)
       assert screen(model(@list)) =~ "Things"
+    end
+
+    # What is decided, then the thing's details (a part of role details) after it.
+    @detailed %{
+      @marked
+      | "blocks" => Enum.reverse(@marked["blocks"]),
+        "markup" => [
+          %{
+            "kind" => "part",
+            "start" => "item",
+            "end" => "item",
+            "props" => %{"title" => "Details", "role" => "details"}
+          }
+        ]
+    }
+
+    test "details stand in their own column right after the page from 140 wide; narrower, under it" do
+      m = model(@detailed)
+
+      for {width, body, side} <- [{250, 200, 100}, {160, 160, 60}, {140, 140, 40}] do
+        assert View.body_width(m, width) == body
+        lines = m |> View.render(width, 30, 5) |> View.plain() |> String.split("\n")
+        details = Enum.find_index(lines, &(&1 =~ ~r/  Details( |$)/))
+        top = Enum.at(lines, details - 1)
+        wheel = Enum.find(lines, &(&1 =~ "› Wheel"))
+
+        # On the same rows: the page from the left edge, its details' card right after its
+        # 100 cells and a gap of 4 (the card's margin, its padding, then its text), its
+        # top on the first row, its heading under it; nothing further right.
+        [before | _] = String.split(Enum.at(lines, details), "  Details")
+        assert String.length(before) == 100 + 4
+        assert String.length(top) == 100 + side
+        assert String.starts_with?(wheel, " › Wheel")
+        assert top == wheel
+
+        # The room left over is at the far right: no line of the body reaches past it.
+        page = lines |> Enum.drop(4) |> Enum.take_while(&(&1 != String.duplicate("─", width)))
+        assert Enum.all?(page, &(String.length(&1) <= body))
+      end
+
+      # One column below 140: the page from the left edge, the details under it.
+      for width <- [139, 100, 60] do
+        lines = m |> View.render(width, 30, 5) |> View.plain() |> String.split("\n")
+        wheel = Enum.find_index(lines, &(&1 =~ "› Wheel"))
+        details = Enum.find_index(lines, &(&1 =~ ~r/  Details$/))
+        assert wheel < details
+        assert Enum.at(lines, details) |> String.starts_with?("  Details")
+      end
     end
   end
 

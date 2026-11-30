@@ -130,6 +130,177 @@ defmodule AtlasControl.SessionTest do
     use AtlasBFF.Targets.Protocol, contract: AtlasBFFContract.Contract, channel: :control
   end
 
+  test "Machines and upgrade reads require the Workers reader permission" do
+    stop_supervised!(FakeStore)
+    start_supervised!({FakeStore, model: Shop.Benched})
+    FakeStore.put("mini", %{"name" => "Mac mini"}, "bench")
+    FakeStore.put("ada", %{"name" => "Ada"}, "member")
+    FakeStore.put("carl", %{"name" => "Carl"}, "member")
+
+    name = :"machines_gateway_#{System.unique_integer([:positive])}"
+
+    settings = %{
+      "workers" => %{
+        "read" => %{"actors" => ["ada", "carl"]},
+        "submit" => %{"actors" => ["carl"]}
+      }
+    }
+
+    start_supervised!(
+      {AtlasControl.Gateway, port: 0, name: name, model: Shop.Benched, settings: settings},
+      id: name
+    )
+
+    port = AtlasControl.Gateway.port(name)
+
+    endpoint = "flow/health-#{System.unique_integer([:positive])}"
+    Application.put_env(:atlas_control, :health_endpoint, endpoint)
+    on_exit(fn -> Application.delete_env(:atlas_control, :health_endpoint) end)
+    parent = self()
+
+    server =
+      spawn_link(fn ->
+        :ok = AtlasBus.attach(endpoint)
+        send(parent, :health_attached)
+
+        serve = fn serve ->
+          receive do
+            {:atlas_bus, request, _} ->
+              send(parent, :health_asked)
+
+              AtlasBus.send(
+                AtlasBus.Envelope.reply(request, "answer"),
+                %{
+                  "runtimes" => [
+                    %{
+                      "runtime" => "mini",
+                      "build" => "develop-aaaaaaaaaaaa",
+                      "polled_at" => DateTime.to_iso8601(DateTime.utc_now())
+                    }
+                  ],
+                  "queue" => []
+                }
+              )
+
+              serve.(serve)
+          end
+        end
+
+        serve.(serve)
+      end)
+
+    on_exit(fn -> Process.exit(server, :kill) end)
+    assert_receive :health_attached
+
+    connect = fn actor ->
+      {:ok, socket} =
+        :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+
+      put(socket, %{
+        "op" => "hello",
+        "env" => "test",
+        "client" => "agent",
+        "as" => actor,
+        "spec" => AtlasControl.Blocks.version()
+      })
+
+      next(socket, "page")
+      socket
+    end
+
+    denied = connect.("bea")
+    on_exit(fn -> :gen_tcp.close(denied) end)
+    before = FakeStore.reads()
+
+    for path <- ["/machines", "/machines/mini", "/machines/mini/upgrade"] do
+      put(denied, %{"op" => "open", "to" => path})
+      assert %{"title" => "Worker unavailable"} = next(denied, "page")
+    end
+
+    refute Enum.any?(
+             Enum.drop(FakeStore.reads(), length(before)),
+             &(&1 in ["bench", "refit", "shift"])
+           )
+
+    refute_received :health_asked
+    put(denied, %{"op" => "submit", "to" => "/machines/mini/upgrade", "values" => %{}})
+    assert %{"reason" => "refused", "refused" => ["forbidden"]} = next(denied, "page")
+
+    assert FakeStore.sent() == []
+
+    allowed = connect.("ada")
+    on_exit(fn -> :gen_tcp.close(allowed) end)
+    put(allowed, %{"op" => "open", "to" => "/machines"})
+    assert page = next(allowed, "page")
+    assert inspect(page["blocks"]) =~ "Mac mini"
+    assert_receive :health_asked
+    assert "bench" in FakeStore.reads()
+
+    put(allowed, %{"op" => "submit", "to" => "/machines/mini/upgrade", "values" => %{}})
+    assert %{"reason" => "refused", "refused" => ["forbidden"]} = next(allowed, "page")
+    assert FakeStore.sent() == []
+
+    submitter = connect.("carl")
+    on_exit(fn -> :gen_tcp.close(submitter) end)
+    put(submitter, %{"op" => "submit", "to" => "/machines/mini/upgrade", "values" => %{}})
+
+    assert %{"reason" => "refused", "refused" => [reason]} = next(submitter, "page")
+    assert reason == "The core's Runtime build candidate is unknown."
+    assert FakeStore.sent() == []
+
+    old_req = Application.get_env(:req, :default_options)
+    old_release = Application.get_env(:atlas_control, :runtime_release)
+
+    on_exit(fn ->
+      if old_req,
+        do: Application.put_env(:req, :default_options, old_req),
+        else: Application.delete_env(:req, :default_options)
+
+      if old_release,
+        do: Application.put_env(:atlas_control, :runtime_release, old_release),
+        else: Application.delete_env(:atlas_control, :runtime_release)
+    end)
+
+    Application.put_env(:atlas_control, :runtime_release, "develop-bbbbbbbbbbbb")
+    archive = "atlas-runtime-develop-bbbbbbbbbbbb-darwin-arm64.tar.gz"
+
+    Application.put_env(:req, :default_options,
+      adapter: fn request ->
+        body =
+          if String.contains?(request.url.path, "/releases/") do
+            %{
+              "draft" => false,
+              "assets" =>
+                for(
+                  name <- [archive, archive <> ".sha256"],
+                  do: %{"name" => name, "state" => "uploaded", "size" => 12}
+                )
+            }
+          else
+            %{"status" => "ahead", "ahead_by" => 1}
+          end
+
+        {request, %Req.Response{status: 200, body: body}}
+      end
+    )
+
+    assert AtlasControl.RuntimeRelease.newer?("develop-aaaaaaaaaaaa", "develop-bbbbbbbbbbbb")
+
+    put(allowed, %{"op" => "submit", "to" => "/machines/mini/upgrade", "values" => %{}})
+    assert %{"reason" => "refused", "refused" => ["forbidden"]} = next(allowed, "page")
+    assert FakeStore.sent() == []
+
+    put(submitter, %{"op" => "submit", "to" => "/machines/mini/upgrade", "values" => %{}})
+    assert %{"reason" => "stored"} = next(submitter, "page")
+
+    assert %{
+             "op" => "create",
+             "by" => "carl",
+             "values" => %{"build" => "develop-bbbbbbbbbbbb"},
+             "links" => %{"refit_of" => ["mini"]}
+           } = FakeStore.last_fact()
+  end
+
   test "exact fact reads preserve named values and links for evidence", %{port: port} do
     FakeStore.put("W-01", %{"title" => "A", "done" => false}, "widget", %{"made_by" => ["M-1"]})
     socket = client(port)
@@ -261,7 +432,8 @@ defmodule AtlasControl.SessionTest do
   test "a client sees the top list at once", %{port: port} do
     FakeStore.put("W-1", %{"title" => "One"})
     c = client(port)
-    assert %{"env" => "test", "spec" => "0.24.0"} = next(c, "welcome")
+    assert %{"env" => "test", "spec" => spec} = next(c, "welcome")
+    assert spec == AtlasControl.Blocks.version()
     assert %{"path" => "/", "title" => "Widgets", "reason" => "open"} = page = next(c, "page")
     assert rows(page) == ["One"]
   end
@@ -326,9 +498,38 @@ defmodule AtlasControl.SessionTest do
     home = next(a, "page")
     next(b, "page")
 
-    # `! Failures…` on a browsing page, after its own actions.
-    actions = home["blocks"] |> hd() |> get_in(["props", "actions"])
-    assert %{"key" => "!", "label" => "Failures…", "to" => "/faults"} = List.last(actions)
+    # `! Failures…` on a browsing page: none of its own actions (those stand out), but what
+    # else can be done there, an icon (`faults`); in an `actions` block of its own when the
+    # page has none, last in the one it has.
+    failures = %{
+      "key" => "!",
+      "label" => "Failures…",
+      "to" => "/faults",
+      "icon" => "faults",
+      "button" => "Failures",
+      "help" => "Cause a failure here, to see how it is shown (test only)"
+    }
+
+    assert ["c"] = for(a <- get_in(hd(home["blocks"]), ["props", "actions"]), do: a["key"])
+
+    assert %{
+             "id" => "actions:faults",
+             "type" => "actions",
+             "props" => %{"actions" => [^failures]}
+           } =
+             List.last(home["blocks"])
+
+    page = %{
+      blocks: [
+        %{"type" => "item", "props" => %{}},
+        %{"type" => "actions", "props" => %{"actions" => [%{"key" => "u"}]}}
+      ]
+    }
+
+    to = "/k/widget/W-1/faults"
+
+    assert %{blocks: [_item, %{"props" => %{"actions" => [%{"key" => "u"}, %{"to" => ^to}]}}]} =
+             AtlasControl.Faults.with_action(page, {:item, "widget", "W-1"})
 
     # The node's: Control's own (no Runtime or Flow runs here to offer more).
     put(a, %{"op" => "open", "to" => "/faults"})
@@ -482,8 +683,13 @@ defmodule AtlasControl.SessionTest do
     next(b, "page")
     put(b, %{"op" => "open", "to" => "/k/widget/W-1"})
 
-    assert %{"blocks" => [%{"type" => "item"}, %{"type" => "list", "props" => %{"rows" => []}}]} =
-             next(b, "page")
+    assert %{
+             "blocks" => [
+               %{"type" => "item"},
+               %{"type" => "actions"},
+               %{"type" => "list", "props" => %{"rows" => []}}
+             ]
+           } = next(b, "page")
 
     put(a, %{"op" => "open", "to" => "/k/part/new/of_widget/W-1"})
     assert %{"title" => "Create part in W-1"} = next(a, "page")
@@ -499,12 +705,14 @@ defmodule AtlasControl.SessionTest do
 
     assert %{
              "reason" => "hint",
-             "blocks" => [_, %{"props" => %{"rows" => [%{"label" => "Wheel"}]}}]
+             "blocks" => [_, _, %{"props" => %{"rows" => [%{"label" => "Wheel"}]}}]
            } = next(b, "page")
 
     put(a, %{"op" => "submit", "to" => "/k/part/P-01/delete", "values" => %{}})
     assert %{"path" => "/k/widget/W-1", "reason" => "stored"} = next(a, "page")
-    assert %{"reason" => "hint", "blocks" => [_, %{"props" => %{"rows" => []}}]} = next(b, "page")
+
+    assert %{"reason" => "hint", "blocks" => [_, _, %{"props" => %{"rows" => []}}]} =
+             next(b, "page")
   end
 
   test "a change moves a fact to another parent; clients on both parents see it by hint",
@@ -517,9 +725,9 @@ defmodule AtlasControl.SessionTest do
     new = client(port)
     for c <- [a, old, new], do: next(c, "page")
     put(old, %{"op" => "open", "to" => "/k/widget/W-1"})
-    assert %{"blocks" => [_, %{"props" => %{"rows" => [_]}}]} = next(old, "page")
+    assert %{"blocks" => [_, _, %{"props" => %{"rows" => [_]}}]} = next(old, "page")
     put(new, %{"op" => "open", "to" => "/k/widget/W-2"})
-    assert %{"blocks" => [_, %{"props" => %{"rows" => []}}]} = next(new, "page")
+    assert %{"blocks" => [_, _, %{"props" => %{"rows" => []}}]} = next(new, "page")
 
     put(a, %{"op" => "open", "to" => "/k/part/P-1/edit"})
     assert %{"blocks" => [%{"props" => form}]} = next(a, "page")
@@ -549,10 +757,10 @@ defmodule AtlasControl.SessionTest do
     assert %{"cause" => "Moved from W-1 to W-2 (of_widget), by a change in Control"} =
              FakeStore.last_fact()
 
-    assert %{"reason" => "hint", "blocks" => [_, %{"props" => %{"rows" => []}}]} =
+    assert %{"reason" => "hint", "blocks" => [_, _, %{"props" => %{"rows" => []}}]} =
              next(old, "page")
 
-    assert %{"reason" => "hint", "blocks" => [_, %{"props" => %{"rows" => [%{"to" => to}]}}]} =
+    assert %{"reason" => "hint", "blocks" => [_, _, %{"props" => %{"rows" => [%{"to" => to}]}}]} =
              next(new, "page")
 
     assert to == "/k/part/P-1"
@@ -620,34 +828,63 @@ defmodule AtlasControl.SessionTest do
     assert FakeStore.last_fact() == nil
   end
 
-  test "hello carries the contract version: an older client, or one without, is told which contract each side speaks",
+  test "hello carries the contract version: any client is welcomed with Control's (D-0105)",
        %{port: port} do
     version = AtlasControl.Blocks.version()
+    newer = version |> Version.parse!() |> Map.update!(:minor, &(&1 + 1)) |> to_string()
 
-    for spec <- ["0.1.0", nil, "not a version"] do
-      {:ok, socket} =
-        :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+    # Control logs a difference at info; the tests' level is warning.
+    level = Logger.level()
+    Logger.configure(level: :info)
+    on_exit(fn -> Logger.configure(level: level) end)
 
-      hello = %{"op" => "hello", "env" => "test", "client" => "tui"}
-      put(socket, if(spec, do: Map.put(hello, "spec", spec), else: hello))
+    # Older, none, not a version, newer: each is welcomed, told Control's version, and
+    # shown its start page; the difference is the client's to show.
+    log =
+      ExUnit.CaptureLog.capture_log([level: :info], fn ->
+        for spec <- ["0.1.0", nil, "not a version", newer, version] do
+          {:ok, socket} =
+            :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
 
-      assert %{"op" => "bye", "text" => text, "reason" => "too_old", "spec" => ^version} =
-               next(socket, "bye")
+          hello = %{"op" => "hello", "env" => "test", "client" => "tui"}
+          put(socket, if(spec, do: Map.put(hello, "spec", spec), else: hello))
 
-      # What is true on each side, and no remedy the client may not take (IS-Atlas-76).
-      assert text ==
-               "This client implements contract #{spec || "(none)"}; Control test speaks " <>
-                 "#{version}, and no older one."
+          assert %{"op" => "welcome", "spec" => ^version} = next(socket, "welcome")
+          assert %{"op" => "page", "reason" => "open"} = next(socket, "page")
+          :gen_tcp.close(socket)
+        end
+      end)
 
-      refute text =~ "update"
-      assert {:error, :closed} = :gen_tcp.recv(socket, 0, 1_000)
+    # Both versions are recorded when they differ.
+    assert log =~ ~s|client "tui" implements contract 0.1.0; Control speaks #{version}|
+    assert log =~ ~s|implements contract (none); Control speaks #{version}|
+    assert log =~ ~s|implements contract #{newer}; Control speaks #{version}|
+    refute log =~ ~s|implements contract #{version};|
+  end
+
+  test "an older client's answer is checked as any other: one its page does not offer is refused" do
+    port = gateway(Shop.Reviewed)
+
+    FakeStore.put("W-1", %{"title" => "One"}, "widget", %{"card" => ["C-W-1"]})
+    FakeStore.put("C-W-1", %{"of" => "W-1", "step" => "check"}, "card", %{"held_by" => ["bob"]})
+    reviewing("C-W-1", ["bob"])
+    FakeStore.put("ada", %{"name" => "Ada"}, "member")
+    Application.put_env(:atlas_control, :tui_user, "ada")
+    on_exit(fn -> Application.delete_env(:atlas_control, :tui_user) end)
+    {:ok, tui} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+    on_exit(fn -> :gen_tcp.close(tui) end)
+    put(tui, %{"op" => "hello", "env" => "test", "client" => "tui", "spec" => "0.1.0"})
+    assert %{"op" => "welcome"} = next(tui, "welcome")
+    next(tui, "page")
+
+    # Accept is offered to the card's holder (bob), not to ada; an answer the state does
+    # not declare is offered to no one. Neither is sent to Facts.
+    for answer <- ["a", "zz"] do
+      put(tui, %{"op" => "submit", "to" => "/k/widget/W-1/answer/#{answer}", "values" => %{}})
+      assert %{"reason" => "refused"} = next(tui, "page")
     end
 
-    # The same version, or a newer one, is welcomed.
-    newer = version |> Version.parse!() |> Map.update!(:minor, &(&1 + 1)) |> to_string()
-    {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
-    put(socket, %{"op" => "hello", "env" => "test", "client" => "tui", "spec" => newer})
-    assert %{"spec" => ^version} = next(socket, "welcome")
+    assert FakeStore.sent() == []
   end
 
   test "a submit names its endpoint and params, as the form's submit_to holds them",
@@ -1304,6 +1541,27 @@ defmodule AtlasControl.SessionTest do
     assert %{"tone" => "pending"} = next(tui, "notice")
     assert %{"tone" => "error", "text" => "Facts refused: W-1 has R-1 open"} = next(tui, "notice")
     assert %{"reason" => "refused", "refused" => ["W-1 has R-1 open"]} = next(tui, "page")
+
+    # Submitted without opening its page first (as an agent does): the page is still a
+    # confirm, and says why, never a bare refusal.
+    {:ok, other} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+    on_exit(fn -> :gen_tcp.close(other) end)
+
+    put(other, %{
+      "op" => "hello",
+      "env" => "test",
+      "client" => "tui",
+      "spec" => AtlasControl.Blocks.version()
+    })
+
+    next(other, "page")
+    put(other, %{"op" => "submit", "to" => "/k/widget/W-1/answer/a", "values" => %{}})
+
+    assert %{
+             "reason" => "refused",
+             "refused" => ["W-1 has R-1 open"],
+             "blocks" => [%{"type" => "confirm"}]
+           } = next(other, "page")
   end
 
   test "setting a relation an answer of the presented state sets writes that answer's values" do
@@ -2081,6 +2339,88 @@ defmodule AtlasControl.SessionTest do
       do:
         for(%{"op" => op} = c <- FakeStore.sent(), op in ["pickup", "hand_over", "retry"], do: c)
 
+    # IS-Atlas-70: who puts a fact in, linked in its create, from who the client is.
+    defp put_in_shop do
+      port = gateway(Shop.PutIn)
+      FakeStore.put("ada", %{"name" => "Ada"}, "member")
+      Application.put_env(:atlas_control, :tui_user, "ada")
+      Application.put_env(:atlas, :assists, %{"helper" => "ada"})
+
+      on_exit(fn ->
+        Application.delete_env(:atlas_control, :tui_user)
+        Application.delete_env(:atlas, :assists)
+      end)
+
+      port
+    end
+
+    defp created(socket, values) do
+      put(socket, %{"op" => "submit", "to" => "/k/widget/new", "values" => values})
+      next(socket, "page")
+    end
+
+    test "a create by the member at the TUI links them as who put it in, by themselves" do
+      tui = hello_as(put_in_shop(), "tui")
+      assert %{"reason" => "stored"} = created(tui, %{"title" => "Wheel"})
+
+      assert %{"op" => "create", "by" => "ada", "links" => %{"put_in_by" => ["ada"]}} =
+               fact = FakeStore.last_fact()
+
+      refute Map.has_key?(fact, "cause")
+      refute Map.has_key?(fact["values"], "put_in_by")
+    end
+
+    test "a create by an agent links whom it assists; the write is the agent's, on their behalf" do
+      port = put_in_shop()
+      agent = hello_as(port, "agent", "helper")
+      assert %{"reason" => "stored"} = created(agent, %{"title" => "Wheel"})
+
+      assert %{
+               "by" => "helper",
+               "links" => %{"put_in_by" => ["ada"]},
+               "cause" => "Put in by helper on behalf of ada"
+             } = FakeStore.last_fact()
+
+      # Its own cause stays, and says on whose behalf.
+      put(agent, %{
+        "op" => "submit",
+        "to" => "/k/widget/new",
+        "values" => %{"title" => "Axle"},
+        "cause" => "From the call"
+      })
+
+      assert %{"reason" => "stored"} = next(agent, "page")
+      assert FakeStore.last_fact()["cause"] == "From the call (helper on behalf of ada)"
+
+      # An agent that assists nobody puts nothing in (UC-Atlas-23): the widget would record
+      # who put it in as nobody, so it is refused, saying so, and nothing is sent.
+      other = hello_as(port, "agent", "stranger")
+      before = length(FakeStore.sent())
+
+      assert %{"reason" => "refused", "blocks" => [%{"type" => "form", "props" => form}]} =
+               created(other, %{"title" => "Bolt"})
+
+      assert [why] = form["errors"]
+      assert why =~ "stranger is no member and assists nobody"
+      assert why =~ "no producer (put_in_by)"
+      assert length(FakeStore.sent()) == before
+    end
+
+    test "a form or write that names who put it in is refused; nothing is sent" do
+      port = put_in_shop()
+
+      for socket <- [hello_as(port, "tui"), hello_as(port, "agent", "helper")] do
+        before = length(FakeStore.sent())
+
+        assert %{"reason" => "refused", "blocks" => [%{"type" => "form", "props" => form}]} =
+                 created(socket, %{"title" => "Wheel", "put_in_by" => "ada"})
+
+        assert [why] = form["errors"]
+        assert why =~ "put_in_by"
+        assert length(FakeStore.sent()) == before
+      end
+    end
+
     test "Pick up from the TUI sends exactly a pickup input; an agent, or a stale run, sends nothing" do
       port = supervised_shop([])
 
@@ -2368,7 +2708,7 @@ defmodule AtlasControl.SessionTest do
                Enum.find(page["blocks"], &(&1["id"] == "list"))["props"]["rows"]
     end
 
-    test "boot's tabs carry their counts, only groups known to have items, from the next boot on, read again when stale" do
+    test "boot's tabs carry their All counts from the next boot on, read again when stale" do
       port = supervised_shop([])
       tui = hello_as(port, "tui")
       put(tui, %{"op" => "open", "to" => "/_supervised"})
@@ -2377,17 +2717,18 @@ defmodule AtlasControl.SessionTest do
       counts = fn ->
         put(tui, %{"op" => "boot"})
 
-        for tab <- next(tui, "boot")["tabs"],
+        tabs = next(tui, "boot")["tabs"]
+        assert Enum.all?(tabs, &(not Map.has_key?(&1, "groups")))
+
+        for tab <- tabs,
             tab["to"] in ["/_open", "/_supervised"],
             into: %{},
-            do: {tab["to"], {tab["count"], Enum.map(tab["groups"] || [], & &1["count"])}}
+            do: {tab["to"], tab["count"]}
       end
 
-      # Boot never waits for the counts: the first has none, and no groups (a client shows
-      # what boot sends, so none flashes); they are read just after it. A group without
-      # items is left out.
-      assert %{"/_open" => {nil, []}, "/_supervised" => {nil, []}} = counts.()
-      assert %{"/_open" => {1, [1]}, "/_supervised" => {0, []}} = counts.()
+      # Boot never waits for the counts; they are read just after it.
+      assert %{"/_open" => nil, "/_supervised" => nil} = counts.()
+      assert %{"/_open" => 1, "/_supervised" => 0} = counts.()
 
       # Flow sets the run's supervisor: the work moves from Open for you to Supervised by you.
       present_run(["ada"])
@@ -2400,8 +2741,8 @@ defmodule AtlasControl.SessionTest do
       )
 
       assert %{"path" => "/_supervised", "reason" => "hint"} = next(tui, "page", @arrives)
-      assert %{"/_open" => {nil, []}, "/_supervised" => {nil, []}} = counts.()
-      assert %{"/_open" => {0, []}, "/_supervised" => {1, [1]}} = counts.()
+      assert %{"/_open" => nil, "/_supervised" => nil} = counts.()
+      assert %{"/_open" => 0, "/_supervised" => 1} = counts.()
     end
   end
 
@@ -2427,6 +2768,18 @@ defmodule AtlasControl.SessionTest do
       next(socket, "boot")
     end
 
+    test "assigned tab retains its All count without group destinations" do
+      tui = hello_as(greeted_shop(Shop.ShelledGreeted), "tui")
+      first = booted(tui)
+      tab = Enum.find(first["tabs"], &(&1["to"] == "/"))
+      refute Map.has_key?(tab, "count")
+      refute Map.has_key?(tab, "groups")
+
+      tab = Enum.find(booted(tui)["tabs"], &(&1["to"] == "/"))
+      assert tab["count"] == 1
+      refute Map.has_key?(tab, "groups")
+    end
+
     test "a TUI member's boot carries the greeting with its name; an agent's does not" do
       port = greeted_shop(Shop.ShelledGreeted)
       tui = hello_as(port, "tui")
@@ -2443,9 +2796,309 @@ defmodule AtlasControl.SessionTest do
     test "the page for / is the same as without a greeting" do
       greeted = home(hello_as(greeted_shop(Shop.ShelledGreeted), "tui"))
       plain = home(hello_as(greeted_shop(Shop.ShelledAssigned), "tui"))
-      assert greeted == plain
+      # "at" is the clock time each page was built: the two may fall in different seconds.
+      assert Map.delete(greeted, "at") == Map.delete(plain, "at")
       assert Enum.any?(greeted["blocks"], &(&1["id"] == "list"))
       refute JSON.encode!(greeted) =~ "Hello"
     end
+  end
+
+  test "inbox entries and marks use the configured TUI viewer, not a supplied viewer" do
+    port = gateway(Shop.Supervised)
+    FakeStore.put("ada", %{"name" => "Ada"}, "member")
+    Application.put_env(:atlas_control, :tui_user, "ada")
+    on_exit(fn -> Application.delete_env(:atlas_control, :tui_user) end)
+
+    entry = %{
+      "key" => "O-1",
+      "scope" => "open",
+      "subject_kind" => "widget",
+      "subject_key" => "W-1",
+      "started_at" => "2026-11-01T00:00:00Z",
+      "origin" => "captured",
+      "read" => false
+    }
+
+    FakeStore.inbox(%{"entries" => [entry]})
+    {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+    on_exit(fn -> :gen_tcp.close(socket) end)
+    put(socket, %{"op" => "hello", "env" => "test", "client" => "tui", "as" => "bob"})
+    assert %{"op" => "welcome"} = next(socket, "welcome")
+    assert %{"op" => "page"} = next(socket, "page")
+
+    put(socket, %{"op" => "inbox_entries", "id" => "first", "by" => "bob"})
+    assert %{"id" => "first", "entries" => [^entry]} = next(socket, "inbox_entries")
+
+    FakeStore.hold_inbox(self())
+    put(socket, %{"op" => "inbox_entries", "id" => "slow"})
+    assert_receive {:inbox_held, _}
+    put(socket, %{"op" => "inbox_entries", "id" => "fast"})
+    assert_receive {:inbox_held, _}
+    FakeStore.release_inbox()
+    assert %{"id" => "fast", "entries" => [^entry]} = next(socket, "inbox_entries")
+    assert %{"id" => "slow", "entries" => [^entry]} = next(socket, "inbox_entries")
+
+    put(socket, %{
+      "op" => "inbox_viewed",
+      "by" => "bob",
+      "kind" => "widget",
+      "key" => "W-1",
+      "occurrences" => ["O-1"]
+    })
+
+    assert %{"result" => "stored"} = next(socket, "inbox_viewed")
+
+    assert %{
+             "op" => "mark",
+             "by" => "ada",
+             "kind" => "widget",
+             "key" => "W-1",
+             "occurrences" => ["O-1"]
+           } = FakeStore.last_fact()
+
+    FakeStore.refuse("W-1", "not visible")
+
+    put(socket, %{
+      "op" => "inbox_viewed",
+      "kind" => "widget",
+      "key" => "W-1",
+      "occurrences" => ["O-1"]
+    })
+
+    assert %{"result" => "refused"} = next(socket, "inbox_viewed")
+
+    put(socket, %{"op" => "inbox_viewed", "kind" => "widget", "key" => "W-1", "occurrences" => []})
+
+    assert %{"result" => "refused"} = next(socket, "inbox_viewed")
+
+    FakeStore.inbox(%{"error" => "unavailable"})
+    put(socket, %{"op" => "inbox_entries", "id" => "failed"})
+    assert %{"id" => "failed", "error" => _} = next(socket, "inbox_entries")
+    put(socket, %{"op" => "open", "to" => "/_open"})
+    assert %{"op" => "page", "path" => "/_open"} = next(socket, "page")
+
+    FakeStore.inbox(%{"entries" => [entry]})
+
+    {:ok, agent} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+    on_exit(fn -> :gen_tcp.close(agent) end)
+    put(agent, %{"op" => "hello", "env" => "test", "client" => "agent", "as" => "ada"})
+    assert %{"op" => "welcome"} = next(agent, "welcome")
+    put(agent, %{"op" => "inbox_entries", "id" => "denied", "by" => "ada"})
+    assert %{"id" => "denied", "error" => _} = next(agent, "inbox_entries")
+    last_fact = FakeStore.last_fact()
+
+    put(agent, %{
+      "op" => "inbox_viewed",
+      "kind" => "widget",
+      "key" => "W-1",
+      "occurrences" => ["O-1"],
+      "by" => "ada"
+    })
+
+    assert %{"result" => "refused"} = next(agent, "inbox_viewed")
+    assert FakeStore.last_fact() == last_fact
+  end
+
+  test "a new hello cannot receive the previous viewer's delayed inbox answers" do
+    port = gateway(Shop.Supervised)
+    FakeStore.put("ada", %{"name" => "Ada"}, "member")
+    FakeStore.put("bob", %{"name" => "Bob"}, "member")
+    FakeStore.put("W-1", %{"title" => "Ada's work"}, "widget", %{"checked_by" => ["ada"]})
+    FakeStore.put("W-2", %{"title" => "Bob's work"}, "widget", %{"checked_by" => ["bob"]})
+    Application.put_env(:atlas_control, :tui_user, "ada")
+    on_exit(fn -> Application.delete_env(:atlas_control, :tui_user) end)
+
+    FakeStore.inbox(%{
+      "entries" => [
+        %{
+          "key" => "O-1",
+          "scope" => "assigned",
+          "subject_kind" => "widget",
+          "subject_key" => "W-1",
+          "started_at" => "2026-11-01T00:00:00Z",
+          "read" => false
+        }
+      ]
+    })
+
+    FakeStore.hold_inbox(self())
+    {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+    on_exit(fn -> :gen_tcp.close(socket) end)
+    put(socket, %{"op" => "hello", "env" => "test", "client" => "tui"})
+    assert %{"op" => "welcome"} = next(socket, "welcome")
+    assert %{"path" => "/"} = next(socket, "page")
+    assert_receive {:inbox_held, _}
+    put(socket, %{"op" => "inbox_entries", "id" => "old-viewer"})
+    assert_receive {:inbox_held, _}
+
+    put(socket, %{"op" => "hello", "env" => "test", "client" => "agent", "as" => "bob"})
+    assert %{"op" => "welcome"} = next(socket, "welcome")
+    assert %{"path" => "/", "blocks" => blocks} = next(socket, "page")
+    rows = Enum.flat_map(blocks, &(get_in(&1, ["props", "rows"]) || []))
+    assert Enum.map(rows, & &1["id"]) == ["W-2"]
+
+    [{_, session, _, _}] = DynamicSupervisor.which_children(AtlasControl.Sessions)
+    FakeStore.release_inbox()
+    :sys.get_state(session)
+    assert sync(socket) == []
+
+    FakeStore.hint("_inbox", "", [])
+    assert %{inbox_page: nil, inbox_read: nil, inbox_entries_reads: %{}} = :sys.get_state(session)
+    assert sync(socket) == []
+  end
+
+  test "a delayed inbox answer cannot replace a different route with the same path" do
+    port = gateway(Shop.Supervised)
+    FakeStore.put("ada", %{"name" => "Ada"}, "member")
+    FakeStore.put("W-1", %{"title" => "One"}, "widget", %{"checked_by" => ["ada"]})
+    Application.put_env(:atlas_control, :tui_user, "ada")
+    on_exit(fn -> Application.delete_env(:atlas_control, :tui_user) end)
+
+    FakeStore.inbox(%{
+      "entries" => [
+        %{
+          "key" => "O-1",
+          "scope" => "assigned",
+          "subject_kind" => "widget",
+          "subject_key" => "W-1",
+          "started_at" => "2026-11-01T00:00:00Z",
+          "read" => false
+        }
+      ]
+    })
+
+    FakeStore.hold_inbox(self())
+    {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+    on_exit(fn -> :gen_tcp.close(socket) end)
+    put(socket, %{"op" => "hello", "env" => "test", "client" => "tui"})
+    assert %{"op" => "welcome"} = next(socket, "welcome")
+    assert %{"path" => "/"} = next(socket, "page")
+    assert_receive {:inbox_held, _}
+
+    put(socket, %{"op" => "open", "to" => "/not-a-page"})
+    assert %{"path" => "/", "title" => "No such page"} = next(socket, "page")
+    [{_, session, _, _}] = DynamicSupervisor.which_children(AtlasControl.Sessions)
+    FakeStore.release_inbox()
+    :sys.get_state(session)
+    assert sync(socket) == []
+
+    put(socket, %{"op" => "open", "to" => "/"})
+    assert %{"path" => "/", "reason" => "open"} = next(socket, "page")
+    assert %{"path" => "/", "reason" => "hint", "blocks" => blocks} = next(socket, "page")
+
+    assert Enum.any?(blocks, fn block ->
+             Enum.any?(get_in(block, ["props", "rows"]) || [], &(&1["unread"] == true))
+           end)
+  end
+
+  test "recent inbox receives delayed and later read-state hints while its item is open" do
+    port = gateway(Shop.Supervised)
+    FakeStore.put("ada", %{"name" => "Ada"}, "member")
+    FakeStore.put("W-1", %{"title" => "One"}, "widget", %{"checked_by" => ["ada"]})
+    Application.put_env(:atlas_control, :tui_user, "ada")
+    on_exit(fn -> Application.delete_env(:atlas_control, :tui_user) end)
+    FakeStore.hold_inbox(self())
+
+    {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+    on_exit(fn -> :gen_tcp.close(socket) end)
+    put(socket, %{"op" => "hello", "env" => "test", "client" => "tui"})
+    assert %{"op" => "welcome"} = next(socket, "welcome")
+    assert %{"path" => "/"} = next(socket, "page")
+    assert_receive {:inbox_held, _}
+    [{_, session, _, _}] = DynamicSupervisor.which_children(AtlasControl.Sessions)
+    FakeStore.release_inbox()
+    :sys.get_state(session)
+    assert {:error, :timeout} = :gen_tcp.recv(socket, 0, 100)
+
+    FakeStore.inbox(%{
+      "entries" => [
+        %{
+          "key" => "O-1",
+          "scope" => "assigned",
+          "subject_kind" => "widget",
+          "subject_key" => "W-1",
+          "started_at" => "2026-11-01T00:00:00Z",
+          "read" => false
+        }
+      ]
+    })
+
+    FakeStore.hold_inbox(self())
+    put(socket, %{"op" => "open", "to" => "/"})
+    assert %{"path" => "/"} = next(socket, "page")
+    assert_receive {:inbox_held, _}
+    put(socket, %{"op" => "open", "to" => "/k/widget/W-1"})
+    assert %{"path" => "/k/widget/W-1"} = next(socket, "page")
+    FakeStore.release_inbox()
+    assert %{"blocks" => blocks} = pushed(socket, "/")
+
+    assert Enum.any?(blocks, fn block ->
+             Enum.any?(get_in(block, ["props", "rows"]) || [], &(&1["unread"] == true))
+           end)
+
+    FakeStore.inbox(%{
+      "entries" => [
+        %{
+          "key" => "O-1",
+          "scope" => "assigned",
+          "subject_kind" => "widget",
+          "subject_key" => "W-1",
+          "started_at" => "2026-11-01T00:00:00Z",
+          "read" => true
+        }
+      ]
+    })
+
+    put(socket, %{
+      "op" => "inbox_viewed",
+      "kind" => "widget",
+      "key" => "W-1",
+      "occurrences" => ["O-1"]
+    })
+
+    assert %{"result" => "stored"} = next(socket, "inbox_viewed")
+    assert %{"blocks" => blocks} = pushed(socket, "/")
+
+    assert Enum.any?(blocks, fn block ->
+             Enum.any?(get_in(block, ["props", "rows"]) || [], &(&1["unread"] == false))
+           end)
+
+    FakeStore.put("W-2", %{"title" => "Two"}, "widget", %{"checked_by" => ["ada"]})
+
+    FakeStore.inbox(%{
+      "entries" => [
+        %{
+          "key" => "O-1",
+          "scope" => "assigned",
+          "subject_kind" => "widget",
+          "subject_key" => "W-1",
+          "started_at" => "2026-11-01T00:00:00Z",
+          "read" => true
+        },
+        %{
+          "key" => "O-2",
+          "scope" => "assigned",
+          "subject_kind" => "widget",
+          "subject_key" => "W-2",
+          "started_at" => "2026-11-02T00:00:00Z",
+          "read" => false
+        }
+      ]
+    })
+
+    FakeStore.hint("widget", "W-2", [
+      %{
+        "kind" => "widget",
+        "key" => "W-2",
+        "op" => "create",
+        "fields" => [],
+        "links" => %{"checked_by" => ["ada"]}
+      }
+    ])
+
+    assert %{"blocks" => _} = pushed(socket, "/")
+    assert %{"blocks" => blocks} = pushed(socket, "/")
+    rows = Enum.flat_map(blocks, &(get_in(&1, ["props", "rows"]) || []))
+    assert Enum.map(rows, &{&1["id"], &1["unread"]}) == [{"W-2", true}, {"W-1", false}]
   end
 end

@@ -4,11 +4,14 @@ defmodule Model.Issue do
   its `issue` subflow: an agent builds it on its supervisor's Runtime, a second agent
   reviews it, one fix follows changes required, Code opens its pull request (`pr_url`),
   its CI is waited for (`pr_checks` and `pr_checks_failure`, as rela's GitHub sync writes
-  them; red is fixed at most twice, `ci_fixes`), a conflict with develop is updated once
+  them for the head `pr_checks_head`, which must be the head Code pushed, `pr_head`; red is
+  fixed at most twice, `ci_fixes`), a conflict with develop is updated once
   (`pr_mergeable`, as the sync writes it; `pr_updates`), and its supervisor merges it;
-  merged (`pr_state`, as the GitHub connector copies it) is done. Closed or removed in
-  Atlas, rela's GitHub sync closes its open pull request (`pr_close_failure` when GitHub
-  refused).
+  merged (`pr_state`, as the GitHub connector copies it) is done. Closed in Atlas,
+  rela's GitHub sync closes its open pull request (`pr_close_failure` when GitHub
+  refused). A pull it leaves behind (its `pr_url` replaced by a Retry past publishing, or
+  the issue removed in Atlas) is closed only as recorded: a pull request fact with a
+  `close_reason` (IS-Atlas-130, IS-Atlas-133), never by its branch name.
 
   `pass_result`, `gate_result`, `effect_result` and `pr_outcome` stay on the kind with
   what earlier flows wrote; no flow writes them now. The gates stay defined, for when
@@ -46,8 +49,14 @@ defmodule Model.Issue do
     Small, independently testable work, normally one pull request (Flux's
     meaning). The id is its Atlas code, e.g. IS-Atlas-01.
     """ do
+    icon(:ticket)
     field(:title, :string, required: true, description: "Without the code (Flux: name)")
-    field(:description, :string, description: "The text (Flux: description)", multiline: true)
+
+    field(:description, :string,
+      description: "The text (Flux: description)",
+      multiline: true,
+      syntax: "markdown"
+    )
 
     field(:flux_id, :string,
       unique: true,
@@ -75,7 +84,7 @@ defmodule Model.Issue do
 
     field(:gate_result, :string,
       description:
-        "Flow: the last gate verdict, or a maintainer's choice (none, review, rework, ready, person, close, retry, publish)"
+        "Flow: the last gate verdict, or a maintainer's choice (none, review, rework, ready, person, close, retry, publish, rebuild)"
     )
 
     field(:effect_result, :string,
@@ -120,6 +129,23 @@ defmodule Model.Issue do
       label: "CI"
     )
 
+    # The CI gate's tie (IS-Atlas-120, IS-Atlas-122): the head its status was read for and
+    # the head Code pushed; its branches act only when the two agree, so a status of an
+    # earlier head is never taken for the current one.
+    field(:pr_checks_head, :string,
+      description:
+        "GitHub: the head commit of its pull request that its CI (pr_checks) and mergeability (pr_mergeable) were read for",
+      set_by: :connector,
+      label: "CI head"
+    )
+
+    field(:pr_head, :string,
+      description:
+        "Flow: the head commit Code last pushed to its pull request (publish, CI fix, update), the one its CI gate waits for; rela's GitHub sync takes the pull's head when none is recorded or someone else pushed onto it",
+      set_by: [:flow, :connector],
+      label: "Head"
+    )
+
     field(:pr_checks_failure, :string,
       description:
         "GitHub: its pull request's failing checks, with the failing lines of their logs",
@@ -135,6 +161,15 @@ defmodule Model.Issue do
         "Flow: how many fixes of its pull request's failing CI its run made (none, one, two)",
       set_by: [:flow],
       label: "CI fixes"
+    )
+
+    # Set reaching Merge it, so CI turning red after that is fixed saying so; publishing
+    # (a new pull request) clears it.
+    field(:ci_green, :string,
+      description:
+        "Flow: whether its pull request reached Merge it green and mergeable in this build (none, yes)",
+      set_by: [:flow],
+      label: "Was green"
     )
 
     field(:ci_push, :string,
@@ -200,6 +235,142 @@ defmodule Model.Issue do
     )
 
     create(ask: [:title, :description])
+
+    # Where its supervisor decides, as panels (Model.Delivery's states): Merge it, with
+    # what Atlas records of its pull request and its latest review; and work that ended
+    # without a result, with what went wrong and what can be done.
+    panel(
+      merging: [
+        heading: "TO MERGE",
+        title: "\#{pr_url|number} {title}",
+        records: [
+          review: [relation: :task_of, where: [kind: :review]],
+          author: [relation: :task_of, where: [kind: :author]]
+        ],
+        byline: ["{key}", "{in_use_case}", "by {author}", [age: "waiting"]],
+        checks: [
+          [
+            label: "CI",
+            text: "{pr_checks}",
+            state: [
+              field: :pr_checks,
+              success: [:success],
+              error: [:failure],
+              pending: [:pending]
+            ]
+          ],
+          [
+            label: "Review",
+            text: "{review.verdict} · {review.answer|line}",
+            state: [
+              field: "review.verdict",
+              success: [:approved],
+              error: [:changes_required]
+            ]
+          ],
+          [
+            label: "GitHub",
+            text: "{pr_state} · {pr_mergeable}",
+            state: [
+              field: :pr_mergeable,
+              success: [:clean],
+              error: [:conflicting],
+              pending: [:behind, :unknown]
+            ]
+          ]
+        ],
+        links: [[key: "o", label: "Open on GitHub", field: :pr_url]],
+        actions: [
+          [
+            key: "r",
+            label: "Full review",
+            help: "Open the review of its pull request",
+            record: :review
+          ]
+        ]
+      ],
+      stuck: [
+        heading: "YOUR DECISION",
+        title: "{key} is stuck: what now?",
+        records: [last: [relation: :task_of]],
+        byline: ["{last.kind}", "attempt {last.attempt} failed", [age: "stuck"]],
+        box: [title: "What went wrong", field: :task_failure, tone: :error, empty: ["none"]],
+        choose: true,
+        details: [
+          r: "Runs that step again with a fresh task.",
+          c: "Ends it; nothing more is built for it."
+        ],
+        actions: [
+          [
+            key: "l",
+            label: "Agent's log",
+            help: "Open the task whose attempt failed",
+            record: :last
+          ]
+        ]
+      ],
+      review_stuck: [
+        heading: "YOUR DECISION",
+        title: "{key} is stuck: what now?",
+        records: [last: [relation: :task_of]],
+        byline: ["{last.kind}", "attempt {last.attempt} failed", [age: "stuck"]],
+        box: [title: "What went wrong", field: :task_failure, tone: :error, empty: ["none"]],
+        choose: true,
+        details: [
+          r: "Runs a fresh review of its author's result.",
+          p: "Code opens its pull request without a review; its body says so.",
+          c: "Ends it; nothing more is built for it."
+        ],
+        actions: [
+          [
+            key: "l",
+            label: "Agent's log",
+            help: "Open the task whose attempt failed",
+            record: :last
+          ]
+        ]
+      ]
+    )
+
+    page(
+      state: [:stage],
+      intro: [field: :description],
+      items: [relation: :in_issue],
+      details: [
+        [title: "Issue", fields: [:stage, :order, :flux_ref, :flux_id]],
+        [
+          title: "Pull request",
+          fields: [
+            :pr_url,
+            :pr_state,
+            :pr_outcome,
+            :pr_mergeable,
+            :pr_head,
+            :pr_checks,
+            :pr_checks_head,
+            :pr_checks_failure
+          ]
+        ],
+        [
+          title: "Build and checks",
+          fields: [
+            :pass_result,
+            :gate_result,
+            :effect_result,
+            :task_result,
+            :publication,
+            :ci_fixes,
+            :ci_green,
+            :ci_push,
+            :pr_updates,
+            :pr_update,
+            :retry_step,
+            :task_failure,
+            :pr_close_failure
+          ]
+        ]
+      ]
+    )
   end
 
   # After an author or rework pass: is the evidence good enough to review? Named by no
@@ -237,6 +408,10 @@ defmodule Model.Issue do
   # The numbered issues of one use case are built in order (`order`, IS-Atlas-114): only
   # the first not finished (completed, or its run ended `done`) can be picked up; the other
   # numbered ones wait for it. An issue without a number never waits.
+  # An issue completed meanwhile (`completed`, IS-Atlas-34): its change merged elsewhere,
+  # a merged pull request linked to it by hand (`in_issue`) or that also did it
+  # (`done_in`), as its composition's completion says; its run goes to `done` from any open
+  # state, the task it held cancelled. A push Code was asked for is answered first.
   select(:issue,
     choices: [],
     projection: [
@@ -250,6 +425,7 @@ defmodule Model.Issue do
     imports: [
       [when: [pr_outcome: [:integrated]], state: :done]
     ],
-    order: [within: :in_use_case, by: :order, done: [:done]]
+    order: [within: :in_use_case, by: :order, done: [:done]],
+    completed: :done
   )
 end

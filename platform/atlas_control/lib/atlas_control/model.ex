@@ -54,13 +54,14 @@ defmodule AtlasControl.Model do
   @callback start_page() :: map
 
   @doc """
-  Every kind, sorted by name: `%{name, label, plural, about, top, newest_first, primary,
+  Every kind, sorted by name: `%{name, label, plural, icon, about, top, newest_first, primary,
   id, fields, relations, counts, progress, shows_progress, done_label,
   late, start, agent, delete_error, hidden, presented}` (`presented`: work on its facts is
-  presented, so a read of them asks Facts for their `"presentation"`). `id` is `%{prefix,
+  presented, so a read of them asks Facts for their `"presentation"`; `icon`: the kind's
+  semantic icon name, or nil). `id` is `%{prefix,
   digits, first, from, template, prefixes}`; `fields` are in the order pages show them, each
   `%{name, label, type, values, labels, required, hint, settable, set_by, multiline,
-  url, cause}`; `relations` are those that start at the kind, sorted by name, each
+  format, url, cause}`; `relations` are those that start at the kind, sorted by name, each
   `%{name, label, description, from, to, one, parent, inverse_label, component, set_by,
   only_target, set, remove, change, requires_completed_children, closes_parent, limit,
   add}`.
@@ -69,9 +70,12 @@ defmodule AtlasControl.Model do
 
   @doc """
   What a create (`:create`) or change (`:edit`) form of `kind` asks: `%{ask, defaults,
-  made_from, decides}`, where `made_from` is the field the id is made from (never
-  changed) and `decides` is nil or `%{relation, writes}`: a change that sets a value of
-  `writes` links the client that makes it through `relation`. Nil for no kind.
+  made_from, decides, producer, proposer}`, where `made_from` is the field the id is made
+  from (never changed), `decides` is nil or `%{relation, writes}`: a change that sets a
+  value of `writes` links the client that makes it through `relation`, `producer` is nil
+  or the relation a create links to who puts the fact in (the client, or whom the agent
+  assists; never from the form), and `proposer` nil or the relation a create links to
+  the one who proposes it (the client, when it assists nobody). Nil for no kind.
   """
   @callback form(kind :: String.t(), :create | :edit) :: nil | map
 
@@ -102,6 +106,14 @@ defmodule AtlasControl.Model do
   @doc "The restart a completed run offers to this viewer, or nil."
   @callback restart(kind :: String.t(), fact :: map, parts :: map, viewer, actors :: map) ::
               nil | map
+
+  @doc """
+  The names of the machines (Runtimes) the Machines page shows, or nil: `"kind"` (key:
+  the Runtime's id), `"configuration"`, `"policy_version"`, `"upgrades"` (`kind`, `of`,
+  `build`, `step`, `ended`, `failed_step`, `reason`), `"attempts"` (`kind`, `on`, `of`,
+  `slot`, `machine`, `started`, `ended`, `result`) and `"work"` (`of`, `stage`).
+  """
+  @callback machines() :: nil | map
 
   # The callbacks of the component that runs turns that Control calls too, and the
   # configured actors the model's owners name (the flow runner's `actors/0`).
@@ -140,7 +152,7 @@ defmodule AtlasControl.Model do
 
   @doc """
   The model as Control serves it: `%{module, kinds, relations, start, turn, guidance,
-  settings}`, its kinds and relations by name, with the environment's settings for
+  machines, settings}`, its kinds and relations by name, with the environment's settings for
   Control (`"tabs"`: the shell's added tabs; `"workers"`: who may read and submit worker
   guidance). Built once, when Control starts.
   """
@@ -155,7 +167,8 @@ defmodule AtlasControl.Model do
       relations: Map.new(for(k <- kinds, r <- k.relations, do: {r.name, r})),
       start: model.start_page(),
       turn: model.turn(),
-      guidance: model.guidance()
+      guidance: model.guidance(),
+      machines: model.machines()
     }
   end
 end

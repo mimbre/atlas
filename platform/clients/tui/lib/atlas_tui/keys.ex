@@ -16,6 +16,8 @@ defmodule AtlasTui.Keys do
   def flush(rest), do: elem(parse(rest), 0)
 
   defp parse("", acc), do: {Enum.reverse(acc), ""}
+  defp parse("\e[I" <> rest, acc), do: parse(rest, [:terminal_focus | acc])
+  defp parse("\e[O" <> rest, acc), do: parse(rest, [:terminal_blur | acc])
   defp parse("\e[A" <> rest, acc), do: parse(rest, [:up | acc])
   defp parse("\e[B" <> rest, acc), do: parse(rest, [:down | acc])
   defp parse("\e[C" <> rest, acc), do: parse(rest, [:right | acc])
@@ -33,6 +35,24 @@ defmodule AtlasTui.Keys do
   defp parse("\e[4~" <> rest, acc), do: parse(rest, [:end | acc])
   defp parse("\e[5~" <> rest, acc), do: parse(rest, [:page_up | acc])
   defp parse("\e[6~" <> rest, acc), do: parse(rest, [:page_down | acc])
+
+  # A mouse report (SGR, `\e[<button;x;yM` pressed, `m` released): a press of the main
+  # button is a click at its cell, from 1; every other report is ignored whole.
+  defp parse("\e[<" <> rest = buffer, acc) do
+    case Regex.run(~r/^(\d+);(\d+);(\d+)([Mm])/, rest) do
+      [seq, button, x, y, kind] ->
+        rest = binary_part(rest, byte_size(seq), byte_size(rest) - byte_size(seq))
+
+        if button == "0" and kind == "M",
+          do: parse(rest, [{:click, String.to_integer(x), String.to_integer(y)} | acc]),
+          else: parse(rest, acc)
+
+      nil ->
+        if Regex.match?(~r/^[\d;]*$/, rest),
+          do: {Enum.reverse(acc), buffer},
+          else: parse(rest, acc)
+    end
+  end
 
   # Other CSI sequences (Delete, Page up, …) are ignored whole.
   defp parse("\e[" <> rest = buffer, acc) do

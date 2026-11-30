@@ -5,6 +5,12 @@ defmodule Model.Scene do
   pickup point is a subflow of its own; the pipeline is horseshoe-shaped: it starts with
   the scene, its producer's input, and ends with its producer's acceptance.
 
+  A scene records who put it in (`produced_by`, SC-Atlas-09, IS-Atlas-70), in the write
+  that creates it (`create(producer: :produced_by)`): the person who creates it (in the
+  TUI), or the person an agent that creates it assists (`assists` in the environment's
+  settings). Control takes it from who the client is, never from the form; Facts takes
+  the link on that create only, and from nobody else after.
+
     * `break_down_scene` **Design** (Scene → Use cases): a person picks it up (its span), and that pickup
       alone starts its work: one agent on the supervisor's Runtime reads the scene and a checkout of the
       repository and writes the use cases it proposes to a file in its result
@@ -16,13 +22,20 @@ defmodule Model.Scene do
       any by hand, and accepts the break-down. Its run ends there and hands the scene to
       `accept_scene` (`phase: accept`). After a "Not accepted", its agent reads the
       producer's note and proposes only what is missing: nothing under the scene is redone.
+      A scene too vague to design use cases from is not guessed at (UC-Atlas-24): its agent
+      writes its questions instead (`asks:`), Flow puts them in the scene's `questions`,
+      and "Answer its questions" (`clarifying`) goes to its producer (`produced_by`; the
+      configured decider for a scene that records none, one from before producers were
+      recorded), who may rewrite the description and
+      answers with a note (`answers`); a fresh pass of its agent then reads the questions,
+      the answers and the description as they are now. The run keeps its supervisor.
       Its supervisor's "Not accepted", with a note (the scene's `note`), throws the proposal
       away: Flow deletes the use cases it made (those added by hand stay; `creates:
       [discard: true]`) and the run goes back to its break-down, whose agent reads the note.
     * `accept_scene` **Accept** (Accept the scene): waits until every use case under it is accepted
       (`children`, `open_children`: the composition's count of the use cases in the scene,
-      and of those without an accepted `accept_use_case` run), then asks its producer (the
-      configured decider until a scene records who produced it). While it waits
+      and of those without an accepted `accept_use_case` run), then asks its producer
+      (`produced_by`: who put it in; the configured decider for a scene that records none). While it waits
       (`building`) it is its producer's, with no to-do: nothing is built on the scene and
       nobody has anything to do on it. Accept ends the
       pipeline; Not accepted keeps the producer's note (`note`) and starts a new round of
@@ -64,8 +77,14 @@ defmodule Model.Scene do
     An actor-centred view of the system, with one angle and one zoom level
     (Flux's meaning). The id is its code, e.g. SC-Atlas-01.
     """ do
+    icon(:frame)
     field(:title, :string, required: true, description: "Without the code (Flux: name)")
-    field(:description, :string, description: "The text (Flux: description)", multiline: true)
+
+    field(:description, :string,
+      description: "The text (Flux: description)",
+      multiline: true,
+      syntax: "markdown"
+    )
 
     field(:flux_id, :string,
       unique: true,
@@ -86,18 +105,33 @@ defmodule Model.Scene do
       label: "Producer's note"
     )
 
+    field(:questions, :string,
+      description:
+        "Flow: what its break-down's agent asked its producer, because it was too vague to design use cases from",
+      multiline: true,
+      set_by: [:flow],
+      label: "Its agent's questions"
+    )
+
+    field(:answers, :string,
+      description:
+        "Its producer's answers to its agent's questions; its next break-down reads them",
+      multiline: true,
+      label: "Its producer's answers"
+    )
+
     field(:children, :integer, description: "Flow: how many use cases are in it")
     field(:open_children, :integer, description: "Flow: how many of them are not finished")
 
     field(:verdict, :string,
       description:
-        "Flow: the acceptor's verdict (none, accept, reject), or its supervisor's acceptance of its use cases (accept)"
+        "Flow: the acceptor's verdict (none, accept, reject), its supervisor's acceptance of its use cases (accept), or its producer's answer to its agent's questions (answered)"
     )
 
     # What its break-down's task branch reads: the run's own result, never written.
     field(:task_result, :string,
       description:
-        "Flow: how its break-down's agent task ended (completed, check_failed, stuck, abandoned); the run's own, never written",
+        "Flow: how its break-down's agent task ended (completed, check_failed, stuck, abandoned, asked); the run's own, never written",
       set_by: [:flow],
       label: "Task result"
     )
@@ -106,9 +140,77 @@ defmodule Model.Scene do
       description: "Flow: how the last pass ended (none, delivered, failed)"
     )
 
-    create(ask: [:title, :description], defaults: [status: :refine, phase: :break_down])
+    # Who puts it in is its producer, linked in the create itself (IS-Atlas-70).
+    create(
+      ask: [:title, :description],
+      defaults: [status: :refine, phase: :break_down],
+      producer: :produced_by
+    )
+
     progress(over: :in_scene, own: :status)
     completion(by: :accepted_by)
+
+    # Accept its use cases, as a panel: Design's proposal, the use cases it made, each
+    # with what it does and when it is done.
+    panel(
+      accepting: [
+        heading: "TO ACCEPT",
+        title: "Design for {key} · {title}",
+        records: [proposal: [relation: :task_of, where: [kind: :plan]]],
+        byline: ["Proposed by {proposal}", [age: ""]],
+        items: [
+          relation: :in_scene,
+          count: ["use case", "use cases"],
+          details: [
+            [label: "What", field: :description, before: "Done when:"],
+            [label: "Done", field: :description, after: "Done when:"]
+          ]
+        ],
+        actions: [
+          [
+            key: "i",
+            label: "Full proposal",
+            help: "Open the agent's full proposal for this break-down",
+            record: :proposal
+          ]
+        ]
+      ]
+    )
+
+    page(
+      state: [:phase, :status],
+      intro: [field: :description],
+      sections: [:questions, :answers, :note],
+      items: [
+        relation: :in_scene,
+        empty: [
+          pick_up: "Once someone picks up its Design, its agent proposes the use cases here.",
+          break_down:
+            "Design's agent is working out the use cases; they show here once it proposes them.",
+          clarifying:
+            "Design's agent asked its producer questions first; once they are answered, it proposes the use cases.",
+          accepting: "Design proposed no use cases: decline it with a note to try again.",
+          building: "Design starts again to propose its use cases."
+        ]
+      ],
+      details: [
+        [title: "Design", fields: [:questions, :answers, :note]],
+        [title: "People", relations: [:produced_by, :assigned_to, :accepted_by]],
+        [
+          title: "Progress",
+          fields: [
+            :phase,
+            :status,
+            :children,
+            :open_children,
+            :verdict,
+            :task_result,
+            :pass_result
+          ]
+        ],
+        [title: "Scene", fields: [:title, :description, :flux_id]]
+      ]
+    )
   end
 
   # A use case has no Accept of its own (D-0099): it is accepted once its issues are done.
@@ -131,9 +233,9 @@ defmodule Model.Scene do
     owner(via: :assignment, relation: :assigned_to, default: {:agent, :coordinator})
     start(:predicate, when: "entity.phase == 'break_down'")
     initial(:break_down)
-    supervise(:break_down, label: "Design", states: [:break_down, :accepting])
+    supervise(:break_down, label: "Design", states: [:break_down, :accepting, :clarifying])
 
-    state :break_down, label: "Break it down into use cases" do
+    state :break_down, label: "Break it down" do
       present(
         expected: "Break it down into use cases",
         why: "it is to be broken down",
@@ -148,8 +250,9 @@ defmodule Model.Scene do
         cost_class: :standard,
         input: [repository: "github.com/mimbre/atlas", base: "develop"],
         instructions:
-          "Break the scene below into the use cases that build it, and design each: a use case is software design. The repository you are given, a Git checkout of develop, is what they build on; the decisions to read first, after the scene, are its architecture. Read what you need, and change none of its files: your only output is your proposal, as asked at the end. Before you propose anything that stores, syncs, schedules or queries data, ask rela what it offers and use that (D-0100): Atlas builds nothing beside rela, and what rela lacks is a request to the rela project, not a workaround in Atlas. Ask the pinned rela itself (docs/guides/rela.md): rela --help, rela <command> --help, or its MCP server, rela mcp. Each use case is one behaviour of the system that its actor sees, small enough to break into a few issues, in the order given; its description states that behaviour: who does what, and what they see then. Its design says how it is built within the existing architecture: which parts of the system change and how, what is new, the data and the flow through it, and how to tell it works. Never change the architecture: when a use case would need a new architecture choice, say so in its note instead of deciding it. When the scene has a note, it was sent back: by its producer, once built and not accepted, or by its supervisor, who did not accept your earlier proposal, which is gone. Propose only the use cases still missing for what the note asks; those under it stay.",
-        fields: [:title, :description],
+          "Break the scene below into the use cases that build it, and design each: a use case is software design. The repository you are given, a Git checkout of develop, is what they build on; the decisions to read first, after the scene, are its architecture. Read what you need, and change none of its files: your only output is your proposal, as asked at the end. Before you propose anything that stores, syncs, schedules or queries data, ask rela what it offers and use that (D-0100): Atlas builds nothing beside rela, and what rela lacks is a request to the rela project, not a workaround in Atlas. Ask the pinned rela itself (docs/guides/rela.md): rela --help, rela <command> --help, or its MCP server, rela mcp. Each use case is one behaviour of the system that its actor sees, small enough to break into a few issues, in the order given; its description states that behaviour: who does what, and what they see then. Its design says how it is built within the existing architecture: which parts of the system change and how, what is new, the data and the flow through it, and how to tell it works. Never change the architecture: when a use case would need a new architecture choice, say so in its note instead of deciding it. The use cases already under the scene, if any, are listed after it under \"Already under it\": they stay, so propose only the use cases that are missing, never one of those again. When the scene has a note, it was sent back: by its producer, once built and not accepted, or by its supervisor, who did not accept your earlier proposal, which is gone. Propose only the use cases still missing for what the note asks. When the scene is too vague to design use cases from, do not guess: write your questions to questions.md and nothing else; its producer answers them, or rewrites the scene, and you get it again. When the scene has questions and answers, they are what you asked before and what its producer answered; its description is as its producer left it.",
+        fields: [:title, :description, :questions, :answers],
+        children: [:title, :description],
         read_first: true,
         note: [field: :note, heading: "Its producer's or supervisor's note"],
         creates: [
@@ -158,15 +261,52 @@ defmodule Model.Scene do
           fields: [:design, :note],
           discard: true
         ],
+        asks: [field: :questions, file: "questions.md"],
         records: [kind: "task", relation: "task_of"],
         machinery: "machinery",
         on: [
           completed: :accepting,
           check_failed: :accepting,
           stuck: :accepting,
-          abandoned: :accepting
+          abandoned: :accepting,
+          asked: :clarifying
         ]
       )
+    end
+
+    # Its agent found it too vague to design use cases from and asked (UC-Atlas-24): its
+    # producer (`produced_by`, who put it in; the configured decider for a scene that
+    # records none, from before producers were recorded) answers, after rewriting its description by hand if they like; a
+    # fresh pass of its agent then reads the questions, the answers and the description.
+    # The run keeps its supervisor. Its producer, not its supervisor, though it lies in the span.
+    state :clarifying, label: "Answer its questions" do
+      owner(
+        via: :assignment,
+        relation: :assigned_to,
+        default: {:person, config: :decider, producer: :produced_by}
+      )
+
+      set(verdict: :none)
+
+      present(
+        expected: "Answer its questions",
+        why: "its agent cannot design use cases from it yet",
+        instructions:
+          "Its agent found the scene too vague to design use cases from, and asks you the questions below. Read them with its description; rewrite the description by hand if that answers them, then answer, with a note of your answers. A fresh pass of its agent reads the questions, your answers and the description as it is then.",
+        section: [field: :questions, label: "Its agent's questions"],
+        answers: [
+          [
+            key: "a",
+            label: "Answered",
+            help:
+              "Say you answered its questions, with a note of your answers: its agent tries again",
+            note: true,
+            change: %{values: %{verdict: :answered, answers: "$note"}}
+          ]
+        ]
+      )
+
+      branch(to: :break_down, when: "entity.verdict == 'answered'")
     end
 
     # Its supervisor looks at the use cases Flow made from the agent's proposal, changes,
@@ -183,10 +323,16 @@ defmodule Model.Scene do
         instructions:
           "Read the use cases under it, which its agent proposed; change, delete or add any, then accept them. They can then be designed, broken down and built. Or say why not: the use cases its agent proposed are removed, and it proposes again with your note; use cases you added stay.",
         answers: [
-          [key: "a", label: "Accept", change: %{values: %{verdict: :accept}}],
           [
-            key: "f",
+            key: "a",
+            label: "Accept",
+            help: "Accept its use cases: they can be designed, broken down and built",
+            change: %{values: %{verdict: :accept}}
+          ],
+          [
+            key: "n",
             label: "Not accepted",
+            help: "Say why not: its agent's use cases are removed and it proposes again",
             note: true,
             change: %{values: %{verdict: :reject, note: "$note"}}
           ]
@@ -212,7 +358,7 @@ defmodule Model.Scene do
     # Nothing is built on the scene itself, and nobody has anything to do on it: it is
     # assigned to nobody (no default, so Flow removes the owner it gave), and it gives no
     # to-do (no instructions, no answers). Its producer gets it once Accept is next.
-    state :building, label: "Waiting for its use cases" do
+    state :building, label: "Waiting for use cases" do
       owner(via: :assignment, relation: :assigned_to)
 
       present(
@@ -238,8 +384,15 @@ defmodule Model.Scene do
       branch(to: :building, when: "entity.phase == 'accept'")
     end
 
+    # Its producer accepts it: who put it in (`produced_by`). A scene that records none,
+    # from before producers were recorded, asks the configured decider (IS-Atlas-164).
     state :to_accept, label: "Accept" do
-      owner(via: :assignment, relation: :assigned_to, default: {:person, config: :decider})
+      owner(
+        via: :assignment,
+        relation: :assigned_to,
+        default: {:person, config: :decider, producer: :produced_by}
+      )
+
       set(verdict: :none)
 
       present(
@@ -252,11 +405,13 @@ defmodule Model.Scene do
           [
             key: "a",
             label: "Accept",
+            help: "Accept the scene as done, after trying it",
             change: %{self: :accepted_by, values: %{verdict: :accept}}
           ],
           [
-            key: "f",
+            key: "n",
             label: "Not accepted",
+            help: "Say why not: its break-down proposes what is missing",
             note: true,
             change: %{values: %{verdict: :reject, note: "$note"}}
           ]

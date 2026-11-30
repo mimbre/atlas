@@ -15,9 +15,6 @@
   "control": {
     "host": "::",
     "port": 7591,
-    "tabs": [
-      { "id": "workers", "label": "Workers", "to": "/workers", "section": "browse", "key": "g w", "icon": "machines" }
-    ],
     "workers": {
       "read": { "actors": ["melle"] },
       "submit": { "actors": ["melle"] }
@@ -33,8 +30,7 @@
   "flow": {
     "work_source": {
       "port": 7596,
-      "credentials_env": "ATLAS_WORK_SOURCE_CREDENTIALS",
-      "results": "/data/flow-results"
+      "credentials_env": "ATLAS_WORK_SOURCE_CREDENTIALS"
     }
   },
   "code": {

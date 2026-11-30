@@ -28,7 +28,7 @@ defmodule AtlasFlow.Runs.Run do
         run["state"] in flow.states() and not flow.final?(run["state"]) and
         flow.mechanism(run["state"]) == nil and
         flow.enter(run["state"], subject["values"] || %{}) == [] and
-        run["deadlines"] == %{"version" => 1, "timers" => []} and
+        reconciled(run)["deadlines"] == %{"version" => 1, "timers" => []} and
         Enum.all?(~w(gate pass effect task definition_block), &(run["pending"][&1] == nil)) and
         match?([%{}], run["pending"]["writes"])
 
@@ -205,6 +205,59 @@ defmodule AtlasFlow.Runs.Run do
     end
   end
 
+  @doc """
+  A task's state, its task made or not: entered where the first of its plain branches
+  (those of no role) that holds on `subject` leads, as a state without a mechanism is.
+  `{:ok, run, intent}`, `intent` the task it held (nil when none was made yet), which the
+  caller cancels; `:stay` when none holds or its entry writes are not acknowledged yet. A
+  plain branch takes the run whether its task waits, runs or ended: what the subject says
+  now (an effect it waits on undone elsewhere, say) outranks the work, whose result is never taken.
+  """
+  def unheld(run, flow, subject, now) do
+    with "active" <- run["status"],
+         [] <- run["pending"]["writes"],
+         {:task, _} <- flow.mechanism(run["state"]),
+         {:to, to} <- flow.next(run["state"], subject["values"] || %{}, nil) do
+      intent = run["pending"]["task"]
+
+      {:ok,
+       enter(run, flow, to, now, true, subject)
+       |> input(subject, %{"branch" => to, "subject_version" => subject["version"]}), intent}
+    else
+      _ -> :stay
+    end
+  end
+
+  @doc """
+  A run whose subject is completed (its kind's `completion`, which a read of Facts with
+  its progress derives: `subject["completion"]["done"]`), entered in `state`, the final
+  state its selection names (`completed:`), from any open state: `{:ok, run, intent}`,
+  `intent` the task it held (nil for none), which the caller cancels. `:stay` when the
+  subject is not completed, the run is not active, its entry writes are not acknowledged
+  yet, or it waits for a service's answer to a frozen request (only that answer moves an
+  effect, which leads to a state this then ends). nil `state` ends none.
+  """
+  def completed(_run, _flow, _subject, nil, _now), do: :stay
+
+  def completed(run, flow, subject, state, now) do
+    with "active" <- run["status"],
+         [] <- run["pending"]["writes"],
+         true <- get_in(subject, ["completion", "done"]) == true,
+         false <- flow.final?(run["state"]),
+         false <-
+           match?({:effect, _}, flow.mechanism(run["state"])) and
+             run["pending"]["effect"] != nil do
+      intent = run["pending"]["task"]
+
+      {:ok,
+       enter(run, flow, state, now, true, subject)
+       |> input(subject, %{"completed" => state, "subject_version" => subject["version"]}),
+       intent}
+    else
+      _ -> :stay
+    end
+  end
+
   def gate_result(run, flow, subject, now, answer) do
     with {:ok, result} <- Gate.result(run["pending"]["gate"], answer),
          true <-
@@ -247,6 +300,31 @@ defmodule AtlasFlow.Runs.Run do
       _ ->
         {:error, :missing_gate_activity}
     end
+  end
+
+  @doc """
+  Whether `run`'s verdict no longer fits `subject`, so its gate is asked again
+  (`refresh_gate/4`): the run is still in the state that verdict led to, and the subject's
+  fingerprint differs from the verdict's. In a later state (the subject back with whoever
+  revises it, say) an edit is expected, and the gate is asked when the run comes back to it.
+  """
+  def stale_verdict?(run, flow, subject) do
+    verdict = run["pending"]["verdict"]
+
+    run["status"] == "active" and is_map(verdict) and
+      is_map(verdict["fingerprint_definition"]) and led_to?(flow, verdict, run["state"]) and
+      AtlasBus.SubjectFingerprint.of(subject, verdict["fingerprint_definition"]) !=
+        verdict["fingerprint"]
+  end
+
+  # Whether `verdict`'s outcome leads from its gate's state to `state`.
+  defp led_to?(flow, verdict, state) do
+    gate = verdict["gate"]
+
+    Enum.any?(flow.states(), fn s ->
+      match?({:gate, %{"gate" => ^gate}}, flow.mechanism(s)) and
+        flow.next(s, %{"gate_result" => verdict["outcome"]}, :result) == {:to, state}
+    end)
   end
 
   def restart_gate(run, flow, subject, now),
@@ -338,6 +416,26 @@ defmodule AtlasFlow.Runs.Run do
            subject["completion"] not in [nil, false] == row["completed"])
 
   @doc """
+  `next` (a new generation of `run`'s subflow on its subject key) knowing the keys of the
+  tasks `run` and the generations before it made (`pending.former_tasks`), the one it
+  holds too: its own are numbered past them (`AtlasFlow.Activities.Task.number/2`).
+  """
+  def former_tasks(next, run) do
+    pending = run["pending"] || %{}
+
+    keys =
+      ((pending["former_tasks"] || []) ++
+         for(t <- pending["tasks"] || [], do: t["key"]) ++
+         List.wrap((pending["task"] || %{})["key"]))
+      |> Enum.filter(&is_binary/1)
+      |> Enum.uniq()
+
+    if keys == [],
+      do: next,
+      else: update_in(next, ["pending"], &Map.put(&1 || %{}, "former_tasks", keys))
+  end
+
+  @doc """
   An explicit restart: the next generation of a completed run, started as a new run of
   its subflow on `subject`, without imports. Reopened work gets one only so, unless
   its selection declares `reopen: "new_generation"` (`step/6`). `{:error, :not_completed}`
@@ -364,6 +462,15 @@ defmodule AtlasFlow.Runs.Run do
     do:
       state in flow.states() and
         (flow.final?(state) or (flow.mechanism(state) == nil and flow.enter(state, %{}) == []))
+
+  @doc """
+  The run without the reconcile back-off a failed reconcile left in its deadlines
+  (`AtlasFlow.Runs.Store.defer/3`): what a reaction that ended stores.
+  """
+  def reconciled(%{"deadlines" => %{"reconcile" => _} = deadlines} = run),
+    do: %{run | "deadlines" => Map.delete(deadlines, "reconcile")}
+
+  def reconciled(run), do: run
 
   def starts?(flow, subject),
     do: flow.start?(:create, subject) or flow.start?(:predicate, subject["values"] || %{})
@@ -745,6 +852,7 @@ defmodule AtlasFlow.Runs.Run do
             "migrations",
             "effects",
             "tasks",
+            "former_tasks",
             "ladder",
             "composition",
             "hand_over"

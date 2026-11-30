@@ -33,6 +33,9 @@ defmodule AtlasBFFContract.Endpoints do
       defendpoint :hand_over, "/k/:kind/:key/hand_over/:run", @submit
       defendpoint :retry, "/k/:kind/:key/retry/:run", @submit
       defendpoint :remove_item, "/k/:kind/:key/remove_item/:run", @submit
+      # Upgrade a machine's Runtime to the newest build (0.43.0): its confirm's submit; the
+      # build is Control's, never the client's.
+      defendpoint :upgrade_machine, "/machines/:machine/upgrade", @submit
 
       defendpoint :fault, "/fault/:fault", @submit
       defendpoint :fact_fault, "/k/:kind/:key/fault/:fault", @submit
@@ -44,6 +47,18 @@ defmodule AtlasBFFContract.Endpoints do
         call: :boot,
         takes: :boot_request,
         replies: [shell: :shell, error: :boot_error]
+
+      defendpoint :inbox_entries,
+        wire: :inbox_entries,
+        call: :inbox_entries,
+        takes: :inbox_entries_request,
+        replies: [result: :inbox_entries_result, error: :inbox_entries_error]
+
+      defendpoint :inbox_viewed,
+        wire: :inbox_viewed,
+        call: :inbox_viewed,
+        takes: :inbox_viewed_request,
+        replies: [result: :inbox_viewed_result]
 
       defendpoint :turn,
         wire: :turn,

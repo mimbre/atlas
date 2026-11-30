@@ -37,16 +37,23 @@ defmodule AtlasTui.Console do
             projection: nil,
             legend: nil,
             viewport: {100, 30},
+            # Whether the terminal reports truecolor (`COLORTERM`): cards are filled
+            # surfaces; without it, a left bar (`AtlasTui.View`, cards).
+            truecolor: true,
             action_error: nil,
             key_buffer: "",
             # The first key of a two-key sequence ("g" of "g s") waiting for its second.
             key_prefix: "",
             # The page to open after the first boot instead of the shell's start page: the
-            # one a TUI showed before it was closed as too old and updated (IS-Atlas-76).
+            # one a TUI showed before it ended to take a newer build (IS-Atlas-76).
             start_to: nil,
             generation: 0
 
   @history_limit 100
+  # How long after losing Control the TUI tries again (`AtlasTui.App`).
+  @retry_ms 2_000
+
+  def retry_ms, do: @retry_ms
 
   def new, do: %__MODULE__{}
 
@@ -61,12 +68,14 @@ defmodule AtlasTui.Console do
     })
   end
 
-  def disconnected(model) do
+  @doc "No Control content any more; `why` (see `AtlasTui.Model`'s `offline`) when known."
+  def disconnected(model, why \\ nil) do
     model = WorkerConversation.capture(model)
 
     %{
       model
       | connected: false,
+        offline: why || model.offline,
         console: %{
           model.console
           | stale: true,
@@ -80,28 +89,32 @@ defmodule AtlasTui.Console do
     }
   end
 
-  def receive(model, %{"op" => "page"} = message), do: page(cache(model, message), message)
+  def receive(model, %{"op" => "page"} = message),
+    do: AtlasTui.Columns.settle(page(cache(model, message), message))
 
+  # Contract versions are informational: the client continues with what it understands.
   def receive(model, %{"op" => "welcome"} = message) do
     if model.console.phase == :welcome and message["surface"] == "console" and
-         message["env"] == model.env and message["spec"] == Protocol.version() do
-      {%{
-         model
-         | connected: true,
-           closed: false,
-           notice: nil,
-           console: %{model.console | phase: :compatibility, error: nil}
-       }, []}
+         message["env"] == model.env do
+      theirs = if is_binary(message["spec"]), do: message["spec"]
+
+      model = %{
+        model
+        | connected: true,
+          offline: nil,
+          closed: false,
+          notice: nil,
+          control_spec: theirs,
+          console: %{model.console | phase: :compatibility, error: nil}
+      }
+
+      {model, []}
     else
       {%{
          model
          | connected: false,
-           console: %{
-             model.console
-             | phase: :unsupported,
-               stale: true,
-               error: "Control did not acknowledge a compatible Console surface"
-           }
+           offline: :refused,
+           console: %{model.console | phase: :unsupported, stale: true}
        }, []}
     end
   end
@@ -154,29 +167,6 @@ defmodule AtlasTui.Console do
       end
     else
       {model, []}
-    end
-  end
-
-  # Closed as too old (IS-Atlas-76): started by bin/atlas, which can update this build,
-  # the TUI ends with `{:too_old, page, control spec}` and bin/atlas starts the newest
-  # build on that page. Otherwise it says what is true and what to do, and stays closed.
-  def receive(model, %{"op" => "bye", "reason" => "too_old"} = message) do
-    model = disconnected(model)
-    theirs = message["spec"] || "a newer contract"
-    said = "Control #{model.env} speaks #{theirs}; this build is #{Protocol.version()}"
-
-    case model.release do
-      :restart ->
-        notice = %{tone: "pending", text: "#{said}. Taking the newest build…"}
-        {%{model | notice: notice, closed: true}, [{:too_old, model.path, theirs}]}
-
-      {:not_updated, why, once} ->
-        text = "#{said} and could not be updated: #{why}. Quit and run atlas again once #{once}."
-        {%{model | notice: %{tone: "error", text: text}, closed: true}, []}
-
-      nil ->
-        text = "#{said}. Quit and run atlas again: it takes the newest build."
-        {%{model | notice: %{tone: "error", text: text}, closed: true}, []}
     end
   end
 
@@ -335,9 +325,7 @@ defmodule AtlasTui.Console do
   def cycle(model, step) do
     console = model.console
 
-    if console.shell && !console.stale && model.connected && console.phase == :ready &&
-         !console.restoring &&
-         !draft?(model) do
+    if tabs_open?(model) do
       tabs = Enum.filter(console.shell["tabs"], &work?/1)
       index = Enum.find_index(tabs, &(&1["id"] == console.active))
       browse? = console.active != nil and index == nil
@@ -350,15 +338,30 @@ defmodule AtlasTui.Console do
           true -> Enum.at(tabs, Integer.mod((index || 0) + step, length(tabs)))
         end
 
-      if target do
-        {model, effects} = navigate(afresh(model), target["to"])
-        reopen(model, effects, target["to"], model.console.selections[target["to"]], %{})
-      else
-        {model, []}
-      end
+      if target, do: to_tab(model, target["to"]), else: {model, []}
     else
       {model, []}
     end
+  end
+
+  @doc """
+  Opens the page of a tab or of one of its groups (`to`, as the sidebar and Tab do), as it
+  was left there; nothing while a tab cannot be left (a draft, a stale shell, …).
+  """
+  def to_tab(model, to) do
+    if tabs_open?(model) do
+      {model, effects} = navigate(afresh(model), to)
+      reopen(model, effects, to, model.console.selections[to], %{})
+    else
+      {model, []}
+    end
+  end
+
+  defp tabs_open?(model) do
+    console = model.console
+
+    console.shell != nil and !console.stale and model.connected and console.phase == :ready and
+      !console.restoring and !draft?(model)
   end
 
   @doc "Whether `tab` is a work tab; a tab without a section is one."
@@ -386,10 +389,39 @@ defmodule AtlasTui.Console do
 
   @doc "Opens `target` from this page, which `back/1` then returns to as it is left."
   def open(model, target) do
+    model =
+      if AtlasTui.Columns.shown?(model),
+        do: model,
+        else: put_in(model.columns.focus, :page)
+
     if is_binary(model.path) and is_binary(target) and target != model.path and
          match?({:ok, _, _}, Blocks.match(target)),
        do: navigate(remember(model), target),
        else: navigate(model, target)
+  end
+
+  @doc """
+  Opens `target`, the row selected in the list at `list` (`AtlasTui.Columns`), in place of
+  the page open beside it: back then returns to the list, with that row (`selection`)
+  selected. Its cached page shows at once while the open brings it fresh.
+  """
+  def follow(model, list, selection, target) do
+    entry =
+      if model.path == list,
+        do: entry(model),
+        else: %{
+          path: list,
+          title: (PageCache.get(model.console.cache, list) || %{})["title"],
+          selection: selection,
+          scroll: nil,
+          scrolls: %{},
+          part: nil
+        }
+
+    {model, effects} =
+      navigate(%{model | console: %{model.console | history: [entry], returning: nil}}, target)
+
+    reopen(model, effects, target, nil, %{})
   end
 
   @doc "Back to the page the user came from, in their own history; at its root, nothing."
@@ -437,13 +469,7 @@ defmodule AtlasTui.Console do
 
   # The page left, newest first. Leaving it again (from the same page) replaces it.
   defp remember(model) do
-    entry = %{
-      path: model.path,
-      selection: Selection.of(Model.rows(model), model.selected),
-      scroll: model.scroll,
-      scrolls: model.scrolls,
-      part: model.part
-    }
+    entry = entry(model)
 
     history =
       case model.console.history do
@@ -453,6 +479,16 @@ defmodule AtlasTui.Console do
 
     %{model | console: %{model.console | history: Enum.take(history, @history_limit)}}
   end
+
+  defp entry(model),
+    do: %{
+      path: model.path,
+      title: model.title,
+      selection: Selection.of(Model.rows(model), model.selected),
+      scroll: model.scroll,
+      scrolls: model.scrolls,
+      part: model.part
+    }
 
   # A page at a new path: the one back/1 returns to, or the newest page left (a form's
   # cancel or a stored change returns there), as it was left; else as its tab was left.
@@ -474,18 +510,48 @@ defmodule AtlasTui.Console do
     %{model | selected: selected, scroll: entry.scroll, scrolls: entry.scrolls, part: entry.part}
   end
 
+  # Resolve a page through its own group destinations or parent, then the pages visited.
+  def tab_for_path(model, path) do
+    tabs = (model.console.shell || %{})["tabs"] || []
+    page = PageCache.get(model.console.cache, path)
+
+    Enum.find(tabs, &(&1["to"] == path)) ||
+      Enum.find(tabs, fn tab ->
+        page && group_page?(page, path) &&
+          (tab["to"] == page["back"] || group_page?(page, tab["to"]))
+      end) ||
+      Enum.find_value(PageCache.paths(model.console.cache), fn cached_path ->
+        cached = PageCache.get(model.console.cache, cached_path)
+        tab = Enum.find(tabs, &(&1["to"] == cached_path))
+        if tab && group_page?(cached, path), do: tab
+      end)
+  end
+
+  defp group_page?(page, path) do
+    Enum.any?(page["blocks"] || [], fn
+      %{"type" => "groups", "props" => %{"groups" => groups}} when is_list(groups) ->
+        Enum.any?(groups, &(&1["to"] == path))
+
+      _ ->
+        false
+    end)
+  end
+
   defp sync_active(%{console: %{shell: nil}} = model), do: model
   defp sync_active(%{console: %{expected: target}} = model) when target != nil, do: model
 
-  # The tab whose page, a page under it, or one of its groups (boot's `groups`) is shown.
+  # Beside a list, its tab takes precedence over the page selected from it.
   defp sync_active(model) do
+    list = AtlasTui.Columns.shown?(model) && model.columns.list
+
     active =
-      Enum.find(model.console.shell["tabs"], fn tab ->
-        model.path == tab["to"] or
-          (tab["to"] != "/" and is_binary(model.path) and
-             String.starts_with?(model.path, tab["to"] <> "/")) or
-          Enum.any?(tab["groups"] || [], &(&1["to"] == model.path))
-      end)
+      tab_for_path(model, model.path) || (list && tab_for_path(model, list)) ||
+        Enum.find_value(model.console.history, &tab_for_path(model, &1.path)) ||
+        tab_for_path(model, model.back) ||
+        Enum.find(model.console.shell["tabs"], fn tab ->
+          is_binary(model.path) and is_binary(tab["to"]) and tab["to"] != "/" and
+            String.starts_with?(model.path, tab["to"] <> "/")
+        end)
 
     %{model | console: %{model.console | active: active && active["id"]}}
   end
@@ -493,12 +559,12 @@ defmodule AtlasTui.Console do
   defp remember_selection(model) do
     tabs = if model.console.shell, do: model.console.shell["tabs"], else: []
 
-    if Enum.any?(tabs, &(&1["to"] == model.path)) do
+    if tab_for_path(model, model.path) do
       selected = Selection.of(Model.rows(model), model.selected)
 
       selections =
         model.console.selections
-        |> Map.take(Enum.map(tabs, & &1["to"]))
+        |> Map.take(Enum.map(tabs, & &1["to"]) ++ PageCache.paths(model.console.cache))
         |> Map.put(model.path, selected)
 
       %{model | console: %{model.console | selections: selections}}
@@ -518,7 +584,7 @@ defmodule AtlasTui.Console do
 
     valid =
       match?({:reply, %{name: :shell, effect: :complete}}, Protocol.classify(:boot, message)) and
-        message["env"] == env and message["spec"] == Protocol.version() and
+        message["env"] == env and
         text?(message["title"], 128) and text?(message["revision"], 128) and
         is_list(tabs) and length(tabs) in 1..64 and Enum.all?(tabs, &valid_tab?/1) and
         distinct?(tabs, "id") and distinct?(tabs, "to") and path?(message["initial_to"]) and
@@ -527,14 +593,18 @@ defmodule AtlasTui.Console do
 
     if valid,
       do:
-        {:ok, Map.take(message, ~w(title env spec revision tabs initial_to active_tab greeting))},
+        {:ok,
+         Map.take(
+           message,
+           ~w(title env spec revision tabs initial_to active_tab greeting)
+         )},
       else: {:error, "Invalid Console boot response"}
   end
 
   # The index pages a tab may open: the ones Control's shell serves as tabs
-  # (`AtlasControl.Shell`): what is assigned, a kind's list, the workers and the
-  # supervision screens (Open for you, Supervised by you; M3b P4).
-  @tab_pages [:home, :list, :workers, :open_for_you, :supervised_by_you]
+  # (`AtlasControl.Shell`): what is assigned, a kind's list, the machines, the workers and
+  # the supervision screens (Open for you, Supervised by you; M3b P4).
+  @tab_pages [:home, :list, :machines, :workers, :open_for_you, :supervised_by_you]
 
   defp valid_tab?(%{"id" => id, "label" => label, "to" => to} = tab) do
     text?(id, 64) and text?(label, 128) and path?(to) and
@@ -555,4 +625,12 @@ defmodule AtlasTui.Console do
       is_binary(value) and byte_size(value) <= limit and
         String.valid?(value) and String.trim(value) != "" and
         !String.match?(value, ~r/[\x00-\x1f\x7f]/)
+
+  @doc "Whether Control's contract `theirs` is newer than this build's."
+  def newer?(theirs) do
+    case is_binary(theirs) && Version.parse(theirs) do
+      {:ok, version} -> Version.compare(version, Version.parse!(Protocol.version())) == :gt
+      _ -> false
+    end
+  end
 end

@@ -4,15 +4,16 @@ defmodule AtlasControl.Shell do
   settings add), separate from page content. `m` is the model as Control serves it
   (`AtlasControl.Model.catalog/2`).
 
-  A tab opens `/` (what is assigned, `assigned: true`), a kind's list, the workers, or one
-  of the supervision screens (`/_open`, `/_supervised`) when the model's start page has
+  A tab opens `/` (what is assigned, `assigned: true`), a kind's list, the machines (or
+  the workers, deprecated), or one of the supervision screens (`/_open`, `/_supervised`) when the model's start page has
   it. Without a target, a client opens on the tab the shell names as its `default` (its
   id), when the client may see it; else on the first tab. A tab is in the "work" section
   (the default: what needs someone) or "browse" (reference); a browse tab may name its
   own key sequence (`key`, as "g s").
 
-  A client that is a fact of a kind the start's assigned relation points at is greeted (`greeting`), when the model words a greeting: its words with `{name}` the
-  viewer's name, as Session read it once at boot. An agent or a migration has none.
+  A client that is a fact of a kind the start's assigned relation points at is greeted
+  (`greeting`), when the model words a greeting: its words with `{name}` the viewer's
+  name, as Session read it once at boot. An agent or a migration has none.
   """
 
   alias AtlasControl.Pages
@@ -39,14 +40,16 @@ defmodule AtlasControl.Shell do
           tab["assigned"] != true or Pages.assigned_start?(m, by_kind)
         end)
         |> Enum.map(fn tab ->
+          route = Pages.route(tab["to"])
+
           Blocks.shell_tab(
             id: tab["id"],
             label: tab["label"],
             to: tab["to"],
             section: tab["section"] || "work",
             key: tab["key"],
-            icon: tab["icon"],
-            groups: groups(m, tab["to"])
+            icon: tab["icon"] || icon(m, route),
+            for_you: for_you?(route)
           )
         end)
 
@@ -54,19 +57,23 @@ defmodule AtlasControl.Shell do
         {:error, "Shell has no eligible configured tabs"}
       else
         with {:ok, initial} <- initial_target(target, m, tabs, default, resolve) do
-          # The tab whose page or one of its groups the client opens on.
-          active =
-            Enum.find(tabs, fn tab ->
-              within?(initial, tab["to"]) or
-                Enum.any?(tab["groups"] || [], &(&1["to"] == initial))
-            end)
+          # A group belongs to its list's tab, not a separate shell destination.
+          parent =
+            case Pages.route(initial) do
+              {:group, :assigned, _, _} -> "/"
+              {:group, screen, _, _} -> Pages.path({screen, nil})
+              _ -> nil
+            end
+
+          active = Enum.find(tabs, &(within?(initial, &1["to"]) or &1["to"] == parent))
 
           env = AtlasBus.environment()
           spec = Blocks.version()
-          greeting = greeting(m, by_kind, name)
+          name = viewer(m, by_kind, name)
+          greeting = greeting(m, name)
 
           # Navigation and request target do not change the revision. Configuration,
-          # actor-visible tab set, environment, contract version and greeting do.
+          # actor-visible tab set, environment, contract version, greeting and name do.
           revision =
             [
               title,
@@ -81,12 +88,13 @@ defmodule AtlasControl.Shell do
                   &1["section"],
                   &1["key"],
                   &1["icon"],
-                  &1["groups"]
+                  &1["for_you"]
                 ]
               )
             ]
-            # A shell without a greeting keeps the revision it had before there were any.
+            # A shell without a greeting or name keeps its earlier revision.
             |> Kernel.++(List.wrap(greeting))
+            |> Kernel.++(List.wrap(name))
             |> JSON.encode!()
             |> then(&:crypto.hash(:sha256, &1))
             |> Base.encode16(case: :lower)
@@ -100,7 +108,8 @@ defmodule AtlasControl.Shell do
              tabs: tabs,
              initial_to: initial,
              active_tab: active && active["id"],
-             greeting: greeting
+             greeting: greeting,
+             name: name
            )}
         end
       end
@@ -110,15 +119,24 @@ defmodule AtlasControl.Shell do
     end
   end
 
-  # The model's greeting with the viewer's name, for a viewer the start's assigned
-  # relation points at; nil without either. The name stays on one line, as a client
-  # draws it (a control character would make it refuse the whole shell).
-  defp greeting(m, by_kind, name) do
-    with %{} = rule <- Pages.assigned_rule(m),
-         words when is_binary(words) <- Map.get(rule, :greeting),
+  # The viewer's name, for a viewer the start's assigned relation points at; nil for any
+  # other (an agent, a migration). It stays on one line, as a client draws it (a control
+  # character would make it refuse the whole shell).
+  defp viewer(m, by_kind, name) do
+    with %{} <- Pages.assigned_rule(m),
          true <- text?(name, 512),
-         name = String.replace(name, ~r/[\x00-\x1f\x7f]+/, " "),
-         true <- Pages.assigned_start?(m, by_kind),
+         true <- Pages.assigned_start?(m, by_kind) do
+      String.replace(name, ~r/[\x00-\x1f\x7f]+/, " ")
+    else
+      _ -> nil
+    end
+  end
+
+  # The model's greeting with the viewer's name; nil without either.
+  defp greeting(_m, nil), do: nil
+
+  defp greeting(m, name) do
+    with words when is_binary(words) <- Map.get(Pages.assigned_rule(m), :greeting),
          text = String.replace(words, "{name}", name),
          true <- text?(text, 1_024) do
       text
@@ -133,7 +151,8 @@ defmodule AtlasControl.Shell do
       when is_list(tabs) and length(tabs) <= 64 ->
         default = shell["default"]
 
-        if text?(title, 128) and Map.keys(shell) -- ["title", "tabs", "default"] == [] and
+        if text?(title, 128) and
+             Map.keys(shell) -- ["title", "tabs", "default"] == [] and
              (is_nil(default) or text?(default, 64)),
            do: {:ok, title, tabs, default},
            else: {:error, "Invalid shell configuration"}
@@ -154,7 +173,8 @@ defmodule AtlasControl.Shell do
       case Pages.route(if(is_binary(to), do: to, else: "")) do
         :home -> tab["assigned"] == true and Pages.assigned_rule(m) != nil
         {:list, kind} -> Pages.kind?(m, kind) and text?(canonical_tab(to), 2_048)
-        {:worker_page, page, _} when page in [:workers, :health] -> tab["assigned"] != true
+        {:worker_page, :health, _} -> tab["assigned"] != true
+        {:machine_page, :machines, _} -> tab["assigned"] != true and Pages.machines(m) != nil
         {:open_for_you, _} -> tab["assigned"] != true and Pages.open_for_you_rule(m) != nil
         {:supervised_by_you, _} -> tab["assigned"] != true and Pages.supervised_rule(m) != nil
         _ -> false
@@ -175,7 +195,8 @@ defmodule AtlasControl.Shell do
       # A removed overview falls back; valid detail/form targets stay canonical.
       index? =
         route == :home or match?({:list, _}, route) or
-          match?({:worker_page, page, _} when page in [:workers, :health], route) or
+          match?({:worker_page, :health, _}, route) or
+          match?({:machine_page, :machines, _}, route) or
           screen?(route)
 
       configured? = Enum.any?(tabs, &(&1["to"] == canonical))
@@ -221,12 +242,18 @@ defmodule AtlasControl.Shell do
        do: target_path(route, kind, [kind, key, relation], m)
 
   defp canonical_target({:worker_page, page, params} = route, _m)
-       when page in [:workers, :health, :worker, :worker_guidance] do
-    keys = if page in [:workers, :health], do: [], else: [:machine, :worker, :turn, :attempt]
+       when page in [:health, :worker, :worker_guidance] do
+    keys = if page == :health, do: [], else: [:machine, :worker, :turn, :attempt]
 
     if Enum.all?(keys, &text?(params[&1], 2_048)),
       do: {:ok, Pages.path(route)},
       else: {:error, "Invalid worker execution route parameters"}
+  end
+
+  defp canonical_target({:machine_page, page, params} = route, _m) do
+    if page == :machines or text?(params[:machine], 2_048),
+      do: {:ok, Pages.path(route)},
+      else: {:error, "Invalid machine route parameters"}
   end
 
   defp canonical_target(_route, _m), do: {:ok, nil}
@@ -244,25 +271,21 @@ defmodule AtlasControl.Shell do
 
   defp canonical_tab(to), do: to |> Pages.route() |> Pages.path()
 
-  # The groups of the page a tab opens (`Pages.groups/2`), each with the page that shows
-  # only its items; nil when it has none.
-  defp groups(m, to) do
-    screen =
-      case Pages.route(to) do
-        :home -> :assigned
-        {screen, _} when screen in @screens -> screen
-        _ -> nil
-      end
+  # The icon of a tab whose model names none: a list's, its kind's (as on its rows); else
+  # one from the page it opens.
+  defp icon(m, {:list, kind}), do: Pages.kind_icon(m, kind)
+  defp icon(_m, :home), do: "assigned"
+  defp icon(_m, {:supervised_by_you, _}), do: "supervised"
+  defp icon(_m, {:open_for_you, _}), do: "open"
+  defp icon(_m, {:worker_page, _, _}), do: "workers"
+  defp icon(m, {:machine_page, _, _}), do: m |> Pages.machines() |> machine_icon(m)
+  defp icon(_m, _route), do: nil
 
-    case Pages.groups(m, screen) do
-      [] ->
-        nil
+  defp machine_icon(%{"kind" => kind}, m), do: Pages.kind_icon(m, kind)
+  defp machine_icon(_none, _m), do: nil
 
-      groups ->
-        for {key, label} <- groups,
-            do: Blocks.shell_group(label: label, to: Pages.path({:group, screen, key, nil}))
-    end
-  end
+  # Whether a tab's count is what waits for the viewer: what is assigned to them.
+  defp for_you?(route), do: route == :home
 
   defp screen?({screen, _}) when screen in @screens, do: true
   defp screen?(_route), do: false

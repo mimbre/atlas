@@ -153,7 +153,9 @@ defmodule AtlasAgent do
 
   @doc """
   One fact: `%{"key", "path", "title", "fields" => [[label, value]], "todo" => %{"title",
-  "fields"}` (only for its owner), "origins" =>
+  "fields"}` (only for its owner; a decision as `%{"title", "why", "failure", "options" =>
+  [%{"n", "text", "badge", "fields", "answer"}], "answers"}`, or its steps as `%{"title",
+  "why", "steps" => [%{"n", "lines"}], "answers"}`), "origins" =>
   %{label => %{"since", "by", "cause"}}, "lists" => [%{"title", "rows"}], "values" =>
   %{name => text}}`. `origins` holds the fact that set a field's value, for a link. `values`
   are what its change form holds, so exactly what was stored; empty when it has no change
@@ -162,25 +164,48 @@ defmodule AtlasAgent do
   def get(client, key) do
     with {:ok, page} <- Client.open(client, "/k/_/#{enc(key)}") do
       # The fact's own item; its owner's What to do part, when the client is the owner, is
-      # a second one (IS-Atlas-54), or a choice, which a line saying what to do may head.
+      # a second one (IS-Atlas-54), or a decision's options, or its instructions as steps.
       items =
         for %{"type" => "item", "props" => props} = b <- page["blocks"] || [],
             do: {b["id"], props}
 
       todo =
-        Enum.find_value(page["blocks"] || [], fn b ->
-          if b["type"] == "single_choice", do: b["props"]
-        end) || Enum.find_value(items, fn {id, props} -> id == "todo" && props end)
+        steps_of(page["blocks"] || []) || options_of(page["blocks"] || []) ||
+          Enum.find_value(items, fn {id, props} -> id == "todo" && props end)
 
-      case for({id, props} <- items, id != "todo", do: props) do
-        [item] ->
+      details = Enum.reject(items, fn {id, _props} -> id == "todo" end)
+
+      header =
+        Enum.find_value(page["blocks"] || [], fn
+          %{"type" => "header", "props" => %{"title" => title}} when is_binary(title) -> title
+          _ -> nil
+        end)
+
+      heading =
+        header ||
+          if(Enum.any?(page["blocks"] || [], &(&1["type"] == "panel")), do: page["title"])
+
+      anchor =
+        Enum.find(details, fn {id, _props} -> id == "item" end) ||
+          if(length(details) == 1, do: hd(details), else: if(heading, do: {nil, %{}}))
+
+      case anchor do
+        {_, item} ->
+          fields =
+            for {_id, props} <- details, field <- List.wrap(props["fields"]), do: field
+
+          title =
+            if heading && (length(details) != 1 or item["title"] in [nil, "", "Other details"]),
+              do: heading,
+              else: item["title"]
+
           # The change form holds the exact values; it answers at its path also for a kind
           # that offers no key to change it (one only the agent writes).
           values = edit_values(client, page["path"] <> "/edit")
 
           # The fact that set a value (a link): since, by, cause, by the field's label.
           origins =
-            for %{"origin" => %{} = origin} = pair <- item["fields"] || [],
+            for %{"origin" => %{} = origin} = pair <- fields,
                 into: %{},
                 do: {pair["label"], origin}
 
@@ -188,11 +213,12 @@ defmodule AtlasAgent do
            %{
              "key" => key,
              "path" => page["path"],
-             "title" => item["title"],
-             "fields" => Enum.map(item["fields"] || [], &[&1["label"], &1["value"]]),
+             "title" => title,
+             "fields" => pairs(fields),
              "origins" => origins,
              "lists" => lists(page),
-             "values" => values
+             "values" => values,
+             "more" => more(page)
            }
            |> then(&if(todo, do: Map.put(&1, "todo", todo_of(todo)), else: &1))}
 
@@ -202,13 +228,54 @@ defmodule AtlasAgent do
     end
   end
 
+  # A to-do as its steps (the page's `instruction` blocks), headed by its `header` and why
+  # (`text`), with its `answers`; nil without steps.
+  defp steps_of(blocks) do
+    of = fn type -> for %{"type" => ^type, "props" => props} <- blocks, do: props end
+
+    case of.("instruction") do
+      [] ->
+        nil
+
+      steps ->
+        %{
+          "title" => Enum.find_value(of.("header"), & &1["title"]),
+          "why" => Enum.find_value(of.("text"), & &1["text"]),
+          "steps" => steps,
+          "answers" => Enum.flat_map(of.("answers"), & &1["answers"])
+        }
+    end
+  end
+
+  # A decision as its options (the page's `option` blocks), headed by its `header`, why
+  # and what went wrong (`text`, role error), with its other `answers`; nil without options.
+  defp options_of(blocks) do
+    of = fn type -> for %{"type" => ^type, "props" => props} <- blocks, do: props end
+    {failure, why} = Enum.split_with(of.("text"), &(&1["role"] == "error"))
+
+    case of.("option") do
+      [] ->
+        nil
+
+      options ->
+        %{
+          "title" => Enum.find_value(of.("header"), & &1["title"]),
+          "why" => Enum.find_value(why, & &1["text"]),
+          "failure" => Enum.find_value(failure, & &1["text"]),
+          "options" => options,
+          "answers" => Enum.flat_map(of.("answers"), & &1["answers"])
+        }
+    end
+  end
+
   # What to do, as the page words it: its title and its fields.
-  defp todo_of(%{"options" => _, "revision" => _} = choice), do: choice
+  defp todo_of(%{"options" => _} = decision), do: decision
+  defp todo_of(%{"steps" => _} = steps), do: steps
 
   defp todo_of(todo),
     do: %{
       "title" => todo["title"],
-      "fields" => Enum.map(todo["fields"] || [], &[&1["label"], &1["value"]])
+      "fields" => pairs(todo["fields"])
     }
 
   @doc """
@@ -350,30 +417,41 @@ defmodule AtlasAgent do
 
   @doc "The contract's fields of a block (its `type`, a string) or of a model (an atom); nil when unknown."
   def fields(block) when is_binary(block), do: @blocks[block]
+
   def fields(model), do: @models[model]
 
-  @doc "The actions Control offers on `page`: every `action` its blocks hold, in order."
-  def actions(page), do: found(page, :action)
+  # Label-value pairs as `[label, value]`, texts only: an entry or value of another shape
+  # (a newer Control's) is left out, never a crash (D-0105).
+  defp pairs(fields) when is_list(fields) do
+    for %{} = pair <- fields,
+        do: [text(pair["label"]), text(pair["value"])]
+  end
 
-  @doc """
-  The actions Control offers on `page`, as `actions/1`; one that opens a fact's secondary
-  menu (the contract's `more` page, its More…) holds that menu's actions (`"more"`).
-  """
-  def actions(client, page) do
-    for action <- actions(page) do
-      with {:ok, :more, _} <- AtlasBFF.Paths.match(@contract.pages, action["to"]),
-           {:ok, menu} <- page(client, action["to"]) do
-        Map.put(action, "more", actions(menu))
-      else
-        _ -> action
-      end
-    end
+  defp pairs(_fields), do: []
+
+  defp text(value) when is_binary(value), do: value
+  defp text(_value), do: nil
+
+  # Blocks of a type this client does not know (a newer Control's, D-0105), in plain
+  # words: `[%{"title", "lines"}]`, those that say nothing in words left out.
+  defp more(page) do
+    for %{"type" => type} = block <- page["blocks"] || [],
+        is_binary(type) and not Map.has_key?(@blocks, type),
+        {title, lines} = AtlasBFF.Targets.Client.plain(block["props"]),
+        title != nil or lines != [],
+        do: %{"title" => title, "lines" => lines}
   end
 
   @doc """
+  The actions Control offers on `page`: every `action` its blocks hold and every answer
+  (`panel_answer`: an option's Choose, Decline, Ask, …), in order. An answer
+  is the page's action of its key, as the TUI takes it: its `submit_to`, or its page.
+  """
+  def actions(page), do: found(page, :offered)
+
+  @doc """
   Do the action labelled (or keyed) `name` on the page at `at` (a key or a path), as the
-  TUI does; one the page offers under its More… is done as well, when the page offers
-  none by that name itself. An action with a `submit_to` is submitted; otherwise its page
+  TUI does. An action with a `submit_to` is submitted; otherwise its page
   is opened, and the one call that page offers (a form's `submit_to`, a confirm's
   `confirm_to`) is submitted with its inputs' values, `values` (input name to text)
   replacing them. A page that offers no call is answered as it is; so is any page when
@@ -381,7 +459,7 @@ defmodule AtlasAgent do
   """
   def act(client, at, name, values, submit? \\ true) do
     with {:ok, page} <- page(client, at),
-         {:ok, action} <- action(page, actions(client, page), name) do
+         {:ok, action} <- action(page, actions(page), name) do
       if action["submit_to"] && submit? do
         submitted(Client.submit(client, action["submit_to"], values))
       else
@@ -401,36 +479,16 @@ defmodule AtlasAgent do
     end
   end
 
-  # The one action by `name` among those offered, else among those under a More….
+  # The one action by `name` among those offered.
   defp action(page, offered, name) do
-    named = &(name in [&1["label"], &1["key"]])
-    under = Enum.flat_map(offered, &(&1["more"] || []))
-
-    case Enum.filter(offered, named) do
+    case Enum.filter(offered, &(name in [&1["label"], &1["key"]])) do
       [action] ->
         {:ok, action}
 
-      [] when under != [] ->
-        case Enum.filter(under, named) do
-          [action] -> {:ok, action}
-          _ -> not_offered(page, offered, name)
-        end
-
       _ ->
-        not_offered(page, offered, name)
+        labels = Enum.map_join(offered, ", ", &inspect(&1["label"]))
+        {:error, "#{page["path"]} offers no single action #{inspect(name)}; it offers #{labels}"}
     end
-  end
-
-  defp not_offered(page, offered, name) do
-    labels =
-      Enum.map_join(offered, ", ", fn a ->
-        case a["more"] do
-          nil -> inspect(a["label"])
-          more -> "#{inspect(a["label"])} (#{Enum.map_join(more, ", ", &inspect(&1["label"]))})"
-        end
-      end)
-
-    {:error, "#{page["path"]} offers no single action #{inspect(name)}; it offers #{labels}"}
   end
 
   # What a block offers to submit: each call among its own fields, with the inputs it holds.
@@ -473,6 +531,7 @@ defmodule AtlasAgent do
         do: value
   end
 
+  defp of(t, value, :offered) when t in [:action, :panel_answer] and is_map(value), do: [value]
   defp of(type, value, type) when is_map(value), do: [value]
 
   defp of({:list, t}, values, type) when is_list(values),

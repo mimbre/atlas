@@ -52,10 +52,10 @@ defmodule AtlasRuntime.Sandbox.HomeLayout do
               "sources",
               "local-source",
               "bases",
-              "update.lock",
-              "update.log",
+              # A supervised upgrade's update command (IS-Atlas-26): its record, lock and log.
               "update.json",
-              "upgrade.json"
+              "update.lock",
+              "update.log"
             ]
 
   # The atomic-write temps in the home, in sensitiveHomeNames' order (codex.go:181-182): the
@@ -72,7 +72,8 @@ defmodule AtlasRuntime.Sandbox.HomeLayout do
     "mode.json.tmp",
     "clients.json.tmp",
     "update.json.tmp",
-    "upgrade.json.tmp"
+    "update.lock.tmp",
+    "update.log.tmp"
   ]
 
   # The managed repositories' worker directories (siblingWorkerGlobs, codex.go:224-258).

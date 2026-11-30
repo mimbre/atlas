@@ -2,7 +2,10 @@ defmodule AtlasTui.Interactions do
   @moduledoc """
   Console operations from the current BFF projection. Contract owns validation,
   binding selection and action identity. The renderer adds local focus and shell
-  revision checks to reject captured events after its own state changes.
+  revision checks to reject captured events after its own state changes. On a page of
+  decision options, ↑/↓ select an option and Enter answers it with the option's own key; on
+  a page with a panel, ↑/↓ select its item (Enter opens it); on a page with instructions,
+  ↑/↓ select a command, `c` copies it and `y` all of them.
   """
   alias AtlasTui.{Blocks, Console, Legend, Model}
   alias AtlasBFFContract.Console, as: Contract
@@ -53,14 +56,28 @@ defmodule AtlasTui.Interactions do
         legend: if(projection && page["path"] == model.path, do: model.console.legend, else: nil)
     }
 
+    {%{model | console: console}, content(page)}
+  end
+
+  @doc "What of `page` is drawn: its blocks and markup but those the Console presents itself."
+  def content(page) do
     names = Contract.presentation_names()
 
-    content =
-      page
-      |> Map.put("blocks", Enum.reject(page["blocks"] || [], &(&1["type"] in names.blocks)))
-      |> Map.put("markup", Enum.reject(page["markup"] || [], &(&1["kind"] in names.markup)))
+    page
+    |> Map.put("blocks", Enum.reject(page["blocks"] || [], &(&1["type"] in names.blocks)))
+    |> Map.put("markup", Enum.reject(page["markup"] || [], &(&1["kind"] in names.markup)))
+  end
 
-    {%{model | console: console}, content}
+  @doc "The name of the operation `key` resolves to on this page now, or nil."
+  def operation(%{console: %{projection: nil}}, _key), do: nil
+
+  def operation(model, key) do
+    with {:ok, event} <- Contract.capture(model.console.projection, token(key), current(model)),
+         {:ok, action} <- Contract.resolve(model.console.projection, event, current(model)) do
+      action["props"]["operation"]["name"]
+    else
+      _ -> nil
+    end
   end
 
   def active(model), do: active_for(model, context(model))
@@ -179,11 +196,79 @@ defmodule AtlasTui.Interactions do
       _ ->
         model = put_in(model.console.key_buffer, "")
 
-        if prefix?(model, key),
-          do: {put_in(model.console.key_prefix, elem(key, 1)), []},
-          else: direct_key(model, key)
+        cond do
+          choice = choice_key(model, key) || panel_key(model, key) -> choice
+          command = command_key(model, key) -> command
+          prefix?(model, key) -> {put_in(model.console.key_prefix, elem(key, 1)), []}
+          true -> direct_key(model, key)
+        end
     end
   end
+
+  # A page of decision options (`option` blocks): the arrows move the selection among them
+  # (from the first) and never answer; Enter answers the selected option exactly as its
+  # key does, through the action Control projects for that key (a decline's opens its note
+  # form); a key Control does not project does nothing.
+  defp choice_key(model, key) when key in [:up, :down, :enter] do
+    with "browse" <- context(model),
+         [_ | _] = options <- Model.options(model) do
+      at = Model.chosen(options, model.choice)
+
+      case key do
+        :enter ->
+          dispatch(model, capture(model, {:char, Enum.at(options, at).answer.key}))
+
+        move ->
+          to = (at + if(move == :up, do: -1, else: 1)) |> max(0) |> min(length(options) - 1)
+          {%{model | choice: Enum.at(options, to).answer.key}, []}
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp choice_key(_model, _key), do: nil
+
+  # A page with a panel with items: the arrows move the selection; Enter opens the
+  # selected item's page.
+  defp panel_key(model, key) when key in [:up, :down, :enter] do
+    with "browse" <- context(model),
+         %Blocks.Panel{} = panel <- Model.panel(model),
+         [_ | _] = choices <- Model.panel_choices(panel) do
+      at = Model.panel_chosen(panel, model.choice)
+
+      case {key, Enum.at(choices, at)} do
+        {:enter, %Blocks.PanelItem{to: to}} ->
+          Console.open(model, to)
+
+        {move, _} ->
+          to = (at + if(move == :up, do: -1, else: 1)) |> max(0) |> min(length(choices) - 1)
+          {%{model | choice: Enum.at(choices, to).key}, []}
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp panel_key(_model, _key), do: nil
+
+  # A page with instructions: the arrows move the one selection among their commands, c
+  # copies the selected one, y all of them; the TUI says so.
+  defp command_key(model, key) when key in [:up, :down] do
+    if context(model) == "browse" and Model.commands(model) != [],
+      do: {Model.move_command(model, if(key == :up, do: -1, else: 1)), []}
+  end
+
+  defp command_key(model, {:char, char}) when char in ["c", "y"] do
+    with "browse" <- context(model),
+         text when is_binary(text) <- Model.copy(model, char) do
+      {%{model | notice: %{tone: "ok", text: "copied"}}, [{:copy, text}]}
+    else
+      _ -> nil
+    end
+  end
+
+  defp command_key(_model, _key), do: nil
 
   # Whether `key` starts an action's two-key sequence; a single-key action on the
   # same character keeps it.

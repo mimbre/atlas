@@ -6,6 +6,8 @@ defmodule RelaDSL.Control.Model do
     * `shell(settings)`: the title and tabs of the native shell (`shell`), with the tabs
       the environment's settings add (`"tabs"`), and the id of the tab a client opens
       on without a target (`"default"`, when the shell names one); nil without `shell`;
+    * `machines/0`: the names of the machines a Runtime runs work on (`machines`), as
+      written, string-keyed; nil without `machines`;
     * `start_page/0`: what a client opens on (`start_page`): `assigned` (what is assigned
       to it; its `greeting`, nil or the words a client greets its viewer with, `{name}`
       its name), `open` (open work, for everyone), `open_for_you` (the supervised spans a
@@ -52,6 +54,9 @@ defmodule RelaDSL.Control.Model do
       @doc "The native shell: its title and tabs, with the tabs `settings` add; nil without one."
       def shell(settings),
         do: RelaDSL.Control.Rules.shell(unquote(Macro.escape(d["shell"])), settings)
+
+      @doc "The names of the machines a Runtime runs work on; nil without `machines`."
+      def machines, do: unquote(Macro.escape(d["machines"]))
 
       @doc "What a client opens on: what is assigned to it, open work and the start actions."
       def start_page,
@@ -234,6 +239,7 @@ defmodule RelaDSL.Control.Model do
         name: kind,
         label: singular(spec, kind),
         plural: plural(spec, kind),
+        icon: if(is_binary(spec["icon"]), do: spec["icon"]),
         about: spec["description"],
         top: kind not in children and spec["top"] != false,
         newest_first: spec["order"] == "newest",
@@ -281,8 +287,14 @@ defmodule RelaDSL.Control.Model do
           end,
         agent: spec["agent"],
         delete_error: if(is_binary(spec["delete_error"]), do: spec["delete_error"]),
+        page: if(is_map(spec["page"]), do: spec["page"]),
         hidden: state_fields(presenters, kind),
-        presented: Enum.any?(presenters, &(&1["kind"] == kind))
+        decision_options: spec["decision_options"],
+        presented: Enum.any?(presenters, &(&1["kind"] == kind)),
+        # Whom its decider may delegate it to (a Delegate's other person): the kinds the
+        # relation its single choice names as the delegating one points at.
+        delegate_kinds:
+          get_in(relations, [get_in(spec, ["decision_options", "delegated"]) || "", "to"]) || []
       }
     end
   end
@@ -317,6 +329,7 @@ defmodule RelaDSL.Control.Model do
         settable: not Map.has_key?(prop, "set_by"),
         set_by: prop["set_by"],
         multiline: prop["multiline"] == true,
+        syntax: prop["syntax"],
         url: prop["format"] == "url" or get_in(types, [prop["type"], "format"]) == "url",
         cause:
           case prop["cause"] do
@@ -330,7 +343,11 @@ defmodule RelaDSL.Control.Model do
 
   defp relation(name, rel) do
     actions = rel["actions"] || %{}
-    pair = fn op -> with %{"label" => l, "key" => k} <- actions[op], do: %{label: l, key: k} end
+
+    pair = fn op ->
+      with %{"label" => l, "key" => k} = a <- actions[op],
+           do: %{label: l, key: k, help: a["help"]}
+    end
 
     %{
       name: name,
@@ -356,6 +373,7 @@ defmodule RelaDSL.Control.Model do
             %{
               label: change["label"],
               key: change["key"],
+              help: change["help"],
               with: List.wrap(change["with"]),
               cause: change["cause"]
             }
@@ -534,7 +552,15 @@ defmodule RelaDSL.Control.Model do
 
   defp form(_d, _kind, spec, :create) do
     rule = create_rule(spec)
-    %{ask: rule.ask, defaults: rule.defaults, made_from: rule.from, decides: nil}
+
+    %{
+      ask: rule.ask,
+      defaults: rule.defaults,
+      made_from: rule.from,
+      decides: nil,
+      producer: rule.producer,
+      proposer: rule.proposer
+    }
   end
 
   defp form(_d, _kind, spec, :edit) do
@@ -568,7 +594,14 @@ defmodule RelaDSL.Control.Model do
           nil
       end
 
-    %{ask: ask, defaults: %{}, made_from: made_from, decides: decides}
+    %{
+      ask: ask,
+      defaults: %{},
+      made_from: made_from,
+      decides: decides,
+      producer: nil,
+      proposer: nil
+    }
   end
 
   defp ordered(spec, primary) do
@@ -600,7 +633,11 @@ defmodule RelaDSL.Control.Model do
       digits: get_in(rule, ["id", "digits"]) || 2,
       first: get_in(rule, ["id", "first"]) || 1,
       from: get_in(rule, ["id", "from"]),
-      defaults: rule["defaults"] || %{}
+      defaults: rule["defaults"] || %{},
+      # The relation the create links to who puts the fact in (IS-Atlas-70), or nil.
+      producer: rule["producer"],
+      # The relation the create links to the person who proposes it (D-0106), or nil.
+      proposer: rule["proposer"]
     }
   end
 
@@ -638,7 +675,13 @@ defmodule RelaDSL.Control.Model do
       described:
         for(
           %{"key" => key, "label" => label, "to" => to} = described <- spec["actions"] || [],
-          do: %{key: key, label: label, to: to, when: described["when"] || %{}}
+          do: %{
+            key: key,
+            label: label,
+            to: to,
+            help: described["help"],
+            when: described["when"] || %{}
+          }
         )
     }
   end
@@ -658,8 +701,11 @@ defmodule RelaDSL.Control.Model do
 
     restart =
       case words["restart"] do
-        %{"label" => label, "key" => key} -> %{label: to_text(label), key: to_text(key)}
-        _ -> nil
+        %{"label" => label, "key" => key} = r ->
+          %{label: to_text(label), key: to_text(key), help: r["help"]}
+
+        _ ->
+          nil
       end
 
     for p <- Enum.reverse(presenters), into: %{} do
@@ -673,6 +719,8 @@ defmodule RelaDSL.Control.Model do
          restart_by: Map.new(p["flows"] || [], &{&1["name"], &1["restart_by"] || []}),
          inputs: inputs,
          decision_options: get_in(d, ["entities", p["subject"], "decision_options"]),
+         # Per state of its work, the panel its owner decides in (`panel`), as written.
+         panels: get_in(d, ["entities", p["subject"], "panel"]) || %{},
          words: %{
            title: to_text(words["title"]),
            why: to_text(words["why"]),
