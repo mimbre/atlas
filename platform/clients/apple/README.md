@@ -31,6 +31,7 @@ active inbox occurrences and marks that captured set viewed after two seconds. N
 the app becoming inactive, minimising or hiding the window cancel the pending mark.
 macOS window occlusion is window-wide: a partially covered subject can still count as visible.
 Read state remains Control's.
+The visibility lifecycle follows each loaded subject, including changes between pages.
 
 
 The Mac sidebar contains only top-level destinations. The current index page's Control
