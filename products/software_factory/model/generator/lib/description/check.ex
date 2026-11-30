@@ -1106,7 +1106,8 @@ defmodule RelaDSL.Description.Check do
   defp only_target(_ctx, _spec, nil, _path), do: []
 
   defp only_target(ctx, spec, only, path) do
-    keys(only, ~w(error also delegated), path) ++
+    keys(only, ~w(error also delegated fields fields_error senders sender_error), path) ++
+      target_fields(ctx, spec, only, path ++ ["fields"]) ++
       case is_map(only) && only["delegated"] do
         nil ->
           []
@@ -1136,6 +1137,16 @@ defmodule RelaDSL.Description.Check do
           )
       end
   end
+
+  # The fields only the target sets are fields of the kinds the relation starts at.
+  defp target_fields(ctx, spec, %{"fields" => fields}, path) do
+    for name <- List.wrap(fields),
+        kind <- spec["from"] || [],
+        problem <- field(ctx, kind, name, path),
+        do: problem
+  end
+
+  defp target_fields(_ctx, _spec, _only, _path), do: []
 
   defp actions(ctx, spec, actions, path) do
     keys(actions, ~w(set remove change), path) ++
