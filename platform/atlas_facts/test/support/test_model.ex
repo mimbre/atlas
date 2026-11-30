@@ -49,6 +49,20 @@ defmodule AtlasFacts.TestModel do
     end
   end
 
+  @doc "Compile a separate boundary target for an already compiled neutral test model."
+  def boundary(model) do
+    target = AtlasFactsBoundary.Contract.target(model)
+
+    body =
+      AtlasFactsBoundary.Generator.body(
+        model.rela_schema(),
+        AtlasFactsBoundary.Contract.selection()
+      )
+
+    Module.create(target, body, Macro.Env.location(__ENV__))
+    target
+  end
+
   @doc "A description split into rela's schema and the model's additions: `{schema, additions}`."
   def split(description) do
     entities = description["entities"] || %{}
