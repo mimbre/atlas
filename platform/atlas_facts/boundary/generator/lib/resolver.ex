@@ -1,4 +1,4 @@
-defmodule AtlasFactsBoundary.Generator do
+defmodule AtlasFactsBoundary.Generator.Resolver do
   @moduledoc """
   Compile the Facts ingress contract against a composition's served schema. The generated
   resolver names each collection, and its metadata describes kinds, properties and

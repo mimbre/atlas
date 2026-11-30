@@ -14,6 +14,7 @@ defmodule AtlasFacts.TestModel do
   rela's part, never a hand-written stand-in of it.
   """
 
+  alias AtlasFactsBoundary.Generator.Resolver
   alias RelaDSL.Facts.Served
 
   # What rela's schema holds; everything else is the model's.
@@ -35,7 +36,10 @@ defmodule AtlasFacts.TestModel do
 
     served = Served.of(schema)
     target = AtlasFactsBoundary.Contract.target(env.module)
-    body = AtlasFactsBoundary.Generator.body(served, AtlasFactsBoundary.Contract.selection())
+
+    body =
+      Resolver.body(served, AtlasFactsBoundary.Contract.selection())
+
     Module.create(target, body, Macro.Env.location(env))
 
     flow_runtime =
@@ -44,7 +48,7 @@ defmodule AtlasFacts.TestModel do
     quote do
       @external_resource unquote(
                            Path.expand(
-                             "../../boundary/generator/lib/atlas_facts_boundary/generator.ex",
+                             "../../boundary/generator/lib/resolver.ex",
                              __DIR__
                            )
                          )
@@ -60,7 +64,7 @@ defmodule AtlasFacts.TestModel do
     target = AtlasFactsBoundary.Contract.target(model)
 
     body =
-      AtlasFactsBoundary.Generator.body(
+      Resolver.body(
         model.rela_schema(),
         AtlasFactsBoundary.Contract.selection()
       )
