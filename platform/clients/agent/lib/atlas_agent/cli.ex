@@ -291,12 +291,15 @@ defmodule AtlasAgent.CLI do
   defp show({:list, rows}, true), do: json(rows, 0)
   defp show({:help, kinds, _usage?}, true), do: json(kinds, 0)
   defp show({:deleted, key}, true), do: json(%{"deleted" => key}, 0)
+
   defp show({:deleted, key}, false) do
     IO.puts("Deleted #{key}.")
     0
   end
+
   defp show({:tools, tools}, true), do: json(tools, 0)
   defp show({:plan, plan}, true), do: json(plan, 0)
+
   defp show({:tools, tools}, false) do
     IO.puts(tools_text(tools))
     0

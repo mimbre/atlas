@@ -153,6 +153,10 @@ defmodule AtlasBFF.Targets.Protocol do
 
   @doc false
   def payload!(models, nil, props), do: model!(models, "payload", [], props)
+
+  def payload!(models, :values, props) when is_list(props),
+    do: value!(models, {:map, :string}, Map.new(props))
+
   def payload!(models, :values, props), do: value!(models, {:map, :string}, props)
   def payload!(models, name, props), do: model!(models, name, Map.fetch!(models, name), props)
 
