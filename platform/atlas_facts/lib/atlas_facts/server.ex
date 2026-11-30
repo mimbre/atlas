@@ -160,7 +160,7 @@ defmodule AtlasFacts.Server do
       cache: rela,
       ledger: Ledger.open(dir),
       links: Links.open(dir),
-      boundary: Module.concat([AtlasFactsBoundary.Targets | Module.split(model)]),
+      boundary: AtlasFacts.Boundary.resolver(model),
       model: model,
       description: schema,
       actors: Keyword.get_lazy(opts, :actors, &AtlasBus.Actors.configured/0),
@@ -1159,13 +1159,26 @@ defmodule AtlasFacts.Server do
   defp read(state, @page, _content),
     do: {answered("page reads require a bounded list of reads of described kinds"), state}
 
+  defp read(state, kind, %{"key" => key, "plain" => true} = content) do
+    case plain_collection(state, kind) do
+      {:ok, plural, state} ->
+        answer = read_plain(state, kind, plural, key)
+
+        {if(content["presentation"] == true, do: present(state, kind, answer), else: answer),
+         state}
+
+      {:error, :unavailable, state} ->
+        {read_error(:unavailable), state}
+
+      {:error, reason, state} ->
+        {%{"error" => reason, "error_kind" => "answered"}, state}
+    end
+  end
+
   defp read(state, kind, content) do
     with {:ok, spec, state} <- kind_spec(state, kind) do
       answer =
         case content do
-          %{"key" => key, "plain" => true} ->
-            read_plain(state, kind, spec, key)
-
           %{"key" => key} ->
             read_one(state, kind, spec, key, content["incoming"] != false)
 
@@ -1180,6 +1193,23 @@ defmodule AtlasFacts.Server do
     else
       {:error, :unavailable, state} -> {read_error(:unavailable), state}
       {:error, reason, state} -> {%{"error" => reason, "error_kind" => "answered"}, state}
+    end
+  end
+
+  defp plain_collection(%{description: description, boundary: target} = state, kind)
+       when not is_nil(description) and not is_nil(target) do
+    case target.collection(kind) do
+      :not_described -> plain_collection_from_description(state, kind)
+      plural -> {:ok, plural, state}
+    end
+  end
+
+  defp plain_collection(state, kind), do: plain_collection_from_description(state, kind)
+
+  defp plain_collection_from_description(state, kind) do
+    case kind_spec(state, kind) do
+      {:ok, spec, state} -> {:ok, spec["plural"], state}
+      error -> error
     end
   end
 
@@ -1437,13 +1467,10 @@ defmodule AtlasFacts.Server do
 
   # Only the fact, as rela has it, with its links: one call to rela, for a reader that
   # needs no progress, completion or what points at it (Flow walking up to the parents).
-  defp read_plain(state, kind, spec, key) do
+  defp read_plain(state, kind, plural, key) do
     Deps.key(kind, key)
 
-    result =
-      state.boundary.facts_read_one(kind, key, spec["plural"], fn plural, id ->
-        Rela.get(state.rela, plural, id)
-      end)
+    result = Rela.get(state.rela, plural, key)
 
     case result do
       {:ok, fact} -> %{"fact" => wire(state, kind, fact)}

@@ -3,6 +3,41 @@ defmodule AtlasFactsTest do
 
   alias AtlasBus.Envelope
   alias AtlasFacts.FakeRela
+  alias AtlasFacts.Workshops.Asked
+
+  defmodule Stale do
+    defdelegate rela_schema(), to: AtlasFacts.Workshop
+    defdelegate check(kind, change, actor, lookup), to: AtlasFacts.Workshop
+    defdelegate with_change(kind, change, lookup), to: AtlasFacts.Workshop
+    defdelegate derived(kind, facts, lookup), to: AtlasFacts.Workshop
+    defdelegate run_mapping(), to: AtlasFacts.Workshop
+    defdelegate presentation(), to: AtlasFacts.Workshop
+    defdelegate connector(kind), to: AtlasFacts.Workshop
+    defdelegate turn(), to: AtlasFacts.Workshop
+    defdelegate guidance(), to: AtlasFacts.Workshop
+  end
+
+  defmodule Missing do
+    defdelegate rela_schema(), to: Stale
+    defdelegate check(kind, change, actor, lookup), to: Stale
+    defdelegate with_change(kind, change, lookup), to: Stale
+    defdelegate derived(kind, facts, lookup), to: Stale
+    defdelegate run_mapping(), to: Stale
+    defdelegate presentation(), to: Stale
+    defdelegate connector(kind), to: Stale
+    defdelegate turn(), to: Stale
+    defdelegate guidance(), to: Stale
+  end
+
+  defmodule :"Elixir.AtlasFactsBoundary.Targets.AtlasFactsTest.Stale" do
+    def collections do
+      AtlasFacts.Workshop.rela_schema()["entities"]
+      |> Map.new(fn {kind, spec} -> {kind, spec["plural"]} end)
+      |> Map.put("widget", "old-widgets")
+    end
+
+    def collection(_kind), do: raise("stale resolver was used")
+  end
 
   @moduletag :tmp_dir
 
@@ -49,18 +84,33 @@ defmodule AtlasFactsTest do
     {reply.class, answer, reply.position}
   end
 
-  test "the composed read boundary selects the model and serves a plain fact" do
+  test "the composed read boundary selects the model and serves a plain fact", %{server: server} do
     target = AtlasFactsBoundary.Contract.target(AtlasFacts.Workshop)
     boundary = target.facts_boundary()
     assert boundary.kinds["widget"].plural == "widgets"
     assert boundary.kinds["widget"].fields["title"]["type"] == "string"
     assert boundary.kinds["widget"].relations["made_by"]["to"] == ["maker"]
-    reader = fn plural, key -> {plural, key} end
-    assert {"renamed", "W-1"} = target.facts_read_one("widget", "W-1", "renamed", reader)
-    assert {"new-kinds", "N-1"} = target.facts_read_one("new_kind", "N-1", "new-kinds", reader)
+    assert target.collection("widget") == "widgets"
+    assert target.collection("new_kind") == :not_described
     refute Map.has_key?(boundary.kinds["widget"].relations, "of_widget")
 
     assert {"stored", _, _} = fact("create", "W-boundary", %{"title" => "Boundary"})
+    assert :sys.get_state(server).boundary == target
+
+    caller = self()
+    tracer = spawn(fn -> receive do: (event -> send(caller, event)) end)
+    :erlang.trace_pattern({target, :collection, 1}, true, [:local])
+    :erlang.trace(caller, true, [:call, {:tracer, tracer}])
+
+    answer =
+      try do
+        answer = read("widget", %{"key" => "W-boundary", "plain" => true})
+        assert_receive {:trace, ^caller, :call, {^target, :collection, ["widget"]}}
+        answer
+      after
+        :erlang.trace(caller, false, [:call])
+        :erlang.trace_pattern({target, :collection, 1}, false, [:local])
+      end
 
     assert %{
              "fact" => %{
@@ -70,14 +120,26 @@ defmodule AtlasFactsTest do
                "version" => version
              },
              "position" => position
-           } =
-             read("widget", %{"key" => "W-boundary", "plain" => true})
+           } = answer
 
     assert is_map(links)
     assert version != nil
     assert is_integer(position)
     assert %{"fact" => nil} = read("widget", %{"key" => "W-missing", "plain" => true})
     assert %{"error" => _} = read("unknown", %{"key" => "x", "plain" => true})
+  end
+
+  test "a missing or stale target keeps the existing read path", %{rela: rela, dir: dir} do
+    for {model, key} <- [{Missing, "W-missing-target"}, {Stale, "W-stale-target"}] do
+      server = restart(rela, dir, model)
+      assert :sys.get_state(server).boundary == nil
+      assert {"stored", _, _} = fact("create", key, %{"title" => "Still readable"})
+
+      assert %{"fact" => %{"values" => %{"title" => "Still readable"}}} =
+               read("widget", %{"key" => key, "plain" => true})
+
+      assert %{"error" => _} = read("unknown", %{"key" => "x", "plain" => true})
+    end
   end
 
   test "a fact is stored once and answered with stored and a position", %{rela: rela} do
@@ -386,10 +448,10 @@ defmodule AtlasFactsTest do
     rela: rela,
     dir: dir
   } do
-    restart(rela, dir, AtlasFacts.Workshops.Asked)
+    restart(rela, dir, Asked)
 
     %{"description" => description} = read("_description")
-    assert description == AtlasFacts.Workshops.Asked.rela_schema()
+    assert description == Asked.rela_schema()
     refute Map.has_key?(description["entities"]["widget"], "create")
     assert description["entities"]["widget"]["plural"] == "widgets"
     refute Map.has_key?(description, "_about")

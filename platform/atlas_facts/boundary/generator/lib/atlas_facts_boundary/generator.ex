@@ -1,19 +1,21 @@
 defmodule AtlasFactsBoundary.Generator do
   @moduledoc """
   Compile the Facts ingress contract against a composition's served schema. The generated
-  operation selects the model's collection and invokes the store's reader; its metadata
-  describes kinds, properties and outgoing relations. When the live description differs,
-  it uses that description's collection without refusing or discarding stored values.
+  resolver names each collection, and its metadata describes kinds, properties and
+  outgoing relations. Facts enables the resolver only when its collections match the
+  configured model, otherwise its existing description lookup remains authoritative.
   """
 
   def body(schema, %{operation: :read_one, kinds: :all, fields: :all, relations: :all}) do
-    kinds = kinds(schema["entities"] || %{}, schema["relations"] || %{})
+    entities = schema["entities"] || %{}
+    kinds = kinds(entities, schema["relations"] || %{})
+
+    collections = collections(entities)
 
     clauses =
-      for {kind, %{plural: plural}} <- kinds do
+      for {kind, plural} <- collections do
         quote do
-          def facts_read_one(unquote(kind), key, unquote(plural), reader),
-            do: reader.(unquote(plural), key)
+          def collection(unquote(kind)), do: unquote(plural)
         end
       end
 
@@ -23,10 +25,9 @@ defmodule AtlasFactsBoundary.Generator do
       @doc "The composed kinds, fields, types and outgoing relations of the Facts read."
       def facts_boundary, do: unquote(Macro.escape(boundary))
 
-      @doc false
+      def collections, do: unquote(Macro.escape(collections))
       unquote_splicing(clauses)
-
-      def facts_read_one(_kind, key, plural, reader), do: reader.(plural, key)
+      def collection(_kind), do: :not_described
     end
   end
 
@@ -52,6 +53,10 @@ defmodule AtlasFactsBoundary.Generator do
         Macro.to_string(target(schema, selection, module)) <> "\n"
 
     File.write!(Path.join(directory, name <> ".ex"), source)
+  end
+
+  defp collections(entities) do
+    for {kind, %{"plural" => plural}} <- entities, into: %{}, do: {kind, plural}
   end
 
   defp kinds(entities, relations) do

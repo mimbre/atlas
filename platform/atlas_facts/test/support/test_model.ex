@@ -42,6 +42,12 @@ defmodule AtlasFacts.TestModel do
       if description["flow_runtime"], do: %{"flow_runtime" => description["flow_runtime"]}
 
     quote do
+      @external_resource unquote(
+                           Path.expand(
+                             "../../boundary/generator/lib/atlas_facts_boundary/generator.ex",
+                             __DIR__
+                           )
+                         )
       unquote(RelaDSL.Facts.Model.body(schema, extension, flow_runtime))
 
       def guidance, do: unquote(Macro.escape(extension["guidance"]))
