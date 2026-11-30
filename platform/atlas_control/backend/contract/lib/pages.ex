@@ -18,8 +18,16 @@ defmodule AtlasBFFContract.Pages do
       defpage :open_for_you_group, "/_open/:subflow/:span"
       defpage :supervised_by_you, "/_supervised"
       defpage :supervised_by_you_group, "/_supervised/:subflow/:span"
+      # Deprecated (0.43.0): the Workers board; Control shows the Machines page here.
       defpage :workers, "/workers"
-      # The core's health (IS-Atlas-117), reached from the Workers page: each sync, Flow's
+      # The machines (Runtimes) of the environment (0.43.0): with one, its page; with more,
+      # a list of them, each opening its page. A machine's page: its state, health, slots,
+      # queue, recently finished work and upgrades; Upgrade to the newest build (a confirm)
+      # when a newer Runtime release exists.
+      defpage :machines, "/machines"
+      defpage :machine, "/machines/:machine"
+      defpage :machine_upgrade, "/machines/:machine/upgrade"
+      # The core's health (IS-Atlas-117), reached from the Machines page: each sync, Flow's
       # lag, Facts' queue and each Runtime's last poll, each marked late past its limit.
       defpage :health, "/health"
       defpage :worker, "/workers/:machine/:worker/:turn/:attempt"
@@ -29,8 +37,8 @@ defmodule AtlasBFFContract.Pages do
       defpage :new, "/k/:kind/new"
       defpage :new_under, "/k/:kind/new/:relation/:parent"
       defpage :item, "/k/:kind/:key"
-      # The fact's secondary menu: what its page offers besides the flow's next step
-      # (its More… action), each an action as on the fact's page.
+      # Deprecated (0.34.0): the fact's secondary menu, what its page offers besides the
+      # flow's next step; the page now shows that itself (`actions`), and links here no more.
       defpage :more, "/k/:kind/:key/more"
       defpage :edit, "/k/:kind/:key/edit"
       defpage :delete, "/k/:kind/:key/delete"

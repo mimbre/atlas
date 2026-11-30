@@ -47,7 +47,67 @@ defmodule AtlasBFFContract.Contract do
   # client cycles through the work tabs only. Older clients refuse sequence keys.
   # 0.24.0: an action may be the page's rather than its block's (`page`): a client shows it
   # with the page's title (the window's toolbar, an item page's header), not under the block.
-  version "0.24.0"
+  # 0.25.0: a list row may say where its work stands (`tone`) and since when (`since`); a
+  # client shows a coloured mark and an age beside the row's own words.
+  # 0.27.0: a to-do's instructions step by step (`steps`, with `instruction_step`), and
+  # the submit that sets the step its owner is at (`step`).
+  # 0.28.0: a page where its owner decides may show it as a `panel` (to accept, to merge,
+  # a decision on stuck work): a heading and title, a byline, the items or checks or box
+  # it is judged on, and its answers (a choice when `choose`).
+  # 0.29.0: a step's routes and its lines in order (`instruction_line`: text, command or
+  # route), so a client shows a route's parts and keeps where each line was written.
+  # 0.30.0: a panel, steps or single choice names the fact it is about (`key`), so a client
+  # that shows the panel in place of the page's title still shows it.
+  # 0.31.0: a to-do's page as a stack of simple blocks (`header`, `text`, `instruction`,
+  # `answers`) in place of `steps` and `instruction_step`; no `step` page or submit.
+  # 0.32.0: a decision as a stack of simple blocks: one `option` block per option and a
+  # `text`'s `role` (error: what went wrong), in place of `single_choice` (and its
+  # `choice_option`) and a panel's `choose` (and a `panel_answer`'s `recommended`, `detail`).
+  # 0.33.0 (D-0105): clients are tolerant readers: every field is optional to a client
+  # (`required` binds Control), an unknown block shows plainly, and Control welcomes a
+  # client of any version (its welcome says Control's); `bye`'s `reason` and `spec` are
+  # deprecated, never sent. A change is additive; what goes is deprecated first.
+  # 0.34.0: a fact's page shows everything it offers besides the flow's next step directly,
+  # in an `actions` block below its answers; no More… action. The `more` page is
+  # deprecated: Control links to it no more.
+  # 0.35.0: a list row names the kind of what it opens in plain words (`kind`, "Decision"),
+  # so a client can say what each row is.
+  # 0.36.0: an answer says its weight (`panel_answer`'s `weight`: main, no or other), which
+  # a client styles it by instead of by its note; an action names what it does (`icon`:
+  # edit, delete, hand_over, create, open), which a client may show as an icon.
+  # 0.37.0: a shell tab and group say whether their count waits for the viewer (`for_you`);
+  # a tab whose model names no icon gets one from the page it opens (assigned, supervised,
+  # open, workers); the shell names its viewer (`name`), one the start's assigned relation
+  # points at.
+  # 0.38.0: an action and an answer may say what a button shows for them (`button`) when
+  # that is not their label (no `…` after it). A decision's decline is no `option` but the
+  # page's answer weighing `decline` (`no`, deprecated, means the same), with its text as
+  # `detail`; one proposal's option is `alone`, answered by the page's Accept.
+  # 0.39.0: an answer names what it does (`panel_answer`'s `icon`: question, hand_over,
+  # delegate), as an action does. A decision's Decline is always offered and asks for an
+  # alternative; an option may be marked as whoever gave it (its `badge`).
+  # 0.40.0: what kind of thing an item is has one icon, the model's semantic name for the
+  # kind (`icon` on a `row`, a `header`, a `panel` and a `shell_group`; a tab that lists
+  # a kind takes its kind's when the model names none for the tab); a client that does
+  # not know the name shows none.
+  # 0.41.0: every action and answer explains itself (`help` on an `action` and a
+  # `panel_answer`, a client's tooltip; without it the label), a choice may too (`choice`'s
+  # `help`); an input may be shown and asked only while another input holds a value
+  # (`input`'s `shown_when`), and a required choice without a value has nothing chosen
+  # until the user chooses: a decision's Delegate (the proposer or someone else) is such
+  # a form. A decision's Decline sends no `detail` any more.
+  # 0.43.0: one Machines tab in place of Agents and Workers: the machines pages
+  # (`/machines`, `/machines/:machine`, the Upgrade to the newest build confirm and its
+  # `upgrade_machine` submit); `/workers` shows the Machines page (deprecated).
+  # 0.44.0: headers may show state and age, and lists may show an aside.
+  # 0.45.0: shell tabs no longer carry groups; group navigation remains in list pages.
+  # 0.46.0: text blocks and labelled values may explicitly declare Markdown.
+  # 0.47.0: text and pair syntax replaces format; coordinated client update required.
+  # 0.48.0: boot no longer claims an assistant is connected.
+  # 0.49.0: explicit unknown block, shown like an unrecognized block.
+  # 0.50.0: optional per-viewer inbox read state on a list row.
+  # 0.51.0: typed inbox entry and viewed requests, including correlated entry reads.
+  version "0.51.0"
 
   use AtlasBFFContract.Blocks
   use AtlasBFFContract.Markup

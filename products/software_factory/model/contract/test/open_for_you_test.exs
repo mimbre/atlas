@@ -93,7 +93,9 @@ defmodule Model.OpenForYouTest do
   defp tos(rows), do: for(%{"to" => to} <- rows, do: to)
 
   defp actions(page) do
-    for %{"to" => to} <- block(page, "item")["props"]["actions"] || [],
+    for b <- page.blocks,
+        action <- (b["props"]["actions"] || []) ++ (b["props"]["answers"] || []),
+        %{"to" => to} <- [action],
         route = Pages.route(to),
         elem(route, 0) in [:pick_up, :hand_over],
         do: route
@@ -102,7 +104,7 @@ defmodule Model.OpenForYouTest do
   test "an open issue is open for a person, who picks it up, then supervises it", c do
     m = c.m
     span = Enum.find(Pages.open_for_you_rule(m).spans, &(&1.subflow == "issue"))
-    list = "list:#{span.subflow}:#{span.span}"
+    list = "list"
     to = Pages.path({:item, "issue", @issue})
 
     # No coordinator: the model's default owner of the issue's work does not exist.
@@ -114,6 +116,8 @@ defmodule Model.OpenForYouTest do
       "op" => "create",
       "key" => @issue,
       "values" => %{"title" => "Open"},
+      # As Control's create links it: who puts it in (UC-Atlas-23).
+      "links" => %{"produced_by" => ["ada"]},
       "by" => "ada"
     })
 
@@ -145,9 +149,10 @@ defmodule Model.OpenForYouTest do
     await(c.runs, fn -> read(c.runs, %{"key" => run})["fact"]["links"][relation] == ["ada"] end)
 
     assert tos(rows(render({:open_for_you, "ada"}, m), list)) == []
+    assert actions(render({:item, "issue", @issue}, m, %{by: "bea", by_kind: "person"})) == []
     assert tos(rows(render({:supervised_by_you, "ada"}, m), "list")) == [to]
 
-    # (4) Its supervisor may hand it over (to bea), under the page's More….
+    # (4) Its supervisor may hand it over (to bea), among the page's other actions.
     assert [{:hand_over, "issue", @issue, ^run}] = actions(render({:more, "issue", @issue}, m))
     hand = {:hand_over, "issue", @issue, run, "ada"}
     assert Pages.hand_over_problem(m, hand, answers(hand, m), @ada) == nil
@@ -159,13 +164,13 @@ defmodule Model.OpenForYouTest do
 
   test "the numbered issues of a use case are picked up in order: a later one waits", c do
     m = c.m
-    span = Enum.find(Pages.open_for_you_rule(m).spans, &(&1.subflow == "issue"))
-    list = "list:#{span.subflow}:#{span.span}"
+    list = "list"
 
     put("use_case", %{
       "op" => "create",
       "key" => "UC-Atlas-01",
       "values" => %{"title" => "U"},
+      "links" => %{"produced_by" => ["ada"]},
       "by" => "ada"
     })
 
@@ -175,7 +180,7 @@ defmodule Model.OpenForYouTest do
         "op" => "create",
         "key" => key,
         "values" => Map.reject(%{"title" => key, "order" => order}, &(elem(&1, 1) == nil)),
-        "links" => %{"in_use_case" => ["UC-Atlas-01"]},
+        "links" => %{"in_use_case" => ["UC-Atlas-01"], "produced_by" => ["ada"]},
         "by" => "ada"
       })
     end

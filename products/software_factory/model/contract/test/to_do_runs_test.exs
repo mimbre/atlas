@@ -266,12 +266,13 @@ defmodule Model.ToDoRunsTest do
     assert Enum.map(answers, & &1.key) == ~w(x n)
 
     # Its own instructions, whole, are what to do: the page, the TUI and the agent's
-    # guidance all show this section.
-    assert %{section: %{heading: heading, text: text}} =
+    # guidance all show this section, as its steps, each in full; nothing keeps a step.
+    assert %{section: %{heading: heading, text: text, steps: steps}} =
              Model.AtlasEyra.todo(@name, to_do, %{"assignment" => assignment}, viewer)
 
     assert is_binary(heading) and heading != ""
     assert text == to_do["values"]["instructions"]
+    assert steps == %{from: "instructions"}
     assert Enum.all?(answers, & &1.note)
 
     # Its owner by default, while nobody is assigned: the configured decider, a person.

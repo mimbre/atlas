@@ -125,12 +125,10 @@ Everything that can be tested without a window is in the package and runs in `sw
 CI's `apple` job (macos-latest) runs `swift build` and `swift test`, and builds
 `ControlSession` and `BlockViews` for the iOS Simulator.
 
-`Package.swift` depends on AtlasControlKit from github.com/mimbre/atlas-swift at exactly
-the contract's version (`contractVersion`; the `apple` job fails when it is not the
-contract's). A contract change in a branch has a version that is published only when it
-is released, so the `apple` job, and a local build of such a branch, build against the
-package generated from the tree instead: `ATLAS_SWIFT_PACKAGE`, a folder, replaces the
-published package.
+`Package.swift` depends on a pinned AtlasControlKit release from github.com/mimbre/atlas-swift
+(`contractVersion`). The `apple` job builds against the package generated from its tree:
+`ATLAS_SWIFT_PACKAGE`, a folder, replaces the published package. Fixture compatibility is
+checked by decoding, not by requiring the versions to match.
 
 ```
 swift build                                         # the published contract version
@@ -138,8 +136,8 @@ bin/generate atlas model                            # from the repository's root
 ATLAS_SWIFT_PACKAGE=../../atlas_control/backend/targets/swift swift build
 ```
 
-`swift test` needs the product's description (`ShellTabsTests` reads
-`products/software_factory/model/targets/rela/atlas.json`): run `bin/generate model` first.
+`swift test` needs the product description and generated BFF fixtures: run
+`bin/generate atlas model` from the repository root first.
 The release job `deploy-mac-app` builds against the published package, after
 `deploy-swift-package`, and reads the contract version from the contract's source.
 
@@ -166,7 +164,7 @@ The release job `deploy-mac-app` builds against the published package, after
   decode answers what the session waits for as a failure, as the TUI (which goes by `op`
   alone) does: a welcome ends the session, a boot reply fails the boot (the shell stays,
   stale, and the connection too), and a page answering the `open` ends it with
-  `openFailure` for the status bar (or asks for the newer wish).
+  `openFailure` for the foot's popover (or asks for the newer wish).
   Later slices add `history` for Back (each entry keeps its selection and scroll), the
   page cache (newest per path by `position`, at most a fixed number of paths), selection
   kept by row `key` (else `to`) and pending marks (S2). On iOS the session also closes
@@ -192,11 +190,24 @@ set of operations and when each is available is the same.
 
 **BlockViews** (shared SwiftUI): a view per block (`list`, `item`, `form`, `confirm`,
 `plan`) and the fallback (its type and reason, the rest of the page still shown); markup
-as layout (`part` boxes, `section` headings, folded collapsible sections, `highlight`
+as layout (`part` boxes, `section` headings with always-visible blocks, `highlight`
 tones later); forms with every input kind (text that wraps, multiline, choice, boolean,
 readonly), errors, submit and cancel; links opened with `openURL` (http and https only).
 Layout adapts by size, not by platform: two or more parts side by side when wide, stacked
 when narrow (the TUI's 120-column rule becomes a width threshold and size classes).
+
+#### Layout, block roles, colours and actions
+
+Shared with the TUI: [clients.md](clients.md) (shell and content, block pages, layout A,
+how each block role renders, Prism colours and their gaps, actions). Mac specifics:
+column widths in points live in `WindowLayout` (BlockViews), applied by `PageView` (page
+and details) and `ShellView` (column widths, the sidebar's fold); `WindowLayoutTests`.
+
+#### Columns in the TUI
+
+The TUI's cell widths, focus and keys between its columns are in `AtlasTui.Columns`'s
+moduledoc; columns are separated by one thin grey line (`:rest_frame`), and the column
+with the focus has its heading lit (`:lit`, `AtlasTui.Palette`).
 
 ### The shell (approved, 2026-11-13)
 
@@ -211,18 +222,18 @@ A standard Mac window with three columns (`NavigationSplitView`), like Mail or N
 | Middle | The tab's index page. |
 | Right | The page opened from a row. |
 
-Above the columns is the title bar; below them is the status bar.
+Above the columns is the title bar; there is no status bar: the shell's state is in the sidebar's foot, and the page has the window's full height (its scroll content ends with room for its last blocks).
 
 | Part | Source in the BFF | macOS |
 |---|---|---|
-| Tabs | `boot`: `tabs`, `active_tab`, `initial_to` | Sidebar items, with the count in the sidebar section's header. `⌘1`–`⌘9` switches. Scales to the 64-tab limit. |
+| Tabs | `boot`: `tabs` (`icon`, `count`, `for_you`), `active_tab`, `initial_to`, `name` | Sidebar shows only top-level tabs, their icons and counts, with the person and connection at the bottom. A page matching a tab's destination selects that tab before considering its `back` link. Up and down move the selection; `⌘1`–`⌘9` switches. |
 | Title and env | `boot`: `title`, `env` | Title bar. The prod badge is the same inverted badge as in the TUI. |
-| Index page of a tab | the tab's `to` (a list page) | Middle column. A pending row shows `⋯ being processed`, muted. |
+| Index page of a tab | the tab's `to` and its `groups` block | Middle column. Control's groups and counts are horizontal Prism-style filter pills above the list; choosing one opens its destination in the middle column. A pending row shows `⋯ being processed`, muted. |
 | Opened page | `open` on a row | Right column. Back and Forward (`⌘[` / `⌘]`, Esc) use the app's own history, as in the TUI. |
 | Actions and forms | `action`/`form` blocks, `submit` | Buttons under the page. A form opens as a sheet over the right column; a confirm opens as a dialog. |
 | Agent behind `:` | the steer agent | A toolbar button, and `:` or `⌘K`. Its plan shows in a panel. |
-| Notices and connection | `notice`, page `position`, reconcile | Status bar: connected, position, last hint, reconcile interval, last notice. |
-| Worker page | worker blocks | Right column. The conversation scrolls; Details is a disclosure group. |
+| Notices and connection | `notice`, page `position`, reconcile | Sidebar foot, one line: "● Connected", or a red warning and "Not connected"; the plain words, last notice, position, last hint and reconcile interval in the state's popover. |
+| Worker page | worker blocks | Right column. State and identity are separate blocks; conversation and execution details stay visible. |
 
 Rules:
 
@@ -230,8 +241,26 @@ Rules:
   semantics.
 - **iOS.** On iPhone the same tabs move to a tab bar, with More for the tabs beyond what
   it shows, and list → page becomes a navigation stack. iPad keeps the three columns.
+- **macOS pointer.** Enabled controls, navigable rows, and permitted inline Markdown links
+  use a pointing hand on hover; disabled controls and rows without a destination do not.
+  Other selectable Markdown text retains its native text cursor.
 - **Rejected alternative:** tabs as a segmented control in the toolbar. It breaks down once
   a description has more than about 5 tabs.
+- Text blocks and item or option fields render Markdown only when `syntax` is `markdown`;
+  missing or unknown syntax stays plain text. Markdown body text uses the same Prism
+  `bodysmall` font and line height as plain text, retaining bold and italic emphasis;
+  code uses `monosmall`. Headings use `title4`–`title7` (levels 4–6 share `title7`),
+  below the page title. Code is displayed as text, and only clicked HTTP(S) links can open.
+  Lists use a separate marker gutter: a 6-point disc or the source item's ordinal.
+  Unordered discs use Prism primary in light and the existing theme-aware icon tint
+  in dark (`PrismDarkGap.icon`); ordered markers retain the text colour.
+  Wrapped lines and continuation paragraphs align with the item text; nested lists
+  indent another 24 points. Prism spacing tokens give headings 22 points before and
+  13 after, paragraphs/list boundaries 15, and consecutive list items 9 (no leading
+  gap before the first block). Prism 0.8 has no list component; this layout uses its
+  typography and spacing rather than an inline bullet glyph.
+  Content with raw HTML is shown as
+  literal source, not rendered or silently discarded.
 
 What differs by platform beyond the layout stays in the platform targets:
 
@@ -253,7 +282,7 @@ What differs by platform beyond the layout stays in the platform targets:
 | Connection, retry every 2 s, reopen the page on return | `AtlasTui.App`, `AtlasTui.Console` | `SessionState` (retrying is part of it), run by `Session` on `LineConnector` and `SessionClock` |
 | Environment: prod by default, test when asked; `products/software_factory/environments/<env>.json` or `ATLAS_ENV_FILE` | `AtlasTui.CLI` | macOS: the launcher passes env, host, port (§5); iOS: configuration (§6) |
 | Tunnel to Fly, readiness probe | `bin/atlas`, `bin/lib/tunnel.sh` | macOS: the launcher reuses it; iOS: the Mac mini's tunnel over the tailnet (§6) |
-| Handshake: hello with the spec, refused when too old, wrong env → bye | `AtlasTui.Console` | `Session` |
+| Handshake: hello with the spec, any version welcomed (a difference is a status warning, D-0105), wrong env → bye | `AtlasTui.Console` | `Session` |
 | Boot, tabs, initial page, active tab, stale shell | `AtlasTui.Console`, `AtlasTui.ConsoleView` | `Session`; sidebar (macOS, iPad), tab bar with More (iPhone) |
 | Pages: open, the page on screen, the title, "No such page" | `AtlasTui.Console`, `AtlasTui.View` | `Session`, `BlockViews`; index page in the middle column, opened page on the right |
 | Lists: id column, label, detail; one selection across a page's lists | `AtlasTui.Model`, `AtlasTui.View` | `BlockViews.ListView` |
@@ -262,11 +291,11 @@ What differs by platform beyond the layout stays in the platform targets:
 | Forms: text (wraps), multiline (enter = new line), choice, boolean, readonly, errors, Ctrl+S | `AtlasTui.Model`, `AtlasTui.Text`, `AtlasTui.View` | `BlockViews.FormView` in a sheet over the right column; ⌘S / Done |
 | Submit, confirm, refused page (`refused`), errors on the form | `AtlasTui.Console`, `AtlasTui.Model` | `Session.submit(call, values)`; a confirm as a dialog |
 | Pending marker `⋯ being processed`, pending pages | `AtlasTui.View`, `AtlasTui.Console` | `BlockViews` row marker, muted; `Session` |
-| Notices with tone; status bar: connected, updated how and when, position, last hint, reconcile interval | `AtlasTui.View` (`status/2`) | the status bar below the columns |
+| Notices with tone; status bar: connected, updated how and when, position, last hint, reconcile interval; not connected, with why and what happens next in plain words (no message in the content area or over the window) | `AtlasTui.View` (`status/3`) | the sidebar's foot, one line: the environment, then "● Connected", or a red warning sign and "Not connected"; a click on the state opens a popover with the plain words (why, what happens next), the last notice, the app's update, position, last hint and reconcile interval (`StatusViewModel.text`) |
 | Hints for recent paths, refresh every `reconcile_seconds` | `AtlasTui.App`, `AtlasTui.Console` | `Session` with an injected clock |
 | Page cache: newest per path, shown at once on Back and tab switch | `AtlasTui.PageCache` | `Session.cache` |
 | Parts: side by side or stacked; own scroll each; tab moves focus | `AtlasTui.View`, `AtlasTui.Model` | `BlockViews.PartsLayout` |
-| Sections; collapsible folded until `sections_toggle` (worker Details, `d`) | `AtlasTui.View`, `AtlasTui.Model` | `DisclosureGroup`, toggled by the operation |
+| Sections with always-visible contents | `AtlasTui.View`, `AtlasTui.Model` | `BlockViews.PageView` |
 | Links: http/https in the browser; a stand-in browser for tests | `AtlasTui.Browser` | `openURL`; an injected opener in tests |
 | Worker page: output stream on its own connection, demand-driven, backoff 2–16 s | `AtlasTui.WorkerOutput`, `AtlasTui.WorkerOutputConnection`, `AtlasTui.WorkerConversation` | `WorkerViews` in the right column; a second `LineConnection` |
 | Worker conversation and guidance: drafts, exact retry, durable acceptance | `AtlasTui.WorkerConversation`, `AtlasTui.WorkerGuidance` | `WorkerViews` |
@@ -275,6 +304,7 @@ What differs by platform beyond the layout stays in the platform targets:
 | Keys from the projection, no local key table; Ctrl+C quits | `AtlasTui.Keys`, `AtlasTui.Interactions` | `ConsoleKit`; ⌘Q / system |
 | The legend, from `legend` markup | `AtlasTui.Legend`, `AtlasTui.LegendView` | macOS: the keys, by group, in the Help menu; iOS: not needed |
 | Palette (Prism tokens, light and dark), prod badge, header count | `AtlasTui.Palette`, `AtlasTui.ConsoleView` | asset colours from the same tokens; the inverted prod badge in the title bar; the count in the sidebar section's header |
+| Cards (an option, a to-do's step, what went wrong, the details under a page): a filled surface a step off the page (`:card`, the selected one `:card_selected`, a Prism gap until Prism's dark mode has surfaces), rounded with half blocks (▗▄▖ ▝▀▘), no lines; a left bar ▌ where the terminal reports no truecolor (`COLORTERM`); the page's eyebrow bold light blue, its title bold under it | `AtlasTui.View` (`card/4`), `AtlasTui.Palette` | cards; the dark-gap shim for the dark surfaces |
 | Resize: redraw, parts re-laid out | `AtlasTui.Resize` | SwiftUI layout |
 | Unknown blocks and kinds shown as fallbacks | `AtlasTui.View.known/0`, `AtlasTui.Blocks` | `Fallback` view |
 
@@ -290,13 +320,13 @@ target with the approved shell (§2): the three-column window, the sidebar from 
 tabs, `active_tab` and `initial_to`, with counts and `⌘1`–`⌘9`; the title bar with the
 title, the environment and the inverted prod badge; the tab's index page in the middle
 column and an opened page on the right (blocks it does not show yet appear as fallbacks);
-the status bar (connected, position, last hint, reconcile interval, last notice).
+the sidebar's foot, one line: the environment, then "● Connected", or a red warning sign and "Not connected"; a click on the state opens a popover with the plain words (why, what happens next), the last notice, the app's update, position, last hint and reconcile interval.
 *Accepted when* unit tests drive a fake connection and clock through: welcome then first
 page; a too-old/wrong-env bye ends the session with its text; a dropped connection
 retries every 2 s and reopens the page; refresh is sent each interval (Control answers
 none while a form is being edited, and a draft is never replaced). The shell's model
 shows exactly the tabs `boot` sent, in its order, up to 64, and no tab of its own; a
-failed boot keeps the last good tabs; the status bar's model follows the session. An
+failed boot keeps the last good tabs; the foot's model (`StatusViewModel`) follows the session. An
 integration test (§7) connects to a real Control and gets a welcome, a page and a boot
 shell. `swift build` for macOS and iOS.
 *Built, with these choices the coordinator accepted:* `hello` says `client: "tui"` (§2);
@@ -343,14 +373,14 @@ drawn; Back shows the cached page at once and re-opens it; Forward returns to th
 Back left.
 
 **S3 Markup and layout.** Markup check and tree (emitted by the generator), parts side by
-side or stacked by width, sections, collapsible sections and `sections_toggle`.
+side or stacked by width, and sections with always-visible contents.
 *Accepted when* markup that crosses is dropped and blocks still render (unit test on
 fixtures); a narrow and a wide right column give the TUI's two layouts (view tests on
 the layout model, not screenshots).
 
 **S4 Forms and submit.** Actions as buttons under the page; a form as a sheet over the
 right column with every input kind, errors, submit by `call` (endpoint and params, values
-as text) and cancel; a confirm as a dialog; refused and stored; notices in the status bar.
+as text) and cancel; a confirm as a dialog; refused and stored; notices in the sidebar's foot.
 *Accepted when* a fixture form round-trips the user's values into the exact `submit` the
 TUI sends (compared with captured `sent.jsonl`); a refused page shows its errors in the
 sheet; a stored page closes it.
@@ -459,11 +489,11 @@ Control's tests; `Tests/Fixtures/steer` from the agent's steer test harness). Th
 package does the same one level up: `SessionState` is fed inputs directly, and `Session`
 line sequences through a fake `LineConnector` and `SessionClock`, and both assert the
 state; views are tested through their models (`ShellViewModel`, `StatusViewModel`), not
-pixels. Recapture fixtures when the contract changes (a
-new version fails the fixture tests until they are), by
-running a session in a Control test (Gateway on port 0, `FakeStore`, the shop model) that
-writes every line it sent and received, then deleting that test. The steer fixtures are
-recaptured by hand, from a session of the agent's steer test harness.
+pixels. Recorded versions are provenance, not a compatibility gate: the generated tests
+decode and round-trip the actual messages. Recapture a fixture when its recorded structure
+no longer represents the behavior under test, by running a session in a Control test
+(Gateway on port 0, `FakeStore`, the shop model) that writes every line it sent and
+received, then deleting that test. The steer fixtures come from the agent's steer harness.
 
 **Integration against a real Control.** The e2e (`products/software_factory/e2e/`, `AtlasE2E.Instance`) starts a
 private test instance (rela, core and Control on free ports, through `atlas-ops` with

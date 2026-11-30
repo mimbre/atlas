@@ -13,19 +13,22 @@ defmodule RelaDSL.Description do
   |---|---|---|
   | `type name, values:, labels:, descriptions:, description:, validations:, format:` | a type | schema; `format` to `atlas.json` `types` |
   | `entity name, label:, plural:, aliases:, id_type:, id_prefix:, description: do … end` | a kind | schema `entities` |
-  | `field name, type, required:, unique:, default:, description:, label:, multiline:, set_by:, cause:` | a property, in form order | schema; the last four to `atlas.json` `properties` |
+  | `field name, type, required:, unique:, default:, description:, label:, multiline:, set_by:, cause:, syntax:` | a property, in form order | schema; presentation notes to `atlas.json` `properties` |
   | `relation name, label:, description:, from:, to:, max_outgoing:, inverse: {id, label}` and `parent:, add:, component:, set_by:, limit:, actions:, only_target:, requires_completed_children:, closes_parent:, review:` | a relation | schema; the rest to `atlas.json` `relations` |
-  | inside `entity`: `top`, `primary`, `plural_label`, `start`, `create`, `completion`, `progress`, `connector`, `agent`, `order`, `by_hand`, `late`, `action`, `counts`, `requires`, `authority`, `frozen`, `replaces`, `layering`, `sealed`, `delete_error` | one rule of the kind each | `atlas.json` `entities` |
+  | inside `entity`: `top`, `primary`, `plural_label`, `icon` (the kind's one icon, a semantic name of what it shows, `:scales`, never the kind's: on its rows, its page's header and its tab), `start`, `create`, `completion`, `progress`, `connector`, `agent`, `order`, `by_hand`, `late`, `action`, `counts`, `requires`, `authority`, `frozen`, `replaces`, `layering`, `sealed`, `delete_error`, `panel`, `page` | one rule of the kind each (`panel`: per-state panel; `page`: a stack of blocks with `state` fields, an `intro` field, ordered `sections`, and an `items` relation and empty-state labels) | `atlas.json` `entities` |
   | inside `entity`: `flag field, value:, label:` | the kind's flag | `flow-runtime.json` `flags` |
-  | `select subflow, choices:, roles:, projection:, admission:, imports:, verification:, reopen:` | how a subflow's runs are selected (`roles:` each role and the relation whose target makes it, from the subject or its component; `nil` among allowed values: no value; an import row may also say `completed:`; `reopen: :new_generation` restarts reopened work, else only an explicit restart does) | `flow-runtime.json` `selection` |
+  | `select subflow, choices:, roles:, projection:, admission:, imports:, verification:, reopen:, completed:` | how a subflow's runs are selected (`roles:` each role and the relation whose target makes it, from the subject or its component; `nil` among allowed values: no value; an import row may also say `completed:`; `reopen: :new_generation` restarts reopened work, else only an explicit restart does; `completed: state` ends a run whose subject is completed, by its kind's `completion`, in that final state from any open state) | `flow-runtime.json` `selection` |
 
   `action`, `counts` and `requires` add one item each to the kind's list; the others
   are given once. `completion` takes one rule (a keyword list) or a list of them.
 
+  `syntax: "markdown"` marks Markdown text; absent or unknown syntax is plain.
+  Type-level `format: :url` identifies web addresses independently of text syntax.
+
   ## Anywhere (a concept, a module or a composition)
 
   `todo_words`, `runtime`, `guidance`, `start_page`, `progress_order`, `shell`,
-  `read_first`, `about`, `flow_runtime`, `supervised_work`, `review relation,
+  `read_first`, `about`, `flow_runtime`, `supervised_work`, `producer`, `machines`, `review relation,
   field:, value:, label:`, and `extend_entity kind, rules` / `extend_relation name,
   rules`, which add rules to a kind or relation another file defines. Every leaf has
   one author: two declarations that say the same leaf are refused, even when equal.
@@ -39,6 +42,14 @@ defmodule RelaDSL.Description do
   a span's subject or one of its `with:` subjects), its relation to whom it is done for
   (`for`, the supervisor's kind) and the field that holds how it ended (`ended`, empty
   while it runs). It needs `supervision:`, and is given once, where those relations are.
+  `producer relation:` names the relation from an item to its producer (SC-Atlas-09):
+  the human supervisor of the run that made it (`supervision.producer`). Flow links each
+  fact a task's `creates:` makes, of a kind the relation leads from, to the run's
+  supervisor through it, and nobody else sets it: it leads to the supervisor's kind, to
+  one at most, and only Flow sets it (`set_by: [:flow]`). It needs `supervision:`, and is
+  given once. A kind put in from outside Atlas names it in its `create`
+  (`create producer: :produced_by`, `atlas.json` `create.producer`): its create links
+  the fact to who puts it in, in the same write (`RelaDSL.Facts.Writes`).
   `start_page` takes `assigned:`, `open:`, and, with supervision, `open_for_you:` and
   `supervised_by_you:` (each `title:`, `count:`, `empty:`). `assigned:` also takes
   `greeting:`, the text a client greets its viewer with, `{name}` its name (the way
@@ -46,6 +57,15 @@ defmodule RelaDSL.Description do
   `shell` takes `title:`, `tabs:` (each `id:`, `label:`, `to:`, `assigned:`, and `icon:`, a
   semantic name a client may draw the tab with) and `default:`, the id of the tab a client
   opens on without a target (else the first).
+  `machines kind:, configuration:, policy_version:, upgrades:, attempts:, work:` names the
+  machines a Runtime runs work on (`atlas.json` `machines`): the machine's kind and its
+  configuration and applied version fields; `upgrades: [kind:, of:, build:, step:, ended:,
+  failed_step:, reason:]`, a machine's upgrades (`of` leads to the machine, `ended` the
+  steps it ends in); `attempts: [kind:, on:, of:, slot:, machine:, started:, ended:,
+  result:]`, the attempts at work (`on` leads to the machine, `of` to the work); and
+  `work: [of:, stage:]`, the relation from the work to what it is part of and the field of
+  the work that says its stage (optional). A shell tab may open
+  `/machines` only with it.
 
   Values are written as Elixir terms: atoms become strings (but `true`, `false` and
   `nil`), keyword lists become objects in the order written, other lists stay lists.
@@ -55,6 +75,7 @@ defmodule RelaDSL.Description do
     top: 1,
     primary: 1,
     plural_label: 1,
+    icon: 1,
     create: 1,
     completion: 1,
     progress: 1,
@@ -68,6 +89,8 @@ defmodule RelaDSL.Description do
     requires: 1,
     authority: 1,
     decision_options: 1,
+    panel: 1,
+    page: 1,
     frozen: 1,
     replaces: 1,
     layering: 1,
@@ -89,6 +112,8 @@ defmodule RelaDSL.Description do
     read_first: 1,
     flow_runtime: 1,
     supervised_work: 1,
+    producer: 1,
+    machines: 1,
     review: 2,
     extend_entity: 2,
     extend_relation: 2
@@ -105,7 +130,8 @@ defmodule RelaDSL.Description do
     start_page: "start",
     progress_order: "progress",
     shell: "shell",
-    read_first: "read_first"
+    read_first: "read_first",
+    machines: "machines"
   }
 
   @doc false

@@ -5,9 +5,8 @@ config :atlas_bff,
   contract: AtlasBFFContract.Contract,
   targets: [
     json: "../targets/json",
-    # The Swift package; its fixture tests check that hello, welcome and boot lines carry
-    # this contract's version in `spec`.
-    swift: {"../targets/swift", package: "AtlasControlKit", version_field: "spec"}
+    fixtures: "../targets/fixtures",
+    swift: {"../targets/swift", package: "AtlasControlKit"}
   ],
   # Headers name the contract file from the repository's root.
   root: "../../../.."

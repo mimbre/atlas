@@ -15,13 +15,15 @@ defmodule AtlasControl.PagesTest do
   # presentation Facts derives from its runs (`running/4`).
   defp render(route, m, answers, form \\ %{}), do: Pages.render(route, m, answers, form)
 
-  # The actions a fact's page offers under its More…: its secondary menu's, which reads as
-  # the page does.
-  defp more({:item, kind, key}, m, answers, form \\ %{}) do
-    %{blocks: [%{"type" => "item", "props" => menu}]} =
-      render({:more, kind, key}, m, answers, form)
+  # The actions a fact's page offers beside the flow's next steps: its actions block's,
+  # none when it has no such block.
+  defp more({:item, _, _} = route, m, answers, form \\ %{}) do
+    %{blocks: blocks} = render(route, m, answers, form)
 
-    menu["actions"] || []
+    case Enum.find(blocks, &(&1["id"] == "actions")) do
+      %{"type" => "actions", "props" => %{"actions" => actions}} -> actions
+      nil -> []
+    end
   end
 
   # The page while the run that presents its work is active in `state`.
@@ -127,7 +129,11 @@ defmodule AtlasControl.PagesTest do
       route = Pages.route(path)
 
       refute route == :unknown, "page #{page.name} (#{path}) is not served"
-      assert Pages.path(route) == path
+
+      # The Workers board's path (deprecated) shows the Machines page, at its own path.
+      if page.name == :workers,
+        do: assert(Pages.path(route) == "/machines"),
+        else: assert(Pages.path(route) == path)
     end
 
     for path <- ["/nothing", "/k", "/k/widget/W-1/sideways", "/k/widget/W-1/links", "/k/"] do
@@ -242,6 +248,45 @@ defmodule AtlasControl.PagesTest do
              list["actions"]
   end
 
+  test "a row names its item's kind in plain words" do
+    answer = %{"facts" => [fact("W-1", %{"title" => "One"})]}
+    %{blocks: [%{"props" => list}]} = render({:list, "widget"}, @d, [answer])
+    assert [%{"id" => "W-1", "kind" => "Widget"}] = list["rows"]
+  end
+
+  test "a row has its kind's icon, as the model names it; a kind without one, none" do
+    answer = %{"facts" => [fact("W-1", %{"title" => "One"})]}
+    %{blocks: [%{"props" => list}]} = render({:list, "widget"}, @d, [answer])
+    assert [%{"id" => "W-1", "icon" => "widget"}] = list["rows"]
+
+    answer = %{"facts" => [fact("P-1", %{"title" => "One"})]}
+    %{blocks: [%{"props" => list}]} = render({:list, "part"}, @d, [answer])
+    assert [%{"id" => "P-1"} = row] = list["rows"]
+    refute Map.has_key?(row, "icon")
+  end
+
+  test "rows that all say the same detail say none; one that differs keeps every detail" do
+    dark = fn key -> fact(key, %{"title" => key, "shade" => "dark"}) end
+
+    %{blocks: [%{"props" => list}]} =
+      render({:list, "widget"}, @d, [%{"facts" => [dark.("W-1"), dark.("W-2")]}])
+
+    assert Enum.map(list["rows"], &Map.has_key?(&1, "detail")) == [false, false]
+
+    # One row alone keeps its detail: nothing else says it.
+    %{blocks: [%{"props" => list}]} =
+      render({:list, "widget"}, @d, [%{"facts" => [dark.("W-1")]}])
+
+    assert [%{"detail" => "Dark"}] = list["rows"]
+
+    light = fact("W-3", %{"title" => "W-3", "shade" => "light"})
+
+    %{blocks: [%{"props" => list}]} =
+      render({:list, "widget"}, @d, [%{"facts" => [dark.("W-1"), dark.("W-2"), light]}])
+
+    assert Enum.map(list["rows"], & &1["detail"]) == ["Dark", "Dark", "Light"]
+  end
+
   test "a row's detail: its choice by its label, then the flags set; also under a parent" do
     # As a row of a kind a connector fills reads "Open · draft".
     fitted = shop(Fitted)
@@ -284,6 +329,7 @@ defmodule AtlasControl.PagesTest do
       back: "/k/widget",
       blocks: [
         %{"id" => "item", "type" => "item", "props" => item},
+        %{"id" => "actions", "type" => "actions"},
         %{"id" => "list:of_widget", "type" => "list", "props" => list}
       ],
       markup: markup
@@ -296,7 +342,7 @@ defmodule AtlasControl.PagesTest do
              %{
                "kind" => "part",
                "start" => "item",
-               "end" => "item",
+               "end" => "actions",
                "props" => %{"title" => "Content", "role" => "main"}
              },
              %{
@@ -328,20 +374,26 @@ defmodule AtlasControl.PagesTest do
 
     refute Map.has_key?(list, "actions")
 
-    # The fact's actions are the page's (a client shows them with its title)...
-    assert [%{"label" => "More…", "key" => "m", "to" => "/k/widget/W-1/more", "page" => true}] =
-             item["actions"]
+    # No flow covers it: no next step among the fact's actions...
+    assert item["actions"] == []
 
-    # ...the More… menu's are its own block's.
-    refute Enum.any?(more({:item, "widget", "W-1"}, @d, [answer, parts]), & &1["page"])
+    # ...the rest are its actions block's, none a page of its own.
+    assert [_ | _] = actions = more({:item, "widget", "W-1"}, @d, [answer, parts])
+    refute Enum.any?(actions, & &1["page"])
 
-    assert %{"label" => "Create part", "key" => "c", "to" => "/k/part/new/of_widget/W-1"} in more(
+    assert %{
+             "label" => "Create part",
+             "key" => "c",
+             "to" => "/k/part/new/of_widget/W-1",
+             "icon" => "create",
+             "help" => "Create a new part"
+           } in more(
              {:item, "widget", "W-1"},
              @d,
              [answer, parts]
            )
 
-    %{blocks: [_, %{"props" => none}]} =
+    %{blocks: [_, _, %{"props" => none}]} =
       render({:item, "widget", "W-1"}, @d, [answer, %{"facts" => []}])
 
     assert none["empty"] == "No parts yet."
@@ -357,7 +409,11 @@ defmodule AtlasControl.PagesTest do
       }
     }
 
-    %{back: "/k/widget/W-1", blocks: [%{"props" => item}, parent], markup: markup} =
+    %{
+      back: "/k/widget/W-1",
+      blocks: [%{"props" => item}, %{"id" => "actions"}, parent],
+      markup: markup
+    } =
       render({:item, "part", "P-1"}, @d, [part])
 
     assert {"Of widget", "W-1"} in Enum.map(item["fields"], &{&1["label"], &1["value"]})
@@ -451,8 +507,8 @@ defmodule AtlasControl.PagesTest do
     answers = [%{"fact" => part}, %{"facts" => []}]
     %{blocks: [%{"props" => item} | _]} = render({:item, "part", "P-1"}, @d, answers)
 
-    # No flow covers a part: everything is raw, under More….
-    assert labels.(item["actions"]) == [{"m", "More…"}]
+    # No flow covers a part: no next step on the fact; everything is raw, in its actions.
+    assert item["actions"] == []
 
     assert labels.(more({:item, "part", "P-1"}, @d, answers)) ==
              [{"u", "Update part"}, {"d", "Delete part"}, {"c", "Create tag"}]
@@ -485,7 +541,7 @@ defmodule AtlasControl.PagesTest do
     # A page with a second related list creates there with the next free key.
     two = shop(Two)
     answers = [%{"fact" => fact("W-1", %{"title" => "One"})}, %{"facts" => []}, %{"facts" => []}]
-    %{blocks: [_, _, %{"props" => second}]} = render({:item, "widget", "W-1"}, two, answers)
+    %{blocks: [_, _, _, %{"props" => second}]} = render({:item, "widget", "W-1"}, two, answers)
 
     assert [{"c", "Create part"}, {"s", "Create spare"}] =
              Enum.filter(labels.(more({:item, "widget", "W-1"}, two, answers)), fn {_, label} ->
@@ -732,9 +788,31 @@ defmodule AtlasControl.PagesTest do
            }
   end
 
+  test "fields with syntax remain in the item" do
+    notes = "# Heading\n\n- one\n- two"
+    answer = %{"fact" => fact("W-01", %{"title" => "One", "notes" => notes})}
+
+    catalog = fn syntax ->
+      update_in(@d, [:kinds, "widget", :fields], fn fields ->
+        Enum.map(fields, fn field ->
+          if field.name == "notes", do: Map.put(field, :syntax, syntax), else: field
+        end)
+      end)
+    end
+
+    for syntax <- ["markdown", nil, "future-syntax"] do
+      %{blocks: blocks} = render({:item, "widget", "W-01"}, catalog.(syntax), [answer])
+      item = Enum.find(blocks, &(&1["id"] == "item"))
+      pair = Enum.find(item["props"]["fields"], &(&1["label"] == "Notes"))
+      assert pair["value"] == notes
+      assert pair["syntax"] == syntax
+      if is_nil(syntax), do: refute(Map.has_key?(pair, "syntax"))
+    end
+  end
+
   test "a field only a connector fills shows on the page only when it has a value" do
     labels = fn values ->
-      %{blocks: [%{"props" => item}]} =
+      %{blocks: [%{"props" => item} | _]} =
         render({:item, "widget", "W-01"}, @d, [%{"fact" => fact("W-01", values)}])
 
       Enum.map(item["fields"], & &1["label"])
@@ -849,7 +927,7 @@ defmodule AtlasControl.PagesTest do
     # Labelled by that property; no field a user may set, but it can move to another part.
     %{blocks: [%{"props" => item} | _]} = render({:item, "tag", "T-a-1"}, @d, [stored])
     assert item["title"] == "Tag T-a-1: #a/1"
-    assert Enum.map(item["actions"], & &1["key"]) == ["m"]
+    assert item["actions"] == []
     assert Enum.map(more({:item, "tag", "T-a-1"}, @d, [stored]), & &1["key"]) == ["u", "d"]
 
     # A kind with nothing to set and no parent has nothing to change.
@@ -862,7 +940,7 @@ defmodule AtlasControl.PagesTest do
     tag = fact("T-a-1", %{"name" => "#a/1", "site" => site})
     link = [%{"label" => "Open in browser", "key" => "o", "url" => site}]
 
-    %{blocks: [%{"props" => item}]} =
+    %{blocks: [%{"props" => item} | _]} =
       render({:item, "tag", "T-a-1"}, @d, [%{"fact" => tag}])
 
     assert item["links"] == link
@@ -873,13 +951,13 @@ defmodule AtlasControl.PagesTest do
     }
 
     page = render({:item, "part", "P-1"}, @d, [part, %{"facts" => [tag]}])
-    [%{"props" => part_item}, %{"props" => tags}] = page.blocks
+    [%{"props" => part_item}, %{"id" => "actions"}, %{"props" => tags}] = page.blocks
     refute Map.has_key?(part_item, "links")
     assert [%{"links" => ^link}] = tags["rows"]
 
     # Nothing to open without a value, nor anything but http and https.
     for values <- [%{"name" => "#a/1"}, %{"name" => "#a/1", "site" => "file:///etc/passwd"}] do
-      %{blocks: [%{"props" => item}]} =
+      %{blocks: [%{"props" => item} | _]} =
         render({:item, "tag", "T-a-1"}, @d, [%{"fact" => fact("T-a-1", values)}])
 
       refute Map.has_key?(item, "links")
@@ -936,7 +1014,13 @@ defmodule AtlasControl.PagesTest do
 
     %{blocks: [%{"props" => start}]} = render(:home, @counted, [%{"facts" => []}])
     # The ways to other lists are the page's actions, not the list's.
-    assert %{"key" => "g", "label" => "Helpers", "to" => "/k/helper", "page" => true} in start[
+    assert %{
+             "key" => "g",
+             "label" => "Helpers",
+             "to" => "/k/helper",
+             "page" => true,
+             "help" => "Open the list of helpers"
+           } in start[
              "actions"
            ]
 
@@ -1049,7 +1133,16 @@ defmodule AtlasControl.PagesTest do
   @handed AtlasControl.Model.catalog(Shop.Handed)
 
   test "a change action: on the page with or without a link; its form asks its fields too" do
-    hand = %{"key" => "h", "label" => "Hand to…", "to" => "/k/widget/W-1/links/checked_by"}
+    hand = %{
+      "key" => "h",
+      "label" => "Hand to…",
+      "to" => "/k/widget/W-1/links/checked_by",
+      "icon" => "hand_over",
+      # A button says nothing of the form that follows.
+      "button" => "Hand to",
+      # Without words of the model's own, its label says what it does.
+      "help" => "Hand to…"
+    }
 
     answers = fn widget ->
       [
@@ -1247,10 +1340,14 @@ defmodule AtlasControl.PagesTest do
     widget = %{"fact" => fact("W-1", %{"title" => "One"}), "incoming" => %{}}
     answers = [widget, %{"facts" => []}]
     %{blocks: [%{"props" => item} | _]} = render({:item, "widget", "W-1"}, @d, answers)
-    assert Enum.map(item["actions"], &{&1["key"], &1["label"]}) == [{"m", "More…"}]
+    assert item["actions"] == []
 
     assert Enum.map(more({:item, "widget", "W-1"}, @d, answers), &{&1["key"], &1["label"]}) ==
              [{"u", "Update widget"}, {"d", "Delete widget"}, {"c", "Create part"}]
+
+    # On its own page the buttons say only the verb; the labels (menus, tools) keep the kind.
+    assert Enum.map(more({:item, "widget", "W-1"}, @d, answers), & &1["button"]) ==
+             ["Update", "Delete", nil]
 
     %{title: create} = render({:new, "widget"}, @d, [])
     %{title: update} = render({:edit, "widget", "W-1"}, @d, [widget])
@@ -1343,8 +1440,12 @@ defmodule AtlasControl.PagesTest do
 
     held = Enum.find(page.blocks, &(&1["id"] == "parent:held_by"))
 
-    assert [%{"id" => "K-1", "label" => "Keeper", "to" => "/k/keeper/K-1"}] =
-             held["props"]["rows"]
+    assert [
+             %{"id" => "K-1", "label" => "Keeper", "kind" => "Keeper", "to" => "/k/keeper/K-1"} =
+               row
+           ] = held["props"]["rows"]
+
+    refute Map.has_key?(row, "since")
 
     # The links page offers the facts of every kind it may point at.
     assert Pages.reads({:links, "widget", "W-1", "held_by"}, @held) == [
@@ -1352,6 +1453,51 @@ defmodule AtlasControl.PagesTest do
              {"tag", %{}},
              {"keeper", %{}}
            ]
+  end
+
+  test "parent rows use the resolved target and retain their link when it is unavailable" do
+    source =
+      fact("W-1", %{"title" => "One"})
+      |> Map.put("links", %{"held_by" => ["K-1"]})
+      |> Map.put("link_kinds", %{"held_by" => %{"K-1" => "keeper"}})
+
+    route = {:item, "widget", "W-1"}
+    rest = for _ <- tl(Pages.reads(route, @held)), do: %{"facts" => []}
+
+    row = fn target ->
+      answer = %{
+        "fact" => source,
+        "related" => [%{"kind" => "keeper", "key" => "K-1", "answer" => target}]
+      }
+
+      page = render(route, @held, [answer | rest])
+
+      page.blocks
+      |> Enum.find(&(&1["id"] == "parent:held_by"))
+      |> get_in(["props", "rows"])
+      |> hd()
+    end
+
+    assert %{"label" => "Kay", "kind" => "Keeper", "to" => "/k/keeper/K-1"} =
+             row.(%{"fact" => fact("K-1", %{"title" => "Kay"})})
+
+    assert %{"label" => "Kay", "since" => "2026-11-20T08:00:00Z"} =
+             row.(%{
+               "fact" => fact("K-1", %{"title" => "Kay"}),
+               "work_since" => "2026-11-20T08:00:00Z"
+             })
+
+    assert %{"label" => "Kay", "detail" => "work unavailable", "to" => "/k/keeper/K-1"} =
+             row.(%{
+               "fact" => fact("K-1", %{"title" => "Kay"}),
+               "work_error" => "work unavailable"
+             })
+
+    assert %{"label" => "Keeper", "detail" => "not reachable", "to" => "/k/keeper/K-1"} =
+             row.(%{"error" => "not reachable"})
+
+    assert %{"label" => "Keeper", "detail" => "Not found", "to" => "/k/keeper/K-1"} =
+             row.(%{"fact" => nil})
   end
 
   # A start page of what is assigned to the client (made-up kinds and words).
@@ -1510,6 +1656,81 @@ defmodule AtlasControl.PagesTest do
     assert rows["/k/widget/W-3"] != nil
   end
 
+  test "each row says where its work stands for the viewer, with one meaning on every list" do
+    card = fn key, shown ->
+      fact(key, %{"of" => String.replace_prefix(key, "C-", "")})
+      |> Map.put("links", %{"held_by" => shown["owner"] || []})
+      |> Map.put("origins", %{"held_by" => %{"since" => "2026-11-01T09:00:00Z"}})
+      |> Map.put("presentation", shown)
+    end
+
+    # W-1 waits on ada; W-2 is bob's in a flow cy supervises: under way; W-3's run ended.
+    cards = %{
+      "facts" => [
+        card.("C-W-1", %{
+          "actionable" => true,
+          "status" => "active",
+          "owner" => ["ada"],
+          "since" => "2026-11-20T08:00:00Z"
+        }),
+        card.("C-W-2", %{
+          "actionable" => true,
+          "status" => "active",
+          "owner" => ["bob"],
+          "supervisor" => ["cy"],
+          "since" => "2026-11-24T10:30:00Z"
+        }),
+        card.("C-W-3", %{
+          "actionable" => false,
+          "status" => "completed",
+          "since" => "2026-11-25T16:00:00Z"
+        })
+      ]
+    }
+
+    # W-1 already counts as completed, but its run still waits on ada: that wins.
+    widgets = %{
+      "facts" =>
+        for(
+          {key, title} <- [{"W-1", "One"}, {"W-2", "Two"}, {"W-3", "Three"}],
+          do: fact(key, %{"title" => title}) |> Map.put("links", %{"card" => ["C-" <> key]})
+        )
+        |> List.update_at(0, &Map.put(&1, "completion", %{"done" => true}))
+    }
+
+    # The widgets' list reads their cards, with how Facts presents the work on each, as a
+    # lookup: the rows stay the widgets.
+    assert List.last(Pages.reads({:list, "widget"}, @carded_start)) ==
+             {"card", %{"linked" => %{}, "plain" => true, "presentation" => true}}
+
+    assert List.last(Pages.read_roles({:list, "widget"}, @carded_start)) == :lookup
+
+    page = render({:list, "widget"}, @carded_start, [widgets, cards], %{by: "ada"})
+    [list] = for %{"type" => "list", "props" => props} <- page.blocks, do: props
+
+    assert for(row <- list["rows"], do: {row["id"], row["tone"], row["since"]}) == [
+             {"W-1", "attention", "2026-11-20T08:00:00Z"},
+             {"W-2", "active", "2026-11-24T10:30:00Z"},
+             {"W-3", "done", "2026-11-25T16:00:00Z"}
+           ]
+
+    # Whose the next step is decides: for bob, W-2 needs him and W-1 waits on someone else
+    # in a flow nobody supervises.
+    page = render({:list, "widget"}, @carded_start, [widgets, cards], %{by: "bob"})
+    [list] = for %{"type" => "list", "props" => props} <- page.blocks, do: props
+    assert Enum.map(list["rows"], & &1["tone"]) == ["waiting", "attention", "done"]
+
+    # What is assigned (Facts answers ada's cards; it leaves completed facts out) says the
+    # same of the same work; with no run to date it, since it was assigned.
+    [first | _] = cards["facts"]
+    undated = %{first | "presentation" => Map.delete(first["presentation"], "since")}
+    open = %{"facts" => Enum.map(widgets["facts"], &Map.delete(&1, "completion"))}
+    page = render({:assigned, "ada"}, @carded_start, [%{"facts" => [undated]}, open])
+
+    assert [%{"id" => "W-1", "tone" => "attention", "since" => "2026-11-01T09:00:00Z"}] =
+             by_id(page)["list"]["rows"]
+  end
+
   # Open work: the list of the cards is what is held, for everyone; a card is due by a time.
   @open AtlasControl.Model.catalog(Shop.Open)
 
@@ -1569,12 +1790,13 @@ defmodule AtlasControl.PagesTest do
     # No technical details: those are `atlas get`'s.
     assert Enum.map(page.blocks, & &1["id"]) == ["groups", "list"]
 
-    # Calm rows: each item's key; no since, cause or owner; what is to be done (its state's
-    # short name), blocked, late.
+    # Calm rows, deadlines first, soonest at the top (W-2's due date, then the deadline
+    # Facts presents on W-1): each item's key; no since, cause or owner; what is to be done
+    # (its state's short name), blocked, late.
     rows = blocks["list"]["rows"]
-    assert Enum.map(rows, & &1["to"]) == ~w(/k/widget/W-1 /k/widget/W-2 /k/widget/W-3)
-    assert Enum.map(rows, & &1["id"]) == ~w(W-1 W-2 W-3)
-    [one, two, three] = Enum.map(rows, & &1["detail"])
+    assert Enum.map(rows, & &1["to"]) == ~w(/k/widget/W-2 /k/widget/W-1 /k/widget/W-3)
+    assert Enum.map(rows, & &1["id"]) == ~w(W-2 W-1 W-3)
+    [two, one, three] = Enum.map(rows, & &1["detail"])
     assert one == "Needs a look · open · blocked"
     assert two =~ ~r/^Late · due 2020-01-02 12:00$/
     assert three in [nil, ""]
@@ -1873,24 +2095,36 @@ defmodule AtlasControl.PagesTest do
 
     page = render_run({:item, "widget", "W-1"}, @todo, "check", answers, %{by: "ada"})
 
-    # One stretch, in no parts: what to do in one line, with the section it names; what
-    # is under it, each saying what it is about; then the fact, with why and how.
-    assert ["todo", "list:of_widget", "item" | _] = Enum.map(page.blocks, & &1["id"])
-    refute Enum.any?(page.markup, &(&1["kind"] == "part"))
+    # What to do in one line, with the section it names; what is under it, each saying
+    # what it is about; then the fact's details, in a part of their own.
+    assert ["todo", "answers", "actions", "list:of_widget", "item"] =
+             Enum.map(page.blocks, & &1["id"])
+
     assert %{"start" => "list:of_widget", "props" => %{"title" => "Parts"}} = hd(page.markup)
+
+    assert [%{"start" => "item", "end" => "item", "props" => %{"role" => "details"}}] =
+             Enum.filter(page.markup, &(&1["kind"] == "part"))
+
     todo = by_id(page)["todo"]
-    assert todo["title"] == "Your move: Check it   Keys: a Approve"
+    assert todo["title"] == "Your move: Check it"
+    assert [%{"key" => "a", "label" => "Approve"}] = by_id(page)["answers"]["answers"]
+    assert by_id(page)["item"]["actions"] == []
     assert [%{"label" => "Check", "value" => "the paint is even\nand dry."}] = todo["fields"]
     assert [%{"id" => "P-1", "label" => "Lid — Round"}] = by_id(page)["list:of_widget"]["rows"]
 
-    assert [
-             %{
-               "label" => "Because",
-               "value" => "Flow f: painted → ada",
-               "origin" => %{"by" => "flow"}
-             },
-             %{"label" => "How", "value" => "Look it over."}
-           ] = Enum.take(by_id(page)["item"]["fields"], -2)
+    # The details say only what says something: not its title, nor why it came to its
+    # owner or how (those are `atlas get`'s), nor its card as a list; for whom, from whom
+    # and since when, they do.
+    details = by_id(page)["item"]
+    # No title of its own: the page's header has the key and title.
+    assert details["title"] == ""
+    labels = Enum.map(details["fields"], & &1["label"])
+    refute "Title" in labels or "Because" in labels or "How" in labels
+
+    assert Enum.any?(
+             details["fields"],
+             &match?(%{"value" => "ada", "origin" => %{"by" => "flow"}}, &1)
+           )
 
     # The state is not a field of the fact.
     item = Enum.find(page.blocks, &(&1["id"] == "item"))
@@ -1906,6 +2140,137 @@ defmodule AtlasControl.PagesTest do
       page = render_run({:item, "widget", "W-1"}, @todo, "check", answers, form)
       refute Enum.any?(page.blocks, &(&1["id"] == "todo"))
     end
+  end
+
+  # A to-do shown as its steps (`Shop.Stepped`): the widget's notes are its steps.
+  @stepped AtlasControl.Model.catalog(Shop.Stepped)
+
+  defp stepped_reads(route, values, holder \\ "ada") do
+    widget =
+      fact("W-1", Map.merge(%{"title" => "Rotate the key", "done" => false}, values))
+      |> Map.put("links", %{"card" => ["C-W-1"]})
+
+    card =
+      fact("C-W-1", %{"of" => "W-1", "todo" => "Do it", "step" => "doing"})
+      |> Map.put("links", %{"held_by" => [holder]})
+      |> Map.put("origins", %{"held_by" => %{"since" => "2026-11-20T10:00:00Z", "by" => "flow"}})
+
+    for read <- Pages.reads(route, @stepped) do
+      case read do
+        {"widget", _} -> %{"fact" => widget}
+        {"card", _} -> %{"fact" => card}
+        _ -> %{"facts" => []}
+      end
+    end
+  end
+
+  @steps """
+  Why: the old key leaked.
+
+  1. Make a new key.
+  2. Drop the old tags.
+     $ git tag -d v12
+     $ git tag -d v13
+  3. Remove the old file.
+     > Finder > Home > ".keys > old"
+     $ rm old.key
+  """
+
+  test "its owner sees the to-do as stacked blocks: header, why, every step in full, answers, details" do
+    route = {:item, "widget", "W-1"}
+    reads = stepped_reads(route, %{"notes" => @steps})
+    page = render_run(route, @stepped, "doing", reads, %{by: "ada"})
+
+    assert [
+             {"header", "header"},
+             {"why", "text"},
+             {"step-1", "instruction"},
+             {"step-2", "instruction"},
+             {"step-3", "instruction"},
+             {"answers", "answers"},
+             {"actions", "actions"},
+             {"list:of_widget", "list"},
+             {"item", "item"}
+           ] = Enum.map(page.blocks, &{&1["id"], &1["type"]})
+
+    blocks = by_id(page)
+
+    # The header carries the icon of the fact's kind, as its rows do.
+    assert blocks["header"] == %{
+             "eyebrow" => "TO DO FOR YOU",
+             "key" => "W-1",
+             "title" => "Rotate the key",
+             "icon" => "widget"
+           }
+
+    # The intro paragraph has no label: nothing on the page says "Why:".
+    assert blocks["why"] == %{
+             "text" => "the old key leaked.",
+             "since" => "2026-11-20T10:00:00Z"
+           }
+
+    refute inspect(page.blocks) =~ "Why"
+
+    # Every step whole, its lines in the order written; none is current or done.
+    assert blocks["step-1"] == %{
+             "n" => 1,
+             "lines" => [%{"kind" => "text", "text" => "Make a new key."}]
+           }
+
+    assert blocks["step-2"]["lines"] == [
+             %{"kind" => "text", "text" => "Drop the old tags."},
+             %{"kind" => "command", "text" => "git tag -d v12"},
+             %{"kind" => "command", "text" => "git tag -d v13"}
+           ]
+
+    assert blocks["step-3"]["lines"] == [
+             %{"kind" => "text", "text" => "Remove the old file."},
+             %{"kind" => "route", "parts" => ["Finder", "Home", ".keys > old"]},
+             %{"kind" => "command", "text" => "rm old.key"}
+           ]
+
+    # Its answers on their keys, Done and Won't do asking a note; nothing moves a step.
+    assert [%{"key" => "x", "label" => "Done", "to" => "/k/widget/W-1/answer/x", "note" => true}] =
+             Enum.filter(blocks["answers"]["answers"], &(&1["key"] == "x"))
+
+    # Each says its weight: Done the main one, Won't do the no, the rest other.
+    weights = Map.new(blocks["answers"]["answers"], &{&1["label"], &1["weight"]})
+    assert %{"Done" => "main", "Won't do" => "decline", "Later" => "other"} = weights
+    assert Enum.count(weights, &(elem(&1, 1) == "main")) == 1
+    assert Enum.count(weights, &(elem(&1, 1) == "decline")) == 1
+
+    refute Enum.any?(blocks["answers"]["answers"], &(&1["key"] in ~w(Enter Up Down)))
+    refute Enum.any?(page.blocks, &(&1["type"] == "steps"))
+
+    # Then the item's details, in a part of their own: not the notes, nor the Id, nor
+    # actions of its own (the answers block has them).
+    assert %{"kind" => "part", "end" => "item", "props" => props} =
+             Enum.find(page.markup, &(&1["start"] == "item"))
+
+    assert props == %{"title" => "Details", "role" => "details"}
+    labels = Enum.map(blocks["item"]["fields"], & &1["label"])
+    refute "Notes" in labels or "Id" in labels
+    assert blocks["item"]["actions"] == []
+    refute Enum.any?(page.blocks, &(&1["id"] == "todo"))
+    refute Map.has_key?(page, :console_actions)
+  end
+
+  test "unstructured notes are one step without a why; anyone else sees no steps; no step page" do
+    route = {:item, "widget", "W-1"}
+    reads = stepped_reads(route, %{"notes" => "Tidy it."})
+    page = render_run(route, @stepped, "doing", reads, %{by: "ada"})
+
+    assert ["header", "step-1", "answers" | _] = Enum.map(page.blocks, & &1["id"])
+
+    assert by_id(page)["step-1"] == %{
+             "n" => 1,
+             "lines" => [%{"kind" => "text", "text" => "Tidy it."}]
+           }
+
+    page = render_run(route, @stepped, "doing", reads, %{by: "bob"})
+    refute Enum.any?(page.blocks, &(&1["type"] in ~w(header instruction answers)))
+
+    assert Pages.route("/k/widget/W-1/step/2") == :unknown
   end
 
   # Answers (IS-Atlas-56): approve sets checked_by, a widget association; send back removes
@@ -1934,25 +2299,30 @@ defmodule AtlasControl.PagesTest do
     form = %{by: "ada", by_kind: "member"}
     reads = answering_reads(route, "ada")
     page = render_run(route, @answering, "check", reads, form)
-    item = Enum.find(page.blocks, &(&1["id"] == "item"))["props"]
+    answers = Enum.find(page.blocks, &(&1["id"] == "answers"))["props"]["answers"]
 
-    # The answers are the flow's next step; the rest is under More…, none on their keys.
+    # The answers are the flow's next step; the rest are the actions block's, none on
+    # their keys.
     assert [
              %{"key" => "v", "label" => "Approve", "to" => "/k/widget/W-1/set/checked_by"},
-             %{"key" => "z", "label" => "Send back", "to" => "/k/widget/W-1/remove/checked_by"},
-             %{"key" => "m", "label" => "More…", "to" => "/k/widget/W-1/more"}
-           ] = item["actions"]
+             %{"key" => "z", "label" => "Send back", "to" => "/k/widget/W-1/remove/checked_by"}
+           ] = answers
 
     more = more(route, @answering, running(reads, route, @answering, "check"), form)
     refute Enum.any?(more, &(&1["key"] in ["v", "z"]))
 
     reads = answering_reads(route, "bob")
     page = render_run(route, @answering, "check", reads, form)
-    item = Enum.find(page.blocks, &(&1["id"] == "item"))["props"]
-    refute Enum.any?(item["actions"], &(&1["label"] == "Send back"))
+    refute inspect(page.blocks) =~ "Send back"
 
     # The association's own action, as before; no answers.
-    assert %{"key" => "v", "label" => "Check", "to" => "/k/widget/W-1/set/checked_by"} in more(
+    assert %{
+             "key" => "v",
+             "label" => "Check",
+             "to" => "/k/widget/W-1/set/checked_by",
+             "icon" => "hand_over",
+             "help" => "Check"
+           } in more(
              route,
              @answering,
              running(reads, route, @answering, "check"),
@@ -2002,9 +2372,11 @@ defmodule AtlasControl.PagesTest do
       page = render_run({:assigned, "K-1"}, @assigning, "open", answers)
 
     list = by_id(page)["list"]
+    refute Map.has_key?(list, "title")
 
-    # Newest move first; a completed one is not there; what is to be done in it.
-    assert [%{"to" => "/k/part/P-1"}, %{"to" => "/k/widget/W-1"} = older] = list["rows"]
+    # Oldest waiting first, one that says no since last; a completed one is not there;
+    # what is to be done in it.
+    assert [%{"to" => "/k/widget/W-1"} = older, %{"to" => "/k/part/P-1"}] = list["rows"]
     assert older["detail"] == "open"
     assert [%{"key" => "s", "label" => "Widgets", "to" => "/k/widget"}] = list["actions"]
     assert Pages.assigned_count(@assigning, answers) == "2 kept by you"
@@ -2026,14 +2398,17 @@ defmodule AtlasControl.PagesTest do
       page = render_run(part, @assigning, "open", answers)
 
     assert [%{"to" => "/k/part/P-1"}] = by_id(page)["list"]["rows"]
+    refute Map.has_key?(by_id(page)["list"], "title")
 
-    # Nothing kept: the groups and the empty list.
+    # Nothing kept: show the empty list without a filter that has no alternative.
     page =
       render_run({:assigned, "K-1"}, @assigning, "open", [%{"facts" => []}, %{"facts" => []}])
 
-    assert Enum.map(page.blocks, & &1["id"]) == ["groups", "list"]
+    refute by_id(page)["groups"]
+    assert page.console_actions == []
     assert page.markup == []
     empty = by_id(page)["list"]
+    refute Map.has_key?(empty, "title")
     assert empty["rows"] == [] and empty["empty"] == "Nothing is kept by you."
   end
 
@@ -2362,14 +2737,12 @@ defmodule AtlasControl.PagesTest do
     reads = answering_reads(route, "ada")
     form = %{by: "ada", by_kind: "member"}
     page = render_run(route, description, "check", reads, form)
-    item = Enum.find(page.blocks, &(&1["id"] == "item"))["props"]
+    answers = Enum.find(page.blocks, &(&1["id"] == "answers"))["props"]["answers"]
 
     assert [%{"key" => "a", "label" => "Accept"}, %{"key" => "f", "label" => "Reject"} | _] =
-             item["actions"]
+             answers
 
-    assert inspect(page.blocks) =~ "a Accept   f Reject"
-
-    assert Enum.find(item["actions"], &(&1["key"] == "f"))["to"] ==
+    assert Enum.find(answers, &(&1["key"] == "f"))["to"] ==
              Pages.path({:answer, "widget", "W-1", "f"})
 
     assert Pages.declared_answer(
@@ -2423,5 +2796,28 @@ defmodule AtlasControl.PagesTest do
 
     assert {:refuse, _} = Shop.Reviewed.answer("widget", "f", item, %{key: "bob", kind: "member"})
     assert {:refuse, _} = Shop.Reviewed.answer("widget", "v", item, viewer)
+  end
+
+  # Every action and answer Control sends says what it does in full (`help`, contract
+  # 0.41.0): Control's words for its own, the model's (else its label) for the model's.
+  test "every action and answer explains itself: on an item, a list and the start page" do
+    widget = fact("W-1", %{"name" => "One"})
+    route = {:item, "widget", "W-1"}
+    answers = [%{"fact" => widget} | for(_ <- tl(Pages.reads(route, @d)), do: %{"facts" => []})]
+
+    for blocks <- [
+          render(route, @d, answers).blocks,
+          render({:list, "part"}, @d, [%{"facts" => []}]).blocks,
+          render(:home, shop(Counted), [%{"facts" => []}]).blocks
+        ] do
+      offered =
+        for b <- blocks,
+            props = b["props"] || %{},
+            a <- List.wrap(props["actions"]) ++ List.wrap(props["answers"]),
+            do: a
+
+      assert offered != []
+      for a <- offered, do: assert(is_binary(a["help"]) and a["help"] != "", inspect(a))
+    end
   end
 end

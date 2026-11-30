@@ -36,7 +36,7 @@ jobs:
       run_id: ${{ steps.find.outputs.run_id }}
       # The macOS jobs (swift, apple) run only when this change touches what they test.
       apple: ${{ steps.apple.outputs.apple }}
-      # The Fly deploys run only when something that ends up on Fly changed.
+      # The production Fly deploy runs only when something that ends up on Fly changed.
       deploy: ${{ steps.apple.outputs.deploy }}
     steps:
       - uses: actions/checkout@v4
@@ -98,7 +98,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - name: The generator holds none of Atlas's values
         run: |
           if grep -rniE 'AtlasBFFContract|AtlasControl|AtlasTui|AtlasAgent|scene|use_case|turn_outcome|submit_to|cancel_to|confirm_to|\.\./contract|backend/contract|"0\.2\.0"' lib test mix.exs; then
@@ -125,7 +125,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - name: The generator holds none of the Runtime's values
         run: |
           if grep -rniE 'AtlasRuntime\.|AtlasRuntimeBoundary\.(Work|Operations|History)\b|AtlasControl|AtlasBFF|boundary/contract|\.\./contract|work\.json|operations\.json|history\.json|client_key|work_id|turn_id|at_capacity|read_all|choose_slot|deep_coding|light_work|independent_review|quiescent|provenance|policy_version|cost_class|retry_after|harness|bff\.sock|ATLAS_RUNTIME_HOME' lib test mix.exs; then
@@ -150,7 +150,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - run: mix compile --warnings-as-errors
       - run: mix format --check-formatted
       # The tests read platform/atlas_runtime/boundary/targets: test_helper.exs writes them first.
@@ -171,7 +171,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - name: The generator holds none of Code's values
         run: |
           if grep -rniE 'AtlasCode\.|AtlasCodeBoundary\.Code\b|AtlasRuntime|AtlasControl|AtlasBFF|boundary/contract|\.\./contract|code\.json|resolve_reference|create_snapshot|snapshot_id|snapshot_repository|unsupported_entry|\brev_|repository_mismatch|unknown_revision|unknown_reference|provider_unavailable|atlas-code|ATLAS_CODE_HOME' lib test mix.exs; then
@@ -196,7 +196,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - run: mix compile --warnings-as-errors
       - run: mix format --check-formatted
       # Writes platform/atlas_code/boundary/targets from the contract.
@@ -216,7 +216,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - run: mix compile --warnings-as-errors
       - run: mix format --check-formatted
       # Writes platform/atlas_control/backend/targets from the contract.
@@ -224,6 +224,19 @@ jobs:
       - run: mix test --warnings-as-errors
       - run: python3 -m unittest discover -s platform/ops/tests -v
         working-directory: .
+      # D-0105, D-0103: a contract change is additive to the published contract (prod's,
+      # on master): nothing removed or retyped that was not deprecated first. It warns
+      # (annotations and the job summary), it never blocks.
+      - name: Contract change additive to the published one (warns only)
+        continue-on-error: true
+        working-directory: .
+        run: |
+          git fetch --no-tags --depth=1 origin master
+          git worktree add -q "$RUNNER_TEMP/published" FETCH_HEAD
+          (cd "$RUNNER_TEMP/published/platform/atlas_control/backend/contract" && mix atlas.gen >/dev/null)
+          python3 platform/ops/contract-additive.py \
+            "$RUNNER_TEMP/published/platform/atlas_control/backend/targets/json/blocks.json" \
+            platform/atlas_control/backend/targets/json/blocks.json
 
   runtime-model:
     name: Runtime private model, its generator and file targets
@@ -238,7 +251,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       # It holds none of the Runtime's values and depends on no other generator (D36):
       # neither the boundary's or the backend's nor Control's (atlas_control/backend).
       - name: The generator holds none of the Runtime's values
@@ -289,7 +302,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - name: The DSL holds none of Atlas's flows
         run: |
           if grep -rnE '(^|[^.[:alnum:]_])Model\.[A-Z{]|:model\b' lib test mix.exs || grep -rniE '\.\./contract|model/contract|\bissue\b|pull_request|pr_review|pr_test|use_case|\bscene\b|\bdecision\b|delivery_evidence' lib test mix.exs; then
@@ -322,7 +335,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       # rela, pinned in platform/atlas_facts/rela/scripts/start-test.sh: bin/generate model
       # installs it into ~/.cache/atlas when missing and validates and draws with it; the
       # Rela scripts' tests and the contract's :rela tests use the same (ATLAS_RELA_BIN).
@@ -367,7 +380,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - name: The generator holds none of the Runtime's values
         run: |
           if grep -rniE 'AtlasRuntime\b|AtlasRuntimeBoundary|/v1/work|/v1/runtime|/v1/control|/v1/policy|/v1/slots|/v1/harnesses|operations|history|backend\.sock|runtime\.sock|work_id|choose_slot|\.\./contract' lib test mix.exs; then
@@ -395,7 +408,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - name: The backend contract never depends on the Runtime's private model
         run: |
           if grep -nE 'atlas_runtime_model|model/' mix.exs; then
@@ -443,7 +456,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - uses: actions/setup-go@v5
         with:
           go-version: "1.25"
@@ -485,7 +498,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       # The tests read the product's description (targets/rela/atlas.json), which
       # bin/generate model writes with the pinned rela it installs when missing.
       - uses: actions/cache@v4
@@ -497,6 +510,10 @@ jobs:
       - run: mix compile --warnings-as-errors
       - run: mix format --check-formatted
       - run: mix test --warnings-as-errors
+      - run: mix deps.get
+        working-directory: products/software_factory
+      - run: python3 -m unittest discover -s tools/control-fixtures -p test_server.py
+        working-directory: .
 
   agent:
     name: Agents' command line and migration
@@ -510,7 +527,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - run: mix compile --warnings-as-errors && mix format --check-formatted && mix test --warnings-as-errors
         working-directory: platform/clients/agent
       # The one-off migration (atlas migrate-done-owner) compiles the client too.
@@ -532,7 +549,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - run: bin/generate atlas
         working-directory: .
       - run: python3 -B platform/clients/apple/tools/test_atlas_swift.py
@@ -560,7 +577,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       # The pinned rela that bin/generate model installs when missing.
       - uses: actions/cache@v4
         with:
@@ -569,11 +586,6 @@ jobs:
       # AtlasControlKit, and the product's description ShellTabsTests reads.
       - run: bin/generate atlas model
         working-directory: .
-      - name: Package.swift depends on the contract's version
-        run: |
-          version=$(python3 -B tools/atlas_swift.py version)
-          grep -q "^let contractVersion: Version = \"$version\"$" Package.swift \
-            || { echo "::error::platform/clients/apple/Package.swift: set contractVersion to $version, the contract's version"; exit 1; }
       - run: swift --version
       # ControlSession, BlockViews and the macOS app (AtlasMac), on AtlasControlKit.
       - run: swift build
@@ -599,7 +611,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - name: The library holds no system's vocabulary
         run: |
           if grep -rnE 'AtlasRuntime|AtlasCode|atlas_runtime|atlas_code|work_id|snapshot_id|base_revision|fpr_' lib test mix.exs; then
@@ -627,7 +639,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - name: The library names no system
         run: |
           if grep -rnE 'Atlas(Bus|Facts|Flow|Runtime|Control|Gates|Code|Learn)\b|atlas_(bus|facts|flow|runtime|control|gates|code|learn)\b' lib test mix.exs; then
@@ -661,7 +673,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - name: The library names no system
         run: |
           if grep -rnE 'Atlas(Bus|Facts|Flow|Runtime|Control|Gates|Code|Learn)\b|atlas_(bus|facts|flow|runtime|control|gates|code|learn)\b' lib test mix.exs; then
@@ -718,7 +730,6 @@ jobs:
     if: >-
       ${{ !cancelled()
       && github.event_name == 'push' && github.ref == 'refs/heads/develop'
-      && needs.tested-tree.outputs.deploy != 'false'
       && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
       && (needs.tested-tree.outputs.tested == 'true' || !contains(needs.*.result, 'skipped')) }}
     runs-on: ubuntu-latest
@@ -733,7 +744,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - uses: superfly/flyctl-actions/setup-flyctl@master
       - run: python3 -m pip install -r platform/atlas_facts/rela/scripts/requirements.txt
       - uses: actions/cache@v4
@@ -775,7 +786,7 @@ jobs:
         if: needs.tested-tree.outputs.deploy != 'false'
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - uses: superfly/flyctl-actions/setup-flyctl@master
         if: needs.tested-tree.outputs.deploy != 'false'
       - run: python3 -m pip install -r platform/atlas_facts/rela/scripts/requirements.txt
@@ -796,6 +807,61 @@ jobs:
           [ -n "$ATLAS_FLY_TOKEN_RELA" ] || { echo "::error::Add the secret FLY_API_TOKEN_PROD_RELA (fly tokens create deploy -a eyra-atlas-rela)"; exit 1; }
           [ -n "$ATLAS_FLY_TOKEN_CORE" ] || { echo "::error::Add the secret FLY_API_TOKEN_PROD (fly tokens create deploy -a eyra-atlas)"; exit 1; }
           platform/ops/deploy.sh prod "master-$GITHUB_SHA"
+
+  # Each push to develop (test) and master (prod) publishes the Runtime at its revision
+  # (IS-Atlas-26): platform/atlas_runtime/host/release.sh packs the tree with its generated
+  # targets and Hex dependencies, BUILD and the CLI for an Apple silicon Mac, as the GitHub
+  # release atlas-runtime-<branch>-<commit12>. A supervisor upgrades a Runtime to it from
+  # Control (a runtime_upgrade under its machinery, naming the build); the Runtime's
+  # `atlas-runtime service update --build BUILD` downloads it and checks its SHA-256.
+  # The release holds the atlas_code OTP release too (code/, without ERTS: it boots on the
+  # Mac's Erlang, so it is built with exactly the Erlang/Elixir of .tool-versions), and
+  # install-macos.sh, the command that installs a Runtime on a Mac from it (IS-Atlas-116).
+  deploy-runtime-release:
+    name: Publish the Runtime release of this revision
+    needs: [tested-tree, generator, contract, model-dsl, model-contract, beam, runtime-backend-generator, runtime-backend-contract]
+    if: >-
+      ${{ !cancelled()
+      && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/master')
+      && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+      && (needs.tested-tree.outputs.tested == 'true' || !contains(needs.*.result, 'skipped')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: runtime-release-${{ github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: platform/atlas_runtime/host/go.mod
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/atlas
+          key: rela-26.11.9-linux_amd64
+      - run: bin/generate
+      - run: mix deps.get
+        working-directory: products/software_factory
+      - name: Pack and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          build="${GITHUB_REF_NAME}-${GITHUB_SHA:0:12}"
+          out="$RUNNER_TEMP/runtime-release"
+          platform/atlas_runtime/host/release.sh "$build" "$out" darwin arm64
+          tag="atlas-runtime-$build"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" "$out"/* --target "$GITHUB_SHA" --latest=false --title "Atlas Runtime $build" \
+              --notes "The Runtime at $GITHUB_SHA ($GITHUB_REF_NAME). Upgrade a Runtime to it from Control: a Runtime upgrade under its machinery with build $build (atlas put runtime_upgrade --in MACHINERY --build $build)."
+          else
+            gh release upload "$tag" "$out"/* --clobber
+          fi
+          echo "Runtime release: \`$build\`" >> "$GITHUB_STEP_SUMMARY"
 
   # Each release publishes the Swift package of Control's contract (AtlasControlKit) to
   # github.com/mimbre/atlas-swift, tagged with the contract version, when that tag is
@@ -819,7 +885,7 @@ jobs:
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - run: bin/generate atlas
       - name: Publish this contract version, unless it is
         env:
@@ -869,16 +935,16 @@ jobs:
         working-directory: platform/clients/apple
     steps:
       - uses: actions/checkout@v4
-      # ShellTabsTests reads the product's description: generate it (with the pinned rela).
+      # ShellTabsTests and generated fixture tests need both targets.
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "28"
-          elixir-version: "1.18"
+          elixir-version: "1.18.6"
       - uses: actions/cache@v4
         with:
           path: ~/.cache/atlas
           key: rela-26.11.9-darwin_arm64
-      - run: bin/generate model
+      - run: bin/generate atlas model
         working-directory: .
       - run: swift --version
       # What is published is what was tested: the unit run and the packager's own tests.

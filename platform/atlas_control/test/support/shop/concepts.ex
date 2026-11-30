@@ -10,6 +10,7 @@ defmodule AtlasControl.Shop.Widget do
   type(:shade, values: [:light, :dark], labels: [light: "Light", dark: "Dark"])
 
   entity :widget, label: "Widget", plural: "widgets", id_type: :manual, id_prefix: "W-" do
+    icon(:widget)
     field(:title, :string, required: true)
     field(:shade, :shade)
     field(:done, :boolean, default: false)
@@ -26,6 +27,30 @@ defmodule AtlasControl.Shop.Widget do
   end
 end
 
+defmodule AtlasControl.Shop.PutInWidget do
+  @moduledoc """
+  A widget that records who put it in (IS-Atlas-70): its create links `put_in_by` to the
+  member who creates it, or whom the agent that creates it assists; nobody sets it by hand.
+  """
+  use RelaDSL
+
+  entity :widget, label: "Widget", plural: "widgets", id_type: :manual, id_prefix: "W-" do
+    icon(:widget)
+    field(:title, :string, required: true)
+    primary(:title)
+    create(ask: [:title], id: [prefix: "W-", digits: 2], producer: :put_in_by)
+  end
+
+  relation(:put_in_by,
+    label: "put in by",
+    from: [:widget],
+    to: [:member],
+    max_outgoing: 1,
+    inverse: {:put_in, "put in"},
+    set_by: [:flow]
+  )
+end
+
 defmodule AtlasControl.Shop.DecidedWidget do
   @moduledoc "A widget with a state a member decides, and a subflow that reviews it."
   use RelaDSL
@@ -34,6 +59,7 @@ defmodule AtlasControl.Shop.DecidedWidget do
   type(:widget_state, values: [:open, :final, :dropped])
 
   entity :widget, label: "Widget", plural: "widgets", id_type: :manual, id_prefix: "W-" do
+    icon(:widget)
     field(:title, :string, required: true)
     field(:shade, :shade)
     field(:done, :boolean, default: false)
@@ -461,6 +487,7 @@ defmodule AtlasControl.Shop.SteppedWidget do
   type(:shade, values: [:light, :dark], labels: [light: "Light", dark: "Dark"])
 
   entity :widget, label: "Widget", plural: "widgets", id_type: :manual, id_prefix: "W-" do
+    icon(:widget)
     field(:title, :string, required: true)
     field(:shade, :shade)
     field(:done, :boolean, default: false)
@@ -591,4 +618,125 @@ defmodule AtlasControl.Shop.SupervisionOnCard do
   use AtlasControl.Shop.Supervising,
     owner: [via: :card, relation: :held_by, default: {:member, :ada}],
     projection: [on: :card, field: :todo]
+end
+
+defmodule AtlasControl.Shop.InstructedWidget do
+  @moduledoc "A widget done step by step: its notes are the steps."
+  use RelaDSL
+
+  type(:shade, values: [:light, :dark], labels: [light: "Light", dark: "Dark"])
+
+  entity :widget, label: "Widget", plural: "widgets", id_type: :manual, id_prefix: "W-" do
+    icon(:widget)
+    field(:title, :string, required: true)
+    field(:shade, :shade)
+    field(:done, :boolean, default: false)
+    field(:notes, :string, description: "Free text", multiline: true)
+    primary(:title)
+
+    create(
+      ask: [:title, :notes],
+      id: [prefix: "W-", digits: 2],
+      defaults: [shade: :light, done: false]
+    )
+  end
+
+  subflow :chore, label: "Chore", subject: :widget do
+    owner(via: :card, relation: :held_by, default: {:member, :ada})
+    start(:create)
+    initial(:doing)
+
+    state :doing, label: "Doing" do
+      present(
+        expected: "Do it",
+        why: "it is yours",
+        section: [field: :notes, label: "Notes", steps: true],
+        answers: [
+          [key: "x", label: "Done", note: true, change: %{values: %{done: true}}],
+          [key: "n", label: "Won't do", note: true, change: %{values: %{done: false}}],
+          [key: "l", label: "Later", change: %{values: %{done: false}}]
+        ]
+      )
+
+      branch(to: :done, when: "entity.done == true")
+    end
+
+    final(:done, label: "Done")
+  end
+
+  select(:chore,
+    choices: [],
+    projection: [on: :card, field: :todo, state_field: :step, owner_relation: :held_by],
+    admission: [],
+    imports: []
+  )
+end
+
+defmodule AtlasControl.Shop.Benches do
+  @moduledoc """
+  The machines the shop's work runs on (the Machines page): benches, each a Runtime (its
+  key its id), with its setup; their refits (upgrades); the orders done on widgets; and the
+  shifts (attempts) a bench works an order in, in one of its slots. Made-up names.
+  """
+  use RelaDSL
+
+  type(:refit_step,
+    values: [:requested, :draining, :waiting, :updating, :verifying, :done, :failed]
+  )
+
+  entity :bench, label: "Bench", plural: "benches", id_type: :manual do
+    icon(:gears)
+    field(:name, :string, required: true)
+    field(:setup, :string, multiline: true)
+    field(:setup_version, :integer)
+    primary(:name)
+    top(false)
+    by_hand("update")
+  end
+
+  entity :refit, label: "Refit", plural: "refits", id_type: :manual, id_prefix: "RF-" do
+    field(:build, :string, required: true)
+    field(:step, :refit_step)
+    field(:failed_step, :string)
+    field(:reason, :string)
+    top(false)
+    create(ask: [:build], id: [prefix: "RF-", digits: 2])
+  end
+
+  entity :order, label: "Order", plural: "orders", id_type: :manual, id_prefix: "O-" do
+    field(:phase, :string)
+    top(false)
+    by_hand(false)
+  end
+
+  entity :shift, label: "Shift", plural: "shifts", id_type: :manual, id_prefix: "SH-" do
+    field(:slot, :string)
+    field(:host, :string)
+    field(:began, :string)
+    field(:finished, :string)
+    field(:result, :string)
+    top(false)
+    by_hand(false)
+  end
+
+  relation(:refit_of,
+    label: "refit of",
+    from: [:refit],
+    to: [:bench],
+    max_outgoing: 1,
+    parent: true,
+    inverse: {:refits, "refits"}
+  )
+
+  relation(:order_of, label: "order of", from: [:order], to: [:widget], max_outgoing: 1)
+
+  relation(:shift_of,
+    label: "shift of",
+    from: [:shift],
+    to: [:order],
+    max_outgoing: 1,
+    parent: true
+  )
+
+  relation(:shift_on, label: "shift on", from: [:shift], to: [:bench], max_outgoing: 1)
 end

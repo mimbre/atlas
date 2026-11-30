@@ -118,18 +118,21 @@ defmodule AtlasControl.SupervisionTest do
 
   defp block(page, id), do: Enum.find(page.blocks, &(&1["id"] == id))
 
-  # The `to`s of the item's Pick up, Hand over…, Retry and Remove actions.
-  defp supervision_tos(page) do
-    for %{"to" => to} <- block(page, "item")["props"]["actions"] || [],
+  # The `to`s of the Pick up, Hand over…, Retry and Remove actions in the page's blocks
+  # of `ids`.
+  defp supervision_tos(page, ids \\ ["item"]) do
+    for id <- ids,
+        %{"props" => props} <- [block(page, id)],
+        %{"to" => to} <- props["actions"] || props["answers"] || [],
         elem(Pages.route(to), 0) in [:pick_up, :hand_over, :retry, :remove_item],
         do: to
   end
 
-  # The supervision actions a fact's page offers as its next step, and those under its
-  # More… (its secondary menu, which reads as the page does).
+  # The supervision actions a fact's page offers as its next step (on the item, or the
+  # answers of a page that decides), and those in its actions block.
   defp offered(m, answers, viewer) do
-    next = supervision_tos(Pages.render({:item, "widget", "W-1"}, m, answers, viewer))
-    {next, supervision_tos(Pages.render({:more, "widget", "W-1"}, m, answers, viewer))}
+    page = Pages.render({:item, "widget", "W-1"}, m, answers, viewer)
+    {supervision_tos(page, ["item", "answers"]), supervision_tos(page, ["actions"])}
   end
 
   test "the two models differ only in the kind the span's work is written on" do
@@ -164,18 +167,15 @@ defmodule AtlasControl.SupervisionTest do
       route = {:open_for_you, "ada"}
       page = Pages.render(route, m, screen_answers(route, m, items))
 
-      # One list per span, in the declared order, with the open facts' keys as its rows.
-      lists = for b <- page.blocks, b["type"] == "list", do: b
+      # All open work is in one unsectioned list.
+      assert [list] = for(b <- page.blocks, b["type"] == "list", do: b)
+      refute list["props"]["title"]
+      assert keys_of(list["props"]["rows"]) == ["W-1", "W-9"], span(m).written_on
 
-      assert Enum.map(lists, & &1["id"]) ==
-               for(s <- Pages.open_for_you_rule(m).spans, do: "list:#{s.subflow}:#{s.span}")
-
-      assert keys_of(hd(lists)["props"]["rows"]) == ["W-1", "W-9"], span(m).written_on
-
-      # No Overview: the tab and the groups count. The span's title says the flow, so a row
-      # does not; Flow's default holder is not shown, an owner set by hand is.
+      # No Overview: the tab and filters count. Flow's default holder is not shown,
+      # while an owner set by hand is.
       refute block(page, "summary")
-      details = Map.new(hd(lists)["props"]["rows"], &{&1["id"], &1["detail"]})
+      details = Map.new(list["props"]["rows"], &{&1["id"], &1["detail"]})
       assert details == %{"W-1" => "", "W-9" => "bob"}
     end
   end
@@ -188,6 +188,54 @@ defmodule AtlasControl.SupervisionTest do
       [list | _] = for b <- page.blocks, b["type"] == "list", do: b
       assert keys_of(list["props"]["rows"]) == ~w(W-07 W-9 W-11 W-100), span(m).written_on
     end
+  end
+
+  test "Open for you orders work across all spans" do
+    s = span()
+    other = %{s | span: "other", states: ["other"]}
+    m = put_in(@s, [:start, :open_for_you, :spans], [s, other])
+    route = {:open_for_you, "ada"}
+
+    items = [
+      work(m, "W-1", Map.put(presented(), "since", "2026-11-25T09:00:00Z")),
+      work(m, "W-2", Map.put(presented(state: "other"), "since", "2026-11-20T09:00:00Z"))
+    ]
+
+    page = Pages.render(route, m, screen_answers(route, m, items))
+    [list] = for b <- page.blocks, b["type"] == "list", do: b
+    assert keys_of(list["props"]["rows"]) == ~w(W-2 W-1)
+  end
+
+  test "work lists put deadlines first, soonest on top, then the oldest waiting; browse lists keep theirs" do
+    dated = fn opts, times -> Map.merge(presented(opts), times) end
+
+    for m <- @models,
+        {route, opts} <- [{:open_for_you, []}, {:supervised_by_you, [supervisor: ["ada"]]}] do
+      items = [
+        work(m, "W-1", dated.(opts, %{"since" => "2026-11-20T09:00:00Z"})),
+        work(m, "W-2", dated.(opts, %{"since" => "2026-11-10T09:00:00Z"})),
+        work(m, "W-3", presented(opts)),
+        work(m, "W-4", dated.(opts, %{"deadline" => "2026-12-01T12:00:00Z"})),
+        work(
+          m,
+          "W-5",
+          dated.(opts, %{"deadline" => "2026-11-28T12:00:00Z", "since" => "2026-11-25T09:00:00Z"})
+        ),
+        work(m, "W-6", dated.(opts, %{"since" => "2026-11-10T09:00:00.000Z"}))
+      ]
+
+      page = Pages.render({route, "ada"}, m, screen_answers({route, "ada"}, m, items))
+      [list | _] = for b <- page.blocks, b["type"] == "list", do: b
+
+      assert keys_of(list["props"]["rows"]) == ~w(W-5 W-4 W-2 W-6 W-1 W-3),
+             inspect({route, span(m).written_on})
+    end
+
+    # A kind's list is for browsing: by key, as before.
+    items = for key <- ~w(W-4 W-2 W-1 W-3), do: work(@s, key, presented(), %{})
+    page = Pages.render({:list, "widget"}, @s, screen_answers({:list, "widget"}, @s, items))
+    [list | _] = for b <- page.blocks, b["type"] == "list", do: b
+    assert keys_of(list["props"]["rows"]) == ~w(W-1 W-2 W-3 W-4)
   end
 
   test "Open for you and Supervised by you declare their groups: all, then one per span" do
@@ -219,9 +267,7 @@ defmodule AtlasControl.SupervisionTest do
       # `[` and `]` open the previous and the next group.
       assert Enum.map(page.console_actions, & &1.operation["to"]) == [group["to"], group["to"]]
 
-      # Each row shows its key; on Supervised by you's whole page, where flows mix in one
-      # list, its flow's short name (never the sentence of what is expected). Open for you
-      # titles each span's list with its flow, so its rows do not repeat it.
+      # Supervised by you shows the flow's short name on the mixed list.
       assert is_binary(m.start.flows[s.subflow])
       rows = for %{"type" => "list"} = b <- page.blocks, row <- b["props"]["rows"], do: row
       assert [%{"id" => ^mine, "detail" => ^all_detail}] = rows
@@ -325,6 +371,17 @@ defmodule AtlasControl.SupervisionTest do
         assert offered(m, item_answers(m, item, members), viewer) == expected,
                "#{span(m).written_on}: case #{at}"
       end
+
+      page = Pages.render({:item, "widget", "W-1"}, m, item_answers(m, mine, ada_bob), @tui_ada)
+      actions = block(page, "actions")["props"]["actions"]
+
+      assert %{
+               "label" => "Remove",
+               "key" => "m",
+               "to" => ^remove,
+               "icon" => "remove",
+               "help" => "Remove it from its flow: its run ends"
+             } = Enum.find(actions, &(&1["to"] == remove))
     end
   end
 
@@ -372,7 +429,7 @@ defmodule AtlasControl.SupervisionTest do
       presentation = Map.put(presented(supervisor: ["ada"], owner: ["ada"]), "todo", todo)
       answers = item_answers(m, work(m, "W-1", presentation), [member("ada")])
       page = Pages.render({:item, "widget", "W-1"}, m, answers, @tui_ada)
-      tos = for %{"to" => to} <- block(page, "item")["props"]["actions"], do: to
+      tos = for %{"to" => to} <- block(page, "answers")["props"]["answers"], do: to
 
       assert answer in tos
       refute retry in tos
@@ -388,8 +445,9 @@ defmodule AtlasControl.SupervisionTest do
   test "nothing raw where the flow covers it: no Delete beside Remove, no Create of what it makes" do
     for m <- @models do
       tos = fn m, answers ->
-        page = Pages.render({:more, "widget", "W-1"}, m, answers, @tui_ada)
-        for %{"to" => to} <- block(page, "item")["props"]["actions"], do: elem(Pages.route(to), 0)
+        page = Pages.render({:item, "widget", "W-1"}, m, answers, @tui_ada)
+        actions = (block(page, "actions") || %{"props" => %{"actions" => []}})["props"]["actions"]
+        for %{"to" => to} <- actions, do: elem(Pages.route(to), 0)
       end
 
       mine = item_answers(m, work(m, "W-1", presented(supervisor: ["ada"])), [member("ada")])

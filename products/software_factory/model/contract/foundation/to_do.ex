@@ -14,6 +14,9 @@ defmodule Model.ToDo do
       for every assigned item); a To-Do has none of its own;
     * `open` presents "Do it" to its owner, with its `instructions` (required) shown in
       full under "Instructions", so the page, the TUI and an agent's guidance carry them;
+      as its steps, each in full: a lead paragraph (`Why: …`), numbered steps (`1.`, `2.`
+      at a line's start) and in a step its commands (lines starting `$ `) and routes
+      (lines starting `> `); text without numbered steps is one step;
     * only that owner moves it (the role `assignee`, made by the Assignment's
       `assigned_to`): Done with a note on how it was done, or Won't do with a note on why
       not. Facts refuses either without a note (`requires`), and refuses the choice from
@@ -39,6 +42,7 @@ defmodule Model.ToDo do
     person or an agent. Atlas cannot verify it: it is done when its owner says so, with
     a note. The id is TD- and a number, e.g. TD-07.
     """ do
+    icon(:checklist)
     field(:title, :string, required: true, description: "The work in a few words")
 
     field(:instructions, :string,
@@ -55,6 +59,14 @@ defmodule Model.ToDo do
     )
 
     field(:evidence, :string, description: "Optional: a link, location or reference")
+
+    page(
+      details: [
+        [title: "Status", fields: [:status]],
+        [title: "Outcome", fields: [:note, :evidence]],
+        [title: "Assignment", relations: [:assigned_to]]
+      ]
+    )
 
     primary(:title)
     plural_label("To-Dos")
@@ -90,7 +102,7 @@ defmodule Model.ToDo do
     start :create
     initial :open
 
-    state :open, label: "To do" do
+    state :open, label: "Open" do
       wait_for [:assignee], on: :status, reset: false, done: :done, wont_do: :wont_do
 
       present(
@@ -98,17 +110,19 @@ defmodule Model.ToDo do
         why: "it is assigned to you",
         instructions:
           "Do what its instructions say, then close it: Done with a note on how it was done (and its evidence, if any), or Won't do with a note on why not. Atlas does not check it.",
-        section: [field: :instructions, label: "Instructions"],
+        section: [field: :instructions, label: "Instructions", steps: true],
         answers: [
           [
             key: "x",
             label: "Done",
+            help: "Close it as done, with a note on how it was done",
             note: true,
             change: %{values: %{status: :done, note: "$note"}}
           ],
           [
             key: "n",
             label: "Won't do",
+            help: "Close it without doing it, with a note on why not",
             note: true,
             change: %{values: %{status: :wont_do, note: "$note"}}
           ]

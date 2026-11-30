@@ -3,9 +3,11 @@ defmodule Model.FlowWritersTest do
   M3 P5 (decision 2026-11-17 §6.4; Flow plan decision 11): Flow's work source leaser
   (`flow/dispatch`) and its report receiver (`flow/delivery`) are Flow, the same writer
   (`by: "flow"`), from their own Bus endpoints. Facts stores what they write on Flow's own
-  `task` fields (both) and `task_attempt` fields (the receiver only), and nothing else:
+  `task` fields (both), and `task_attempt`, `machinery` and `runtime_upgrade` fields (the
+  receiver only, which runs the poll's configuration and upgrade steps), and nothing else:
   never a run, never another kind, never with another `by`. Flow's Landing
-  (`flow/landing`, F3-L) is the same writer on Flow's own `task` fields only. Asserted on
+  (`flow/landing`, F3-L) was retired with the package kind (IS-Atlas-100): its endpoint
+  writes nothing any more. Asserted on
   `:ok` or `{:refuse, _}` through the composed model, as Facts holds a write to it.
   """
   use ExUnit.Case, async: true
@@ -39,7 +41,7 @@ defmodule Model.FlowWritersTest do
 
   # A lease write on a task, as the leaser grants it.
   defp task,
-    do: create("task", "TK-PK-1-1", %{"lease_id" => "TK-PK-1-1~1~x", "lease_state" => "offered"})
+    do: create("task", "TK-IS-1-1", %{"lease_id" => "TK-IS-1-1~1~x", "lease_state" => "offered"})
 
   test "the run mapping names the endpoints, per kind, beside the single writer" do
     assert description().flow_runtime
@@ -48,8 +50,10 @@ defmodule Model.FlowWritersTest do
              "sender" => "flow",
              "by" => "flow",
              "senders" => %{
-               "task" => [@dispatch, @delivery, @landing],
-               "task_attempt" => [@delivery]
+               "task" => [@dispatch, @delivery],
+               "task_attempt" => [@delivery],
+               "machinery" => [@delivery],
+               "runtime_upgrade" => [@delivery]
              }
            }
   end
@@ -59,21 +63,8 @@ defmodule Model.FlowWritersTest do
         do: assert(check(task(), as(sender)) == :ok, sender)
   end
 
-  test "1b. what Landing records of a publication, by Flow, from Landing (F3-L)" do
-    published =
-      create("task", "TK-PK-1-1", %{
-        "code_change_id" => "c-1",
-        "review_id" => "r-1",
-        "review_url" => "https://example.invalid/r/1",
-        "published_revision" => "rev_1",
-        "published_fingerprint" => "fpr_1",
-        "review_ci" => "success",
-        "marked_ready_at" => "2026-11-17T12:00:00Z",
-        "reviewed_revision" => "rev_1"
-      })
-
-    assert check(published, as(@landing)) == :ok
-    assert refused?(check(published, as(@landing, "someone")))
+  test "1b. Landing's endpoint is no writer any more: results travel over Git (IS-Atlas-100)" do
+    assert refused?(check(task(), as(@landing)))
   end
 
   test "2. the same write from another endpoint, or with another by, is refused" do
@@ -87,9 +78,9 @@ defmodule Model.FlowWritersTest do
     attempt =
       create(
         "task_attempt",
-        "TA-TK-PK-1-1-1",
-        %{"lease_id" => "TK-PK-1-1~1~x", "state" => "running", "turn_id" => "t-1"},
-        %{"attempt_of" => ["TK-PK-1-1"], "ran_on" => ["mac-mini"]}
+        "TA-TK-IS-1-1-1",
+        %{"lease_id" => "TK-IS-1-1~1~x", "state" => "running", "turn_id" => "t-1"},
+        %{"attempt_of" => ["TK-IS-1-1"], "ran_on" => ["mac-mini"]}
       )
 
     assert check(attempt, as(@delivery)) == :ok
@@ -97,6 +88,30 @@ defmodule Model.FlowWritersTest do
     assert refused?(check(attempt, as(@dispatch)))
     assert refused?(check(attempt, as(@landing)))
     assert refused?(check(attempt, as(@delivery, "someone")))
+  end
+
+  test "3b. a poll's configuration and upgrade records: from the receiver, never the leaser" do
+    for change <- [
+          {"machinery",
+           %{
+             "op" => "change",
+             "key" => "mac-mini",
+             "values" => %{"applied_version" => 7, "refused_version" => 0},
+             "links" => %{}
+           }},
+          {"runtime_upgrade",
+           %{
+             "op" => "change",
+             "key" => "RU-01",
+             "values" => %{"step" => "draining", "from_build" => "b", "from_incarnation" => "i"},
+             "links" => %{}
+           }}
+        ] do
+      assert check(change, as(@delivery)) == :ok
+      assert check(change, as("flow")) == :ok
+      assert refused?(check(change, as(@dispatch)))
+      assert refused?(check(change, as(@delivery, "someone")))
+    end
   end
 
   test "4. a run is the Engine's alone: refused from the leaser, the receiver and Landing" do
@@ -115,7 +130,7 @@ defmodule Model.FlowWritersTest do
 
     others =
       for {kind, spec} <- extension["entities"] || %{},
-          kind not in ["task", "task_attempt"],
+          kind not in ["task", "task_attempt", "machinery", "runtime_upgrade"],
           {field, p} <- spec["properties"] || %{},
           p["set_by"] == ["flow"],
           do: {kind, field}
@@ -129,9 +144,16 @@ defmodule Model.FlowWritersTest do
     end
   end
 
-  test "6. the issue's CI gate fences the CI status itself: Flow may set the connector's pr_checks" do
-    entry = %{"pr_checks" => "pending", "ci_fixes" => "one"}
-    change = {"issue", %{"op" => "change", "key" => "IS-1", "values" => entry, "links" => %{}}}
-    assert check(change, as("flow")) == :ok
+  test "6. the issue's CI gate: Flow writes the head Code pushed, and may set the connector's fields" do
+    head = "4700aac3d6324787f005dcf0d3bbc78ec24b2299"
+
+    for entry <- [
+          %{"pr_head" => head, "pr_url" => "https://github.com/o/r/pull/9"},
+          %{"pr_state" => "open", "ci_green" => "yes", "ci_fixes" => "one"},
+          %{"pr_checks" => "pending"}
+        ] do
+      change = {"issue", %{"op" => "change", "key" => "IS-1", "values" => entry, "links" => %{}}}
+      assert check(change, as("flow")) == :ok, inspect(entry)
+    end
   end
 end

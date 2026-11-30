@@ -6,33 +6,36 @@ defmodule AtlasTui.App do
   - Every `reconcile_seconds` it asks Control to refresh the page from Facts, so a lost
     hint only delays what the screen shows.
   - A link's key opens its web address in the browser (`AtlasTui.Browser`).
-  - When the connection drops it says so, retries every 2 seconds, and on return opens
-    the page it was on.
-  - Closed by Control as too old, when it can take a newer build (`release: :restart`),
-    it ends: `run/3` returns `{:too_old, page, control spec}`, for `AtlasTui.CLI` to hand
-    to bin/atlas (IS-Atlas-76).
+  - When the connection drops it says why, in its status line, retries every 2 seconds,
+    and on return opens the page it was on.
   - The first `:` starts the agent (`atlas steer`, a Control client of its own) as a
     child process, and keeps it while the TUI runs. They talk in JSON lines on its stdin
     and stdout (`AtlasAgent.Steer`); its stderr goes to `steer.log` beside the
     environment's other logs.
   """
 
-  alias AtlasTui.{Console, Keys, Model, View, WorkerConversation, WorkerOutputConnection}
+  alias AtlasTui.{
+    Console,
+    Inbox,
+    Keys,
+    Model,
+    Protocol,
+    View,
+    WorkerConversation,
+    WorkerOutputConnection
+  }
 
   # How long a lone escape byte waits for the rest of a key's sequence (`\e[B` is Down)
   # before it counts as Escape: `escape_ms` in the settings. The input is read a byte at
   # a time, so on a busy machine the bytes of one key can come further apart than this.
   @escape_wait 30
-  @reconnect 2_000
   # While it makes a plan the agent says how far it is every 5 s (`AtlasAgent.Steer`);
   # silent this long, it is taken as stopped, so a request never hangs at Planning….
   @agent_silence 30_000
   @root Path.expand("../../../../..", __DIR__)
 
   @doc """
-  Runs until its user quits (`:ok`) or Control closes this build as too old and it can
-  take a newer one (`{:too_old, page, control spec}`). Options: `release` (see
-  `AtlasTui.Model`) and `to`, the page to open instead of Control's start page.
+  Runs until its user quits (`:ok`). Option `to` opens a page instead of Control's start page.
   """
   def run(env, settings, opts \\ []) do
     with {:error, reason} <- :shell.start_interactive({:noshell, :raw}) do
@@ -41,19 +44,22 @@ defmodule AtlasTui.App do
     end
 
     Logger.configure(level: :error)
-    IO.write("\e[?1049h\e[?25l")
+    IO.write("\e[?1049h\e[?25l\e[?1004h")
     parent = self()
     spawn_link(fn -> read_input(parent) end)
     AtlasTui.Resize.watch(parent)
     reconcile = settings["reconcile_seconds"] || 5
     :timer.send_interval(reconcile * 1_000, :reconcile)
 
-    model = %{Model.new(env) | release: opts[:release]}
+    model = Model.new(env)
     model = put_in(model.console.start_to, opts[:to])
+    model = put_in(model.console.truecolor, System.get_env("COLORTERM") in ["truecolor", "24bit"])
 
     state = %{
       model: model,
       settings: settings,
+      inbox: Inbox.new(),
+      terminal_focused: true,
       reconcile: reconcile,
       socket: nil,
       output: nil,
@@ -65,7 +71,9 @@ defmodule AtlasTui.App do
       escape_wait: settings["escape_ms"] || @escape_wait,
       agent: nil,
       agent_buffer: "",
-      agent_heard: nil
+      agent_heard: nil,
+      # Whether the terminal reports mouse clicks: while the screen shows columns.
+      mouse: false
     }
 
     state = connect(state)
@@ -73,7 +81,7 @@ defmodule AtlasTui.App do
     try do
       loop(draw(state))
     after
-      IO.write("\e[0m\e[?25h\e[?1049l")
+      IO.write("\e[?1004l\e[?1000l\e[?1006l\e[0m\e[?25h\e[?1049l")
     end
   end
 
@@ -102,37 +110,42 @@ defmodule AtlasTui.App do
         loop(state)
 
       {transport, socket, line} when transport in [:tcp, :ssl] and socket == state.socket ->
-        case JSON.decode(line) do
-          {:ok, message} ->
-            {model, effects} = Console.receive(state.model, message)
+        loop(incoming(state, line))
 
-            case List.keyfind(effects, :too_old, 0) do
-              nil -> loop(draw(effects(%{state | model: model}, effects)))
-              too_old -> stop(draw(%{state | model: model}), too_old)
-            end
+      {:inbox_elapsed, token} ->
+        {inbox, outgoing} = Inbox.elapsed(state.inbox, token)
+        loop(inbox_effects(%{state | inbox: inbox}, outgoing))
 
-          _ ->
-            loop(state)
-        end
+      {:inbox_retry, token} ->
+        {inbox, outgoing} = Inbox.retry(state.inbox, token)
+        loop(inbox_effects(%{state | inbox: inbox}, outgoing))
 
       {closed, socket} when closed in [:tcp_closed, :ssl_closed] and socket == state.socket ->
-        Process.send_after(self(), :reconnect, @reconnect)
-        loop(draw(%{state | socket: nil, model: Model.disconnected(state.model)}))
+        Process.send_after(self(), :reconnect, Console.retry_ms())
+
+        loop(
+          draw(%{
+            state
+            | socket: nil,
+              inbox: Inbox.new(),
+              model: Model.disconnected(state.model, :silent)
+          })
+        )
 
       {error, socket, _reason}
       when error in [:tcp_error, :ssl_error] and socket == state.socket ->
-        loop(draw(connection_timeout(state, "Control transport failed")))
+        loop(draw(connection_lost(state)))
 
       {:boot_timeout, socket, serial} when socket == state.socket ->
         if state.model.console.boot_pending && state.model.console.boot_serial == serial do
-          loop(draw(connection_timeout(state, "Console boot timed out")))
+          loop(draw(connection_lost(state)))
         else
           loop(state)
         end
 
       {:handshake_timeout, socket} when socket == state.socket ->
         if state.model.console.phase in [:welcome, :compatibility] do
-          loop(draw(connection_timeout(state, "Console handshake timed out")))
+          loop(draw(connection_lost(state)))
         else
           loop(state)
         end
@@ -149,8 +162,12 @@ defmodule AtlasTui.App do
       {closed, _old_socket} when closed in [:tcp_closed, :ssl_closed] ->
         loop(state)
 
+      # A wider or narrower screen may show the columns, and with them the list's row open.
       :resized ->
-        loop(draw(state))
+        {width, height} = size()
+        model = AtlasTui.Legend.resize(state.model, width, height)
+        {model, outgoing} = AtlasTui.Columns.settle(model)
+        loop(draw(effects(%{state | model: model}, outgoing)))
 
       {:worker_output_connection, pid, :ready} when pid == state.output ->
         {model, outgoing} = WorkerConversation.output_connected(state.model)
@@ -240,6 +257,12 @@ defmodule AtlasTui.App do
     end
   end
 
+  defp keys(state, [:terminal_focus | rest]),
+    do: keys(draw(%{state | terminal_focused: true}), rest)
+
+  defp keys(state, [:terminal_blur | rest]),
+    do: keys(draw(%{state | terminal_focused: false}), rest)
+
   defp keys(state, []), do: loop(draw(state))
 
   defp keys(state, [key | rest]) do
@@ -247,19 +270,19 @@ defmodule AtlasTui.App do
     state = %{state | model: model}
 
     if :quit in effects do
-      stop(state, :ok)
+      stop(state)
     else
       state = effects(state, effects)
 
-      keys(state, rest)
+      keys(draw(state), rest)
     end
   end
 
-  defp stop(state, outcome) do
+  defp stop(state) do
     stop_output(state)
     if state.socket, do: AtlasControlTransport.close(state.socket)
     if state.agent, do: Port.close(state.agent)
-    outcome
+    :ok
   end
 
   defp effects(state, effects) do
@@ -295,6 +318,10 @@ defmodule AtlasTui.App do
 
       {:worker_output_retry, delay}, state ->
         output_failed(state, :output_unavailable, delay)
+
+      {:copy, text}, state ->
+        AtlasTui.Clipboard.copy(text)
+        state
 
       {:open_url, url}, state ->
         AtlasTui.Browser.open(url, state.settings)
@@ -347,20 +374,27 @@ defmodule AtlasTui.App do
             state
 
           {:error, _} ->
-            connection_timeout(state, "Control send failed")
+            connection_lost(state)
         end
 
       {:error, _} ->
-        Process.send_after(self(), :reconnect, @reconnect)
-        %{state | socket: nil, model: Model.disconnected(state.model)}
+        Process.send_after(self(), :reconnect, Console.retry_ms())
+        %{state | socket: nil, model: Model.disconnected(state.model, unreached())}
     end
   end
 
-  defp connection_timeout(state, reason) do
+  # Nothing answers where Control is: on Fly (bin/atlas sets ATLAS_FLY_IN_USE), the
+  # settings' address is this Mac's end of the tunnel; else Control's own address.
+  defp unreached do
+    tunnel = AtlasControlTransport.endpoint() == {:ok, :settings}
+    if tunnel and System.get_env("ATLAS_FLY_IN_USE") == "true", do: :no_tunnel, else: :unreachable
+  end
+
+  # Reached, but Control does not answer (or no longer): it may be restarting.
+  defp connection_lost(state) do
     if state.socket, do: AtlasControlTransport.close(state.socket)
-    Process.send_after(self(), :reconnect, @reconnect)
-    model = Model.disconnected(state.model)
-    %{state | socket: nil, model: %{model | console: %{model.console | error: reason}}}
+    Process.send_after(self(), :reconnect, Console.retry_ms())
+    %{state | socket: nil, inbox: Inbox.new(), model: Model.disconnected(state.model, :silent)}
   end
 
   defp send_line(%{socket: nil}, _message), do: :ok
@@ -386,7 +420,93 @@ defmodule AtlasTui.App do
     {rows, model} = View.frame(state.model, width, height, state.reconcile)
     rows |> View.to_ansi(theme) |> IO.write()
 
-    sync_output(%{state | model: model})
+    state = sync_output(%{state | model: model} |> mouse())
+
+    {inbox, outgoing} = Inbox.visible(state.inbox, visible_subject(state))
+    inbox_effects(%{state | inbox: inbox}, outgoing)
+  end
+
+  defp visible_subject(%{terminal_focused: true, socket: socket, buffer: "", model: model})
+       when not is_nil(socket) do
+    if model.connected and model.console.phase == :ready and not model.console.stale and
+         is_nil(model.console.expected) and model.viewports[:subject_visible] do
+      case AtlasTui.Blocks.match(model.path) do
+        {:ok, :item, %{kind: kind, key: key}} -> {kind, key}
+        _ -> nil
+      end
+    end
+  end
+
+  defp visible_subject(_state), do: nil
+
+  defp incoming(state, line) do
+    case JSON.decode(line) do
+      {:ok, %{"op" => "inbox_entries"} = message} ->
+        case Protocol.decode_reply(:inbox_entries, message) do
+          {:ok, _, reply} ->
+            {inbox, outgoing} = Inbox.entries(state.inbox, reply)
+            inbox_effects(%{state | inbox: inbox}, outgoing)
+
+          _ ->
+            state
+        end
+
+      {:ok, %{"op" => "inbox_viewed"} = message} ->
+        case Protocol.decode_reply(:inbox_viewed, message) do
+          {:ok, _, %{"result" => result}} ->
+            {inbox, outgoing} = Inbox.result(state.inbox, result)
+            inbox_effects(%{state | inbox: inbox}, outgoing)
+
+          _ ->
+            state
+        end
+
+      {:ok, message} ->
+        {model, outgoing} = Console.receive(state.model, message)
+        draw(effects(%{state | model: model}, outgoing))
+
+      _ ->
+        state
+    end
+  end
+
+  defp inbox_effects(state, outgoing) do
+    Enum.reduce(outgoing, state, fn
+      {:request, id}, state ->
+        send_line(state, Protocol.request(:inbox_entries, %{"id" => id}))
+        state
+
+      {:timer, token}, state ->
+        Process.send_after(self(), {:inbox_elapsed, token}, 2_000)
+        state
+
+      {:retry, token}, state ->
+        Process.send_after(self(), {:inbox_retry, token}, 5_000)
+        state
+
+      {:viewed, kind, key, occurrences}, state ->
+        send_line(
+          state,
+          Protocol.request(:inbox_viewed, %{
+            "kind" => kind,
+            "key" => key,
+            "occurrences" => occurrences
+          })
+        )
+
+        state
+    end)
+  end
+
+  # A click focuses a column (`AtlasTui.Columns`); the terminal reports clicks only while
+  # there are columns, so elsewhere text selects with the mouse as in any terminal.
+  defp mouse(state) do
+    wanted = AtlasTui.Columns.shown?(state.model)
+
+    if wanted != state.mouse,
+      do: IO.write(if(wanted, do: "\e[?1000h\e[?1006h", else: "\e[?1000l\e[?1006l"))
+
+    %{state | mouse: wanted}
   end
 
   defp sync_output(state) do
@@ -437,7 +557,7 @@ defmodule AtlasTui.App do
     }
   end
 
-  defp output_failed(state, reason, delay \\ @reconnect) do
+  defp output_failed(state, reason, delay \\ Console.retry_ms()) do
     target = state.output_target
     state = stop_output(state)
     token = make_ref()

@@ -10,14 +10,26 @@ defmodule AtlasBFF.Targets.Json do
   def files(schema, _opts \\ []) do
     markup = Names.markup()
 
+    # What is going away says why (`deprecated`), for the additive check (D-0105).
+    deprecated = fn map, e ->
+      if e[:deprecated], do: Map.put(map, "deprecated", e.deprecated), else: map
+    end
+
     entry = fn e ->
       %{
         "name" => Atom.to_string(e.name),
         "fields" =>
           Enum.map(e.fields, fn f ->
             %{"name" => Atom.to_string(f.name), "type" => type(f.type), "required" => f.required}
+            |> deprecated.(f)
+            |> then(fn map ->
+              Enum.reduce([:intent, :syntax], map, fn key, acc ->
+                if f[key], do: Map.put(acc, to_string(key), to_string(f[key])), else: acc
+              end)
+            end)
           end)
       }
+      |> deprecated.(e)
     end
 
     body =
@@ -83,7 +95,8 @@ defmodule AtlasBFF.Targets.Json do
   defp type({:map, inner}), do: "map of " <> type(inner)
   defp type(type), do: Atom.to_string(type)
 
-  defp pretty(value), do: IO.iodata_to_binary(pretty(value, 0)) <> "\n"
+  @doc false
+  def pretty(value), do: IO.iodata_to_binary(pretty(value, 0)) <> "\n"
 
   defp pretty(map, level) when is_map(map) do
     inner =

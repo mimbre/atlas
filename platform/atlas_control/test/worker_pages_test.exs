@@ -92,297 +92,26 @@ defmodule AtlasControl.WorkerPagesTest do
     )
   end
 
-  # The Workers page over these runs (`AtlasControl.Packing`: a run is a turn, going is
-  # running, over is ended, `until` its lease and `done_at` when it ended). Each run is
-  # `{key, status, at}`: `at` is the lease of a going run and the end of an over one, which
-  # ended as `{key, status, at, reason}` says, else finished.
-  defp workers_page(runs) do
-    description =
-      AtlasControl.Model.catalog(AtlasControl.Packing, %{
-        "workers" => %{"read" => %{"actors" => ["viewer"]}}
-      })
-
-    turns =
-      for run <- runs do
-        {key, status, at, reason} =
-          case run do
-            {key, status, at} -> {key, status, at, "finished"}
-            run -> run
-          end
-
-        values = %{"host" => "m-#{key}", "try" => "1", "status" => status}
-
-        values =
-          if status == "going",
-            do: Map.put(values, "until", at),
-            else: Map.merge(values, %{"done_at" => at, "reason" => reason})
-
-        %{"key" => key, "values" => values, "links" => %{"worker" => ["w-#{key}"]}}
-      end
-
-    by_key = Map.new(turns, &{&1["key"], &1})
-
-    read = fn
-      "reader", %{"key" => "viewer"} ->
-        %{"fact" => %{"key" => "viewer"}}
-
-      "run", %{"plain" => true} = query when map_size(query) == 1 ->
-        %{"facts" => turns}
-
-      "run", %{"key" => key} ->
-        %{"fact" => by_key[key]}
-
-      "trace", %{"turn" => key, "attempt" => "1"} ->
-        %{
-          "fact" => %{
-            "key" => "trace-#{key}",
-            "environment" => AtlasBus.environment(),
-            "machine" => "m-#{key}",
-            "worker" => "w-#{key}",
-            "turn" => key,
-            "attempt" => "1"
-          }
-        }
-    end
-
-    page =
-      WorkerPages.render(
-        {:worker_page, :workers, %{}},
-        description,
-        %{key: "viewer", kind: "reader"},
-        read,
-        %{}
-      )
-
-    lists =
-      for %{"type" => "list"} = block <- page.blocks,
-          do: {block["id"], block["type"], block["props"]}
-
-    {page, lists}
-  end
-
-  # The turn each row opens: a calm row has no id, only the worker page it opens.
-  defp row_keys({_id, _type, props}), do: Enum.map(props["rows"], &turn/1)
-
-  defp turn(row) do
-    {:worker_page, :worker, %{turn: turn}} = AtlasControl.Pages.route(row["to"])
-    turn
-  end
-
-  defp opens(key),
-    do:
-      WorkerPages.path(%{
-        "worker" => %{"machine" => "m-#{key}", "worker" => "w-#{key}"},
-        "turn" => key,
-        "attempt" => "1"
-      })
-
-  test "the Workers page lists running turns first, newest activity first, then finished ones newest end first" do
-    {_page, lists} =
-      workers_page([
-        {"R-1", "over", "2026-11-10T10:00:00Z"},
-        {"R-2", "going", "2099-11-13T09:00:00Z"},
-        {"R-3", "going", "2099-11-13T11:00:00Z"},
-        {"R-4", "over", "2026-11-12T10:00:00Z"},
-        {"R-5", "going", "2099-11-13T10:00:00Z"},
-        {"R-6", "over", "2026-11-11T10:00:00Z"}
-      ])
-
-    assert Enum.map(lists, fn {id, type, _} -> {id, type} end) == [
-             {"workers-running", "list"},
-             {"workers-finished", "list"}
-           ]
-
-    [running, finished] = lists
-    assert row_keys(running) == ["R-3", "R-5", "R-2"]
-    assert row_keys(finished) == ["R-4", "R-6", "R-1"]
-
-    # Each row opens its own turn's worker page, from either list.
-    for {_, _, props} <- lists, row <- props["rows"] do
-      assert row["to"] == opens(turn(row))
-
-      assert {:worker_page, :worker, %{attempt: "1"}} = AtlasControl.Pages.route(row["to"])
-    end
-  end
-
-  test "a running turn whose lease ran out is not listed as running" do
-    # Its end was never stored (an outage when it ended); its worker runs the next turn.
-    {_page, [running, _finished]} =
-      workers_page([
-        {"R-1", "going", "2026-11-13T09:00:00Z"},
-        {"R-2", "going", "2099-11-13T09:00:00Z"}
-      ])
-
-    assert row_keys(running) == ["R-2"]
-  end
-
-  test "the Workers page keeps only the twenty most recently finished turns" do
-    runs =
-      for n <- 1..25 do
-        {"R-#{String.pad_leading("#{n}", 2, "0")}", "over",
-         DateTime.to_iso8601(DateTime.add(~U[2026-11-01 00:00:00Z], n, :hour))}
-      end
-
-    {_page, [running, finished]} = workers_page(Enum.shuffle(runs))
-    assert row_keys(running) == []
-
-    assert row_keys(finished) ==
-             for(n <- 25..6//-1, do: "R-#{String.pad_leading("#{n}", 2, "0")}")
-  end
-
-  test "an empty Running list keeps its place and its empty state" do
-    {page, [{"workers-running", "list", running}, {"workers-finished", "list", finished}]} =
-      workers_page([{"R-1", "over", "2026-11-10T10:00:00Z"}])
-
-    assert running["rows"] == []
-    assert is_binary(running["empty"]) and running["empty"] != ""
-    assert row_keys({nil, nil, finished}) == ["R-1"]
-
-    # Rows of the second list stay selectable and openable in the Console.
-    assert {:ok, projected} =
-             Console.project(
-               %{
-                 "path" => "/workers",
-                 "back" => page.back,
-                 "blocks" => page.blocks,
-                 "markup" => page.markup
-               },
-               [%{"section" => "work"}],
-               page.console_actions
-             )
-
-    assert {:ok, projection} = AtlasBFFContract.Console.compile(projected)
-
-    assert {:ok, bindings} =
-             AtlasBFFContract.Console.Projection.bindings(projection, %{
-               path: "/workers",
-               context: "browse",
-               generation: 0,
-               on: "workers-finished",
-               row: opens("R-1")
-             })
-
-    assert bindings["Enter"]["props"]["operation"]["name"] == "open_selected"
-    # The Details section folds and unfolds on its own key, which nothing else binds.
-    assert bindings["d"]["props"]["operation"]["name"] == "sections_toggle"
-  end
-
-  test "the Workers page is calm: an Overview, plain rows and folded technical details" do
-    {page, _} =
-      workers_page([
-        {"R-1", "over", "2026-11-10T10:00:00Z"},
-        {"R-2", "going", "2099-11-13T09:00:00Z"},
-        {"R-3", "over", "2026-11-12T10:00:00Z", "failed: exit 1"},
-        {"R-4", "over", "2026-11-11T10:00:00Z", "stopped"}
-      ])
-
-    assert Enum.map(page.blocks, &{&1["id"], &1["type"]}) == [
-             {"summary", "item"},
-             {"workers-running", "list"},
-             {"workers-finished", "list"},
-             {"details", "item"}
-           ]
-
-    # Workers counts every row; only the failed turn needs attention.
-    summary = block(page, "summary")["props"]
-    assert summary["title"] == "Overview"
-
-    assert Enum.map(summary["fields"], &{&1["label"], &1["value"]}) == [
-             {"Workers", "4"},
-             {"Running", "1"},
-             {"Needs attention", "1"}
-           ]
-
-    # The core's health is one key away (IS-Atlas-117).
-    assert [%{"label" => "Health", "key" => "h", "to" => "/health", "page" => true}] =
-             summary["actions"]
-
-    # A row is the worker and what it did in plain words: no id, machine or turn.
-    rows =
-      for id <- ~w(workers-running workers-finished), r <- block(page, id)["props"]["rows"], do: r
-
-    assert Enum.map(rows, &turn/1) == ~w(R-2 R-3 R-4 R-1)
-
-    for row <- rows do
-      refute Map.has_key?(row, "id")
-      refute row["detail"] =~ turn(row)
-      refute row["detail"] =~ "m-"
-    end
-
-    assert Enum.map(rows, & &1["label"]) == ~w(w-R-2 w-R-3 w-R-4 w-R-1)
-
-    assert Enum.map(rows, & &1["detail"]) == [
-             "running",
-             "failed " <> AtlasControl.Pages.short_moment("2026-11-12T10:00:00Z"),
-             "stopped " <> AtlasControl.Pages.short_moment("2026-11-11T10:00:00Z"),
-             "finished " <> AtlasControl.Pages.short_moment("2026-11-10T10:00:00Z")
-           ]
-
-    # One technical pair per row, in list order, with what the row leaves out.
-    details = block(page, "details")["props"]
-    assert details["title"] == "Technical details"
-    assert Enum.map(details["fields"], & &1["label"]) == ~w(w-R-2 w-R-3 w-R-4 w-R-1)
-
-    for {pair, key} <- Enum.zip(details["fields"], ~w(R-2 R-3 R-4 R-1)) do
-      assert pair["value"] =~ "machine m-#{key}"
-      assert pair["value"] =~ "turn #{key}"
-      assert pair["value"] =~ "attempt 1"
-    end
-
-    assert Enum.at(details["fields"], 0)["value"] =~ "status running"
-    assert Enum.at(details["fields"], 1)["value"] =~ "status failed"
-    assert Enum.at(details["fields"], 1)["value"] =~ "reason failed: exit 1"
-
-    assert Enum.map(page.markup, &Map.take(&1, ~w(kind start end))) == [
-             %{"kind" => "section", "start" => "details", "end" => "details"}
-           ]
-
-    assert hd(page.markup)["props"] == %{"title" => "Details", "collapsible" => true}
-    assert page.console_actions == [AtlasControl.Pages.details_action()]
-  end
-
-  test "an empty Workers page counts no workers and has no Details" do
-    {page, lists} = workers_page([])
-
-    assert Enum.map(page.blocks, &{&1["id"], &1["type"]}) == [
-             {"summary", "item"},
-             {"workers-running", "list"},
-             {"workers-finished", "list"}
-           ]
-
-    assert Enum.map(block(page, "summary")["props"]["fields"], &{&1["label"], &1["value"]}) ==
-             [{"Workers", "0"}]
-
-    for {_, _, props} <- lists do
-      assert props["rows"] == []
-      assert is_binary(props["empty"]) and props["empty"] != ""
-    end
-
-    assert page.markup == []
-    refute Map.has_key?(page, :console_actions)
-  end
-
   test "worker and conversation panes retain stable boundaries and unavailable output is explicit" do
     {page, target} = fixture(@none)
 
     assert Enum.map(page.blocks, & &1["id"]) ==
              [
                "worker",
+               "worker-identity",
                "worker-output",
                "worker-output-details",
                "guidance-history",
                "worker-record"
              ]
 
-    # The conversation leads with what the worker said; the rest is one folded section.
+    # Conversation details remain visible without a folding control.
     assert Enum.map(page.markup, &{&1["kind"], &1["start"], &1["end"]}) == [
-             {"part", "worker", "worker"},
-             {"part", "worker-output", "worker-record"},
-             {"section", "worker-output-details", "worker-record"}
+             {"part", "worker", "worker-identity"},
+             {"part", "worker-output", "worker-record"}
            ]
 
-    assert Enum.map(page.markup, & &1["props"]["role"]) == ["main", "related", nil]
-    assert List.last(page.markup)["props"]["collapsible"] == true
+    assert Enum.map(page.markup, & &1["props"]["role"]) == ["main", "related"]
     refute Enum.any?(page.console_actions, &(&1.operation["name"] == "worker_output_subscribe"))
     refute Enum.any?(page.console_actions, &(&1.operation["name"] == "worker_history"))
     assert {:ok, projected} = project(page, target)
@@ -568,7 +297,7 @@ defmodule AtlasControl.WorkerPagesTest do
   test "a finished standalone turn leads with what it was and says nothing it does not know" do
     {page, _target} = fixture(@none, %{}, @finished)
     worker = block(page, "worker")
-    shown = values(worker)
+    shown = values(worker) ++ values(block(page, "worker-identity"))
 
     assert worker["props"]["title"] == "fixture title"
 
@@ -593,7 +322,11 @@ defmodule AtlasControl.WorkerPagesTest do
         execution: Map.drop(@finished[:execution], ["recorded_at"])
       )
 
-    assert length(shown) == length(values(block(unknown_times, "worker"))) + 3
+    assert length(shown) ==
+             length(
+               values(block(unknown_times, "worker")) ++
+                 values(block(unknown_times, "worker-identity"))
+             ) + 3
 
     # Without a reported title or model, the worker names the page and the model is left out.
     {plain, _} =
@@ -603,7 +336,9 @@ defmodule AtlasControl.WorkerPagesTest do
       )
 
     refute block(plain, "worker")["props"]["title"] == "fixture title"
-    assert length(values(block(plain, "worker"))) == length(shown) - 1
+
+    assert length(values(block(plain, "worker")) ++ values(block(plain, "worker-identity"))) ==
+             length(shown) - 1
   end
 
   test "the state is in plain words, and the model is the turn's before the execution's" do
@@ -751,37 +486,21 @@ defmodule AtlasControl.WorkerPagesTest do
     assert hd(page.markup)["end"] == "worker-newer"
   end
 
-  test "the details fold behind one key that projects with the page's actions" do
+  test "conversation details stay visible without a toggle" do
     {page, target} = fixture(@none, %{}, @finished)
-    section = Enum.find(page.markup, &(&1["kind"] == "section"))
-    ids = Enum.map(page.blocks, & &1["id"])
 
-    inside =
-      Enum.slice(
-        ids,
-        Enum.find_index(ids, &(&1 == section["start"]))..Enum.find_index(
-          ids,
-          &(&1 == section["end"])
-        )
-      )
-
-    # Guidance, the execution record and the output's own state are details.
     assert Enum.all?(
              ["worker-output-details", "guidance-history", "worker-record"],
-             &(&1 in inside)
+             &(block(page, &1) != nil)
            )
 
-    refute "worker-output" in inside
-    refute "worker" in inside
-
-    toggle = Enum.find(page.console_actions, &(&1.operation["name"] == "sections_toggle"))
-    assert [_key] = toggle.keys
+    refute Enum.any?(page.markup, &(get_in(&1, ["props", "collapsible"]) == true))
+    refute Enum.any?(page.console_actions, &(&1.operation["name"] == "sections_toggle"))
     assert {:ok, projected} = project(page, target)
-    assert {:ok, projection} = AtlasBFFContract.Console.compile(projected)
-    assert Enum.any?(projection.actions, &(&1["props"]["operation"] == toggle.operation))
+    assert {:ok, _projection} = AtlasBFFContract.Console.compile(projected)
 
-    # What the worker part says is not said again in the conversation or the details.
-    worker_values = MapSet.new(values(block(page, "worker")))
+    worker_values =
+      MapSet.new(values(block(page, "worker")) ++ values(block(page, "worker-identity")))
 
     for id <- ["worker-output", "worker-output-details"],
         value <- values(block(page, id)),

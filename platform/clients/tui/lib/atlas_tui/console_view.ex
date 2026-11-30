@@ -10,9 +10,8 @@ defmodule AtlasTui.ConsoleView do
     # The environment segment keeps a cell either side, so it reads as a badge.
     suffix = " · #{model.env} "
     title = String.slice(title, 0, max(width - String.length(suffix) - 1, 0))
-    # The shell's greeting (the viewer's name) follows the environment, before the count:
-    # "Atlas Console · prod · <name> · 3 assigned to you". It is cut to the room the rest
-    # of the bar leaves, and left out when there is none.
+    # The shell's greeting (the viewer's name) follows the environment, before the count,
+    # cut to the room the rest of the bar leaves.
     room = width - String.length(" #{title}" <> suffix <> "· " <> count) - 1
 
     greeting =
@@ -20,17 +19,22 @@ defmodule AtlasTui.ConsoleView do
         do: String.slice(shell["greeting"], 0, max(room, 0)),
         else: ""
 
-    count = if greeting == "", do: String.trim_leading(count), else: "· " <> greeting <> count
+    {greeting, count} =
+      if greeting == "",
+        do: {"", String.trim_leading(count)},
+        else: {"· " <> greeting, count}
+
     # Keep environment and stale state readable even in a narrow viewport.
     {title, stale} =
       if stale != "" && width < String.length(title <> suffix <> stale) + 1,
         do: {"stale shell", ""},
         else: {title, stale}
 
-    # The bar spans the row; only production marks its environment name, as a badge.
+    # The bar spans the row; only a non-production environment is marked, as a badge.
     bar = [
       {:header, " #{title} ·"},
-      {if(model.env == "prod", do: :prod, else: :header), " #{model.env} "},
+      {if(model.env == "prod", do: :header, else: :env_test), " #{model.env} "},
+      {:header, greeting},
       {:header, count},
       {:pending, stale}
     ]
@@ -38,16 +42,82 @@ defmodule AtlasTui.ConsoleView do
     bar = Enum.reject(bar, fn {_, text} -> text == "" end)
 
     used = Enum.reduce(bar, 0, fn {_, text}, n -> n + String.length(text) end)
+    bar = bar ++ [{:header, String.duplicate(" ", max(width - used, 0))}]
+    inner = max(width - 2, 0)
 
-    [
-      bar ++ [{:header, String.duplicate(" ", max(width - used, 0))}],
-      [{:dim, "┌" <> String.duplicate("─", max(width - 2, 0)) <> "┐"}],
-      [{:dim, "│"}] ++ tabs(shell, console.active, max(width - 2, 0)) ++ [{:dim, "│"}],
-      [{:dim, "└" <> String.duplicate("─", max(width - 2, 0)) <> "┘"}]
-    ]
+    # The sidebar holds the tabs when there is one; otherwise use the tab bar.
+    if AtlasTui.Columns.sidebar?(model) do
+      [bar]
+    else
+      [
+        bar,
+        [{:dim, "┌" <> String.duplicate("─", inner) <> "┐"}],
+        [{:dim, "│"}] ++ tabs(shell, console.active, inner) ++ [{:dim, "│"}],
+        [{:dim, "└" <> String.duplicate("─", inner) <> "┘"}]
+      ] ++
+        breadcrumb(model, width)
+    end
   end
 
-  defp tabs(nil, _active, width), do: [{:dim, fit(" Waiting for Console boot…", width)}]
+  defp breadcrumb(model, width) do
+    if AtlasTui.Columns.layout(width) == :one and model.console.history != [] do
+      tabs = (model.console.shell || %{})["tabs"] || []
+      paths = Enum.reverse(model.console.history)
+
+      labels =
+        Enum.flat_map(paths, fn entry ->
+          tab = Enum.find_value(tabs, fn tab -> if tab["to"] == entry.path, do: tab["label"] end)
+
+          cached = AtlasTui.PageCache.get(model.console.cache, entry.path)
+
+          case tab || entry[:title] || (cached && cached["title"]) do
+            label when is_binary(label) and label != "" -> [label]
+            _ -> []
+          end
+        end)
+
+      labels = Enum.dedup(labels ++ if(is_binary(model.title), do: [model.title], else: []))
+
+      if length(labels) > 1 do
+        text = "  " <> Enum.join(labels, " › ")
+
+        graphemes = String.graphemes(text)
+
+        if Enum.sum(Enum.map(graphemes, &cell_width/1)) <= width do
+          [[{:dim, text}]]
+        else
+          {suffix, _} =
+            graphemes
+            |> Enum.reverse()
+            |> Enum.reduce_while({[], max(width - 1, 0)}, fn grapheme, {acc, room} ->
+              cells = cell_width(grapheme)
+
+              if cells <= room,
+                do: {:cont, {[grapheme | acc], room - cells}},
+                else: {:halt, {acc, room}}
+            end)
+
+          [[{:dim, "…" <> Enum.join(suffix)}]]
+        end
+      else
+        []
+      end
+    else
+      []
+    end
+  end
+
+  defp cell_width(grapheme) do
+    {width, emoji} =
+      for <<cp::utf8 <- grapheme>>, reduce: {0, false} do
+        {width, emoji} -> {width + :prim_tty.npwcwidth(cp), emoji or cp in [0xFE0F, 0x20E3]}
+      end
+
+    if emoji, do: max(width, 2), else: width
+  end
+
+  # No tabs before boot: the status line says what the TUI waits for.
+  defp tabs(nil, _active, width), do: [{:dim, String.duplicate(" ", width)}]
 
   # The work tabs, a separator, then the browse tabs, each with its key (as "g s").
   defp tabs(shell, active, width) do
@@ -109,6 +179,4 @@ defmodule AtlasTui.ConsoleView do
       [{style, part} | slice(rest, 0, width - String.length(part))]
     end
   end
-
-  defp fit(text, width), do: String.pad_trailing(String.slice(text, 0, width), width)
 end

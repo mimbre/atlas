@@ -1,4 +1,5 @@
 import AtlasControlKit
+import Prism
 import SwiftUI
 
 /// The steer agent's plan (the contract's `plan` block), over the window, as the TUI shows
@@ -26,27 +27,30 @@ public struct PlanView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: Prism.Spacing.s15) {
-            HStack(spacing: Prism.Spacing.s10) {
+        VStack(alignment: .leading, spacing: Prism.Spacing.px15) {
+            HStack(spacing: Prism.Spacing.px10) {
                 if plan.state == "planning" || plan.state == "running" {
-                    ProgressView().controlSize(.small)
+                    ProgressView().progressViewStyle(.prism(.accent, size: .size20))
                 }
-                Text(plan.title).prism(Prism.Typography.title6).accessibilityAddTraits(.isHeader)
+                Text(plan.title ?? "").prism(Prism.Typography.title6).accessibilityAddTraits(.isHeader)
             }
-            Text("Asked: \(plan.request)").foregroundStyle(.secondary).textSelection(.enabled)
+            if let request = plan.request, !request.isEmpty {
+                Text("Asked: \(request)").prism(Prism.Typography.caption).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
             if let before = plan.before, !before.isEmpty {
-                Text(before).fixedSize(horizontal: false, vertical: true)
+                Text(before).prism(Prism.Typography.bodysmall).fixedSize(horizontal: false, vertical: true)
             }
             if let summary = plan.summary, !summary.isEmpty {
-                Text(summary).fixedSize(horizontal: false, vertical: true)
+                Text(summary).prism(Prism.Typography.bodysmall).fixedSize(horizontal: false, vertical: true)
             }
             if let by = plan.by, !by.isEmpty {
-                Text("By \(by)").font(.caption).foregroundStyle(.secondary)
+                Text("By \(by)").prism(Prism.Typography.caption).foregroundStyle(.secondary)
             }
-            if !plan.steps.isEmpty {
+            if let steps = plan.steps, !steps.isEmpty {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: Prism.Spacing.s10) {
-                        ForEach(plan.steps, id: \.n) { step in
+                    VStack(alignment: .leading, spacing: Prism.Spacing.px10) {
+                        ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                             stepView(step)
                         }
                     }
@@ -54,64 +58,72 @@ public struct PlanView: View {
                 }
                 .frame(maxHeight: 420)
             }
-            HStack(spacing: Prism.Spacing.s10) {
+            HStack(spacing: Prism.Spacing.px10) {
                 Spacer()
                 buttons
             }
         }
-        .padding(Prism.Spacing.s22)
-        .frame(minWidth: 460, idealWidth: 560, maxWidth: 720, alignment: .leading)
+        .padding(Prism.Spacing.px22)
+        .frame(minWidth: 460, idealWidth: 560, maxWidth: WindowLayout.page, alignment: .leading)
     }
 
     @ViewBuilder private var buttons: some View {
         switch plan.state {
         case "planning":
-            Button("Cancel", action: close).keyboardShortcut(.cancelAction)
+            Button("Cancel", action: close).keyboardShortcut(.cancelAction).pointingHand()
         case "proposed":
-            Button("Cancel", action: close).keyboardShortcut(.cancelAction)
+            Button("Cancel", action: close).keyboardShortcut(.cancelAction).pointingHand()
             Button(runLabel, action: run)
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
+                .pointingHand()
                 .disabled(kept == 0)
         case "running":
-            Button("Stop", action: stop).keyboardShortcut(.cancelAction)
+            Button("Stop", action: stop).keyboardShortcut(.cancelAction).pointingHand()
         default:
             Button("Close", action: close)
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
+                .pointingHand()
         }
     }
 
-    private var kept: Int { plan.steps.filter { !dropped.contains($0.n) && $0.state != "dropped" }.count }
+    private var kept: Int { (plan.steps ?? []).filter { !isDropped($0) }.count }
+
+    private func isDropped(_ step: StepModel) -> Bool {
+        step.state == "dropped" || (step.n.map { dropped.contains($0) } ?? false)
+    }
 
     private var runLabel: String { kept == 1 ? "Run 1 step" : "Run \(kept) steps" }
 
     private func stepView(_ step: StepModel) -> some View {
-        let isDropped = dropped.contains(step.n) || step.state == "dropped"
-        return HStack(alignment: .top, spacing: Prism.Spacing.s10) {
-            if plan.state == "proposed" {
-                Toggle("Keep step \(step.n)", isOn: Binding(get: { !isDropped }, set: { _ in toggle(step.n) }))
+        let isDropped = isDropped(step)
+        return HStack(alignment: .top, spacing: Prism.Spacing.px10) {
+            if plan.state == "proposed", let n = step.n {
+                Toggle("Keep step \(n)", isOn: Binding(get: { !isDropped }, set: { _ in toggle(n) }))
                     .labelsHidden()
+                    .pointingHand()
                     #if os(macOS)
                     .toggleStyle(.checkbox)
                     #endif
             }
-            Text("\(step.n).").monospaced().bold()
+            if let n = step.n { Text("\(n).").monospacedDigit().prism(Prism.Typography.label) }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text(step.label).bold().strikethrough(isDropped)
-                    Text(isDropped ? "dropped" : step.state).font(.caption.weight(.semibold))
+                    Text(step.label ?? "").strikethrough(isDropped).prism(Prism.Typography.label)
+                    Text(isDropped ? "dropped" : step.state ?? "").prism(Prism.Typography.labelsmall)
                         .padding(.horizontal, 6).padding(.vertical, 1)
                         .background(Color.primary.opacity(0.08), in: Capsule())
                 }
-                ForEach(step.inputs ?? [], id: \.name) { input in
-                    Text("\(input.label): \(input.value ?? "")").foregroundStyle(.secondary)
+                ForEach(Array((step.inputs ?? []).enumerated()), id: \.offset) { _, input in
+                    Text([input.label, input.value].compactMap { $0 }.joined(separator: ": "))
+                        .prism(Prism.Typography.caption).foregroundStyle(.secondary)
                 }
                 if let why = step.why, !why.isEmpty {
-                    Text(why).foregroundStyle(.secondary)
+                    Text(why).prism(Prism.Typography.bodysmall).foregroundStyle(.secondary)
                 }
                 if let detail = step.detail, !detail.isEmpty {
-                    Text(detail)
+                    Text(detail).prism(Prism.Typography.bodysmall)
                 }
             }
             .fixedSize(horizontal: false, vertical: true)

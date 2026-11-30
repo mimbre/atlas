@@ -2,9 +2,9 @@
 """Read-only deployment probes through the ordinary Control/CLI path.
 
 The packaged description (whose manifest deploy.sh checks on both machines) maps
-guidance roles to kinds. These kinds must return their typed unscoped-read guard;
-all other advertised kinds must return an ordinary list. This does not prove
-positive scoped reads of stored guidance; private Facts fixtures cover those.
+guidance roles to kinds. Those kinds must return their typed unscoped-read guard;
+private inbox kinds must be forbidden; other advertised kinds must return a list.
+This does not prove positive scoped reads of stored guidance; private Facts fixtures cover those.
 """
 import json
 import os
@@ -86,6 +86,12 @@ def run(atlas, description_file, environment, app):
                     and isinstance(answer["error"], str) and answer["error"]):
                 raise SmokeFailure(f"{kind}: expected typed scoped-read guard, got CLI exit {status}: {detail(answer)}; {stderr}")
             print(f"smoke: {kind}: scoped-read guard verified (exact_identity_required; records not enumerated)", flush=True)
+        elif kind in {"inbox_occurrence", "inbox_receipt"}:
+            if not (status == 2 and isinstance(answer, dict)
+                    and answer.get("code") == "forbidden"
+                    and isinstance(answer.get("error"), str) and answer["error"]):
+                raise SmokeFailure(f"{kind}: expected private-read guard, got CLI exit {status}: {detail(answer)}; {stderr}")
+            print(f"smoke: {kind}: private-read guard verified (forbidden; records not enumerated)", flush=True)
         else:
             if status != 0 or not isinstance(answer, list):
                 raise SmokeFailure(f"listing {kind} failed (CLI exit {status}): {detail(answer)}; {stderr}")

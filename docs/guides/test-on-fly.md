@@ -60,9 +60,12 @@ an in-flight update. Pending jobs queue instead of replacing one another. After
 acquiring its slot, `platform/ops/deploy-test-current.sh` compares the checkout/build label
 with the current authenticated `origin/develop` head. A stale job exits successfully
 without any Fly operations; unresolved or inconsistent identities fail closed.
-If develop advances after admission, the admitted pair finishes normally, and a
-later eligible job deploys the newer head. CI readiness order alone never determines
-which source revision may deploy. Production delivery is unchanged.
+Every current tested develop head deploys, including a client-only change: an
+earlier Fly-changing job may have skipped itself as stale. This can redeploy an
+unchanged Fly tree. If develop advances after admission, the admitted pair
+finishes normally and the newer head deploys afterward. The CI slot does not
+serialize direct invocations of `deploy.sh`; do not run those concurrently with CI.
+Production is unchanged.
 
 A successful stale skip is not delivery evidence: confirm the intended paired
 image labels, manifest checks and positive smoke result in the deployment log.
@@ -72,6 +75,8 @@ The deployment verifies the packaged description manifest on both apps before sm
 Compatibility preflight uses the same `platform/atlas_facts/rela/scripts/fits.sh` and data snapshot helper as local startup. A first-upgrade image with legacy files and only `/app/bin/rela` needs no `sqlite3`, SQLite CLI or package installation: the flat-schema check uses that existing filesystem CLI. For a SQLite store, preflight requires native `sqlite3` and stages the hash-pinned current tools in `/tmp/next/bin`, leaving the old image's installed binaries untouched. If native `sqlite3` is absent, deployment refuses with a prerequisite error. Provision it through a reviewed image/held-store operations path before retrying; preflight never installs live packages. New images include Debian's `sqlite3` package.
 
 SQLite fits/counts use read-only native online backup, then native export from a private project containing the original description. They do not directly export the active server or copy its DB/WAL/SHM independently. Validation applies the proposed schema to the exported view and refuses removed populated fields, kinds or relations. Transfer counts therefore count real SQLite entities/links rather than empty markdown directories. Moving SQLite data also requires a headless SQLite destination image with its native tools. Archive transfer itself still uses the existing stopped-service holds/ownership protocol and complete file manifests; the private view is only for checking/counting, never a replacement archive.
+
+A removed field that holds nothing (`null`, `~`, `""` or `''` in every entity that has it, as Facts leaves a cleared field) does not refuse: fits reports it as `kind.field (empty, removed after deploy)`. Once the new pair runs (and once `move-to-fly` has moved data), the script runs `description.sh gc` on the rela machine: rela's own `rela migrate gc --scan`, then `--apply`, only when the orphans rela lists are exactly those empty fields, and it logs what rela deleted.
 
 Smoke checks the image label and reads Control's advertised kinds. Ordinary kinds
 must return successful lists. Kinds mapped by the packaged description's guidance
@@ -95,10 +100,10 @@ the optional field keep working; smoke fails closed if an older server drops the
 
 ## Test-only worker access
 
-Test's settings add them, not the model: `control.tabs` (the generic Workers tab,
-after the model's tabs) and `control.workers` (the grants) in `products/software_factory/environments/test/core.json`,
+Test's settings add them, not the model: `control.workers` (the grants) in `products/software_factory/environments/test/core.json`,
 which test's core runs on, and in `products/software_factory/environments/test.json` for a local test instance;
-`config/runtime.exs` hands both to Control. Production's settings add the same tab
+`config/runtime.exs` hands them to Control. The Machines tab is the model's (it replaced
+the Workers tab the settings added). Production's settings grant the same
 with only `melle` as reader and submitter (`docs/guides/prod.md`). In test, named actors `melle` and `releasewriter` may read and
 submit; `releaseviewer` may only read. All other actors remain denied. A listed actor must still exist in
 Facts; the grant does not create a person or authenticate a new identity.

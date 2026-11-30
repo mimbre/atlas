@@ -129,8 +129,10 @@ func TestCodexManagedRepositoryDeniesTheRuntimeHomeBesideItsAncestors(t *testing
 		var paths []string
 		for _, name := range []string{"runtime.sock", "backend.sock", "turns", "code.json", "server.json", "backends.json", "policy.json", "availability.json", "service.log",
 			"service.lock", "passes", "snapshots", "materializations", "scratch", "work", "admissions", "preparations", "packets", "submissions", "rebinds",
-			"frozen", "execution-events.json", "mode.json", "clients.json", "sources", "local-source", "bases", "code.json.tmp", "server.json.tmp", "backends.json.tmp", "policy.json.tmp",
-			"availability.json.tmp", "execution-events.json.tmp", "mode.json.tmp", "clients.json.tmp"} {
+			"frozen", "execution-events.json", "mode.json", "clients.json", "sources", "local-source", "bases", "update.json", "update.lock", "update.log",
+			"code.json.tmp", "server.json.tmp", "backends.json.tmp", "policy.json.tmp",
+			"availability.json.tmp", "execution-events.json.tmp", "mode.json.tmp", "clients.json.tmp",
+			"update.json.tmp", "update.lock.tmp", "update.log.tmp"} {
 			if !slices.Contains(skip, name) {
 				paths = append(paths, filepath.Join(home, name))
 			}
@@ -237,12 +239,11 @@ func TestClaudeRepositoryAndReadOnlySettingsDenyTheRuntimeHome(t *testing.T) {
 	t.Cleanup(func() { platform = previous })
 	home, token := runtimeHomeWithToken(t, user)
 	var roots []string
-	for _, path := range []string{"/tmp", "/var/tmp", os.Getenv("TMPDIR")} {
+	for _, path := range []string{os.Getenv("TMPDIR"), "/tmp", "/var/tmp"} {
 		if resolved, _ := resolvePath(path); !slices.Contains(roots, resolved) {
 			roots = append(roots, resolved)
 		}
 	}
-	slices.Sort(roots)
 	temporary := "/u/.ac-12345678"
 	q := func(values ...string) string { body, _ := json.Marshal(values); return string(body) }
 	settings := func(root string, denyWrite, allowRead, rules []string) string {

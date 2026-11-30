@@ -109,22 +109,13 @@ defmodule RelaDSL.Schema do
   subject's scope become new facts names their kind, `follow_ups: kind`: Flow makes one for
   each follow-up its answer gives, under the subject's nearest parent. A fix of something
   else than the latest review's findings names the subject's field that says what to fix,
-  `findings: field` (only a fix). A task outside any ladder may name the subject's field
+  `findings: field` (only a fix). A task may name the subject's field
   Flow writes why it ended without a result, `failure: field`: when it ends stuck or
   abandoned, which task it was, the state it ran in, how it ended and its reason.
 
-  With `ladder: true` a task is a step of the review → fix loop (F2, `AtlasFlow.Ladder`):
-  its end leads where the ladder's next step says, so it maps `author`, `review`, `fix`,
-  `diagnose`, `fresh`, `stronger`, `ready`, `held`, `escalate` and `abandon` (the
-  supervisor abandoned it while its task ran, F2-P) instead of the four results. A ladder author or fix needs `check` (lesson 7: `bin/check` is the mandatory
-  after-check), so every fix and fresh or stronger author the ladder runs is checked. As
-  a rule of its own (not lesson 7), a step leads to a state whose task is a ladder task
-  of its kind (`fresh` and `stronger` an author, `stronger` on `deep_coding_max`). A review, fix or diagnose
-  starts from the loop's latest result, `input: [result: :latest, access: :read]` (a
-  fix: `:write`); no other kind does (`input_problem/2`). The subject's `answer` field
-  is the supervisor's answer while the ladder waits.
-
-  A review or fix outside any ladder (a subject's) starts from the run's latest result as a
+  A task's result travels over Git (IS-Atlas-100): no task is a step of a review → fix
+  ladder, and none reads a change set. A review or fix (a subject's) starts from the run's
+  latest result as a
   base of a Code repository, `input: [repository: name, result: :latest]`: a Git checkout
   of the result its author's Runtime pushed, which Code serves like a branch. Such a
   review also gives `changes_required`, when its verdict asks for changes.
@@ -143,7 +134,10 @@ defmodule RelaDSL.Schema do
   writes; a composition (`RelaDSL.Schema.Composition`) says what writes it.
 
   Branches are tried in the order written; a mechanism's branches sit where the
-  mechanism is written.
+  mechanism is written. A plain branch (of no role) in a state with a mechanism moves a
+  run as in a state without one: in an effect's state only until the service is asked,
+  in a task's state whether its task waits, runs or ended (the task is then cancelled
+  and its result never taken).
 
   ## Owners and what they see
 
@@ -155,7 +149,14 @@ defmodule RelaDSL.Schema do
   the composition's `actors/0`. Inside a supervised span the `decider`'s state goes to the
   run's human supervisor instead; `default: {kind, config: role, supervisor: false}` keeps
   it with the configured actor there too, for a state that asks someone else than the
-  supervisor (the one who produced the subject). Every subflow names an
+  supervisor. `default: {kind, config: role, producer: relation}` asks the subject's
+  producer (SC-Atlas-09): whom the subject links to through `relation` (an item's
+  `produced_by`, which Flow sets when a run makes it, or a create when who puts it in is
+  its producer, `create(producer:)`), and the configured actor when it
+  links to nobody (an item made by hand, or before it was recorded); never the run's
+  supervisor. `default: {kind, key, producer: relation, producer_kind: kind}` asks whom
+  the subject links to through `relation`, a fact of that other kind (who proposed it),
+  and the named owner when it links to nobody. Every subflow names an
   owner, and every state that is not final resolves to exactly one: its own (`owner`
   inside the state, with the same options) or the subflow's. Waiting is not a status:
   `wait_for` names the roles that decide, and the owner still answers for the item.
@@ -163,7 +164,8 @@ defmodule RelaDSL.Schema do
 
   `present` is what the owner sees in a state: what they are `expected` to do, `why`
   it came to them, `instructions`, the `section` of a field to show (the part under a
-  heading, or the whole field under a label), and the
+  heading, or the whole field under a label; with `steps: true` the field is shown as
+  its numbered steps, each in full), and the
   `answers` they can give (a relation set/removal, or a declared change).
   `deadline:` names the state timer whose due time is presented. It goes to the Atlas
   target only; Rela never sees it.
@@ -261,7 +263,8 @@ defmodule RelaDSL.Schema do
       subflow with a span, the state a gate's person verdict leads to lies in a span or
       names its own owner (such as the configured decider), so a fallback is written;
     * a state presents at most once, a final state not at all; `expected` is a text,
-      a section is `[field:, heading:]` or `[field:, label:]`, and each answer has a
+      a section is `[field:, heading:]` or `[field:, label:]` (and optionally `steps:
+      true`), and each answer has a
       key of its own, a
       label, and sets or removes one relation.
 
@@ -273,40 +276,14 @@ defmodule RelaDSL.Schema do
   @task_results [:completed, :check_failed, :stuck, :abandoned]
   # A task that may ask instead of proposing (`asks:`) also ends `asked`.
   @asks_results @task_results ++ [:asked]
-  # A review (outside any ladder, on the run's latest result) also ends asking for
+  # A review (on the run's latest result) also ends asking for
   # changes, its verdict.
   @verdict_review_results @task_results ++ [:changes_required]
-  # What a ladder task's end leads to (`AtlasFlow.Ladder`'s steps, F2): the next task's
-  # step, or ready, held, escalate; or abandon, the supervisor's answer while the task ran
-  # on the default (F2-P, Main's D1 ruling).
-  @ladder_results [
-    :author,
-    :review,
-    :fix,
-    :diagnose,
-    :fresh,
-    :stronger,
-    :ready,
-    :held,
-    :escalate,
-    :abandon
-  ]
-  @ladder_kinds [
-    author: :author,
-    review: :review,
-    fix: :fix,
-    diagnose: :diagnose,
-    fresh: :author,
-    stronger: :author
-  ]
   @task_kinds [:plan, :author, :review, :fix, :diagnose]
   @task_roles [:architect, :developer, :investigator]
   @task_profiles [:deep_coding, :independent_review, :deep_coding_max]
   @task_costs [:low, :standard, :high]
-  # The kinds whose input may be the latest result of the loop, and how they read it.
-  @result_access [review: :read, diagnose: :read, fix: :write]
   @task_keys [
-    :ladder,
     :role,
     :profile,
     :cost_class,
@@ -315,6 +292,7 @@ defmodule RelaDSL.Schema do
     :instructions,
     :fields,
     :parents,
+    :children,
     :read_first,
     :note,
     :creates,
@@ -494,7 +472,7 @@ defmodule RelaDSL.Schema do
   @doc """
   Mechanism: a task of `kind` for the machinery the subject is assigned to, with its spec
   (`role:`, `profile:`, `cost_class:`, `input:`, `check:`, `instructions:`, `fields:`,
-  `parents:`, `note:`, `creates:`, `writes:`, `asks:`, `follow_ups:`, `findings:`, `failure:`, `records:`, `machinery:`, `field:`) and `on: [completed:, check_failed:, stuck:,
+  `parents:`, `children:`, `note:`, `creates:`, `writes:`, `asks:`, `follow_ups:`, `findings:`, `failure:`, `records:`, `machinery:`, `field:`) and `on: [completed:, check_failed:, stuck:,
   abandoned:]`.
   """
   defmacro task(kind, opts), do: item(:task, [kind, opts])
@@ -520,8 +498,20 @@ defmodule RelaDSL.Schema do
   @doc """
   What the owner sees in the state: `expected:` (what they are to do), `why:` (why it
   came to them), `instructions:`, `section:` (`[field:, heading:]`, the part of a field
-  under that heading; or `[field:, label:]`, the whole field under that label) and
-  `answers:` (each `[key:, label:, set: relation]` or `remove: relation`).
+  under that heading; or `[field:, label:]`, the whole field under that label; either
+  with `steps: true` when the field is shown as its numbered steps) and
+  `answers:` (each `[key:, label:, set: relation]` or `remove: relation`, or `change:`,
+  or `hand_over: true`: the page's own hand-over action, as an answer).
+  An answer may say its weight: `weight: :main` (the positive one), `weight: :decline` (the
+  declining one) or `weight: :other`; else the first answer is the main one and the first
+  other that asks a note the decline. `icon:` names what it does (a client's symbol);
+  `help:` says in full what it does (a client's tooltip). A
+  change may word its cause (`cause:`, `{note}` the note), and one that asks a note the
+  question its form asks (`prompt:`, "What is your alternative?"). A change with
+  `hand_over: true` is a delegation: its form chooses between the change (to whom the
+  change leaves it) and handing it over to someone else, in its `choices:` words
+  (`[change: [label:, help:], hand_over: [label:, help:]]`; `{relation}` in a label is the
+  keys the fact links through it).
   """
   defmacro present(opts), do: item(:present, [opts])
 
@@ -1060,6 +1050,15 @@ defmodule RelaDSL.Schema do
       %{default: {kind, [config: role, supervisor: false]}} = o ->
         %{o | default: %{kind: kind, config: role, supervisor: false}}
 
+      %{default: {kind, [config: role, producer: relation]}} = o ->
+        %{o | default: %{kind: kind, config: role, producer: relation}}
+
+      %{default: {kind, key, [producer: relation, producer_kind: producer_kind]}} = o ->
+        %{
+          o
+          | default: %{kind: kind, key: key, producer: relation, producer_kind: producer_kind}
+        }
+
       %{default: {kind, key}} = o ->
         %{o | default: %{kind: kind, key: key}}
 
@@ -1114,6 +1113,21 @@ defmodule RelaDSL.Schema do
   defp default_problems({kind, [config: role, supervisor: false]}, pre),
     do: default_problems({kind, [config: role]}, pre)
 
+  defp default_problems({kind, [config: role, producer: relation]}, pre),
+    do:
+      default_problems({kind, [config: role]}, pre) ++
+        if(valid_name?(relation),
+          do: [],
+          else: [pre <> "default's producer #{inspect(relation)} is not a valid name"]
+        )
+
+  defp default_problems({kind, key, [producer: relation, producer_kind: producer_kind]}, pre) do
+    default_problems({kind, key}, pre) ++
+      for {what, v} <- [producer_kind: producer_kind, producer: relation],
+          not valid_name?(v),
+          do: pre <> "default's #{what} #{inspect(v)} is not a valid name"
+  end
+
   defp default_problems({kind, [config: role]}, pre) do
     for {what, v} <- [kind: kind, role: role],
         not valid_name?(v),
@@ -1129,7 +1143,7 @@ defmodule RelaDSL.Schema do
   defp default_problems(other, pre),
     do: [
       pre <>
-        "default must be {kind, key} or {kind, config: role} (and supervisor: false), such as {:team, :desk}; " <>
+        "default must be {kind, key} or {kind, config: role} (and supervisor: false, or producer: relation), or {kind, key, producer: relation, producer_kind: kind}, such as {:team, :desk}; " <>
         "got #{inspect(other)}"
     ]
 
@@ -1209,7 +1223,6 @@ defmodule RelaDSL.Schema do
 
     values =
       cond do
-        opts[:ladder] == true -> @ladder_results
         kind == :review and base_result_input?(opts[:input]) -> @verdict_review_results
         opts[:asks] != nil -> @asks_results
         true -> @task_results
@@ -1296,7 +1309,7 @@ defmodule RelaDSL.Schema do
           why: opts[:why],
           instructions: opts[:instructions],
           section: if(sec = opts[:section], do: Map.new(List.wrap(sec))),
-          answers: for(a <- List.wrap(opts[:answers]), do: Map.new(List.wrap(a)))
+          answers: for(a <- List.wrap(opts[:answers]), do: answer_map(a))
         }
 
         present =
@@ -1331,11 +1344,6 @@ defmodule RelaDSL.Schema do
     {add_branches(s, field, mapping, [@writer]), problems ++ ps}
   end
 
-  # Lesson 7 (Flow plan §11 row 7, F1.3; Main's D4): bin/check is the mandatory
-  # after_check. Every author or fix the ladder runs (the fix, and the fresh or stronger
-  # author) is a ladder task of one of these kinds, so each one declares its check.
-  @checked_ladder_kinds [:author, :fix]
-
   # What the task activity needs to run a task, and nothing else (D44: no path).
   defp task_problems(kind, opts, spec) do
     text? = &(is_binary(&1) and String.trim(&1) != "")
@@ -1348,7 +1356,6 @@ defmodule RelaDSL.Schema do
 
     [
       unknown != [] && pre <> "knows no #{list(unknown)}",
-      spec[:ladder] not in [nil, true] && pre <> "ladder: is true or left out",
       kind not in @task_kinds && pre <> "kind must be one of #{list(@task_kinds)}",
       spec[:role] not in @task_roles && pre <> "role: must be one of #{list(@task_roles)}",
       spec[:profile] not in @task_profiles &&
@@ -1364,23 +1371,17 @@ defmodule RelaDSL.Schema do
           "input: repository and base are a Code repository's name and a reference, " <>
           "never a URL",
       input_problem(kind, input) == :input_result_kind &&
-        pre <> "input: only a review, fix or diagnose starts from the latest result",
-      input_problem(kind, input) == :input_access &&
-        pre <> "input: a review or diagnose reads the result (access: :read); a fix writes",
-      (result_input?(input) and spec[:ladder] != true) &&
-        pre <> "input: the latest result is the loop's; it needs ladder: true",
-      (base_result_input?(input) and spec[:ladder] == true) &&
-        pre <> "input: a ladder task reads the loop's latest result as [result:, access:]",
+        pre <> "input: only a review or fix starts from the latest result",
       not (spec[:check] == nil or
              (is_list(spec[:check]) and spec[:check] != [] and Enum.all?(spec[:check], text?))) &&
         pre <> "check: must be a command, a list of texts",
-      (spec[:ladder] == true and kind in @checked_ladder_kinds and spec[:check] == nil) &&
-        pre <> "check: a ladder author or fix runs its check after the work (bin/check)",
       not text?.(spec[:instructions]) && pre <> "instructions: must be a text",
       not (is_list(spec[:fields] || []) and Enum.all?(spec[:fields] || [], &is_atom/1)) &&
         pre <> "fields: must be a list of the subject's fields",
       not (is_list(spec[:parents] || []) and Enum.all?(spec[:parents] || [], &is_atom/1)) &&
         pre <> "parents: must be a list of the parents' fields",
+      not (is_list(spec[:children] || []) and Enum.all?(spec[:children] || [], &is_atom/1)) &&
+        pre <> "children: must be a list of the fields of the facts under it",
       not (Keyword.keyword?(spec[:records] || :none) and
              Enum.sort(Keyword.keys(spec[:records])) == [:kind, :relation] and
              text?.(spec[:records][:kind]) and text?.(spec[:records][:relation])) &&
@@ -1415,8 +1416,6 @@ defmodule RelaDSL.Schema do
         pre <> "asks: must be [field: field, file: text]",
       (spec[:asks] != nil and spec[:creates] == nil and spec[:writes] == nil) &&
         pre <> "asks: goes beside creates: or writes:, what it asks instead of",
-      (spec[:asks] != nil and spec[:ladder] != nil) &&
-        pre <> "asks: is for a task outside any ladder",
       (file_of(spec[:asks]) != nil and
          file_of(spec[:asks]) in [file_of(spec[:creates]), file_of(spec[:writes])]) &&
         pre <> "asks: names a file of its own, not its proposal's",
@@ -1424,8 +1423,8 @@ defmodule RelaDSL.Schema do
         pre <> "follow_ups: must be a kind",
       not (spec[:findings] == nil or (kind == :fix and is_atom(spec[:findings]))) &&
         pre <> "findings: is a field of the subject, for a fix only",
-      not (spec[:failure] == nil or (spec[:ladder] == nil and is_atom(spec[:failure]))) &&
-        pre <> "failure: is a field of the subject, for a task outside any ladder",
+      not (spec[:failure] == nil or is_atom(spec[:failure])) &&
+        pre <> "failure: is a field of the subject",
       spec[:read_first] not in [nil, true] && pre <> "read_first: is true or left out",
       not text?.(spec[:machinery]) && pre <> "machinery: must be the kind of its assignee"
     ]
@@ -1464,28 +1463,21 @@ defmodule RelaDSL.Schema do
   end
 
   @doc """
-  What is wrong with a task of `kind`'s `input`, as a tag (`input_problem/1`'s, and two
-  of F2's): the input may also be `[result: :latest, access: :read | :write]`, the
-  latest result of the review → fix loop (`AtlasFlow.Ladder`), but only for a review or
-  diagnose, which read it, and a fix, which writes on it; or `[repository: name, result:
-  :latest]`, the run's latest result as a base of that repository, only for a review or a
-  fix; or `[repository: name, base: ref, update: field]`, `ref` merged into the open pull
-  request whose address the subject's `field` holds, only for a fix.
-  `:input_result_kind` when another kind starts from it (an author starts from a base);
-  `:input_access` when the access is not its kind's.
+  What is wrong with a task of `kind`'s `input`, as a tag (`input_problem/1`'s, and one
+  more): the input may also be `[repository: name, result: :latest]`, the run's latest
+  result as a base of that repository, only for a review or a fix; or `[repository: name,
+  base: ref, update: field]`, `ref` merged into the open pull request whose address the
+  subject's `field` holds, only for a fix. `:input_result_kind` when another kind starts
+  from it (an author starts from a base).
   """
-  @spec input_problem(atom(), term()) ::
-          nil | :input_shape | :input_url | :input_result_kind | :input_access
+  @spec input_problem(atom(), term()) :: nil | :input_shape | :input_url | :input_result_kind
   def input_problem(kind, input) do
     cond do
       update_input?(input) and kind != :fix -> :input_result_kind
       update_input?(input) -> input_problem(Keyword.delete(input, :update))
       base_result_input?(input) and kind not in [:review, :fix] -> :input_result_kind
       base_result_input?(input) -> input_problem(repository: input[:repository], base: "latest")
-      not result_input?(input) -> input_problem(input)
-      not Keyword.has_key?(@result_access, kind) -> :input_result_kind
-      input[:access] != @result_access[kind] -> :input_access
-      true -> nil
+      true -> input_problem(input)
     end
   end
 
@@ -1494,11 +1486,6 @@ defmodule RelaDSL.Schema do
       is_list(input) and Keyword.keyword?(input) and
         Enum.sort(Keyword.keys(input)) == [:base, :repository, :update] and
         is_atom(input[:update]) and input[:update] != nil
-
-  defp result_input?(input),
-    do:
-      is_list(input) and Keyword.keyword?(input) and
-        Enum.sort(Keyword.keys(input)) == [:access, :result] and input[:result] == :latest
 
   defp base_result_input?(input),
     do:
@@ -1528,9 +1515,10 @@ defmodule RelaDSL.Schema do
         "present's instructions: must be a text",
       (p.section != nil and
          not (is_atom(p.section[:field]) and p.section[:field] != nil and
-                map_size(p.section) == 2 and
+                map_size(Map.delete(p.section, :steps)) == 2 and
+                p.section[:steps] in [nil, true] and
                 (text?.(p.section[:heading]) or text?.(p.section[:label])))) &&
-        "present's section: must be [field: name, heading: text] or [field: name, label: text]",
+        "present's section: must be [field: name, heading: text] or [field: name, label: text], with steps: true or not",
       keys != Enum.uniq(keys) &&
         "present gives answer key #{list(Enum.uniq(keys -- Enum.uniq(keys)))} twice"
     ] ++
@@ -1538,21 +1526,85 @@ defmodule RelaDSL.Schema do
           not answer?(a, text?),
           do:
             "present's answer #{inspect(Map.to_list(a))} must be [key:, label:, " <>
-              "and set: or remove: a relation, or change: %{values:, self:}]"
+              "and set: or remove: a relation, or change: %{values:, self:}], " <>
+              "or [key:, label:, hand_over: true], with weight: :main, :decline or :other or " <>
+              "none, icon: a name, help: a text, and for a change cause: a text, note: true " <>
+              "with prompt: a text, and with hand_over: true choices: [change: [label:, help:], " <>
+              "hand_over: [label:, help:]]"
   end
 
   defp answer?(%{change: change} = a, text?) do
     text?.(a[:key]) and text?.(a[:label]) and is_map(change) and
       is_map(change[:values]) and change[:values] != %{} and is_atom(change[:self]) and
       Map.keys(change) -- [:values, :self] == [] and
-      a[:note] in [nil, true] and Map.keys(a) -- [:key, :label, :change, :note] == []
+      a[:note] in [nil, true] and (a[:prompt] == nil or (a[:note] == true and text?.(a[:prompt]))) and
+      (a[:cause] == nil or text?.(a[:cause])) and look?(a, text?) and delegation?(a, text?) and
+      Map.keys(a) --
+        [
+          :key,
+          :label,
+          :change,
+          :note,
+          :prompt,
+          :cause,
+          :weight,
+          :icon,
+          :help,
+          :hand_over,
+          :choices
+        ] ==
+        []
+  end
+
+  # Hand over: the page's own hand-over of the work to someone else, as an answer.
+  defp answer?(%{hand_over: true} = a, text?) do
+    text?.(a[:key]) and text?.(a[:label]) and look?(a, text?) and
+      Map.keys(a) -- [:key, :label, :hand_over, :weight, :icon, :help] == []
   end
 
   defp answer?(a, text?) do
     ops = Map.take(a, [:set, :remove])
 
     text?.(a[:key]) and text?.(a[:label]) and map_size(ops) == 1 and
-      Enum.all?(ops, fn {_, r} -> is_atom(r) and r != nil end) and map_size(a) == 3
+      Enum.all?(ops, fn {_, r} -> is_atom(r) and r != nil end) and
+      a[:weight] in [nil, :main, :decline] and (a[:help] == nil or text?.(a[:help])) and
+      map_size(Map.drop(a, [:weight, :help])) == 3
+  end
+
+  # How an answer looks: its weight, what it does by name (`icon`, a client's symbol) and
+  # in full (`help`, a client's tooltip).
+  defp look?(a, text?),
+    do:
+      a[:weight] in [nil, :main, :decline, :other] and
+        (a[:icon] == nil or (is_atom(a[:icon]) and valid_name?(a[:icon]))) and
+        (a[:help] == nil or text?.(a[:help]))
+
+  # A change that may hand the work over instead (a delegation) words both in `choices`;
+  # any other change has neither.
+  defp delegation?(%{hand_over: true, choices: %{} = choices}, text?) do
+    Enum.sort(Map.keys(choices)) == [:change, :hand_over] and
+      Enum.all?(choices, fn {_, words} ->
+        is_map(words) and text?.(words[:label]) and
+          (words[:help] == nil or text?.(words[:help])) and
+          Map.keys(words) -- [:label, :help] == []
+      end)
+  end
+
+  defp delegation?(a, _text?), do: a[:hand_over] == nil and a[:choices] == nil
+
+  # An answer as a map; a delegation's `choices` words as maps too (they go to JSON).
+  defp answer_map(a) do
+    a = Map.new(List.wrap(a))
+
+    case a[:choices] do
+      [_ | _] = choices ->
+        if Keyword.keyword?(choices) and Enum.all?(choices, fn {_, w} -> Keyword.keyword?(w) end),
+          do: %{a | choices: Map.new(choices, fn {k, w} -> {k, Map.new(w)} end)},
+          else: a
+
+      _ ->
+        a
+    end
   end
 
   defp put_set(s, props) do
@@ -1612,27 +1664,10 @@ defmodule RelaDSL.Schema do
 
     states = Enum.flat_map(flow.states, &check_state(&1, by_name))
     reach = if initial, do: unreachable(flow, by_name), else: []
-    header = header ++ owners(flow, pre) ++ ladders(flow, by_name)
+    header = header ++ owners(flow, pre)
 
     for {line, p} <- header ++ states ++ reach, p, do: {line, p}
   end
-
-  # A ladder task's next step runs where its branch leads (F2): a state whose task is a
-  # ladder task of the step's kind, so the Engine never starts a step in a state that runs
-  # another kind (a stronger author also on a stronger profile).
-  defp ladders(flow, by_name) do
-    for %{mechanism: {:task, %{ladder: true} = spec}} = s <- flow.states,
-        {step, kind} <- @ladder_kinds,
-        b <- s.branches,
-        b.when == "entity.#{spec.field} == '#{step}'",
-        problem = ladder_problem(by_name[b.to], step, kind),
-        do: {s.line, "state #{s.name}: task #{spec.kind}: #{step} " <> problem}
-  end
-
-  defp ladder_problem(%{mechanism: {:task, %{ladder: true, kind: kind} = spec}}, step, kind),
-    do: if(step == :stronger and spec.profile != :deep_coding_max, do: "needs deep_coding_max")
-
-  defp ladder_problem(_target, _step, kind), do: "must lead to a ladder task #{kind}"
 
   # The supervised spans (work acquisition design 2026-11-17, §5.6): each names states of this subflow
   # that are not final, a state lies in at most one span, and a span is named once.

@@ -47,7 +47,7 @@ defmodule RelaDSL.Control.Rules do
   @doc """
   With no fact, the operations the kind offers by hand (`:create`, `:update`, `:delete`).
   With a fact, the actions its page offers: `%{op: :update}` and `%{op: :delete}` as the
-  kind allows, then each action the model adds (`%{label, key, to}`) while the fact's
+  kind allows, then each action the model adds (`%{label, key, to, help}`) while the fact's
   fields have one of the values its `when` names.
   """
   def actions(rule, nil, _viewer), do: rule.by_hand
@@ -65,7 +65,7 @@ defmodule RelaDSL.Control.Rules do
           Enum.all?(described.when, fn {field, allowed} ->
             to_text(values[field]) in allowed
           end),
-          do: Map.take(described, [:label, :key, :to])
+          do: Map.take(described, [:label, :key, :to, :help])
   end
 
   @doc """
@@ -79,10 +79,15 @@ defmodule RelaDSL.Control.Rules do
   its run ended and the work was reopened, it says so to anyone (`reopened`, when the
   model words it), with no answers.
 
-  `%{title, expected, why, instructions, section, answers, words}`: `why` is `%{text,
-  since, by}`; `section` what the state shows of a fact's field (`%{heading, text}`):
-  the part under its `heading`, or the whole field under its `label`; nil when that is
-  empty. Each answer is `%{key, label, note, change, set, remove}`.
+  `%{title, expected, why, instructions, section, answers, words, choice, panel}`: `why` is
+  `%{text, since, by}`; `section` what the state shows of a fact's field (`%{heading,
+  text}`): the part under its `heading`, or the whole field under its `label`; nil when
+  that is empty. A section shown as steps (`steps: true`) has `steps: %{from}` too: the
+  field the section shows. Each answer is `%{key, label, help, note, change, set,
+  remove, weight, hand_over, choices}`, `weight` `"main"` (exactly one), `"decline"` (at most one) or `"other"`:
+  as the model declares it, else the first answer main and the first other that asks a
+  note decline. `panel` is the panel the kind's `panel` annotation declares for the state the
+  work is in, as written (Control fills it); nil when it declares none.
   """
   def todo(flow, fact, parts, viewer) do
     case owner_view(flow, fact, parts, viewer) do
@@ -104,7 +109,8 @@ defmodule RelaDSL.Control.Rules do
           section: section,
           answers: presented_answers(todo),
           words: flow.words,
-          choice: todo["single_choice"]
+          choice: todo["single_choice"],
+          panel: (flow[:panels] || %{})[view["state"]]
         }
 
       _ ->
@@ -124,8 +130,13 @@ defmodule RelaDSL.Control.Rules do
         _ -> nil
       end
 
-    if is_binary(text) and text != "",
-      do: %{heading: spec["heading"] || spec["label"], text: text}
+    if is_binary(text) and text != "" do
+      shown = %{heading: spec["heading"] || spec["label"], text: text}
+
+      if spec["steps"] == true,
+        do: Map.put(shown, :steps, %{from: field}),
+        else: shown
+    end
   end
 
   defp shown_section(_spec, _fact), do: nil
@@ -151,11 +162,15 @@ defmodule RelaDSL.Control.Rules do
 
   @doc """
   The change the owner's answer `name` writes (`{:write, %{"values", "self", "label",
-  "note", "on_behalf"}}`: the values, `"$now"` for the moment it is given and `"$note"`
-  for the note it is given with (trimmed), the relation that links it to the one who
-  answers, whether a note is required, and whom an assisting agent answers for (nil when
-  the viewer answers for itself)), for an `item` (`%{"fact", "parts"}`) whose owner
-  `viewer` is, or assists, in a state that offers it. `{:refuse, why}` else.
+  "note", "prompt", "cause", "on_behalf", "delegated"}}`: the values, `"$now"` for the
+  moment it is given and `"$note"` for the note it is given with (trimmed), the relation
+  that links it to the one who answers, whether a note is required and the question its
+  form asks, how its cause is worded (`{note}`), whom an assisting agent answers for (nil
+  when the viewer answers for itself), and whether it is given under that one's
+  delegation (`delegated`: the fact links whom its kind's `decision_options.delegated`
+  relation names, the person who left it to its proposer, D-0106)), for an `item`
+  (`%{"fact", "parts"}`) whose owner `viewer` is, or assists, in a state that offers it.
+  `{:refuse, why}` else.
   """
   def answer(flow, name, item, viewer) do
     found =
@@ -168,7 +183,13 @@ defmodule RelaDSL.Control.Rules do
                answers(for_whom(decision_todo(flow, fact, todo), on_behalf)),
                &(&1["key"] == name and is_map(&1["change"]))
              ) do
-        Map.put(answer, "on_behalf", on_behalf)
+        case {on_behalf, delegator(flow, fact)} do
+          {nil, who} when is_binary(who) and who != viewer.key ->
+            answer |> Map.put("on_behalf", who) |> Map.put("delegated", true)
+
+          _ ->
+            Map.put(answer, "on_behalf", on_behalf)
+        end
       else
         _ -> nil
       end
@@ -181,7 +202,10 @@ defmodule RelaDSL.Control.Rules do
            "self" => change["self"],
            "label" => answer["label"],
            "note" => answer["note"] == true,
-           "on_behalf" => answer["on_behalf"]
+           "prompt" => answer["prompt"],
+           "cause" => answer["cause"],
+           "on_behalf" => answer["on_behalf"],
+           "delegated" => answer["delegated"] == true
          }}
 
       nil ->
@@ -189,22 +213,33 @@ defmodule RelaDSL.Control.Rules do
     end
   end
 
+  # The person who left the fact to its proposer (D-0106), when the kind's single choice
+  # names the relation (`decision_options.delegated`) and the fact links one; else nil.
+  defp delegator(flow, fact) do
+    with relation when is_binary(relation) <- get_in(flow, [:decision_options, "delegated"]),
+         [who | _] when is_binary(who) <- List.wrap(get_in(fact, ["links", relation])) do
+      who
+    else
+      _ -> nil
+    end
+  end
+
   @doc """
   The explicit restart of the run that presents `fact`, when that run is completed (a
   completed or reopened one) and `viewer` is one its selection's `restart_by` names:
   `owner`, one the owner relation links, or a configured actor's role (`actors`, `%{role
-  => %{"key"}}`). `%{label, key, flow, run, inputs}`: the model's words for it, the
+  => %{"key"}}`). `%{label, key, help, flow, run, inputs}`: the model's words for it, the
   subflow and run to restart, and the kind a request for it is kept as. Nil otherwise,
   and when the model words no restart. Facts checks the request again; this only offers.
   """
   def restart(flow, fact, parts, viewer, actors) do
-    with %{label: label, key: key} <- flow.words[:restart],
+    with %{label: label, key: key} = words <- flow.words[:restart],
          inputs when is_binary(inputs) <- flow.inputs,
          {_written, %{"status" => "completed", "run" => run} = view} when is_binary(run) <-
            written_view(flow, fact, parts),
          by when is_binary(by) <- viewer && viewer[:key],
          true <- restarter?(flow.restart_by[view["flow"]] || [], view, by, actors) do
-      %{label: label, key: key, flow: view["flow"], run: run, inputs: inputs}
+      %{label: label, key: key, help: words[:help], flow: view["flow"], run: run, inputs: inputs}
     else
       _ -> nil
     end
@@ -219,14 +254,21 @@ defmodule RelaDSL.Control.Rules do
 
   defp answers(todo), do: for(%{"key" => _, "label" => _} = a <- todo["answers"] || [], do: a)
 
+  # A record with a single choice open to an answer: its adopt options are the answers
+  # (`option`: one selects it), and after them the state's own answers but its main one
+  # (Accept, which the options stand for): Decline with an alternative, Ask, Delegate
+  # (D-0106).
   defp decision_todo(flow, fact, todo) do
     rule = flow[:decision_options]
     text = rule && get_in(fact, ["values", rule["definition"]])
 
     if text not in [nil, ""] and RelaDSL.DecisionOptions.open?(rule, fact) do
-      offered = RelaDSL.DecisionOptions.answers(rule, fact)
+      offered =
+        for a <- RelaDSL.DecisionOptions.answers(rule, fact), do: Map.put(a, "option", true)
 
-      case RelaDSL.DecisionOptions.decode(rule, text) do
+      own = for a <- answers(todo), a["weight"] != "main", do: a
+
+      case RelaDSL.DecisionOptions.decode_stored(rule, text) do
         {:ok, definition} ->
           # The question and recommendation only; how keys select a choice is Control's.
           instructions =
@@ -237,53 +279,113 @@ defmodule RelaDSL.Control.Rules do
               definition["rationale"]
 
           todo
-          |> Map.put("answers", offered)
+          |> Map.put("answers", offered ++ own)
           |> Map.put("instructions", instructions)
           |> Map.put("decision_options", true)
           |> Map.put(
             "single_choice",
-            Map.put(definition, "revision", RelaDSL.DecisionOptions.revision(rule, text, fact))
+            definition
+            |> Map.put("options", RelaDSL.DecisionOptions.ordered(definition))
+            |> Map.put("revision", RelaDSL.DecisionOptions.revision(rule, text, fact))
           )
 
         _ ->
-          Map.put(todo, "answers", [])
+          Map.put(todo, "answers", own)
       end
     else
       todo
     end
   end
 
+  # The options are numbered on their keys (1, 2, …), each keeping its semantic name; the
+  # state's own answers keep their keys.
   defp presented_answers(%{"decision_options" => true} = todo) do
     answers(todo)
-    |> Enum.with_index(1)
-    |> Enum.map(fn {a, index} ->
-      answer_view(a)
-      |> Map.put(:name, a["key"])
-      |> Map.put(:key, Integer.to_string(index))
-      |> Map.put(:details, a["details"])
+    |> weighed()
+    |> Enum.map_reduce(1, fn
+      %{"option" => true} = a, index ->
+        {answer_view(a)
+         |> Map.put(:name, a["key"])
+         |> Map.put(:key, Integer.to_string(index))
+         |> Map.put(:details, a["details"]), index + 1}
+
+      a, index ->
+        {answer_view(a), index}
     end)
+    |> elem(0)
   end
 
-  defp presented_answers(todo), do: Enum.map(answers(todo), &answer_view/1)
+  defp presented_answers(todo), do: todo |> answers() |> weighed() |> Enum.map(&answer_view/1)
 
+  # Each answer's weight: as the model declares it; else the first answer main and the
+  # first other that asks a note decline; the rest other.
+  defp weighed([]), do: []
+
+  defp weighed(answers) do
+    main =
+      Enum.find(answers, &(&1["weight"] == "main")) ||
+        Enum.find(answers, &(&1["weight"] != "decline"))
+
+    decline =
+      Enum.find(answers, &(&1["weight"] == "decline")) ||
+        Enum.find(answers, &(&1 != main and &1["note"] == true and &1["weight"] == nil))
+
+    for a <- answers do
+      Map.put(
+        a,
+        "weight",
+        cond do
+          a == main -> "main"
+          a == decline -> "decline"
+          true -> "other"
+        end
+      )
+    end
+  end
+
+  # `prompt`: the question a note it needs asks; `icon`: what it does, by name; `help`:
+  # what it does, in full; `hand_over`: it is the page's own hand-over (to someone else,
+  # D-0106), or with a change a delegation, whose form chooses between the two in the
+  # words of its `choices` (`%{change: %{label, help}, hand_over: %{label, help}}`).
   defp answer_view(a),
     do: %{
       key: a["key"],
       label: a["label"],
+      help: if(is_binary(a["help"]), do: a["help"]),
       note: a["note"] == true,
+      prompt: if(is_binary(a["prompt"]), do: a["prompt"]),
+      icon: if(is_binary(a["icon"]), do: a["icon"]),
+      weight: a["weight"],
       change: is_map(a["change"]),
       set: if(is_binary(a["set"]), do: a["set"]),
-      remove: if(is_binary(a["remove"]), do: a["remove"])
+      remove: if(is_binary(a["remove"]), do: a["remove"]),
+      hand_over: a["hand_over"] == true,
+      choices: choices_view(a["choices"])
     }
 
+  defp choices_view(%{"change" => change, "hand_over" => hand_over}),
+    do: %{change: words_view(change), hand_over: words_view(hand_over)}
+
+  defp choices_view(_), do: nil
+
+  defp words_view(words),
+    do: %{label: words["label"], help: if(is_binary(words["help"]), do: words["help"])}
+
   # An agent answering on behalf of whom it assists gets no answer that links the one who
-  # answers: that answer is the person's own.
+  # answers: that answer is the person's own. A delegation keeps its hand-over: whom it
+  # assists may have it handed to someone else, never left to the proposer.
   defp for_whom(todo, nil), do: todo
 
   defp for_whom(todo, _person),
     do:
       Map.update(todo, "answers", [], fn answers ->
-        Enum.reject(answers, &is_binary(get_in(&1, ["change", "self"])))
+        Enum.flat_map(answers, fn a ->
+          cond do
+            not is_binary(get_in(a, ["change", "self"])) -> [a]
+            a["hand_over"] == true -> [Map.drop(a, ["change", "choices"])]
+            true -> []
+          end
+        end)
       end)
 
   # The fact the work is presented on, its presentation and whom the viewer answers for

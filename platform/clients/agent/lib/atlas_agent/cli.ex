@@ -232,7 +232,7 @@ defmodule AtlasAgent.CLI do
 
   defp run({:actions, at}, client) do
     with {:ok, page} <- AtlasAgent.page(client, at),
-         do: {:actions, AtlasAgent.actions(client, page)}
+         do: {:actions, AtlasAgent.actions(page)}
   end
 
   defp run({:do, at, name, values, submit?}, client),
@@ -305,13 +305,14 @@ defmodule AtlasAgent.CLI do
   defp show({:actions, actions}, true), do: json(actions, 0)
 
   defp show({:actions, actions}, false),
-    do: IO.puts(Enum.map_join(actions, "\n", &Enum.join(action_lines(&1), "\n"))) && 0
+    do: IO.puts(Enum.map_join(actions, "\n", &Enum.join(entry(:action, &1, ""), "\n"))) && 0
 
   defp show({:page, page}, true), do: json(Map.take(page, ~w(path title blocks markup)), 0)
 
   defp show({:page, page}, false) do
     blocks =
-      for %{"type" => type, "props" => props} <- page["blocks"] || [],
+      for %{"type" => type} = block <- page["blocks"] || [],
+          props = if(is_map(block["props"]), do: block["props"], else: %{}),
           do: [type <> ":" | lines(AtlasAgent.fields(type), props, "  ")]
 
     IO.puts(Enum.join([page["title"] | List.flatten(blocks)], "\n")) && 0
@@ -356,7 +357,9 @@ defmodule AtlasAgent.CLI do
   defp value(name, {:list, type}, values, indent) when is_list(values),
     do: [indent <> name <> ":" | Enum.flat_map(values, &entry(type, &1, indent <> "  "))]
 
-  defp value(name, nil, values, indent) when is_list(values),
+  # A list where the contract names no list (a field it does not know, or one that grew):
+  # each entry under the name, never a crash.
+  defp value(name, _type, values, indent) when is_list(values),
     do: value(name, {:list, nil}, values, indent)
 
   defp value(name, type, value, indent) when is_map(value),
@@ -380,15 +383,10 @@ defmodule AtlasAgent.CLI do
     end
   end
 
+  defp entry(_type, values, indent) when is_list(values),
+    do: Enum.flat_map(values, &entry(nil, &1, indent))
+
   defp entry(_type, value, indent), do: [indent <> "- " <> to_string(value)]
-
-  # An action, and under it the actions of the menu it opens (More…), each as an action.
-  defp action_lines(%{"more" => more} = action),
-    do:
-      entry(:action, Map.delete(action, "more"), "") ++
-        ["  more:" | Enum.flat_map(more, &entry(:action, &1, "    "))]
-
-  defp action_lines(action), do: entry(:action, action, "")
 
   defp model_fields(type) when is_atom(type) and not is_nil(type), do: AtlasAgent.fields(type)
   defp model_fields(_type), do: nil
@@ -417,15 +415,83 @@ defmodule AtlasAgent.CLI do
         Enum.join(["#{list["title"] || "Under it"}:" | rows], "\n")
       end)
 
-    Enum.join(todo_text(item["todo"]) ++ [item["title"] | fields] ++ lists, "\n")
+    more =
+      Enum.flat_map(item["more"] || [], fn %{"title" => title, "lines" => lines} ->
+        if(title, do: [title], else: []) ++ Enum.map(lines, &("  " <> &1))
+      end)
+
+    Enum.join(todo_text(item["todo"]) ++ [item["title"] | fields] ++ lists ++ more, "\n")
   end
 
   # What to do, for its owner, before the rest (IS-Atlas-54).
   defp todo_text(nil), do: []
 
+  # Instructions as steps: why, then each step in full with its lines in order as
+  # written: text, commands (`$ `, as they are run) and routes (`> `); then the answers.
+  defp todo_text(%{"steps" => steps} = todo) do
+    why = if todo["why"], do: ["  Why: #{todo["why"]}"], else: []
+
+    lines =
+      Enum.flat_map(steps, fn step ->
+        written =
+          Enum.flat_map(step["lines"] || [], fn
+            %{"kind" => "command", "text" => command} ->
+              ["$ " <> command]
+
+            %{"kind" => "route", "parts" => parts} when is_list(parts) ->
+              ["> " <> Enum.map_join(parts, " > ", &part/1)]
+
+            %{"text" => text} when is_binary(text) ->
+              String.split(text, "\n")
+
+            # A line of a kind this client does not know yet: left out.
+            _ ->
+              []
+          end)
+
+        [first | rest] = if written == [], do: [""], else: written
+        ["  #{step["n"]}. #{first}"] ++ Enum.map(rest, &"     #{&1}")
+      end)
+
+    keys = Enum.map_join(todo["answers"] || [], "   ", &"#{&1["key"]} #{&1["label"]}")
+
+    ["To do: #{todo["title"]}" | why] ++ lines ++ ["  #{keys}", ""]
+  end
+
+  # A decision: the question, why and what went wrong, then each option by its key, its
+  # badge (recommended) and what it means (Rule, Then); then the answers (Accept, Decline,
+  # Decline all with what declining keeps, the others).
+  defp todo_text(%{"options" => options} = decision) when is_list(options) do
+    said =
+      for {label, text} <- [{"Why", decision["why"]}, {"What went wrong", decision["failure"]}],
+          is_binary(text),
+          do: "  #{label}: #{text}"
+
+    options =
+      Enum.flat_map(options, fn option ->
+        badge = if option["badge"], do: " (#{option["badge"]})", else: ""
+
+        [
+          String.trim_trailing("  #{option["answer"]["key"]} #{option["text"]}#{badge}")
+          | for(f <- option["fields"] || [], do: "      #{f["label"]}: #{f["value"]}")
+        ]
+      end)
+
+    keys =
+      Enum.map_join(decision["answers"] || [], "   ", fn a ->
+        detail = if a["detail"], do: " (#{a["detail"]})", else: ""
+        "#{a["key"]} #{a["label"]}#{detail}"
+      end)
+
+    others = if keys == "", do: [], else: ["  #{keys}"]
+
+    ["To do: #{decision["title"]}" | said] ++ options ++ others ++ [""]
+  end
+
+  # What to do, as an item: its title and fields; whatever else Control adds is left out.
   defp todo_text(todo) do
     fields =
-      Enum.map(todo["fields"], fn [label, value] ->
+      Enum.map(todo["fields"] || [], fn [label, value] ->
         case String.split(value || "", "\n") do
           [line] ->
             "  #{label}: #{line}"
@@ -437,6 +503,9 @@ defmodule AtlasAgent.CLI do
 
     [todo["title"] | fields] ++ [""]
   end
+
+  # A route's part as written: in double quotes when it holds ` > `.
+  defp part(part), do: if(String.contains?(part, " > "), do: ~s("#{part}"), else: part)
 
   # The fact that set a link: "since 3 Nov 15:10, by melle: why", in local time.
   defp origin_text(nil), do: ""

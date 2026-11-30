@@ -67,13 +67,20 @@ defmodule AtlasFactsTest do
     first = %{
       "id" => "first",
       "text" => "First",
-      "details" => "Leave it unchanged",
-      "effect" => "decline",
-      "rule" => "",
-      "consequences" => ""
+      "details" => "Use the first",
+      "effect" => "adopt",
+      "rule" => "Use the first",
+      "consequences" => "The first holds"
     }
 
-    second = %{first | "id" => "second", "text" => "Second"}
+    second = %{
+      first
+      | "id" => "second",
+        "text" => "Second",
+        "effect" => "adopt",
+        "rule" => "Use the second",
+        "consequences" => "The second holds"
+    }
 
     original =
       JSON.encode!(%{
@@ -112,7 +119,6 @@ defmodule AtlasFactsTest do
         "field" => "status",
         "open" => "proposed",
         "adopt" => "accepted",
-        "decline" => "rejected",
         "superseded" => "superseded",
         "replaceable" => ["accepted", "superseded"]
       },

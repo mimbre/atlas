@@ -91,6 +91,43 @@ defmodule RelaDSL.Description.ChecksTest do
     assert selects(c) == []
   end
 
+  test "panel detail groups validate their fields and relations" do
+    panel = fn groups ->
+      concept(
+        entity: ~s(panel open: [heading: "Review", title: "Review", detail_groups: #{groups}])
+      )
+    end
+
+    assert checked(panel.("[[title: \"Details\", fields: [:title], relations: [:kept_by]]]")) ==
+             []
+
+    assert {:unknown_field, ["thing", "missing"]} in checked(
+             panel.("[[title: \"Details\", fields: [:missing]]]")
+           )
+
+    assert checked(panel.("[[title: \"Details\", relations: [:missing]]]")) != []
+    assert checked(panel.("[[fields: [:title]]]")) != []
+  end
+
+  # IS-Atlas-70: a create links who puts the fact in through a relation from its kind, to
+  # one fact at most, that nobody sets by hand; anything else is refused where it is said.
+  test "a create's producer is a relation from the kind, to one, that nobody sets by hand" do
+    assert checked(
+             concept(
+               entity: "create ask: [:title], producer: :kept_by",
+               relation: ", set_by: [:flow]"
+             )
+           ) == []
+
+    for {entity, relation} <- [
+          {"create producer: :nowhere", ", set_by: [:flow]"},
+          {"create producer: :kept_by", ""}
+        ] do
+      assert checked(concept(entity: entity, relation: relation)) ==
+               [{:create_producer, ["thing", String.trim_leading(entity, "create producer: :")]}]
+    end
+  end
+
   test "a name a rule gives must resolve to a field, relation or value" do
     assert checked(concept(entity: "create ask: [:colour]")) ==
              [{:unknown_field, ["thing", "colour"]}]
@@ -116,6 +153,63 @@ defmodule RelaDSL.Description.ChecksTest do
     assert Enum.find(kinds, &(&1.name == "thing")).plural == "Things to keep"
     assert Enum.find(kinds, &(&1.name == "keeper")).plural == "Keepers"
     assert checked(concept(entity: "plural_label 3")) == [{:plural_label, ["thing"]}]
+
+    # A kind's one icon is a name; a kind without one has none.
+    c = concept(entity: "icon :thing")
+    assert checked(c) == []
+    kinds = RelaDSL.Control.Model.kinds(RelaDSL.Control.Model.merge(c.schema, c.extension))
+    assert Enum.find(kinds, &(&1.name == "thing")).icon == "thing"
+    assert Enum.find(kinds, &(&1.name == "keeper")).icon == nil
+    assert checked(concept(entity: "icon 3")) == [{:icon, ["thing"]}]
+  end
+
+  test "a page declares its fields, incoming items and empty labels" do
+    c =
+      concept(
+        entity:
+          ~s(page state: [:state], intro: [field: :title], sections: [:title], items: [relation: :contains, empty: [open: "Nothing yet"]], details: [[title: "Information", fields: [:title], relations: [:contains]]]),
+        concept: ~s(relation :contains, label: "contains", from: [:keeper], to: [:thing])
+      )
+
+    assert shape(c) == []
+    assert checked(c) == []
+    kinds = RelaDSL.Control.Model.kinds(RelaDSL.Control.Model.merge(c.schema, c.extension))
+
+    assert Enum.find(kinds, &(&1.name == "thing")).page == %{
+             "state" => ["state"],
+             "intro" => %{"field" => "title"},
+             "sections" => ["title"],
+             "items" => %{"relation" => "contains", "empty" => %{"open" => "Nothing yet"}},
+             "details" => [
+               %{"title" => "Information", "fields" => ["title"], "relations" => ["contains"]}
+             ]
+           }
+
+    assert Enum.find(kinds, &(&1.name == "keeper")).page == nil
+
+    assert checked(concept(entity: "page state: [:colour]")) ==
+             [{:unknown_field, ["thing", "colour"]}]
+
+    assert checked(concept(entity: "page sections: [:colour]")) ==
+             [{:unknown_field, ["thing", "colour"]}]
+
+    assert checked(concept(entity: "page items: [relation: :kept_by]")) ==
+             [{:relation_end, ["kept_by", "to", "thing"]}]
+
+    assert checked(concept(entity: "page details: [[title: \"Bad\", fields: [:colour]]]")) ==
+             [{:unknown_field, ["thing", "colour"]}]
+
+    assert checked(concept(entity: "page shape: 3")) == [{:unknown_keys, ["shape"]}]
+
+    for declaration <- [
+          "page state: :state",
+          "page sections: :title",
+          "page intro: 3",
+          "page items: 3",
+          "page items: [relation: :kept_by, empty: 3]"
+        ] do
+      assert Enum.any?(checked(concept(entity: declaration)), &(elem(&1, 0) == :page))
+    end
   end
 
   test "each leaf has one author, and each rule is given once" do
@@ -394,6 +488,18 @@ defmodule RelaDSL.Description.ChecksTest do
     end
 
     assert selects(select(", reopen: :always")) == [{:reopen_policy, [":always"]}]
+  end
+
+  test "a select ends a completed subject's run in a final state, on a kind with a completion rule" do
+    completion = "completion field: :state, value: :done"
+    completed = &concept(entity: completion, concept: @subflow <> "\nselect :thing#{&1}")
+
+    assert selects(completed.(", completed: :closed")) == []
+    assert selects(completed.(", completed: :open")) == [{:completed, ["thing"]}]
+    assert selects(completed.(", completed: :gone")) == [{:completed, ["thing"]}]
+
+    # A kind without a completion rule is never completed: nothing would end its runs.
+    assert selects(select(", completed: :closed")) == [{:completed, ["thing"]}]
   end
 
   test "restart policy requires a projected owner or a declared configured actor" do

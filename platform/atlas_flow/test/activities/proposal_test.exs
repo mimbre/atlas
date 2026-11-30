@@ -4,7 +4,10 @@ defmodule AtlasFlow.Activities.ProposalTest.Bench do
   machinery kind) whose agent proposes the crate's items in a file of its result; Flow
   makes them under the crate (`in_crate`, the item's parent relation). Labelled, its agent
   writes the crate's note instead (slice 9). Asked, its agent may write its questions about
-  the crate instead of proposing its items (`asks`). A clerk supervises the run.
+  the crate instead of proposing its items (`asks`). Checked, an item is reviewed, and its
+  review's follow-ups become new items beside it, in its crate (`follow_ups`). A clerk
+  supervises the run, and is the producer of the items it makes (`made_by`, the model's
+  `producer`).
   """
   use RelaDSL.Composition,
     name: "proposal",
@@ -39,9 +42,16 @@ defmodule AtlasFlow.Activities.ProposalTest.Bench do
       field(:description, :string)
       field(:size, :string)
       field(:origin, :string)
+      field(:phase, :string)
+      field(:task_result, :string)
     end
 
-    relation(:owned_by, label: "owned by", from: [:crate], to: [:robot, :clerk], max_outgoing: 1)
+    relation(:owned_by,
+      label: "owned by",
+      from: [:crate, :item],
+      to: [:robot, :clerk],
+      max_outgoing: 1
+    )
 
     relation(:in_crate,
       label: "in crate",
@@ -80,6 +90,17 @@ defmodule AtlasFlow.Activities.ProposalTest.Bench do
       inputs: :slip,
       supervision: [relation: :watched_by, operation: :operation, hand_to: :hand_to]
     )
+
+    # An item's producer: the clerk who supervised the run that made it.
+    relation(:made_by,
+      label: "made by",
+      from: [:item],
+      to: [:clerk],
+      max_outgoing: 1,
+      set_by: [:flow]
+    )
+
+    producer(relation: :made_by)
 
     subflow :sort, label: "Sort", subject: :crate do
       run_as("system:proposal")
@@ -169,6 +190,33 @@ defmodule AtlasFlow.Activities.ProposalTest.Bench do
     end
 
     select(:ask, admission: [phase: [:third]], imports: [])
+
+    subflow :check, label: "Check", subject: :item do
+      run_as("system:proposal")
+      owner(relation: :owned_by, default: {:clerk, :desk})
+      start(:predicate, when: "entity.phase == 'check'")
+      initial(:checking)
+      supervise(:inspect, label: "Inspect", states: [:checking])
+
+      state :checking do
+        task(:review,
+          role: :architect,
+          profile: :deep_coding,
+          input: [repository: "example.org/acme/proposal", base: "develop"],
+          instructions: "Review the item.",
+          fields: [:title],
+          follow_ups: :item,
+          records: [kind: "task", relation: "task_of"],
+          machinery: "robot",
+          on: [completed: :checked, check_failed: :checked, stuck: :stuck, abandoned: :stuck]
+        )
+      end
+
+      final(:checked)
+      final(:stuck)
+    end
+
+    select(:check, admission: [phase: [:check]], imports: [])
   end
 
   defmodule Crates do
@@ -181,7 +229,7 @@ defmodule AtlasFlow.Activities.ProposalTest.Bench do
   environments([:prod, :test])
 
   acl(comment: "The proposal's roles.")
-  role("proposal", read: ["*"], create: [:cursor, :item], update: [:crate, :cursor])
+  role("proposal", read: ["*"], create: [:cursor, :item], update: [:crate, :cursor, :item])
   assign("system:proposal", "proposal")
 
   defcomposition :proposal do
@@ -197,14 +245,17 @@ defmodule AtlasFlow.Activities.ProposalTest do
   numbered after those there are, by Flow; with no such file the task ends stuck. Slice
   9: one that writes a field of its subject (`writes`) has Flow put the file's text there.
   UC-Atlas-24: one that may ask (`asks`) and whose result has its questions has Flow put
-  them in the subject's field, makes nothing and ends `asked`.
+  them in the subject's field, makes nothing and ends `asked`. SC-Atlas-09: what a proposal
+  makes is linked to its producer, the run's supervisor (the model's `producer` relation).
+  UC-Atlas-23: so are the items a review's follow-ups make (`follow_ups`), and nothing is
+  made with an empty producer: while the run has no supervisor, they wait for one.
   The real Dispatch, Delivery and Bases (on `FakeCode`), with `FakeFacts` and a manual clock.
   """
   use ExUnit.Case, async: false
   @moduletag :capture_log
 
   alias AtlasFlow.{Bases, Delivery, Dispatch, FakeCode, FakeFacts, ManualClock}
-  alias AtlasFlow.{Results, WorkSource}
+  alias AtlasFlow.WorkSource
   alias AtlasFlow.Activities.ProposalTest.Bench
   alias AtlasFlow.FakeFacts.Leasing, as: L
   alias AtlasFlow.Runs.Store
@@ -222,9 +273,6 @@ defmodule AtlasFlow.Activities.ProposalTest do
     start_supervised!(FakeFacts)
     {:ok, clock} = ManualClock.start_link(@epoch)
     clock = {ManualClock, clock}
-
-    results = [dir: dir, clock: clock, sweep_ms: 86_400_000, pins: fn -> [] end]
-    start_supervised!(Supervisor.child_spec({Results, results}, id: Results))
 
     code = start_supervised!({FakeCode, %{}}, id: :code)
     FakeCode.put(code, @repository, "develop", "rev_1", %{"README.md" => "# Proposal\n"})
@@ -349,7 +397,39 @@ defmodule AtlasFlow.Activities.ProposalTest do
     assert run["pending"]["task"]["work"]["instructions"] =~ "its `size`"
     assert one["links"]["in_crate"] == ["C-1"]
     assert FakeFacts.get("item", "IT-09")["values"] == %{"title" => "Two", "origin" => "robot"}
+
+    # Each is produced by the run's supervisor, ada, in the same create, by Flow.
+    for key <- ["IT-08", "IT-09"],
+        do: assert(FakeFacts.get("item", key)["links"]["made_by"] == ["ada"])
+
+    assert FakeFacts.get("item", "IT-07")["links"]["made_by"] == nil
+
+    assert [%{"by" => "flow", "links" => %{"made_by" => ["ada"], "in_crate" => ["C-1"]}} | _] =
+             for(w <- FakeFacts.stored_from_flow(), w["key"] == "IT-08", do: w)
+
     assert FakeFacts.get("item", "IT-10") == nil
+  end
+
+  test "a key held back after a delete is skipped: the proposal is made past it (IS-Atlas-38)",
+       c do
+    # IT-08 was deleted a moment ago: Facts lists only IT-07, but holds IT-08 back.
+    FakeFacts.put("item", %{"key" => "IT-07", "values" => %{"title" => "An older item"}})
+    FakeFacts.reserve("item", "IT-08")
+    intended(c, "C-7")
+
+    proposal = [%{"title" => "One"}, %{"title" => "Two"}]
+    sorted = finish(c, "C-7", [{"items.json", JSON.encode!(proposal)}])
+
+    # Not blocked on the held-back key: both made after it, in their order.
+    assert {sorted["state"], sorted["status"]} == {"sorted", "completed"}
+    assert sorted["pending"]["writes"] == []
+    assert FakeFacts.get("item", "IT-08") == nil
+    assert FakeFacts.get("item", "IT-09")["values"]["title"] == "One"
+    assert FakeFacts.get("item", "IT-10")["values"]["title"] == "Two"
+    assert FakeFacts.get("item", "IT-09")["links"]["in_crate"] == ["C-7"]
+
+    # The task's result names the keys they were made under, so a discard deletes those.
+    assert [%{"made" => [["item", "IT-09"], ["item", "IT-10"]]}] = sorted["pending"]["tasks"]
   end
 
   test "a task that proposes nothing ends stuck, and nothing is made", c do
@@ -411,5 +491,111 @@ defmodule AtlasFlow.Activities.ProposalTest do
     stuck = finish(c, "C-6", [{"notes.txt", "nothing\n"}], "third")
     assert stuck["state"] == "stuck"
     assert [%{"reason" => "no proposal"}] = stuck["pending"]["tasks"]
+  end
+
+  # -- A review's follow-ups (UC-Atlas-23) ------------------------------------------------
+
+  defp reconcile_item(c, key) do
+    {:ok, %{runs: known}} = Store.plan(c.runner.config, c.runner.flows)
+    now = AtlasFlow.Runs.Clock.now(c.clock)
+
+    {:ok, runs} =
+      Store.reconcile_subjects(c.runner.config, c.runner.flows, now, known, [{"item", key}])
+
+    assert [run] = Enum.filter(runs, &(&1["subject_key"] == key))
+    run
+  end
+
+  defp watched_by(c, key, clerks) do
+    run_key = AtlasFlow.Runs.Run.key("check", "item", key, 1)
+    fact = FakeFacts.get(c.runner.config["kind"], run_key)
+    links = Map.put(fact["links"] || %{}, "watched_by", clerks)
+    FakeFacts.put(c.runner.config["kind"], Map.merge(fact, %{"links" => links}))
+  end
+
+  # An item in crate C-9 to check, on the mini, supervised by ada, whose run holds its
+  # review's intent.
+  defp checking(c, key) do
+    FakeFacts.put("crate", %{"key" => "C-9", "values" => %{"title" => "Crate C-9"}})
+
+    FakeFacts.put("item", %{
+      "key" => key,
+      "values" => %{"phase" => "check", "title" => "Item #{key}"},
+      "links" => %{"in_crate" => ["C-9"], "owned_by" => ["mini"]},
+      "origins" => %{"owned_by" => %{"by" => "someone", "position" => 1}}
+    })
+
+    if reconcile_item(c, key)["pending"]["task"] == nil,
+      do: assert_receive({:reconcile, "item", ^key}, 2_000)
+
+    watched_by(c, key, ["ada"])
+    run = reconcile_item(c, key)
+    assert %{"version" => 2} = run["pending"]["task"]
+    assert run["pending"]["task"]["work"]["instructions"] =~ ~s("follow_ups")
+    run
+  end
+
+  # The review leased and ended with `answer` (`before` just before it ended); the run
+  # reconciled. A review reads its base, and writes no result to wait for.
+  defp reviewed(c, key, answer, before \\ fn -> :ok end) do
+    {id, _} = @mini
+
+    assert {:polled, %{leases: [%{lease_id: lease}]}} =
+             WorkSource.poll(@mini, L.poll_input(id, [], %{"deep_coding" => 1}))
+
+    FakeCode.put(c.code, @repository, "refs/atlas/results/TK-#{key}-1", "rev_#{key}", %{
+      "README.md" => "# Proposal\n"
+    })
+
+    report = &WorkSource.report(@mini, %{lease_id: lease, revision: &1, report: &2})
+    assert {:recorded, _} = report.(1, %{state: :accepted})
+    assert {:recorded, _} = report.(2, %{state: :started})
+    before.()
+    assert {:recorded, _} = report.(3, L.ended(nil, answer: answer))
+    assert_receive {:"$gen_cast", {:reconcile, "item", ^key}}
+    reconcile_item(c, key)
+  end
+
+  defp review(follow_ups),
+    do:
+      "Looked at it.\n\n```json\n" <>
+        JSON.encode!(%{"verdict" => "approved", "findings" => [], "follow_ups" => follow_ups}) <>
+        "\n```\n"
+
+  test "a review's follow-ups are new items in the crate, produced by the run's supervisor", c do
+    checking(c, "IT-01")
+    answer = review([%{"title" => "Wrap it", "description" => "It scratches."}])
+    checked = reviewed(c, "IT-01", answer)
+    assert {checked["state"], checked["status"]} == {"checked", "completed"}
+
+    made = FakeFacts.get("item", "IT-02")
+    assert made["values"] == %{"title" => "Wrap it", "description" => "It scratches."}
+    assert made["links"] == %{"in_crate" => ["C-9"], "made_by" => ["ada"]}
+
+    # In the same create, by Flow for ada, the review in its cause.
+    assert [
+             %{
+               "by" => "flow",
+               "cause" => "For ada: proposed by TK-IT-01-1 in the review of IT-01"
+             }
+           ] =
+             for(w <- FakeFacts.stored_from_flow(), w["key"] == "IT-02", do: w)
+  end
+
+  test "a review whose run has no supervisor makes no follow-up until it has one", c do
+    checking(c, "IT-05")
+    answer = review([%{"title" => "Wrap it"}])
+
+    # Its supervisor lets go while the review runs: its follow-up is not made producerless.
+    waiting = reviewed(c, "IT-05", answer, fn -> watched_by(c, "IT-05", []) end)
+    assert waiting["state"] == "checking"
+    assert FakeFacts.get("item", "IT-06") == nil
+    refute Enum.any?(FakeFacts.stored_from_flow(), &(&1["key"] == "IT-06"))
+
+    # Once ada supervises it again, the follow-up is made, produced by ada.
+    watched_by(c, "IT-05", ["ada"])
+    checked = reconcile_item(c, "IT-05")
+    assert checked["state"] == "checked"
+    assert FakeFacts.get("item", "IT-06")["links"]["made_by"] == ["ada"]
   end
 end

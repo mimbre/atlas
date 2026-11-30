@@ -3,11 +3,13 @@ defmodule Model.SupervisionTest do
   M3a of the work-acquisition decision (2026-11-17, §5.6–5.8, §6.6): "you supervise a
   flow; you never own an item". Additive only: a run's human supervisor
   (`supervised_by`, written by Flow alone), the pickup and hand-over inputs, the issue
-  build's span, a task's `done_for`, and the two start page entries. Existing kinds
-  and relations stay as they were. Structure, not wording.
+  build's span, a task's `done_for`, an item's producer (`produced_by`, SC-Atlas-09), and
+  the two start page entries. Existing kinds and relations stay as they were. Structure,
+  not wording.
   """
   use ExUnit.Case, async: true
 
+  alias AtlasControl.Pages
   alias Model.AtlasEyra
 
   defp description, do: AtlasEyra.__rela__(:description)
@@ -55,7 +57,10 @@ defmodule Model.SupervisionTest do
 
   @links [
     {"flow_run", "RUN-1", "supervised_by"},
-    {"task", "TK-PK-IS-Atlas-01-1-1", "done_for"}
+    {"task", "TK-IS-Atlas-01-1", "done_for"},
+    {"scene", "SC-Atlas-01", "produced_by"},
+    {"use_case", "UC-Atlas-01", "produced_by"},
+    {"issue", "IS-Atlas-01", "produced_by"}
   ]
 
   defp check(kind, change, env), do: AtlasEyra.check(kind, change, env, lookup())
@@ -83,6 +88,37 @@ defmodule Model.SupervisionTest do
     end
   end
 
+  # SC-Atlas-09: every item records its producer, the human supervisor of the run that
+  # made it; Flow links it on what a proposal makes, and declares it beside the supervision.
+  test "an item has at most one producer, a person, whom only Flow sets" do
+    assert %{"from" => from, "to" => ["person"], "max_outgoing" => 1} =
+             schema()["relations"]["produced_by"]
+
+    assert Enum.sort(from) == ~w(issue scene use_case)
+    assert get_in(extension(), ["relations", "produced_by", "set_by"]) == ["flow"]
+
+    supervision = AtlasEyra.supervision()
+    assert supervision["producer"] == "produced_by"
+
+    # Of the supervisor's kind, so the supervisor is who it links to.
+    assert schema()["relations"][supervision["relation"]]["to"] == ["person"]
+    refute Map.has_key?(Model.Profiles.Foundation.supervision(), "producer")
+  end
+
+  test "Plan's and Design's questions go to the producer, the decider when there is none" do
+    for flow <- ~w(break_down_scene break_down_use_case) do
+      subflow = Enum.find(AtlasEyra.subflows(:prod), &(&1.name() == flow))
+
+      assert %{"kind" => "person", "config" => "decider", "producer" => "produced_by"} =
+               subflow.owner("clarifying")["default"]
+
+      # Never the run's supervisor, though the state lies in the span.
+      refute AtlasFlow.Model.supervisable?(subflow.owner("clarifying")["default"])
+
+      assert "clarifying" in hd(AtlasEyra.supervision()["spans"][flow])["states"]
+    end
+  end
+
   test "Flow sets and clears a run's supervisor and a task's done_for" do
     for {kind, key, relation} <- @links do
       assert check(kind, create_with(key, relation), @flow) == :ok, relation
@@ -90,7 +126,7 @@ defmodule Model.SupervisionTest do
     end
   end
 
-  test "only Flow sets a run's supervisor or a task's done_for: Facts refuses anyone else" do
+  test "only Flow sets a run's supervisor, a task's done_for or an item's producer: Facts refuses anyone else" do
     for {kind, key, relation} <- @links, env <- @not_flow do
       assert {:refuse, [why]} = check(kind, create_with(key, relation), env), relation
       assert why =~ relation
@@ -142,13 +178,13 @@ defmodule Model.SupervisionTest do
     assert supervision["relation"] == "supervised_by"
   end
 
-  test "the issue build is the one span: its states until merged, with its packages' runs" do
+  test "the issue build is the one span: its states until merged, with its pull requests' runs" do
     states =
-      ~w(working reviewing fixing publishing checking ci_fixing ci_fixing_again ci_pushing ci_failing updating update_pushing update_failing merging unchanged stuck review_stuck)
+      ~w(working reviewing fixing publishing checking ci_fixing ci_fixing_again ci_fixing_after_green ci_pushing ci_failing updating update_pushing update_failing merging pr_closed unchanged stuck review_stuck)
 
     assert %{
              "issue" => [
-               %{"name" => "build", "states" => ^states, "with" => ["package", "pull_request"]}
+               %{"name" => "build", "states" => ^states, "with" => ["pull_request"]}
              ]
            } =
              AtlasEyra.supervision()["spans"]
@@ -235,7 +271,7 @@ defmodule Model.SupervisionTest do
 
     # Melle (2026-11-24): most urgent first, Assigned to you first; then what one browses.
     assert Enum.map(tabs, & &1["id"]) ==
-             ~w(assigned supervised_by_you open_for_you scenes agents to_dos agent_requests)
+             ~w(assigned supervised_by_you open_for_you scenes to_dos machines)
 
     for {id, to, entry} <- [
           {"open_for_you", "/_open", start.open_for_you},
@@ -316,7 +352,7 @@ defmodule Model.SupervisionTest do
     {work, browse} = Enum.split_with(shell["tabs"], &(&1["section"] == "work"))
 
     assert Enum.map(shell["tabs"], & &1["section"]) ==
-             ~w(work work work browse browse browse browse)
+             ~w(work work work browse browse browse)
 
     assert Enum.map(work, & &1["id"]) == ~w(assigned supervised_by_you open_for_you)
 
@@ -350,21 +386,24 @@ defmodule Model.SupervisionTest do
                AtlasControl.Shell.boot(m, person, to)
     end
 
-    # Every tab has its icon; the screens carry their groups, each a boot target that
-    # keeps its tab: Build is a group of Open for you.
-    tabs = Map.new(booted["tabs"], &{&1["id"], &1})
+    # Tabs carry icons, while groups belong to the screens rather than boot metadata.
     assert Enum.all?(booted["tabs"], &is_binary(&1["icon"]))
+    refute Enum.any?(booted["tabs"], &Map.has_key?(&1, "groups"))
 
-    for id <- ~w(open_for_you supervised_by_you assigned) do
-      assert [_ | _] = groups = tabs[id]["groups"]
-      to = hd(groups)["to"]
+    for screen <- [:open_for_you, :supervised_by_you, :assigned] do
+      assert [_ | _] = groups = Pages.groups(m, screen)
 
-      assert {:ok, %{"initial_to" => ^to, "active_tab" => ^id}} =
-               AtlasControl.Shell.boot(m, person, to)
+      for {key, _label} <- groups do
+        to = Pages.path({:group, screen, key, person})
+        id = Atom.to_string(screen)
+
+        assert {:ok, %{"initial_to" => ^to, "active_tab" => ^id}} =
+                 AtlasControl.Shell.boot(m, person, to)
+      end
     end
 
     # Open for you groups by flow, each labelled by its name.
-    assert Enum.map(tabs["open_for_you"]["groups"], & &1["label"]) == ["Design", "Plan", "Build"]
+    assert Enum.map(Pages.groups(m, :open_for_you), &elem(&1, 1)) == ["Design", "Plan", "Build"]
   end
 
   defp start_page_assigned?, do: match?(%{relation: _}, AtlasEyra.start_page().assigned)

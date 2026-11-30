@@ -13,7 +13,19 @@ defmodule AtlasTui.Model do
   """
 
   alias AtlasTui.{Blocks, Selection, Text}
-  alias AtlasTui.Blocks.{Confirm, Form, Input, Item, Part, Plan, Section}
+
+  alias AtlasTui.Blocks.{
+    Confirm,
+    Form,
+    Input,
+    Instruction,
+    Item,
+    Option,
+    Panel,
+    Part,
+    Plan
+  }
+
   alias AtlasTui.Blocks.List, as: ListBlock
 
   @scroll_step 10
@@ -22,6 +34,13 @@ defmodule AtlasTui.Model do
             conversation: nil,
             env: nil,
             connected: false,
+            # Why there is no Control content while not connected, as the client knows it
+            # (the status line says it in plain words): nil (connecting, or connected),
+            # `:no_tunnel`, `:unreachable`, `:silent`, `:refused`.
+            offline: nil,
+            # The contract Control speaks, as its welcome said (nil before one, or none);
+            # the status line warns when it is not this build's (D-0105).
+            control_spec: nil,
             path: nil,
             title: "",
             # What waits for the user, as Control words it (`count` on every page), or nil.
@@ -32,6 +51,12 @@ defmodule AtlasTui.Model do
             ids: [],
             markup: [],
             selected: 0,
+            # The option block Enter answers, by its answer's key, or the item the arrows
+            # select in its panel, by key; nil (or one the page no longer has) is the first.
+            choice: nil,
+            # The command ↑/↓ select on a page with instructions, by its place among the
+            # page's commands (`commands/1`); what `c` copies.
+            command: 0,
             # A page longer than the screen: nil follows the selected row or the focus;
             # a number of lines is scrolled to by page up and page down.
             scroll: nil,
@@ -39,9 +64,6 @@ defmodule AtlasTui.Model do
             # is scrolled by hand (by part number; missing: its top, or its selected row).
             part: nil,
             scrolls: %{},
-            # Whether the page's collapsible sections are open (`sections_toggle`); a new
-            # page starts with them folded.
-            unfolded: false,
             # Bounds and page sizes from the last rendered frame, keyed by part number
             # (nil: a page not in parts that is longer than the screen).
             viewports: %{},
@@ -51,21 +73,22 @@ defmodule AtlasTui.Model do
             values: %{},
             notice: nil,
             updated: nil,
+            # The time a list's ages are measured against (a row's `since`); nil: the clock.
+            now: nil,
             last_hint: nil,
             waiting: false,
             closed: false,
-            # How this build takes a newer one when Control closes it as too old
-            # (IS-Atlas-76): `:restart` (bin/atlas updates it and starts it again on the
-            # page), `{:not_updated, why, once}` (bin/atlas could not update it), or nil (not
-            # started by bin/atlas).
-            release: nil,
             # The request line (`:`): its text while it is open, nil when closed.
             ask: nil,
             # The agent's plan for the last request, shown over the page; nil when none.
             plan: nil,
             # What the user makes of a proposed plan: the selected step, the steps they
             # dropped, the values they edited (by step number), the step being edited.
-            steps: %{selected: 0, dropped: MapSet.new(), values: %{}, editing: nil}
+            steps: %{selected: 0, dropped: MapSet.new(), values: %{}, editing: nil},
+            # The columns on a wide terminal (`AtlasTui.Columns`): the path of the list the
+            # page follows, the column with the focus, and how far the page and the details
+            # are scrolled by hand (by column; missing: following the selection).
+            columns: %{list: nil, focus: :list, scroll: %{}}
 
   @no_steps %{selected: 0, dropped: MapSet.new(), values: %{}, editing: nil}
 
@@ -106,11 +129,12 @@ defmodule AtlasTui.Model do
       model
       | selected: Selection.after_replace(before, rows(model)) || 0,
         focus: if(same, do: model.focus, else: 0),
+        choice: if(same, do: model.choice, else: nil),
+        command: if(same, do: model.command, else: 0),
         cursor: if(same, do: model.cursor, else: nil),
         scroll: if(same, do: model.scroll, else: first_scroll(blocks)),
         part: if(same, do: model.part, else: nil),
-        scrolls: if(same, do: model.scrolls, else: %{}),
-        unfolded: same and model.unfolded
+        scrolls: if(same, do: model.scrolls, else: %{})
     }
 
     model = if msg["reason"] == "hint", do: %{model | last_hint: updated}, else: model
@@ -121,8 +145,11 @@ defmodule AtlasTui.Model do
       model
     else
       case form(model) do
-        %Form{inputs: inputs} -> %{model | values: Map.new(inputs, &{&1.name, &1.value || ""})}
-        nil -> %{model | values: %{}}
+        %Form{inputs: inputs} ->
+          %{model | values: Map.new(inputs || [], &{&1.name, &1.value || ""})}
+
+        nil ->
+          %{model | values: %{}}
       end
     end
   end
@@ -173,11 +200,57 @@ defmodule AtlasTui.Model do
   # A page about one fact opens at its top, even when a list under it has a selected row.
   defp first_scroll(blocks), do: if(Enum.any?(blocks, &match?(%Item{}, &1)), do: 0, else: nil)
 
-  def disconnected(model), do: AtlasTui.Console.disconnected(model)
+  def disconnected(model, why \\ nil), do: AtlasTui.Console.disconnected(model, why)
 
   # The block that takes the keys.
 
   def form(model), do: Enum.find(model.blocks, &match?(%Form{}, &1))
+
+  @doc "The page's decision options (`option` blocks) with an answer, in page order: one selection."
+  def options(model),
+    do: for(%Option{answer: %{key: key}} = option <- model.blocks, is_binary(key), do: option)
+
+  @doc "Where in `options` the selected one is (`choice` in the model): by key, else the first."
+  def chosen(options, key),
+    do: Enum.find_index(options, &match?(%{answer: %{key: ^key}}, &1)) || 0
+
+  def panel(model), do: Enum.find(model.blocks, &match?(%Panel{}, &1))
+
+  @doc "What a panel's arrows select: its items."
+  def panel_choices(%Panel{items: [_ | _] = items}), do: items
+  def panel_choices(%Panel{}), do: []
+
+  @doc "Where in `panel_choices/1` the selected one of `panel` is (`choice` in the model)."
+  def panel_chosen(%Panel{} = panel, key),
+    do: Enum.find_index(panel_choices(panel), &(&1.key == key)) || 0
+
+  @doc "The commands of the page's instructions, in page order: one selection."
+  def commands(model) do
+    for %Instruction{lines: lines} <- model.blocks,
+        %{kind: "command", text: text} <- lines || [],
+        do: text || ""
+  end
+
+  @doc "Where among `commands/1` the selected command is, kept within them."
+  def command(model), do: model.command |> min(length(commands(model)) - 1) |> max(0)
+
+  @doc "The selected command moved by `by` (±1), stopping at the first and the last."
+  def move_command(model, by),
+    do: %{model | command: (command(model) + by) |> min(length(commands(model)) - 1) |> max(0)}
+
+  @doc """
+  What `key` copies on a page with instructions (`c` the selected command, `y` all of
+  them, one per line), or nil when the page has no commands or the key is neither.
+  """
+  def copy(model, key) when key in ["c", "y"] do
+    case commands(model) do
+      [] -> nil
+      commands when key == "c" -> Enum.at(commands, command(model))
+      commands -> Enum.join(commands, "\n")
+    end
+  end
+
+  def copy(_model, _key), do: nil
 
   @doc """
   The form a step of the plan is edited in: the step's inputs, as Control's form for it
@@ -225,42 +298,9 @@ defmodule AtlasTui.Model do
   @doc "The rows of every list on the page, in order: one selection."
   def rows(model), do: Enum.flat_map(lists(model), fn {_id, list} -> list.rows || [] end)
 
-  @doc """
-  The page's lists a reader can reach, as `{id, list}` in page order: all of them but those
-  inside a folded collapsible section. Their rows are the page's one selection.
-  """
+  @doc "The page's lists as `{id, list}` in page order."
   def lists(model) do
-    hidden = folded(model)
-
-    for {id, %ListBlock{} = list} <- Enum.zip(model.ids, model.blocks),
-        not MapSet.member?(hidden, id),
-        do: {id, list}
-  end
-
-  @doc "The ids of the blocks inside the page's collapsible sections while they are folded."
-  def folded(%__MODULE__{unfolded: true}), do: MapSet.new()
-  def folded(%__MODULE__{markup: []}), do: MapSet.new()
-
-  def folded(model) do
-    model.ids
-    |> AtlasBFF.Markup.tree(model.markup)
-    |> folded_ids()
-    |> MapSet.new()
-  rescue
-    ArgumentError -> MapSet.new()
-  end
-
-  defp folded_ids(nodes) do
-    Enum.flat_map(nodes, fn
-      {:markup, %{"value" => %Section{collapsible: true}}, children} ->
-        Enum.flat_map(children, &ids_in/1)
-
-      {:markup, _entry, children} ->
-        folded_ids(children)
-
-      {:block, _id} ->
-        []
-    end)
+    for {id, %ListBlock{} = list} <- Enum.zip(model.ids, model.blocks), do: {id, list}
   end
 
   @doc """
@@ -314,16 +354,40 @@ defmodule AtlasTui.Model do
 
   def openable?(_url), do: false
 
-  @doc "What can take focus in a form: its inputs (not the read-only ones), then the buttons."
-  def focusable(%Form{inputs: inputs}),
-    do: Enum.reject(inputs, &(&1.kind == "readonly")) ++ [:submit, :cancel]
+  @doc """
+  What can take focus in a form: its shown inputs (`shown/2`; not the read-only ones),
+  then the buttons.
+  """
+  def focusable(%Form{} = form, values \\ %{}),
+    do: Enum.reject(shown(form, values), &(&1.kind == "readonly")) ++ [:submit, :cancel]
+
+  @doc """
+  The inputs a form shows with `values`: each, but one whose `shown_when` names another
+  input's value only while that input holds it.
+  """
+  def shown(%Form{inputs: inputs}, values),
+    do:
+      Enum.filter(inputs || [], fn
+        %Input{shown_when: %{name: name, value: value}} -> values[name] == value
+        _ -> true
+      end)
+
+  @doc "Whether every shown required input of a form has a value: it may be sent."
+  def ready?(%Form{} = form, values),
+    do: Enum.all?(shown(form, values), &(&1.required != true or (values[&1.name] || "") != ""))
 
   # Keys
 
   def key(model, :ctrl_c), do: {model, [:quit]}
 
+  def key(model, {:click, x, y}), do: {AtlasTui.Columns.click(model, x, y), []}
+
   def key(model, key) do
-    {model, effects} = AtlasTui.Interactions.key(model, key)
+    {model, effects} =
+      AtlasTui.Columns.settle(
+        AtlasTui.Columns.key(model, key) || AtlasTui.Interactions.key(model, key)
+      )
+
     {AtlasTui.WorkerConversation.capture(model), effects}
   end
 
@@ -367,12 +431,6 @@ defmodule AtlasTui.Model do
   def operation(model, "refresh"), do: {model, [{:send, %{"op" => "refresh"}}]}
   def operation(model, "quit"), do: {model, [:quit]}
 
-  # Folds or unfolds the page's collapsible sections; the selection stays on a reachable row.
-  def operation(model, "sections_toggle") do
-    model = %{model | unfolded: not model.unfolded}
-    {%{model | selected: min(model.selected, max(length(rows(model)) - 1, 0))}, []}
-  end
-
   def operation(model, name) when name in ["page_next", "page_previous"] do
     by = if name == "page_next", do: @scroll_step, else: -@scroll_step
 
@@ -400,14 +458,14 @@ defmodule AtlasTui.Model do
 
       form ->
         step = if name == "focus_next", do: 1, else: -1
-        focus = Integer.mod(model.focus + step, length(focusable(form)))
+        focus = Integer.mod(model.focus + step, length(focusable(form, model.values)))
         {focus_to(model, focus), []}
     end
   end
 
   def operation(model, "submit_form") do
     cond do
-      form = form(model) -> submit(model, form.submit_to, model.values)
+      form = form(model) -> submit_form(model, form)
       confirm = confirm(model) -> submit(model, confirm.confirm_to, %{})
       true -> {model, []}
     end
@@ -609,7 +667,7 @@ defmodule AtlasTui.Model do
 
   # Editing a step retains its draft until the declared save or cancel action.
   defp edit_step(model, step) do
-    values = Map.new(step.inputs, &{&1.name, &1.value || ""})
+    values = Map.new(step.inputs || [], &{&1.name, &1.value || ""})
     values = Map.merge(values, model.steps.values[step.n] || %{})
     model = %{model | values: values, focus: 0, cursor: nil}
     {advance_mode(put_in(model.steps.editing, step.n)), []}
@@ -625,7 +683,7 @@ defmodule AtlasTui.Model do
   end
 
   defp form_key(model, %Form{} = form, key) do
-    items = focusable(form)
+    items = focusable(form, model.values)
     focus = min(model.focus, length(items) - 1)
     current = Enum.at(items, focus)
 
@@ -647,7 +705,9 @@ defmodule AtlasTui.Model do
         {focus_to(model, focus + 1), []}
 
       {:enter, :submit} ->
-        submit(model, form.submit_to, model.values)
+        if step_form(model),
+          do: submit(model, form.submit_to, model.values),
+          else: submit_form(model, form)
 
       {:enter, :cancel} ->
         if step_form(model),
@@ -679,7 +739,7 @@ defmodule AtlasTui.Model do
 
   # Moving down into a multi-line input starts at its beginning; moving up, at its end.
   defp focus_to(model, to) do
-    last = length(focusable(step_form(model) || form(model))) - 1
+    last = length(focusable(step_form(model) || form(model), model.values)) - 1
     to = to |> max(0) |> min(last)
 
     cond do
@@ -689,9 +749,11 @@ defmodule AtlasTui.Model do
     end
   end
 
+  # A choice moves from the one chosen; with none chosen yet (a required one Control leaves
+  # open), the first key chooses the first.
   defp choose(model, %Input{choices: choices, name: name}, key) do
     values = Enum.map(choices || [], & &1.value)
-    at = Enum.find_index(values, &(&1 == model.values[name])) || 0
+    at = Enum.find_index(values, &(&1 == model.values[name]))
 
     step =
       case key do
@@ -700,11 +762,27 @@ defmodule AtlasTui.Model do
         _ -> 0
       end
 
-    if values == [] or step == 0 do
-      {model, []}
+    cond do
+      values == [] or step == 0 ->
+        {model, []}
+
+      at == nil ->
+        {put_in(model.values[name], hd(values)), []}
+
+      true ->
+        value = Enum.at(values, rem(at + step + length(values), length(values)))
+        {put_in(model.values[name], value), []}
+    end
+  end
+
+  # A form is sent with the values of the inputs it shows, once each required one has one;
+  # until then it says what is missing and sends nothing.
+  defp submit_form(model, form) do
+    if ready?(form, model.values) do
+      names = MapSet.new(shown(form, model.values), & &1.name)
+      submit(model, form.submit_to, Map.filter(model.values, &MapSet.member?(names, elem(&1, 0))))
     else
-      value = Enum.at(values, rem(at + step + length(values), length(values)))
-      {put_in(model.values[name], value), []}
+      {%{model | notice: %{tone: "error", text: "Fill in every field marked *."}}, []}
     end
   end
 

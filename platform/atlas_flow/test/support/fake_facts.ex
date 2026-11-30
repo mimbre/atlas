@@ -219,10 +219,25 @@ defmodule AtlasFlow.FakeFacts do
         {"_description", _} ->
           %{"description" => s.description}
 
-        {kind, %{"key" => key}} ->
-          if MapSet.member?(s.busy, {kind, key}),
-            do: %{"error" => "Facts did not answer"},
-            else: %{"fact" => s.facts[{kind, key}]}
+        # A plain read is the fact without what Facts derives (its progress and completion).
+        {kind, %{"key" => key} = read} ->
+          fact = s.facts[{kind, key}]
+
+          cond do
+            MapSet.member?(s.busy, {kind, key}) ->
+              %{"error" => "Facts did not answer"}
+
+            read["plain"] == true and fact != nil ->
+              %{"fact" => Map.drop(fact, ~w(progress completion))}
+
+            # A full read also answers what points at it, by relation (rela's incoming
+            # relations of the key), as Facts does.
+            fact != nil and read["incoming"] != false ->
+              %{"fact" => fact, "incoming" => incoming(s.facts, key)}
+
+            true ->
+              %{"fact" => fact}
+          end
 
         {kind, %{"linked" => linked}} ->
           facts =
@@ -318,6 +333,17 @@ defmodule AtlasFlow.FakeFacts do
 
   # Someone's choice (`values`: `run`, `entry`, `roles`, `changed_fields`): its subject
   # changed as it says, and the input recorded applied on the subject's new version.
+  # The keys of the facts that point at `key`, by relation, in key order.
+  defp incoming(facts, key) do
+    pairs =
+      for {{_kind, from}, fact} <- Enum.sort(facts),
+          {relation, keys} <- fact["links"] || %{},
+          key in List.wrap(keys),
+          do: {relation, from}
+
+    Enum.group_by(pairs, &elem(&1, 0), &elem(&1, 1))
+  end
+
   defp submit(e, %{"key" => key, "values" => v}, s) do
     run = cursor(s, v["run"])
     subject_key = {run["values"]["subject_kind"], run["values"]["subject_key"]}
@@ -563,7 +589,7 @@ defmodule AtlasFlow.FakeFacts.Leasing do
   """
   import ExUnit.Callbacks, only: [start_supervised!: 1]
 
-  alias AtlasFlow.{Delivery, Dispatch, FakeFacts, ManualClock, Results}
+  alias AtlasFlow.{Delivery, Dispatch, FakeFacts, ManualClock}
   alias AtlasFlow.Runs.{Run, Store}
   alias AtlasFlow.WorkSource.Translate
 
@@ -605,23 +631,15 @@ defmodule AtlasFlow.FakeFacts.Leasing do
   def config, do: AtlasFlow.Model.load(Model, :prod).config
 
   @doc """
-  Starts FakeFacts, the clock, the result store (in `dir`), Dispatch and Delivery
-  (Delivery casts to the test process as its Engine). Options go to Dispatch (`poll_wait`
-  0, no sweep or resync timer by default) and `results:` to the store.
+  Starts FakeFacts, the clock, Dispatch and Delivery (Delivery casts to the test process as
+  its Engine). Options go to Dispatch (`poll_wait` 0, no sweep or resync timer by
+  default). `dir` is the test's own folder, given back; Flow keeps no result store.
   """
   def start(dir, opts \\ []) do
     Application.put_env(:atlas_bus, :store, "lease-#{System.unique_integer([:positive])}")
     start_supervised!(FakeFacts)
     {:ok, clock} = ManualClock.start_link(@epoch)
     clock = {ManualClock, clock}
-
-    results =
-      Keyword.merge(
-        [dir: dir, clock: clock, sweep_ms: 86_400_000, pins: fn -> [] end],
-        Keyword.get(opts, :results, [])
-      )
-
-    start_supervised!(Supervisor.child_spec({Results, results}, id: Results))
     start_dispatch(clock, opts)
     start_supervised!({Delivery, model: Model, clock: clock, engine: self()})
     %{clock: clock, dir: dir}
@@ -632,7 +650,7 @@ defmodule AtlasFlow.FakeFacts.Leasing do
     opts =
       Keyword.merge(
         [model: Model, clock: clock, poll_wait: 0, sweep_ms: nil, resync_ms: nil],
-        Keyword.drop(opts, [:results])
+        opts
       )
 
     start_supervised!(Supervisor.child_spec({Dispatch, opts}, id: Dispatch))
