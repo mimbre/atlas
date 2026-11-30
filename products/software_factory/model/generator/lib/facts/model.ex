@@ -54,15 +54,12 @@ defmodule RelaDSL.Facts.Model do
     served = Served.of(schema)
     d = described(served, extension, flow_runtime)
     presenters = RelaDSL.Presentation.presenters(d, flow_runtime, presentations)
-    boundary = AtlasFactsBoundary.Generator.body(served, AtlasFactsBoundary.Contract.selection())
 
     connectors =
       for {kind, %{"connector" => %{} = rule}} <- Enum.sort(d["entities"] || %{}),
           do: {kind, connector(d, rule)}
 
     quote do
-      unquote(boundary)
-
       @doc "The schema rela must serve: `entities`, `relations` and `types`, as rela serves them."
       def rela_schema, do: unquote(Macro.escape(served))
 

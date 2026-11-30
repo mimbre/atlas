@@ -78,14 +78,16 @@ Facts runs the compiled model and, at boot, refuses a rela whose served schema i
 the one the model was built with (`rela_schema/0`).
 
 The internal Facts boundary (`platform/atlas_facts/boundary`) declares the existing
-single-fact plain read. The model compiler generates its read operation and its
-kind, field, type and outgoing-relation metadata from the selected composition;
-the generated target is compiled into that composition, not a second persisted model
-or a checked-in file. Facts' trusted Bus ingress calls it after normal routing and
-authorization. It retains all stored values, links and versions, and the Bus keeps
-sender identity and read-after-write ordering. It is not a direct co-located API;
-such access needs a separately designed trusted caller context. Other reads, writes,
-subscriptions and derived values remain on their existing Bus paths.
+single-fact plain read. After the composed model compiles, `bin/generate model` uses
+its schema to generate separate Elixir targets under the Facts boundary's `targets/`.
+Facts compiles those targets and selects the one for its configured composition;
+the model generator has no boundary dependency. Kinds, fields, types and outgoing
+relations are not redeclared. The trusted Bus ingress calls the target after normal
+routing and authorization, retaining stored values, links, versions, sender identity
+and read-after-write ordering. Regenerate after changing the model. The target uses
+the current description for collection lookup, so it adds no schema-version gate.
+It is not a direct co-located API; that needs a separately designed trusted caller
+context. Other reads, writes, subscriptions and derived values keep their Bus paths.
 
 `atlas.manifest.json` records the hash of every file of the selected closure and of
 `data-entry.yaml` and of `flows.yaml` (`flows`). Startup and images check the packaged

@@ -309,6 +309,12 @@ jobs:
             echo "::error::products/software_factory/model/generator mentions Atlas's flows. Keep them in products/software_factory/model/contract."
             exit 1
           fi
+      - name: The model generator does not depend on the Facts boundary
+        run: |
+          if grep -rniE 'AtlasFactsBoundary|atlas_facts_boundary|atlas_facts/boundary' lib mix.exs; then
+            echo "::error::The Facts boundary is generated after the model, not by the model generator."
+            exit 1
+          fi
       # Compiled and tested without products/software_factory/model/contract, on a neutral example contract.
       - run: mix compile --warnings-as-errors
       - run: mix format --check-formatted
@@ -356,6 +362,10 @@ jobs:
       # The tests read what it wrote.
       - run: bin/generate model
         working-directory: .
+      - name: Compile the generated Facts boundary
+        run: |
+          test -s ../../../../platform/atlas_facts/boundary/targets/atlas_facts_boundary_targets_model_atlas_eyra.ex
+          mix compile --warnings-as-errors
       # The Rela scripts' own tests, on the project just written and against the pinned rela
       # above (ATLAS_RELA_BIN): the closure equals the #79 baseline plus the named additions,
       # natively and as rela serves it.

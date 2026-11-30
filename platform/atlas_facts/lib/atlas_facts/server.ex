@@ -160,6 +160,7 @@ defmodule AtlasFacts.Server do
       cache: rela,
       ledger: Ledger.open(dir),
       links: Links.open(dir),
+      boundary: Module.concat([AtlasFactsBoundary.Targets | Module.split(model)]),
       model: model,
       description: schema,
       actors: Keyword.get_lazy(opts, :actors, &AtlasBus.Actors.configured/0),
@@ -168,7 +169,7 @@ defmodule AtlasFacts.Server do
     }
 
     :ok = publish(state)
-    reader = Map.take(state, [:cache, :links, :model, :actors])
+    reader = Map.take(state, [:cache, :links, :model, :boundary, :actors])
     :ok = AtlasBus.answer_reads({__MODULE__, reader})
     send(self(), :inbox_baseline)
     {:ok, state}
@@ -1436,11 +1437,13 @@ defmodule AtlasFacts.Server do
 
   # Only the fact, as rela has it, with its links: one call to rela, for a reader that
   # needs no progress, completion or what points at it (Flow walking up to the parents).
-  defp read_plain(state, kind, _spec, key) do
+  defp read_plain(state, kind, spec, key) do
     Deps.key(kind, key)
 
     result =
-      state.model.facts_read_one(kind, key, fn plural, id -> Rela.get(state.rela, plural, id) end)
+      state.boundary.facts_read_one(kind, key, spec["plural"], fn plural, id ->
+        Rela.get(state.rela, plural, id)
+      end)
 
     case result do
       {:ok, fact} -> %{"fact" => wire(state, kind, fact)}

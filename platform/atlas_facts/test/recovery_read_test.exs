@@ -56,8 +56,6 @@ defmodule AtlasFacts.RecoveryReadTest do
 
   defmodule Expanded do
     defdelegate rela_schema(), to: Current
-    defdelegate facts_boundary(), to: Current
-    defdelegate facts_read_one(kind, key, reader), to: Current
     defdelegate check(k, c, a, l), to: Current
     defdelegate derived(k, f, l), to: Current
     defdelegate run_mapping(), to: Current
@@ -72,6 +70,15 @@ defmodule AtlasFacts.RecoveryReadTest do
         Current.with_change(kind, change, lookup) ++
           if(change["values"]["quantity"] > 0, do: [%{"as" => "replaced"}], else: [])
   end
+
+  Module.create(
+    AtlasFactsBoundary.Contract.target(Expanded),
+    AtlasFactsBoundary.Generator.body(
+      Current.rela_schema(),
+      AtlasFactsBoundary.Contract.selection()
+    ),
+    Macro.Env.location(__ENV__)
+  )
 
   defp request(kind, class, content, opts \\ []) do
     e = Envelope.new(class, kind, opts)

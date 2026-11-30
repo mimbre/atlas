@@ -50,10 +50,14 @@ defmodule AtlasFactsTest do
   end
 
   test "the composed read boundary selects the model and serves a plain fact" do
-    boundary = AtlasFacts.Workshop.facts_boundary()
+    target = AtlasFactsBoundary.Contract.target(AtlasFacts.Workshop)
+    boundary = target.facts_boundary()
     assert boundary.kinds["widget"].plural == "widgets"
     assert boundary.kinds["widget"].fields["title"]["type"] == "string"
     assert boundary.kinds["widget"].relations["made_by"]["to"] == ["maker"]
+    reader = fn plural, key -> {plural, key} end
+    assert {"renamed", "W-1"} = target.facts_read_one("widget", "W-1", "renamed", reader)
+    assert {"new-kinds", "N-1"} = target.facts_read_one("new_kind", "N-1", "new-kinds", reader)
     refute Map.has_key?(boundary.kinds["widget"].relations, "of_widget")
 
     assert {"stored", _, _} = fact("create", "W-boundary", %{"title" => "Boundary"})

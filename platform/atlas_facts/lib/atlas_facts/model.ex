@@ -42,12 +42,6 @@ defmodule AtlasFacts.Model do
   @doc "The schema rela must serve (`entities`, `relations`, `types`, as rela serves them)."
   @callback rela_schema() :: map
 
-  @doc "The composed domain selected by the internal single-fact read boundary."
-  @callback facts_boundary() :: map
-
-  @doc "Read one selected kind using the store's reader, with its model-derived collection."
-  @callback facts_read_one(String.t(), term(), (String.t(), term() -> term())) :: term()
-
   @doc "Whether `change` of a fact of `kind` may be stored: `:ok` or `{:refuse, reasons}`."
   @callback check(kind :: String.t(), change, actor :: map, lookup) ::
               :ok | {:refuse, [String.t()]}

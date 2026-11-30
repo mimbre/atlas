@@ -14,6 +14,8 @@ defmodule AtlasFacts.TestModel do
   rela's part, never a hand-written stand-in of it.
   """
 
+  alias RelaDSL.Facts.Served
+
   # What rela's schema holds; everything else is the model's.
   @entity ~w(label plural description id_type id_prefix id_prefixes aliases properties primary)
   @property ~w(type required unique default description values labels)
@@ -30,6 +32,11 @@ defmodule AtlasFacts.TestModel do
   defmacro __before_compile__(env) do
     description = Module.get_attribute(env.module, :test_description)
     {schema, extension} = split(description)
+
+    served = Served.of(schema)
+    target = AtlasFactsBoundary.Contract.target(env.module)
+    body = AtlasFactsBoundary.Generator.body(served, AtlasFactsBoundary.Contract.selection())
+    Module.create(target, body, Macro.Env.location(env))
 
     flow_runtime =
       if description["flow_runtime"], do: %{"flow_runtime" => description["flow_runtime"]}

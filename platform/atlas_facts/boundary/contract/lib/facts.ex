@@ -8,4 +8,7 @@ defmodule AtlasFactsBoundary.Contract do
   against its pending writes before Facts invokes the generated target.
   """
   def selection, do: %{operation: :read_one, kinds: :all, fields: :all, relations: :all}
+
+  @doc "The separate generated target belonging to a composed model."
+  def target(model), do: Module.concat([AtlasFactsBoundary.Targets | Module.split(model)])
 end

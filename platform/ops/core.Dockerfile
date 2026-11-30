@@ -33,7 +33,9 @@ COPY products/software_factory/integration /src/products/software_factory/integr
 COPY products/software_factory/mix.lock /src/products/software_factory/mix.lock
 WORKDIR /src/products/software_factory
 RUN mix local.hex --force && mix local.rebar --force && mix deps.get --only prod --check-locked
-RUN mix compile --warnings-as-errors && mix release atlas
+RUN mix run --no-start model/contract/facts_boundary.exs \
+  && mix compile --warnings-as-errors \
+  && mix release atlas
 
 # Optional Control ingress binaries, pinned and checksum verified for each architecture.
 FROM debian:bookworm-slim AS tailscale

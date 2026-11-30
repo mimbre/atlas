@@ -13,12 +13,7 @@ defmodule RelaDSL.MixProject do
       elixir: "~> 1.18",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: false,
-      deps: [
-        {:atlas_facts_boundary_contract,
-         path: "../../../../platform/atlas_facts/boundary/contract"},
-        {:atlas_facts_boundary_generator,
-         path: "../../../../platform/atlas_facts/boundary/generator"}
-      ]
+      deps: []
     ]
   end
 
