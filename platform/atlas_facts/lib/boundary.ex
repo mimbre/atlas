@@ -4,7 +4,7 @@ defmodule AtlasFacts.Boundary do
   # A missing or stale generated target is not a schema gate. The live description is
   # checked against this model by Facts before it is published to readers.
   def resolver(model) do
-    target = Module.concat([AtlasFactsBoundary.Targets | Module.split(model)])
+    target = Module.concat([AtlasFacts.Boundary.Targets | Module.split(model)])
 
     if Code.ensure_loaded?(target) and function_exported?(target, :collections, 0) and
          function_exported?(target, :collection, 1) and

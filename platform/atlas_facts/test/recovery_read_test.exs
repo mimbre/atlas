@@ -29,7 +29,7 @@ defmodule AtlasFacts.RecoveryReadTest do
   use ExUnit.Case, async: false
   alias AtlasFacts.FakeRela
   alias AtlasBus.Envelope
-  alias AtlasFactsBoundary.Generator.Resolver
+  alias AtlasFacts.Boundary.{Contract, Generator}
   @moduletag :tmp_dir
 
   defmodule Current do
@@ -73,10 +73,10 @@ defmodule AtlasFacts.RecoveryReadTest do
   end
 
   Module.create(
-    AtlasFactsBoundary.Contract.target(Expanded),
-    Resolver.body(
+    Contract.target(Expanded),
+    Generator.body(
       Current.rela_schema(),
-      AtlasFactsBoundary.Contract.selection()
+      Contract.selection()
     ),
     Macro.Env.location(__ENV__)
   )

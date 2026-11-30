@@ -1,4 +1,4 @@
-defmodule AtlasFactsBoundary.Contract.MixProject do
+defmodule AtlasFacts.Boundary.Contract.MixProject do
   use Mix.Project
 
   def project do

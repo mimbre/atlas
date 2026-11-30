@@ -1,4 +1,4 @@
-defmodule AtlasFactsBoundary.Contract do
+defmodule AtlasFacts.Boundary.Contract do
   @moduledoc """
   The internal Bus ingress capability: read one fact by kind and key, without derived
   values. Its domain is every kind in the configured composition. Field and relation
@@ -10,5 +10,5 @@ defmodule AtlasFactsBoundary.Contract do
   def selection, do: %{operation: :read_one, kinds: :all, fields: :all, relations: :all}
 
   @doc "The separate generated target belonging to a composed model."
-  def target(model), do: Module.concat([AtlasFactsBoundary.Targets | Module.split(model)])
+  def target(model), do: Module.concat([AtlasFacts.Boundary.Targets | Module.split(model)])
 end

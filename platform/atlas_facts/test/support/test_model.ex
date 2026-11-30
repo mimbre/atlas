@@ -14,7 +14,7 @@ defmodule AtlasFacts.TestModel do
   rela's part, never a hand-written stand-in of it.
   """
 
-  alias AtlasFactsBoundary.Generator.Resolver
+  alias AtlasFacts.Boundary.{Contract, Generator}
   alias RelaDSL.Facts.Served
 
   # What rela's schema holds; everything else is the model's.
@@ -35,10 +35,10 @@ defmodule AtlasFacts.TestModel do
     {schema, extension} = split(description)
 
     served = Served.of(schema)
-    target = AtlasFactsBoundary.Contract.target(env.module)
+    target = Contract.target(env.module)
 
     body =
-      Resolver.body(served, AtlasFactsBoundary.Contract.selection())
+      Generator.body(served, Contract.selection())
 
     Module.create(target, body, Macro.Env.location(env))
 
@@ -48,7 +48,7 @@ defmodule AtlasFacts.TestModel do
     quote do
       @external_resource unquote(
                            Path.expand(
-                             "../../boundary/generator/lib/resolver.ex",
+                             "../../boundary/generator/lib/generator.ex",
                              __DIR__
                            )
                          )
@@ -61,12 +61,12 @@ defmodule AtlasFacts.TestModel do
 
   @doc "Compile a separate boundary target for an already compiled neutral test model."
   def boundary(model) do
-    target = AtlasFactsBoundary.Contract.target(model)
+    target = Contract.target(model)
 
     body =
-      Resolver.body(
+      Generator.body(
         model.rela_schema(),
-        AtlasFactsBoundary.Contract.selection()
+        Contract.selection()
       )
 
     Module.create(target, body, Macro.Env.location(__ENV__))

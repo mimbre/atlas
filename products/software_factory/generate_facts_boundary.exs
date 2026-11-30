@@ -8,10 +8,10 @@ directory = Path.expand("../../platform/atlas_facts/boundary/targets", __DIR__)
 for model <- models do
   Code.ensure_loaded!(model)
 
-  AtlasFactsBoundary.Generator.Resolver.write(
+  AtlasFacts.Boundary.Generator.generate(
     model.rela_schema(),
-    AtlasFactsBoundary.Contract.selection(),
-    AtlasFactsBoundary.Contract.target(model),
+    AtlasFacts.Boundary.Contract.selection(),
+    AtlasFacts.Boundary.Contract.target(model),
     directory
   )
 end

@@ -1,4 +1,4 @@
-defmodule AtlasFactsBoundary.Generator.Resolver do
+defmodule AtlasFacts.Boundary.Generator do
   @moduledoc """
   Compile the Facts ingress contract against a composition's served schema. The generated
   resolver names each collection, and its metadata describes kinds, properties and
@@ -44,7 +44,7 @@ defmodule AtlasFactsBoundary.Generator.Resolver do
   end
 
   @doc "Write a target as source; it is compiled with Facts, never at runtime."
-  def write(schema, selection, module, directory) do
+  def generate(schema, selection, module, directory) do
     File.mkdir_p!(directory)
     name = module |> Module.split() |> Enum.map_join("_", &Macro.underscore/1)
 

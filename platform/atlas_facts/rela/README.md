@@ -79,9 +79,10 @@ the one the model was built with (`rela_schema/0`).
 
 The internal Facts boundary (`platform/atlas_facts/boundary`) declares the existing
 single-fact plain read. After the composed model compiles, `bin/generate model` runs
-`products/software_factory/generate_facts_boundary.exs` to generate separate Elixir
-targets under the Facts boundary's `targets/` from the composed schemas. Facts compiles
-those targets and selects one for its configured composition; the model generator
+`products/software_factory/generate_facts_boundary.exs`, which calls
+`AtlasFacts.Boundary.Generator.generate/4` to generate separate Elixir targets under
+the Facts boundary's `targets/` from the composed schemas. Facts compiles those targets
+and selects one for its configured composition; the model generator
 and contract contain no boundary generation. Kinds, fields, types and outgoing
 relations are not redeclared. Facts enables the generated collection resolver only
 when its collections agree with the configured model; otherwise it uses the existing

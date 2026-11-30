@@ -1,4 +1,4 @@
-defmodule AtlasFactsBoundary.Generator.MixProject do
+defmodule AtlasFacts.Boundary.Generator.MixProject do
   use Mix.Project
 
   def project do
