@@ -18,30 +18,12 @@ public struct ShellViewModel: Sendable, Equatable {
         /// Whether its count is what waits for the user (what is assigned to them), not a
         /// plain count.
         public var forYou: Bool
-        /// The destinations of its page's groups, from boot.
-        public var groups: [Group]
-    }
-
-    /// A group of a tab's page, from boot: choosing one shows only its items in the
-    /// middle column, on its tab. Its count is the last one boot or a page gave.
-    public struct Group: Sendable, Equatable, Identifiable {
-        public var id: String { to }
-        public var label: String
-        public var count: Int?
-        /// Whether its count is what waits for the user, as its tab's.
-        public var forYou: Bool
-        public var to: String
-        /// Its kind's icon, a semantic name, for a group of one kind; nil otherwise.
-        public var icon: String? = nil
     }
 
     /// The shell's title; nil before the first boot.
     public var title: String?
     /// The viewer's name, as Control sent it (only to a person); nil when none.
     public var name: String?
-    /// The line under the viewer's name, in full as Control sent it ("assistant: coordinator");
-    /// nil when none.
-    public var assistant: String?
     /// The environment: the shell's, else the one the app was started for.
     public var env: String
     /// Production gets no mark; any other environment a warning tag in the foot.
@@ -92,7 +74,6 @@ public struct ShellViewModel: Sendable, Equatable {
         let shell = state.shell
         title = shell?.title
         name = shell?.name.flatMap { $0.isEmpty ? nil : $0 }
-        assistant = shell?.assistant.flatMap { $0.isEmpty ? nil : $0 }
         env = shell?.env ?? state.settings.env
         isProduction = env == "prod"
         // A tab without a page to go to cannot be shown.
@@ -101,13 +82,7 @@ public struct ShellViewModel: Sendable, Equatable {
             let to = tab.to ?? ""
             return Tab(id: tab.id ?? to, label: tab.label ?? to, to: to, section: tab.section ?? "browse",
                        icon: tab.icon, shortcut: offset < 9 ? offset + 1 : nil, count: state.groupCounts[to],
-                       forYou: tab.forYou ?? false,
-                       groups: (tab.groups ?? []).compactMap { group in
-                           group.to.map {
-                               Group(label: group.label ?? $0, count: state.groupCounts[$0],
-                                     forYou: group.forYou ?? false, to: $0, icon: group.icon)
-                           }
-                       })
+                       forYou: tab.forYou ?? false)
         }
         activeTab = state.activeTab
         stale = state.shellStale && shell != nil
@@ -134,8 +109,7 @@ public struct ShellViewModel: Sendable, Equatable {
         droppedSteps = state.droppedSteps
         let asked = state.expectedColumn == .opened ? state.expected : nil
         selectedPath = asked ?? (opened ?? index)?.path
-        let middle = state.expectedColumn == .index ? state.expected ?? index?.path : index?.path
-        activeGroup = middle.flatMap { path in tabs.lazy.flatMap(\.groups).first { $0.to == path }?.to }
+        activeGroup = state.expectedColumn == .index ? state.expected ?? index?.path : index?.path
     }
 
     /// The tab `⌘<number>` switches to.

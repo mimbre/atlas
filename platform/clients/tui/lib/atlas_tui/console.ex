@@ -92,10 +92,7 @@ defmodule AtlasTui.Console do
   def receive(model, %{"op" => "page"} = message),
     do: AtlasTui.Columns.settle(page(cache(model, message), message))
 
-  # Any contract version is welcome (D-0105): this TUI reads what it knows and shows the
-  # rest plainly; the status line says when the versions differ. A Control on a newer
-  # contract makes a TUI started by bin/atlas take the newest build (IS-Atlas-76): it
-  # ends with `{:update, page, control spec}` and bin/atlas starts it again on that page.
+  # Contract versions are informational: the client continues with what it understands.
   def receive(model, %{"op" => "welcome"} = message) do
     if model.console.phase == :welcome and message["surface"] == "console" and
          message["env"] == model.env do
@@ -111,9 +108,7 @@ defmodule AtlasTui.Console do
           console: %{model.console | phase: :compatibility, error: nil}
       }
 
-      if model.release == :restart and newer?(theirs),
-        do: {model, [{:update, model.path, theirs}]},
-        else: {model, []}
+      {model, []}
     else
       {%{
          model
@@ -394,6 +389,11 @@ defmodule AtlasTui.Console do
 
   @doc "Opens `target` from this page, which `back/1` then returns to as it is left."
   def open(model, target) do
+    model =
+      if AtlasTui.Columns.shown?(model),
+        do: model,
+        else: put_in(model.columns.focus, :page)
+
     if is_binary(model.path) and is_binary(target) and target != model.path and
          match?({:ok, _, _}, Blocks.match(target)),
        do: navigate(remember(model), target),
@@ -409,7 +409,14 @@ defmodule AtlasTui.Console do
     entry =
       if model.path == list,
         do: entry(model),
-        else: %{path: list, selection: selection, scroll: nil, scrolls: %{}, part: nil}
+        else: %{
+          path: list,
+          title: (PageCache.get(model.console.cache, list) || %{})["title"],
+          selection: selection,
+          scroll: nil,
+          scrolls: %{},
+          part: nil
+        }
 
     {model, effects} =
       navigate(%{model | console: %{model.console | history: [entry], returning: nil}}, target)
@@ -503,26 +510,47 @@ defmodule AtlasTui.Console do
     %{model | selected: selected, scroll: entry.scroll, scrolls: entry.scrolls, part: entry.part}
   end
 
+  # Resolve a page through its own group destinations or parent, then the pages visited.
+  def tab_for_path(model, path) do
+    tabs = (model.console.shell || %{})["tabs"] || []
+    page = PageCache.get(model.console.cache, path)
+
+    Enum.find(tabs, &(&1["to"] == path)) ||
+      Enum.find(tabs, fn tab ->
+        page && group_page?(page, path) &&
+          (tab["to"] == page["back"] || group_page?(page, tab["to"]))
+      end) ||
+      Enum.find_value(PageCache.paths(model.console.cache), fn cached_path ->
+        cached = PageCache.get(model.console.cache, cached_path)
+        tab = Enum.find(tabs, &(&1["to"] == cached_path))
+        if tab && group_page?(cached, path), do: tab
+      end)
+  end
+
+  defp group_page?(page, path) do
+    Enum.any?(page["blocks"] || [], fn
+      %{"type" => "groups", "props" => %{"groups" => groups}} when is_list(groups) ->
+        Enum.any?(groups, &(&1["to"] == path))
+
+      _ ->
+        false
+    end)
+  end
+
   defp sync_active(%{console: %{shell: nil}} = model), do: model
   defp sync_active(%{console: %{expected: target}} = model) when target != nil, do: model
 
-  # The tab whose page, a page under it, or one of its groups (boot's `groups`) is shown;
-  # beside the list of a tab (`AtlasTui.Columns`), that tab.
+  # Beside a list, its tab takes precedence over the page selected from it.
   defp sync_active(model) do
-    tabs = model.console.shell["tabs"]
     list = AtlasTui.Columns.shown?(model) && model.columns.list
 
     active =
-      Enum.find(tabs, &(&1["to"] == model.path)) || (list && Enum.find(tabs, &(&1["to"] == list))) ||
-        Enum.find(tabs, fn tab ->
-          (tab["to"] != "/" and is_binary(model.path) and
-             String.starts_with?(model.path, tab["to"] <> "/")) or
-            Enum.any?(tab["groups"] || [], &(&1["to"] == model.path))
-        end) ||
-        Enum.find_value(model.console.history, fn entry ->
-          Enum.find(tabs, fn tab ->
-            tab["to"] == entry.path or Enum.any?(tab["groups"] || [], &(&1["to"] == entry.path))
-          end)
+      tab_for_path(model, model.path) || (list && tab_for_path(model, list)) ||
+        Enum.find_value(model.console.history, &tab_for_path(model, &1.path)) ||
+        tab_for_path(model, model.back) ||
+        Enum.find(model.console.shell["tabs"], fn tab ->
+          is_binary(model.path) and is_binary(tab["to"]) and tab["to"] != "/" and
+            String.starts_with?(model.path, tab["to"] <> "/")
         end)
 
     %{model | console: %{model.console | active: active && active["id"]}}
@@ -531,12 +559,12 @@ defmodule AtlasTui.Console do
   defp remember_selection(model) do
     tabs = if model.console.shell, do: model.console.shell["tabs"], else: []
 
-    if Enum.any?(tabs, &(&1["to"] == model.path)) do
+    if tab_for_path(model, model.path) do
       selected = Selection.of(Model.rows(model), model.selected)
 
       selections =
         model.console.selections
-        |> Map.take(Enum.map(tabs, & &1["to"]))
+        |> Map.take(Enum.map(tabs, & &1["to"]) ++ PageCache.paths(model.console.cache))
         |> Map.put(model.path, selected)
 
       %{model | console: %{model.console | selections: selections}}
@@ -561,15 +589,14 @@ defmodule AtlasTui.Console do
         is_list(tabs) and length(tabs) in 1..64 and Enum.all?(tabs, &valid_tab?/1) and
         distinct?(tabs, "id") and distinct?(tabs, "to") and path?(message["initial_to"]) and
         (is_nil(message["active_tab"]) or Enum.any?(tabs, &(&1["id"] == message["active_tab"]))) and
-        (is_nil(message["greeting"]) or text?(message["greeting"], 1_024)) and
-        (is_nil(message["assistant"]) or text?(message["assistant"], 1_024))
+        (is_nil(message["greeting"]) or text?(message["greeting"], 1_024))
 
     if valid,
       do:
         {:ok,
          Map.take(
            message,
-           ~w(title env spec revision tabs initial_to active_tab greeting assistant)
+           ~w(title env spec revision tabs initial_to active_tab greeting)
          )},
       else: {:error, "Invalid Console boot response"}
   end

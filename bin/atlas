@@ -56,13 +56,6 @@
 # --env and the file's "env" must agree. ATLAS_NO_UPDATE=1 keeps `atlas tui` from
 # updating the main clone first.
 #
-# A running TUI takes a release (IS-Atlas-76, D-0105): when it connects to a Control on a
-# newer contract, it ends (status 75, the page it showed in its handoff file) and `atlas
-# tui` takes the newest build as at start (pull, clean-build, compile) and starts it again
-# on that page. When the build cannot be made current (the pull failed, the main clone is
-# not on develop, develop has nothing newer, ...) the TUI starts anyway: it reads what it
-# knows, shows the rest plainly, and its status line says the versions and why it is not
-# updated.
 #
 # ATLAS_AS=<agent key> makes the agents' commands that agent (ATLAS_AS=coordinator atlas
 # get IS-Atlas-12): what is assigned to it shows its What to do (IS-Atlas-54), and what it
@@ -71,13 +64,9 @@ set -euo pipefail
 # The arguments as given, for a re-exec after update_build pulled a newer develop.
 given=("$@")
 
-# This script's own hand-over to itself, never set by a person, kept out of every child:
-# ATLAS_UPDATED (update_build pulled already: start the pulled scripts without another
-# pull) and, after a TUI ended to take a newer build, ATLAS_TUI_TO (the page it showed),
-# ATLAS_TUI_TOO_OLD (the commit of that build) and ATLAS_TUI_SPECS (Control's contract and
-# its own).
-updated="${ATLAS_UPDATED-}" tui_to="${ATLAS_TUI_TO-}" too_old="${ATLAS_TUI_TOO_OLD-}" specs="${ATLAS_TUI_SPECS-}"
-unset ATLAS_UPDATED ATLAS_TUI_TO ATLAS_TUI_TOO_OLD ATLAS_TUI_SPECS
+# This script's hand-over to itself after a normal startup update.
+updated="${ATLAS_UPDATED-}"
+unset ATLAS_UPDATED
 
 # Keep the read capability out of config/build/lifecycle/proxy children. Only the
 # final explicit discovery transport receives it, without putting it in argv.
@@ -150,25 +139,10 @@ fi
 
 resolve_places
 
-# The main clone follows develop: take the newest build before trying it (bin/lib/update.sh).
-# The TUI says update_failed in its status line if it meets a newer Control (IS-Atlas-76),
-# rather than ending to be started again. After a TUI ended for a newer build, not_current
-# says why the build is not newer when the update made none.
+# The main clone follows develop: take the newest build before trying it.
 . "$root/bin/lib/update.sh"
-update_quiet="$too_old"
 restart_updated() {
-  ATLAS_UPDATED=1 ATLAS_TUI_TO="$tui_to" ATLAS_TUI_TOO_OLD="$too_old" ATLAS_TUI_SPECS="$specs" \
-    exec "$root/bin/atlas" ${given[@]+"${given[@]}"}
-}
-
-# After a TUI ended for a newer build: the update made none (it failed, or develop has
-# nothing newer). The TUI starts anyway (D-0105) and says why it is not updated, so it
-# does not end again for the same Control.
-not_current() {
-  if [ -z "$update_failed" ] && [ "$(git -C "$root" rev-parse HEAD 2>/dev/null)" = "$too_old" ]; then
-    update_failed="develop has nothing newer than this build ($(head_now))"
-  fi
-  [ -z "$update_failed" ] || echo "atlas: Control $env speaks ${specs%% *}; this build is ${specs#* } and could not be updated: $update_failed. Starting it anyway; some parts may look plain." >&2
+  ATLAS_UPDATED=1 exec "$root/bin/atlas" ${given[@]+"${given[@]}"}
 }
 
 # Build output of apps no mix.exs declares any more goes before anything compiles, so a
@@ -189,7 +163,6 @@ fi
 case "$cmd" in
   tui)
     update_build
-    [ -z "$too_old" ] || not_current
     if [ -n "$control_selected" ]; then
       : # The client verifies TLS before sending hello.
     elif [ -n "$fly_app" ]; then
@@ -204,23 +177,9 @@ case "$cmd" in
     saved="$(stty -g 2>/dev/null || true)"
     stty -ixon 2>/dev/null || true
     cd "$root/platform/clients/tui"
-    to=()
-    [ -z "$tui_to" ] || to=(--to "$tui_to")
-    # The TUI writes the page it showed here when it ends to take a newer build.
-    handoff="$(mktemp "${TMPDIR:-/tmp}/atlas-tui.XXXXXX")"
     status=0
-    ATLAS_TUI_HANDOFF="$handoff" ATLAS_UPDATE_FAILED="$update_failed" \
-      mix atlas.tui --env "$env" ${to[@]+"${to[@]}"} ${args[@]+"${args[@]}"} || status=$?
+    mix atlas.tui --env "$env" ${args[@]+"${args[@]}"} || status=$?
     [ -n "$saved" ] && stty "$saved" 2>/dev/null || true
-    page="" theirs="" ours=""
-    { IFS= read -r page; IFS= read -r theirs; IFS= read -r ours; } <"$handoff" || true
-    rm -f "$handoff"
-    # Control is newer: take the newest build as at start, and start it again on that page.
-    if [ "$status" = 75 ] && [ -n "$theirs" ]; then
-      echo "atlas: Control $env speaks $theirs; this build is $ours. Taking the newest build${page:+, then back to $page}." >&2
-      ATLAS_TUI_TO="$page" ATLAS_TUI_TOO_OLD="$(git -C "$root" rev-parse HEAD)" ATLAS_TUI_SPECS="$theirs $ours" \
-        exec "$root/bin/atlas" ${given[@]+"${given[@]}"}
-    fi
     exit $status
     ;;
   # The clients run in their own folders; a path the caller gives is read from where they called.

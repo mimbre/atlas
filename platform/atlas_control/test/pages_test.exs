@@ -788,6 +788,28 @@ defmodule AtlasControl.PagesTest do
            }
   end
 
+  test "fields with syntax remain in the item" do
+    notes = "# Heading\n\n- one\n- two"
+    answer = %{"fact" => fact("W-01", %{"title" => "One", "notes" => notes})}
+
+    catalog = fn syntax ->
+      update_in(@d, [:kinds, "widget", :fields], fn fields ->
+        Enum.map(fields, fn field ->
+          if field.name == "notes", do: Map.put(field, :syntax, syntax), else: field
+        end)
+      end)
+    end
+
+    for syntax <- ["markdown", nil, "future-syntax"] do
+      %{blocks: blocks} = render({:item, "widget", "W-01"}, catalog.(syntax), [answer])
+      item = Enum.find(blocks, &(&1["id"] == "item"))
+      pair = Enum.find(item["props"]["fields"], &(&1["label"] == "Notes"))
+      assert pair["value"] == notes
+      assert pair["syntax"] == syntax
+      if is_nil(syntax), do: refute(Map.has_key?(pair, "syntax"))
+    end
+  end
+
   test "a field only a connector fills shows on the page only when it has a value" do
     labels = fn values ->
       %{blocks: [%{"props" => item} | _]} =
@@ -1418,8 +1440,12 @@ defmodule AtlasControl.PagesTest do
 
     held = Enum.find(page.blocks, &(&1["id"] == "parent:held_by"))
 
-    assert [%{"id" => "K-1", "label" => "Keeper", "to" => "/k/keeper/K-1"}] =
-             held["props"]["rows"]
+    assert [
+             %{"id" => "K-1", "label" => "Keeper", "kind" => "Keeper", "to" => "/k/keeper/K-1"} =
+               row
+           ] = held["props"]["rows"]
+
+    refute Map.has_key?(row, "since")
 
     # The links page offers the facts of every kind it may point at.
     assert Pages.reads({:links, "widget", "W-1", "held_by"}, @held) == [
@@ -1427,6 +1453,51 @@ defmodule AtlasControl.PagesTest do
              {"tag", %{}},
              {"keeper", %{}}
            ]
+  end
+
+  test "parent rows use the resolved target and retain their link when it is unavailable" do
+    source =
+      fact("W-1", %{"title" => "One"})
+      |> Map.put("links", %{"held_by" => ["K-1"]})
+      |> Map.put("link_kinds", %{"held_by" => %{"K-1" => "keeper"}})
+
+    route = {:item, "widget", "W-1"}
+    rest = for _ <- tl(Pages.reads(route, @held)), do: %{"facts" => []}
+
+    row = fn target ->
+      answer = %{
+        "fact" => source,
+        "related" => [%{"kind" => "keeper", "key" => "K-1", "answer" => target}]
+      }
+
+      page = render(route, @held, [answer | rest])
+
+      page.blocks
+      |> Enum.find(&(&1["id"] == "parent:held_by"))
+      |> get_in(["props", "rows"])
+      |> hd()
+    end
+
+    assert %{"label" => "Kay", "kind" => "Keeper", "to" => "/k/keeper/K-1"} =
+             row.(%{"fact" => fact("K-1", %{"title" => "Kay"})})
+
+    assert %{"label" => "Kay", "since" => "2026-11-20T08:00:00Z"} =
+             row.(%{
+               "fact" => fact("K-1", %{"title" => "Kay"}),
+               "work_since" => "2026-11-20T08:00:00Z"
+             })
+
+    assert %{"label" => "Kay", "detail" => "work unavailable", "to" => "/k/keeper/K-1"} =
+             row.(%{
+               "fact" => fact("K-1", %{"title" => "Kay"}),
+               "work_error" => "work unavailable"
+             })
+
+    assert %{"label" => "Keeper", "detail" => "not reachable", "to" => "/k/keeper/K-1"} =
+             row.(%{"error" => "not reachable"})
+
+    assert %{"label" => "Keeper", "detail" => "Not found", "to" => "/k/keeper/K-1"} =
+             row.(%{"fact" => nil})
   end
 
   # A start page of what is assigned to the client (made-up kinds and words).
@@ -2301,6 +2372,7 @@ defmodule AtlasControl.PagesTest do
       page = render_run({:assigned, "K-1"}, @assigning, "open", answers)
 
     list = by_id(page)["list"]
+    refute Map.has_key?(list, "title")
 
     # Oldest waiting first, one that says no since last; a completed one is not there;
     # what is to be done in it.
@@ -2326,14 +2398,17 @@ defmodule AtlasControl.PagesTest do
       page = render_run(part, @assigning, "open", answers)
 
     assert [%{"to" => "/k/part/P-1"}] = by_id(page)["list"]["rows"]
+    refute Map.has_key?(by_id(page)["list"], "title")
 
-    # Nothing kept: the groups and the empty list.
+    # Nothing kept: show the empty list without a filter that has no alternative.
     page =
       render_run({:assigned, "K-1"}, @assigning, "open", [%{"facts" => []}, %{"facts" => []}])
 
-    assert Enum.map(page.blocks, & &1["id"]) == ["groups", "list"]
+    refute by_id(page)["groups"]
+    assert page.console_actions == []
     assert page.markup == []
     empty = by_id(page)["list"]
+    refute Map.has_key?(empty, "title")
     assert empty["rows"] == [] and empty["empty"] == "Nothing is kept by you."
   end
 

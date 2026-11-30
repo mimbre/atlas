@@ -16,6 +16,8 @@ defmodule AtlasTui.Keys do
   def flush(rest), do: elem(parse(rest), 0)
 
   defp parse("", acc), do: {Enum.reverse(acc), ""}
+  defp parse("\e[I" <> rest, acc), do: parse(rest, [:terminal_focus | acc])
+  defp parse("\e[O" <> rest, acc), do: parse(rest, [:terminal_blur | acc])
   defp parse("\e[A" <> rest, acc), do: parse(rest, [:up | acc])
   defp parse("\e[B" <> rest, acc), do: parse(rest, [:down | acc])
   defp parse("\e[C" <> rest, acc), do: parse(rest, [:right | acc])

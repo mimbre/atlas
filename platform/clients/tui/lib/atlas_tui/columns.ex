@@ -213,6 +213,18 @@ defmodule AtlasTui.Columns do
     found
   end
 
+  @doc "A wide-list preview still awaiting an explicit open after narrowing."
+  def narrow_preview?(model) do
+    {width, _} = model.console.viewport
+
+    layout(width) == :one and model.connected and
+      model.console.legend == nil and model.console.expected == nil and
+      model.columns.list != nil and model.path != model.columns.list and
+      model.columns.focus in [:list, :sidebar] and
+      match?({:ok, :item, _}, Blocks.match(model.path)) and
+      Interactions.content_context(model) == "browse"
+  end
+
   # Keys
 
   @doc """
@@ -221,9 +233,18 @@ defmodule AtlasTui.Columns do
   does every key while a key sequence (`g …`, a row number) is being typed.
   """
   def key(model, key) do
-    if model.console.key_prefix == "" and model.console.key_buffer == "" and shown?(model) and
-         Interactions.content_context(model) == "browse",
-       do: take(model, focus(model), direction(model, key))
+    if model.console.key_prefix == "" and model.console.key_buffer == "" do
+      cond do
+        key == :enter and narrow_preview?(model) ->
+          {put_in(model.columns.focus, :page), []}
+
+        shown?(model) and Interactions.content_context(model) == "browse" ->
+          take(model, focus(model), direction(model, key))
+
+        true ->
+          nil
+      end
+    end
   end
 
   @doc "A mouse click at column `x`, row `y` (from 1): the column under it takes the focus."
@@ -429,12 +450,9 @@ defmodule AtlasTui.Columns do
 
   # A tab's page, or one of its groups, on screen becomes the list; the focus goes to it,
   # unless it is in the sidebar, which chose it.
-  defp track(%{console: %{shell: %{"tabs" => tabs}, expected: expected}} = model)
+  defp track(%{console: %{shell: %{"tabs" => _tabs}, expected: expected}} = model)
        when expected in [nil, model.path] do
-    tab? =
-      Enum.any?(tabs, fn tab ->
-        tab["to"] == model.path or Enum.any?(tab["groups"] || [], &(&1["to"] == model.path))
-      end)
+    tab? = Console.tab_for_path(model, model.path) != nil
 
     if model.path != model.columns.list and tab? and list_page?(model) do
       focus = if model.columns.focus == :sidebar, do: :sidebar, else: :list
@@ -514,7 +532,7 @@ defmodule AtlasTui.Columns do
   # Control's operations every page has; the rest are the open item's own.
   @generic ~w(tab_next tab_previous list_next list_previous open_selected back refresh
               legend_open agent_ask quit scroll_up scroll_down page_previous page_next
-              part_next part_previous sections_toggle)
+              part_next part_previous)
 
   defp item_keys(model) do
     tabs = for tab <- (model.console.shell || %{})["tabs"] || [], do: tab["to"]

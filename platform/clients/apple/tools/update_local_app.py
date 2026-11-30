@@ -154,7 +154,7 @@ def update(app):
         tree = output("git", "-C", str(source), "rev-parse", rev + "^{tree}")
         tested_revision(rev, tree)
         run("git", "-C", str(source), "checkout", "--quiet", "--detach", rev)
-        run(str(source / "bin/generate"), "model", cwd=source)
+        run(str(source / "bin/generate"), "atlas", "model", cwd=source)
         package = source / "platform/clients/apple"
         run("swift", "test", "--package-path", str(package))
         run("swift", "build", "-c", "release", "--product", "AtlasMac", "--package-path", str(package))

@@ -2708,7 +2708,7 @@ defmodule AtlasControl.SessionTest do
                Enum.find(page["blocks"], &(&1["id"] == "list"))["props"]["rows"]
     end
 
-    test "boot's tabs carry their counts, only groups known to have items, from the next boot on, read again when stale" do
+    test "boot's tabs carry their All counts from the next boot on, read again when stale" do
       port = supervised_shop([])
       tui = hello_as(port, "tui")
       put(tui, %{"op" => "open", "to" => "/_supervised"})
@@ -2717,17 +2717,18 @@ defmodule AtlasControl.SessionTest do
       counts = fn ->
         put(tui, %{"op" => "boot"})
 
-        for tab <- next(tui, "boot")["tabs"],
+        tabs = next(tui, "boot")["tabs"]
+        assert Enum.all?(tabs, &(not Map.has_key?(&1, "groups")))
+
+        for tab <- tabs,
             tab["to"] in ["/_open", "/_supervised"],
             into: %{},
-            do: {tab["to"], {tab["count"], Enum.map(tab["groups"] || [], & &1["count"])}}
+            do: {tab["to"], tab["count"]}
       end
 
-      # Boot never waits for the counts: the first has none, and no groups (a client shows
-      # what boot sends, so none flashes); they are read just after it. A group without
-      # items is left out.
-      assert %{"/_open" => {nil, []}, "/_supervised" => {nil, []}} = counts.()
-      assert %{"/_open" => {1, [1]}, "/_supervised" => {0, []}} = counts.()
+      # Boot never waits for the counts; they are read just after it.
+      assert %{"/_open" => nil, "/_supervised" => nil} = counts.()
+      assert %{"/_open" => 1, "/_supervised" => 0} = counts.()
 
       # Flow sets the run's supervisor: the work moves from Open for you to Supervised by you.
       present_run(["ada"])
@@ -2740,8 +2741,8 @@ defmodule AtlasControl.SessionTest do
       )
 
       assert %{"path" => "/_supervised", "reason" => "hint"} = next(tui, "page", @arrives)
-      assert %{"/_open" => {nil, []}, "/_supervised" => {nil, []}} = counts.()
-      assert %{"/_open" => {0, []}, "/_supervised" => {1, [1]}} = counts.()
+      assert %{"/_open" => nil, "/_supervised" => nil} = counts.()
+      assert %{"/_open" => 0, "/_supervised" => 1} = counts.()
     end
   end
 
@@ -2767,6 +2768,18 @@ defmodule AtlasControl.SessionTest do
       next(socket, "boot")
     end
 
+    test "assigned tab retains its All count without group destinations" do
+      tui = hello_as(greeted_shop(Shop.ShelledGreeted), "tui")
+      first = booted(tui)
+      tab = Enum.find(first["tabs"], &(&1["to"] == "/"))
+      refute Map.has_key?(tab, "count")
+      refute Map.has_key?(tab, "groups")
+
+      tab = Enum.find(booted(tui)["tabs"], &(&1["to"] == "/"))
+      assert tab["count"] == 1
+      refute Map.has_key?(tab, "groups")
+    end
+
     test "a TUI member's boot carries the greeting with its name; an agent's does not" do
       port = greeted_shop(Shop.ShelledGreeted)
       tui = hello_as(port, "tui")
@@ -2788,5 +2801,304 @@ defmodule AtlasControl.SessionTest do
       assert Enum.any?(greeted["blocks"], &(&1["id"] == "list"))
       refute JSON.encode!(greeted) =~ "Hello"
     end
+  end
+
+  test "inbox entries and marks use the configured TUI viewer, not a supplied viewer" do
+    port = gateway(Shop.Supervised)
+    FakeStore.put("ada", %{"name" => "Ada"}, "member")
+    Application.put_env(:atlas_control, :tui_user, "ada")
+    on_exit(fn -> Application.delete_env(:atlas_control, :tui_user) end)
+
+    entry = %{
+      "key" => "O-1",
+      "scope" => "open",
+      "subject_kind" => "widget",
+      "subject_key" => "W-1",
+      "started_at" => "2026-11-01T00:00:00Z",
+      "origin" => "captured",
+      "read" => false
+    }
+
+    FakeStore.inbox(%{"entries" => [entry]})
+    {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+    on_exit(fn -> :gen_tcp.close(socket) end)
+    put(socket, %{"op" => "hello", "env" => "test", "client" => "tui", "as" => "bob"})
+    assert %{"op" => "welcome"} = next(socket, "welcome")
+    assert %{"op" => "page"} = next(socket, "page")
+
+    put(socket, %{"op" => "inbox_entries", "id" => "first", "by" => "bob"})
+    assert %{"id" => "first", "entries" => [^entry]} = next(socket, "inbox_entries")
+
+    FakeStore.hold_inbox(self())
+    put(socket, %{"op" => "inbox_entries", "id" => "slow"})
+    assert_receive {:inbox_held, _}
+    put(socket, %{"op" => "inbox_entries", "id" => "fast"})
+    assert_receive {:inbox_held, _}
+    FakeStore.release_inbox()
+    assert %{"id" => "fast", "entries" => [^entry]} = next(socket, "inbox_entries")
+    assert %{"id" => "slow", "entries" => [^entry]} = next(socket, "inbox_entries")
+
+    put(socket, %{
+      "op" => "inbox_viewed",
+      "by" => "bob",
+      "kind" => "widget",
+      "key" => "W-1",
+      "occurrences" => ["O-1"]
+    })
+
+    assert %{"result" => "stored"} = next(socket, "inbox_viewed")
+
+    assert %{
+             "op" => "mark",
+             "by" => "ada",
+             "kind" => "widget",
+             "key" => "W-1",
+             "occurrences" => ["O-1"]
+           } = FakeStore.last_fact()
+
+    FakeStore.refuse("W-1", "not visible")
+
+    put(socket, %{
+      "op" => "inbox_viewed",
+      "kind" => "widget",
+      "key" => "W-1",
+      "occurrences" => ["O-1"]
+    })
+
+    assert %{"result" => "refused"} = next(socket, "inbox_viewed")
+
+    put(socket, %{"op" => "inbox_viewed", "kind" => "widget", "key" => "W-1", "occurrences" => []})
+
+    assert %{"result" => "refused"} = next(socket, "inbox_viewed")
+
+    FakeStore.inbox(%{"error" => "unavailable"})
+    put(socket, %{"op" => "inbox_entries", "id" => "failed"})
+    assert %{"id" => "failed", "error" => _} = next(socket, "inbox_entries")
+    put(socket, %{"op" => "open", "to" => "/_open"})
+    assert %{"op" => "page", "path" => "/_open"} = next(socket, "page")
+
+    FakeStore.inbox(%{"entries" => [entry]})
+
+    {:ok, agent} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+    on_exit(fn -> :gen_tcp.close(agent) end)
+    put(agent, %{"op" => "hello", "env" => "test", "client" => "agent", "as" => "ada"})
+    assert %{"op" => "welcome"} = next(agent, "welcome")
+    put(agent, %{"op" => "inbox_entries", "id" => "denied", "by" => "ada"})
+    assert %{"id" => "denied", "error" => _} = next(agent, "inbox_entries")
+    last_fact = FakeStore.last_fact()
+
+    put(agent, %{
+      "op" => "inbox_viewed",
+      "kind" => "widget",
+      "key" => "W-1",
+      "occurrences" => ["O-1"],
+      "by" => "ada"
+    })
+
+    assert %{"result" => "refused"} = next(agent, "inbox_viewed")
+    assert FakeStore.last_fact() == last_fact
+  end
+
+  test "a new hello cannot receive the previous viewer's delayed inbox answers" do
+    port = gateway(Shop.Supervised)
+    FakeStore.put("ada", %{"name" => "Ada"}, "member")
+    FakeStore.put("bob", %{"name" => "Bob"}, "member")
+    FakeStore.put("W-1", %{"title" => "Ada's work"}, "widget", %{"checked_by" => ["ada"]})
+    FakeStore.put("W-2", %{"title" => "Bob's work"}, "widget", %{"checked_by" => ["bob"]})
+    Application.put_env(:atlas_control, :tui_user, "ada")
+    on_exit(fn -> Application.delete_env(:atlas_control, :tui_user) end)
+
+    FakeStore.inbox(%{
+      "entries" => [
+        %{
+          "key" => "O-1",
+          "scope" => "assigned",
+          "subject_kind" => "widget",
+          "subject_key" => "W-1",
+          "started_at" => "2026-11-01T00:00:00Z",
+          "read" => false
+        }
+      ]
+    })
+
+    FakeStore.hold_inbox(self())
+    {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+    on_exit(fn -> :gen_tcp.close(socket) end)
+    put(socket, %{"op" => "hello", "env" => "test", "client" => "tui"})
+    assert %{"op" => "welcome"} = next(socket, "welcome")
+    assert %{"path" => "/"} = next(socket, "page")
+    assert_receive {:inbox_held, _}
+    put(socket, %{"op" => "inbox_entries", "id" => "old-viewer"})
+    assert_receive {:inbox_held, _}
+
+    put(socket, %{"op" => "hello", "env" => "test", "client" => "agent", "as" => "bob"})
+    assert %{"op" => "welcome"} = next(socket, "welcome")
+    assert %{"path" => "/", "blocks" => blocks} = next(socket, "page")
+    rows = Enum.flat_map(blocks, &(get_in(&1, ["props", "rows"]) || []))
+    assert Enum.map(rows, & &1["id"]) == ["W-2"]
+
+    [{_, session, _, _}] = DynamicSupervisor.which_children(AtlasControl.Sessions)
+    FakeStore.release_inbox()
+    :sys.get_state(session)
+    assert sync(socket) == []
+
+    FakeStore.hint("_inbox", "", [])
+    assert %{inbox_page: nil, inbox_read: nil, inbox_entries_reads: %{}} = :sys.get_state(session)
+    assert sync(socket) == []
+  end
+
+  test "a delayed inbox answer cannot replace a different route with the same path" do
+    port = gateway(Shop.Supervised)
+    FakeStore.put("ada", %{"name" => "Ada"}, "member")
+    FakeStore.put("W-1", %{"title" => "One"}, "widget", %{"checked_by" => ["ada"]})
+    Application.put_env(:atlas_control, :tui_user, "ada")
+    on_exit(fn -> Application.delete_env(:atlas_control, :tui_user) end)
+
+    FakeStore.inbox(%{
+      "entries" => [
+        %{
+          "key" => "O-1",
+          "scope" => "assigned",
+          "subject_kind" => "widget",
+          "subject_key" => "W-1",
+          "started_at" => "2026-11-01T00:00:00Z",
+          "read" => false
+        }
+      ]
+    })
+
+    FakeStore.hold_inbox(self())
+    {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+    on_exit(fn -> :gen_tcp.close(socket) end)
+    put(socket, %{"op" => "hello", "env" => "test", "client" => "tui"})
+    assert %{"op" => "welcome"} = next(socket, "welcome")
+    assert %{"path" => "/"} = next(socket, "page")
+    assert_receive {:inbox_held, _}
+
+    put(socket, %{"op" => "open", "to" => "/not-a-page"})
+    assert %{"path" => "/", "title" => "No such page"} = next(socket, "page")
+    [{_, session, _, _}] = DynamicSupervisor.which_children(AtlasControl.Sessions)
+    FakeStore.release_inbox()
+    :sys.get_state(session)
+    assert sync(socket) == []
+
+    put(socket, %{"op" => "open", "to" => "/"})
+    assert %{"path" => "/", "reason" => "open"} = next(socket, "page")
+    assert %{"path" => "/", "reason" => "hint", "blocks" => blocks} = next(socket, "page")
+
+    assert Enum.any?(blocks, fn block ->
+             Enum.any?(get_in(block, ["props", "rows"]) || [], &(&1["unread"] == true))
+           end)
+  end
+
+  test "recent inbox receives delayed and later read-state hints while its item is open" do
+    port = gateway(Shop.Supervised)
+    FakeStore.put("ada", %{"name" => "Ada"}, "member")
+    FakeStore.put("W-1", %{"title" => "One"}, "widget", %{"checked_by" => ["ada"]})
+    Application.put_env(:atlas_control, :tui_user, "ada")
+    on_exit(fn -> Application.delete_env(:atlas_control, :tui_user) end)
+    FakeStore.hold_inbox(self())
+
+    {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", port, [:binary, packet: :line, active: false])
+    on_exit(fn -> :gen_tcp.close(socket) end)
+    put(socket, %{"op" => "hello", "env" => "test", "client" => "tui"})
+    assert %{"op" => "welcome"} = next(socket, "welcome")
+    assert %{"path" => "/"} = next(socket, "page")
+    assert_receive {:inbox_held, _}
+    [{_, session, _, _}] = DynamicSupervisor.which_children(AtlasControl.Sessions)
+    FakeStore.release_inbox()
+    :sys.get_state(session)
+    assert {:error, :timeout} = :gen_tcp.recv(socket, 0, 100)
+
+    FakeStore.inbox(%{
+      "entries" => [
+        %{
+          "key" => "O-1",
+          "scope" => "assigned",
+          "subject_kind" => "widget",
+          "subject_key" => "W-1",
+          "started_at" => "2026-11-01T00:00:00Z",
+          "read" => false
+        }
+      ]
+    })
+
+    FakeStore.hold_inbox(self())
+    put(socket, %{"op" => "open", "to" => "/"})
+    assert %{"path" => "/"} = next(socket, "page")
+    assert_receive {:inbox_held, _}
+    put(socket, %{"op" => "open", "to" => "/k/widget/W-1"})
+    assert %{"path" => "/k/widget/W-1"} = next(socket, "page")
+    FakeStore.release_inbox()
+    assert %{"blocks" => blocks} = pushed(socket, "/")
+
+    assert Enum.any?(blocks, fn block ->
+             Enum.any?(get_in(block, ["props", "rows"]) || [], &(&1["unread"] == true))
+           end)
+
+    FakeStore.inbox(%{
+      "entries" => [
+        %{
+          "key" => "O-1",
+          "scope" => "assigned",
+          "subject_kind" => "widget",
+          "subject_key" => "W-1",
+          "started_at" => "2026-11-01T00:00:00Z",
+          "read" => true
+        }
+      ]
+    })
+
+    put(socket, %{
+      "op" => "inbox_viewed",
+      "kind" => "widget",
+      "key" => "W-1",
+      "occurrences" => ["O-1"]
+    })
+
+    assert %{"result" => "stored"} = next(socket, "inbox_viewed")
+    assert %{"blocks" => blocks} = pushed(socket, "/")
+
+    assert Enum.any?(blocks, fn block ->
+             Enum.any?(get_in(block, ["props", "rows"]) || [], &(&1["unread"] == false))
+           end)
+
+    FakeStore.put("W-2", %{"title" => "Two"}, "widget", %{"checked_by" => ["ada"]})
+
+    FakeStore.inbox(%{
+      "entries" => [
+        %{
+          "key" => "O-1",
+          "scope" => "assigned",
+          "subject_kind" => "widget",
+          "subject_key" => "W-1",
+          "started_at" => "2026-11-01T00:00:00Z",
+          "read" => true
+        },
+        %{
+          "key" => "O-2",
+          "scope" => "assigned",
+          "subject_kind" => "widget",
+          "subject_key" => "W-2",
+          "started_at" => "2026-11-02T00:00:00Z",
+          "read" => false
+        }
+      ]
+    })
+
+    FakeStore.hint("widget", "W-2", [
+      %{
+        "kind" => "widget",
+        "key" => "W-2",
+        "op" => "create",
+        "fields" => [],
+        "links" => %{"checked_by" => ["ada"]}
+      }
+    ])
+
+    assert %{"blocks" => _} = pushed(socket, "/")
+    assert %{"blocks" => blocks} = pushed(socket, "/")
+    rows = Enum.flat_map(blocks, &(get_in(&1, ["props", "rows"]) || []))
+    assert Enum.map(rows, &{&1["id"], &1["unread"]}) == [{"W-2", true}, {"W-1", false}]
   end
 end

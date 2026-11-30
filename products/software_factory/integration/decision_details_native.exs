@@ -102,15 +102,18 @@ try do
   assert {:ok, client} = AtlasAgent.Client.connect(AtlasBus.environment(), settings)
   assert {:ok, page} = AtlasAgent.Client.open(client, "/k/decision/D-private-details")
   blocks = Map.new(page["blocks"], &{&1["id"], &1["props"]})
-  assert blocks["decision-detail-0"]["title"] == "Authority and status"
-  assert blocks["decision-detail-1"]["title"] == "Scope and reversibility"
-  assert blocks["decision-detail-2"]["title"] == "Usage and enforcement"
-  assert Enum.any?(blocks["decision-offer"]["fields"], &(&1["value"] == "Use files"))
+  assert blocks["page-detail-0"]["title"] == "Authority and status"
+  assert blocks["page-detail-1"]["title"] == "Scope and reversibility"
+  assert blocks["page-detail-2"]["title"] == "Usage and enforcement"
+  assert blocks["option-1"]["title"] =~ "Use files"
+  refute blocks["decision-offer"]
   refute blocks["decision-raw-options"]
 
   refute Enum.any?(page["blocks"], fn block ->
            Enum.any?(block["props"]["fields"] || [], &(&1["value"] == definition))
          end)
+
+  refute Enum.any?(page["markup"], &(get_in(&1, ["props", "collapsible"]) == true))
 
   assert {:ok, %{"fact" => %{"values" => %{"options" => ^definition}}}} =
            AtlasAgent.Client.facts(client, "decision", "D-private-details")

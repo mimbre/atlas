@@ -19,6 +19,7 @@ defmodule Model.Foundation do
       Model.Task,
       Model.TaskAttempt,
       Model.Guidance,
+      Model.Inbox,
       Model.Decision,
       Model.ToDo,
       Model.GateVerdict,
