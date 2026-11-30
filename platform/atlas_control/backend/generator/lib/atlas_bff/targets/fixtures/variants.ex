@@ -1,4 +1,4 @@
-defmodule AtlasBFF.Targets.FixtureVariants do
+defmodule AtlasBFF.Targets.Fixtures.Variants do
   @moduledoc """
   Bounded structural samples plus lazy combinations of each entry's optional fields.
   Every mask is available without writing the exponential cross-product to JSON.
@@ -144,44 +144,7 @@ defmodule AtlasBFF.Targets.FixtureVariants do
   defp value(%{type: :string, name: :syntax}, _models, _size, _stack), do: "markdown"
 
   defp value(%{type: :string} = field, _models, size, _stack) do
-    if field[:syntax] == :markdown do
-      case size do
-        :short ->
-          "**Hi**"
-
-        :long ->
-          "# An example heading\n\nA longer paragraph with **emphasis**, `code`, and a [link](https://example.invalid).\n\n- First item\n- Second item\n\n> A quoted passage."
-
-        _ ->
-          "A **readable example** with `code`."
-      end
-    else
-      case {field[:intent], size} do
-        {_, :short} ->
-          "Hi"
-
-        {:label, :long} ->
-          "A descriptive label that can wrap on a narrow screen"
-
-        {:title, :long} ->
-          "A longer example title that shows how a client handles wrapping"
-
-        {:body, :long} ->
-          "A longer example paragraph with enough content to exercise wrapping.\n\nA second paragraph keeps the example readable when the viewport is narrow."
-
-        {:label, _} ->
-          "Example label"
-
-        {:title, _} ->
-          "Example title"
-
-        {:body, _} ->
-          "This is an example of readable content."
-
-        _ ->
-          "example"
-      end
-    end
+    if field[:syntax] == :markdown, do: markdown_value(size), else: string_value(field, size)
   end
 
   defp value(%{type: :integer}, _, :zero, _), do: 0
@@ -221,5 +184,46 @@ defmodule AtlasBFF.Targets.FixtureVariants do
   defp value(%{type: type}, models, _size, stack) when is_map_key(models, type) do
     if type in stack, do: raise(ArgumentError, "recursive required fixture model #{type}")
     object(Map.fetch!(models, type), models, :required, [type | stack])
+  end
+
+  defp markdown_value(size) do
+    case size do
+      :short ->
+        "**Hi**"
+
+      :long ->
+        "# An example heading\n\nA longer paragraph with **emphasis**, `code`, and a [link](https://example.invalid).\n\n- First item\n- Second item\n\n> A quoted passage."
+
+      _ ->
+        "A **readable example** with `code`."
+    end
+  end
+
+  defp string_value(field, size) do
+    case {field[:intent], size} do
+      {_, :short} ->
+        "Hi"
+
+      {:label, :long} ->
+        "A descriptive label that can wrap on a narrow screen"
+
+      {:title, :long} ->
+        "A longer example title that shows how a client handles wrapping"
+
+      {:body, :long} ->
+        "A longer example paragraph with enough content to exercise wrapping.\n\nA second paragraph keeps the example readable when the viewport is narrow."
+
+      {:label, _} ->
+        "Example label"
+
+      {:title, _} ->
+        "Example title"
+
+      {:body, _} ->
+        "This is an example of readable content."
+
+      _ ->
+        "example"
+    end
   end
 end
