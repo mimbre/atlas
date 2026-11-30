@@ -89,9 +89,7 @@ func TestCheckSandboxDeniesRuntimeSockets(t *testing.T) {
 		filepath.Join(home, "workers", "slot1", "sentinel"): "SLOT-SENTINEL",
 		filepath.Join(home, "frozen", "blobs", "b"):         "FROZEN-SENTINEL",
 		filepath.Join(home, "sources", "s1", "token"):       "SOURCE-SENTINEL", // work acquisition M2 (F4)
-		// IS-Atlas-116: an atlas runtime install kept until its command is shown, with its bearer token.
-		filepath.Join(home, "sources", "_install", "prod-m.json"): "INSTALL-SENTINEL",
-		filepath.Join(home, "local-source", "queue.json"):         "LOCAL-SOURCE-SENTINEL",
+		filepath.Join(home, "local-source", "queue.json"):   "LOCAL-SOURCE-SENTINEL",
 	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)
@@ -197,7 +195,6 @@ func TestCheckSandboxDeniesRuntimeSockets(t *testing.T) {
 		denied("list the frozen store", run("ls", filepath.Join(home, "frozen")))
 		denied("read a work source's credential", run("cat", filepath.Join(home, "sources", "s1", "token")))
 		denied("list the work sources", run("ls", filepath.Join(home, "sources")))
-		denied("read a kept runtime install", run("cat", filepath.Join(home, "sources", "_install", "prod-m.json")))
 		denied("read the local work source's queue", run("cat", filepath.Join(home, "local-source", "queue.json")))
 		denied("list the local work source's queue", run("ls", filepath.Join(home, "local-source")))
 		denied("list the Runtime home", run("ls", home))

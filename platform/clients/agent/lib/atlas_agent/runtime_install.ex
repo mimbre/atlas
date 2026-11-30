@@ -27,31 +27,20 @@ defmodule AtlasAgent.RuntimeInstall do
   refused, unless `--new-credential` replaces its credential (the old one is turned away
   within 10 s) and prints the command with the new one.
 
-  A lost answer loses no credential, and a retry never rotates one it was not asked to:
+  It first reads whether the machinery exists. Control or Facts not answering stops it
+  with nothing written. A plain install never replaces a stored credential: it makes the
+  machinery, then registers the digest only while the change form still shows none
+  (Control sends what the form read, and Facts refuses the write when the digest changed
+  meanwhile). Only `--new-credential` replaces one.
 
-  - It first reads the machinery: absent (Control says it does not exist) or there.
-    Anything else (Control or Facts not answering) stops it before it keeps or writes
-    anything.
-  - Then, before any write, it keeps the operation in the Runtime home, below `sources/`,
-    which every worker sandbox profile denies (`sources/_install/<env>-<machine>.json`,
-    folder 700, file 600): the credential, the supervisor, the intent (`create` when the
-    machinery was absent, `rotate` with `--new-credential`) and the digest it saw then
-    (`observed`). The Runtime home is `ATLAS_RUNTIME_HOME`, else `runtime_home` of
-    `~/.config/atlas-runtime/machine.json`, else `~/.local/state/atlas-runtime`; when the
-    first two differ it refuses. The record goes once the command is printed, or when
-    Control refuses the write.
-  - Run again with one kept, it continues only that operation, and only while what Facts
-    holds is what it left or what it saw: its own digest stored already (the answer was
-    lost) prints the command again without a write; a `create` finishes on an absent
-    machinery or one without a digest; a `rotate` (run again with `--new-credential`)
-    finishes while the digest is still the one it saw. Anything else (the digest changed
-    meanwhile, the machinery gone, another supervisor, a record older than a day) is
-    stale: refused, and the record removed, so the next run starts afresh.
+  Nothing is kept on disk. When an answer is lost after a write was sent, the command says
+  so: the credential it made may or may not be registered and is not shown again. Look
+  with `atlas get <machine>`, and give it a new one with `--new-credential`; that is the
+  way to recover. Two `--new-credential` runs that overlap: the one whose form is older is
+  refused ("changed meanwhile"); one after another, the last one wins.
   """
 
   @releases "https://github.com/mimbre/atlas/releases/download"
-  # How long a kept install may wait to be finished or shown: then it is stale.
-  @pending_seconds 86_400
   @name ~r/\A[a-z][a-z0-9-]{0,23}\z/
   @worker ~r/\A[A-Za-z0-9._-]{1,64}\z/
   @build ~r/\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z/
@@ -183,228 +172,70 @@ defmodule AtlasAgent.RuntimeInstall do
 
   @doc """
   Makes (or, with `renew`, gives a new credential to) the machinery through `client`, then
-  `{:runtime_install, %{"machinery", "for", "command", "pending"}}`; a refusal as Control
-  gave it, or `{:error, why}`. The machinery is made with its name only; then the link to
-  its supervisor and the digest (`AtlasAgent.set/4`: the link first, then the field; a new
-  link clears an old digest in Facts). The operation is kept in `dir` (default: the
-  Runtime home's, `pending_dir/0`) as the module doc describes.
+  `{:runtime_install, %{"machinery", "for", "command"}}`; a refusal as Control gave it, or
+  `{:error, why}`, which says whether anything may have been written. The machinery is
+  made with its name only; then the link to its supervisor and the digest
+  (`AtlasAgent.set/5`: the link first, then the field; a new link clears an old digest in
+  Facts), on a plain install only over an empty digest.
   """
-  def run(options, client, api \\ AtlasAgent, dir \\ nil) do
-    with {:ok, dir} <- if(dir, do: {:ok, dir}, else: pending_dir()),
-         file = Path.join(dir, "#{client.env}-#{options.machine}.json"),
-         {:ok, seen} <- machinery(api, client, options.machine),
-         {:ok, operation} <- operation(pending(file), seen, options, dir, file),
-         {:ok, key} <- register(operation, seen, options, client, api, file) do
-      {:runtime_install,
-       %{
-         "machinery" => key,
-         "for" => options.for,
-         "command" => command(options, client.env, operation["credential"]),
-         "pending" => file
-       }}
-    end
-  end
-
-  # The machinery as Control shows it: {:ok, nil} when it does not exist; any other failure
-  # to read it stops the command.
-  defp machinery(api, client, key) do
-    with :there <- api.exists(client, "machinery", key),
-         {:ok, item} <- api.get(client, key) do
-      {:ok, item}
-    else
-      :missing -> {:ok, nil}
-      {:error, why} -> {:error, "cannot read #{key}, nothing written: #{why}"}
-      other -> {:error, "cannot read #{key}, nothing written: #{inspect(other)}"}
-    end
-  end
-
-  defp digest(nil), do: nil
-  defp digest(item), do: get_in(item, ["values", "credential_sha256"])
-
-  # A new operation (kept before any write), or the kept one when it still holds.
-  defp operation(:none, seen, options, dir, file) do
-    cond do
-      seen == nil ->
-        {:ok, keep!(dir, file, new_operation("create", nil, options))}
-
-      options.renew ->
-        {:ok, keep!(dir, file, new_operation("rotate", digest(seen), options))}
-
-      true ->
-        {:refused,
-         [
-           "#{options.machine} is there already; its credential cannot be shown again. " <>
-             "Give it a new one with --new-credential"
-         ]}
-    end
-  end
-
-  defp operation({:ok, kept}, seen, options, _dir, file) do
-    stale =
-      cond do
-        System.os_time(:second) - kept["at"] > @pending_seconds -> "it is older than a day"
-        kept["for"] != options.for -> "it was for #{kept["for"]}"
-        digest(seen) == sha256(kept["credential"]) -> nil
-        true -> stale(kept["intent"], seen, kept, options)
-      end
-
-    case stale do
-      nil ->
-        {:ok, kept}
-
-      :ask_renew ->
-        {:refused,
-         [
-           "an interrupted --new-credential of #{options.machine} is kept; run it again " <>
-             "with --new-credential to finish it"
-         ]}
-
-      why ->
-        _ = File.rm(file)
-        {:refused, ["the interrupted install of #{options.machine} is stale (#{why}); run again"]}
-    end
-  end
-
-  defp operation({:error, why}, _seen, _options, _dir, file),
-    do: {:error, "cannot read the kept install #{file}, nothing written: #{why}"}
-
-  # Whether what Facts holds still lets the kept operation finish: nil when it does. A create
-  # finishes on an absent machinery or one without a digest; a rotate (asked again with
-  # --new-credential) only while the digest is still the one it saw.
-  defp stale("rotate", _seen, _kept, %{renew: false}), do: :ask_renew
-  defp stale("create", nil, _kept, _options), do: nil
-  defp stale(_intent, nil, _kept, options), do: "#{options.machine} is gone meanwhile"
-
-  defp stale(intent, seen, kept, options) do
-    stored = digest(seen)
-
-    if (intent == "create" and stored in [nil, ""]) or
-         (intent == "rotate" and stored == kept["observed"]),
-       do: nil,
-       else: "the credential of #{options.machine} changed meanwhile"
-  end
-
-  defp new_operation(intent, observed, options) do
-    %{
-      "credential" => credential(),
-      "for" => options.for,
-      "intent" => intent,
-      "observed" => observed,
-      "at" => System.os_time(:second)
-    }
-  end
-
-  defp register(operation, seen, options, client, api, file) do
-    sha = sha256(operation["credential"])
-    register = %{"runs_for" => options.for, "credential_sha256" => sha}
+  def run(options, client, api \\ AtlasAgent) do
+    credential = credential()
+    register = %{"runs_for" => options.for, "credential_sha256" => sha256(credential)}
     cause = "atlas runtime install: #{options.machine} for #{options.for}"
 
     answer =
-      cond do
-        # Stored already, its answer lost: show the same command, write nothing.
-        digest(seen) == sha ->
-          {:ok, options.machine}
-
-        seen != nil ->
-          made(api.set(client, options.machine, register, cause), options.machine, options.for)
-
-        true ->
+      case api.exists(client, "machinery", options.machine) do
+        :missing ->
           with {:ok, key} <-
-                 api.put(client, "machinery", %{"name" => options.machine}, nil, cause),
-               do: made(api.set(client, key, register, cause), key, options.for)
+                 sent(api.put(client, "machinery", %{"name" => options.machine}, nil, cause)) do
+            # Only over no digest: never a credential stored meanwhile.
+            api.set(client, key, register, cause, %{"credential_sha256" => ""})
+            |> sent()
+            |> made(key, options.for)
+          end
+
+        :there when options.renew ->
+          client |> api.set(options.machine, register, cause) |> sent()
+
+        :there ->
+          {:refused,
+           [
+             "#{options.machine} is there already; its credential cannot be shown again. " <>
+               "Give it a new one with --new-credential"
+           ]}
+
+        {:error, why} ->
+          {:error, "cannot read #{options.machine}, nothing written: #{why}"}
       end
 
-    # Control's refusal is an answer: nothing of this credential was stored.
-    with {:refused, _} <- answer, do: File.rm(file)
-    answer
+    case answer do
+      {:ok, key} ->
+        {:runtime_install,
+         %{
+           "machinery" => key,
+           "for" => options.for,
+           "command" => command(options, client.env, credential)
+         }}
+
+      {:lost, why} ->
+        {:error,
+         "the answer about #{options.machine} was lost (#{why}): its credential may or may " <>
+           "not have been registered, and this one is not shown again. Look with `atlas get " <>
+           "#{options.machine}`; give it a new one with --new-credential"}
+
+      other ->
+        other
+    end
   end
+
+  # A write was sent: no answer leaves it open whether it was stored.
+  defp sent({:error, why}), do: {:lost, why}
+  defp sent(answer), do: answer
 
   defp made({:refused, reasons}, key, holder),
     do: {:refused, ["#{key} has no credential of #{holder}" | reasons]}
 
   defp made(answer, _key, _holder), do: answer
-
-  @doc "The command reached the supervisor: its kept operation goes."
-  def delivered(%{"pending" => file}) do
-    _ = File.rm(file)
-    :ok
-  end
-
-  def delivered(_made), do: :ok
-
-  @doc """
-  Where an operation waits until its command is shown: below the Runtime home's `sources/`,
-  which every worker sandbox profile denies (the Runtime denies its home's `sources`
-  to every worker). `{:ok, dir}` or `{:error, why}`.
-  """
-  def pending_dir do
-    with {:ok, home} <- runtime_home(), do: {:ok, Path.join([home, "sources", "_install"])}
-  end
-
-  @doc false
-  def runtime_home(user \\ System.user_home!()) do
-    case System.get_env("ATLAS_RUNTIME_HOME") do
-      env when env in [nil, ""] ->
-        {:ok, Path.expand(configured_home(user) || Path.join(user, ".local/state/atlas-runtime"))}
-
-      env ->
-        configured = configured_home(user)
-
-        cond do
-          Path.type(env) != :absolute ->
-            {:error, "ATLAS_RUNTIME_HOME must be an absolute path"}
-
-          configured && Path.expand(configured) != Path.expand(env) ->
-            {:error,
-             "ATLAS_RUNTIME_HOME (#{env}) and machine.json's runtime_home (#{configured}) " <>
-               "differ; set them alike"}
-
-          true ->
-            {:ok, Path.expand(env)}
-        end
-    end
-  end
-
-  defp configured_home(user) do
-    with {:ok, text} <- File.read(Path.join(user, ".config/atlas-runtime/machine.json")),
-         {:ok, %{"runtime_home" => home}} when is_binary(home) <- JSON.decode(text),
-         do: home,
-         else: (_ -> nil)
-  end
-
-  defp pending(file) do
-    case File.read(file) do
-      {:ok, text} -> kept(JSON.decode(text))
-      {:error, :enoent} -> :none
-      {:error, reason} -> {:error, :file.format_error(reason)}
-    end
-  end
-
-  defp kept({:ok, %{"credential" => c, "for" => for, "intent" => i, "at" => at} = kept})
-       when is_binary(c) and is_binary(for) and i in ["create", "rotate"] and is_integer(at) do
-    if Regex.match?(~r/\A[A-Za-z0-9_-]{43}\z/, c),
-      do: {:ok, kept},
-      else: {:error, "not a kept install"}
-  end
-
-  defp kept(_decoded), do: {:error, "not a kept install"}
-
-  # Each folder it makes 700, the record 600, then in place.
-  defp keep!(dir, file, operation) do
-    for path <- Enum.reverse([dir, Path.dirname(dir), Path.dirname(Path.dirname(dir))]),
-        not File.exists?(path) do
-      File.mkdir!(path)
-      File.chmod!(path, 0o700)
-    end
-
-    File.chmod!(dir, 0o700)
-    tmp = file <> ".tmp"
-    _ = File.rm(tmp)
-    File.write!(tmp, JSON.encode!(operation), [:exclusive])
-    File.chmod!(tmp, 0o600)
-    File.rename!(tmp, file)
-    operation
-  end
 
   @doc "What `atlas runtime install` prints."
   def text(%{"machinery" => key, "for" => holder, "command" => command}) do

@@ -572,9 +572,7 @@ func TestWorkFolderProfileIsEnforcedByInstalledCodexSandbox(t *testing.T) {
 		filepath.Join(home, "snapshots", "other", "tree", "secret"): "BASELINE-" + token,
 		filepath.Join(home, "policy.json"):                          "POLICY-" + token,
 		filepath.Join(home, "sources", "s1", "token"):               "SOURCE-" + token,
-		// IS-Atlas-116: an atlas runtime install kept until its command is shown.
-		filepath.Join(home, "sources", "_install", "prod-m.json"): "INSTALL-" + token,
-		filepath.Join(home, "local-source", "queue.json"):         "LOCAL-SOURCE-" + token,
+		filepath.Join(home, "local-source", "queue.json"):           "LOCAL-SOURCE-" + token,
 	}
 	for path, body := range sentinels {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {

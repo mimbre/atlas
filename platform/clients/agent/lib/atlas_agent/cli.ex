@@ -281,16 +281,10 @@ defmodule AtlasAgent.CLI do
     code
   end
 
-  # Once printed, the credential kept for a lost answer goes (AtlasAgent.RuntimeInstall).
-  defp show({:runtime_install, made}, json?) do
-    code =
-      if json?,
-        do: json(Map.delete(made, "pending"), 0),
-        else: IO.puts(AtlasAgent.RuntimeInstall.text(made)) && 0
+  defp show({:runtime_install, made}, true), do: json(made, 0)
 
-    :ok = AtlasAgent.RuntimeInstall.delivered(made)
-    code
-  end
+  defp show({:runtime_install, made}, false),
+    do: IO.puts(AtlasAgent.RuntimeInstall.text(made)) && 0
 
   defp show({:turn, context}, true), do: json(context, 0)
 
