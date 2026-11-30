@@ -858,11 +858,19 @@ defmodule AtlasTui.View do
 
         label_style = read_style(unread, style, label_style)
 
+        status_style = inbox_status_style(unread, style, tone, label_style)
+        title_style = inbox_title_style(id, id_room, status_style, label_style)
+
         kind =
           cond do
-            glyph_room == 0 -> []
-            glyph == nil -> [{label_style, "  "}]
-            true -> [{Map.get(@tone_styles, tone, label_style), glyph}, {label_style, " "}]
+            glyph_room == 0 ->
+              []
+
+            glyph == nil ->
+              [{label_style, "  "}]
+
+            true ->
+              [{inbox_kind_style(unread, style, tone, label_style), glyph}, {label_style, " "}]
           end
 
         aged =
@@ -884,9 +892,9 @@ defmodule AtlasTui.View do
         coalesce(
           [{label_style, marker}] ++
             kind ++
-            [{label_style, identity}] ++
+            [{status_style, identity}] ++
             aged ++
-            [{label_style, cell_pad(title, title_room)}] ++
+            [{title_style, cell_pad(title, title_room)}] ++
             mark ++ if(metadata == "", do: [], else: [{detail, "  " <> metadata}])
         )
       end)
@@ -2007,8 +2015,32 @@ defmodule AtlasTui.View do
   defp narrow_marker("›", _mark), do: "›"
   defp narrow_marker(_, mark), do: mark
 
+  defp read_style(false, :selected, _label_style), do: {:selected, :regular}
   defp read_style(false, style, _label_style), do: muted(style)
   defp read_style(_, _style, label_style), do: label_style
+
+  defp inbox_kind_style(nil, _style, tone, label_style),
+    do: Map.get(@tone_styles, tone, label_style)
+
+  defp inbox_kind_style(unread, :selected, _tone, _label_style),
+    do: {:selected, if(unread, do: :inbox_unread, else: :inbox_read)}
+
+  defp inbox_kind_style(unread, _style, _tone, _label_style),
+    do: if(unread, do: :inbox_unread, else: :inbox_read)
+
+  defp inbox_status_style(read, style, tone, label_style) when is_boolean(read) do
+    case @tone_styles[tone] do
+      nil -> label_style
+      status when style == :selected -> {:selected, status}
+      status -> status
+    end
+  end
+
+  defp inbox_status_style(_, _, _, label_style), do: label_style
+
+  defp inbox_title_style("", _, status_style, _), do: status_style
+  defp inbox_title_style(_, 0, status_style, _), do: status_style
+  defp inbox_title_style(_, _, _, label_style), do: label_style
 
   # A pending row as {label, mark, detail}: the selection still wins, muted inside it; the
   # mark stays the pending colour; the detail is muted either way.
