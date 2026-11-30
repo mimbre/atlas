@@ -149,7 +149,6 @@ struct ShellView: View {
                     visiblePath = nil
                 }
             })
-            .id(page?.path)
             .onAppear { renderedPath = page?.path }
             .onDisappear {
                 if renderedPath == page?.path {
@@ -157,6 +156,7 @@ struct ShellView: View {
                     renderedPath = nil
                 }
             }
+            .id(page?.path)
     }
 }
 
