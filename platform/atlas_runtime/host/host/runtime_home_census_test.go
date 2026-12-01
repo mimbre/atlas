@@ -75,6 +75,7 @@ var censusHome = map[string]censusEntry{
 	"update.json":           {"denied", "what the update command did for a supervised upgrade, which the Runtime reports to its work source (IS-Atlas-26)", false},
 	"update.lock":           {"denied", "the update command's lock: one update at a time (IS-Atlas-26)", false},
 	"update.log":            {"denied", "the detached update command's log (IS-Atlas-26)", false},
+	"server.token":          {"denied", "a Bus token kept in the home as server.json's token_file; its writers are host/macos/start.sh and bootstrap.sh (atomically, through server.token.tmp), outside the scanned sources", true},
 }
 
 // censusNotHome are the joined names that are not Runtime home entries, with where they live.
@@ -92,6 +93,8 @@ var censusNotHome = map[string]string{
 	".local":                   "user home (~/.local/state/atlas-runtime, the default Runtime home)",
 	"state":                    "user home (~/.local/state/atlas-runtime, the default Runtime home)",
 	"atlas-runtime":            "user home (~/.local/state/atlas-runtime, the default Runtime home)",
+	".config":                  "user home (~/.config/atlas-runtime, the Runtime install's credential root)",
+	"machine.json":             "the Runtime install's credential root (~/.config/atlas-runtime/machine.json, its registered runtime_home)",
 	".codex":                   "user home, or a project's Codex configuration",
 	".claude":                  "user home (Claude configuration)",
 	"shell-snapshots":          "Claude configuration directory",
@@ -497,7 +500,8 @@ func TestS6HomeCensus(t *testing.T) {
 			siblings = append(siblings, name)
 			if entry, ok := censusHome[base]; !ok || entry.class != "denied" {
 				t.Errorf("sensitiveHomeNames entry %q is not the atomic-write sibling of a denied home name of the census", name)
-			} else if required, _ := temporarySibling(base, sites[base], writers); !required {
+			} else if required, _ := temporarySibling(base, sites[base], writers); !required && !entry.reserved {
+				// A reserved entry has no scanned writer; its census entry names the writer that writes it atomically.
 				t.Errorf("sensitiveHomeNames entry %q is the sibling of %q, which is not a home file written atomically", name, base)
 			}
 			continue

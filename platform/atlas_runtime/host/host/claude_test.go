@@ -142,6 +142,7 @@ func TestClaudeConfirmationRefusesBeforeForwarding(t *testing.T) {
 }
 
 func TestClaudeStartReportsLaunchWithoutCodexEvidence(t *testing.T) {
+	user := isolatedHome(t)
 	directory := t.TempDir()
 	native := fixture(t, directory, `printf '%s\n' "$*" > "$0.argv"
 pwd -P > "$0.cwd"
@@ -158,9 +159,10 @@ printf '%s\n' '{"type":"result","result":"done"}'
 		t.Fatalf("Claude launch must not report Codex evidence: %v", records[0])
 	}
 	argv, _ := os.ReadFile(native + ".argv")
-	// The file tools are denied the Runtime home the test host was given (TestMain), which has no Code token.
+	// The file tools are denied the Runtime home the test host was given (TestMain), which has no Code
+	// token, and the other Runtimes' credential root and default home.
 	home, _ := resolvePath(os.Getenv("ATLAS_RUNTIME_HOME"))
-	want := `--settings {"permissions":{"deny":["Read(/` + home + `)","` + strings.Join(socketRules(home), `","`) + `"]}} ` +
+	want := `--settings {"permissions":{"deny":["Read(/` + home + `)","` + strings.Join(append(socketRules(home), otherRuntimeRules(user)...), `","`) + `"]}} ` +
 		"--print --output-format stream-json --verbose --restricted --safe-mode --strict-mcp-config --no-chrome " +
 		"--tools Read,Glob,Grep --allowedTools Read,Glob,Grep --permission-mode dontAsk --permission-prompts none " +
 		"--model claude-sonnet-4-6 -- fixture goal\n"
@@ -183,6 +185,7 @@ func testScope(root string) map[string]any {
 }
 
 func TestClaudeSettingsTempByteLimitAndTrustService(t *testing.T) {
+	user := isolatedHome(t)
 	root := "/atlas-host-test/repo"
 	suffix := len("/claude-" + strconv.Itoa(os.Getuid()))
 	limit := "/" + strings.Repeat("x", 44-suffix-1)
@@ -210,7 +213,7 @@ func TestClaudeSettingsTempByteLimitAndTrustService(t *testing.T) {
 	}
 	deny := settings.Sandbox.Filesystem.DenyWrite
 	protected := []string{root + "/.agents", root + "/.codex", root + "/.aws", root + "/.claude", root + "/.git/config", root + "/.git/hooks", "/runtime-home"}
-	protected = append(protected, socketPaths("/runtime-home")...)
+	protected = append(append(protected, socketPaths("/runtime-home")...), otherRuntimePaths(user)...)
 	system, err := temporaryDirectory()
 	if err != nil {
 		t.Fatal(err)
