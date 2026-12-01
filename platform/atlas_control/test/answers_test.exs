@@ -57,6 +57,9 @@ defmodule AtlasControl.AnswersTest do
              Answers.change(%{"label" => "Close"}, "B-1", "ada", "", @now, nil)
 
     refute Map.has_key?(content, "strict_version")
+
+    assert {:ok, %{"version" => 17, "strict_version" => true}, _} =
+             Answers.change(%{"label" => "Close"}, "B-1", "ada", "", @now, 17)
   end
 
   test "an answer an agent gives on behalf of whom it assists is the agent's; its cause says so" do

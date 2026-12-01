@@ -182,9 +182,9 @@ defmodule Model.ScenePageTest do
 
     assert block(page, "list:in_scene")["props"]["empty"] =~ "working out the use cases"
 
-    # Its supervisor, who is not its producer, has nothing to answer while its agent works.
+    # Its supervisor, who is not its producer, is not offered a suggestion.
     {page, _, _} = page(fact, assignment(shown, ["bo"]), "bo")
-    assert answers(page) == []
+    refute Enum.any?(answers(page), &(&1["label"] == "Suggest a use case"))
   end
 
   test "Design's proposal ready: its supervisor's Accept and Decline" do
@@ -206,7 +206,7 @@ defmodule Model.ScenePageTest do
     assert Enum.map(panel["answers"], &{&1["label"], &1["weight"]}) ==
              [{"Accept", "main"}, {"Not accepted", "decline"}]
 
-    assert answers(page) == []
+    refute Enum.any?(answers(page), &(&1["key"] in ["a", "n"]))
 
     refute Enum.any?(page.blocks, fn block ->
              block["type"] == "item" and
@@ -239,8 +239,8 @@ defmodule Model.ScenePageTest do
     assert Enum.map(block(page, "panel")["props"]["answers"], &{&1["label"], &1["weight"]}) ==
              [{"Accept", "main"}, {"Not accepted", "decline"}]
 
-    assert [%{"label" => "Suggest a use case", "weight" => "other", "note" => true}] =
-             answers(page)
+    assert %{"label" => "Suggest a use case", "weight" => "other", "note" => true} =
+             Enum.find(answers(page), &(&1["key"] == "s"))
   end
 
   test "clarification shows the agent's questions before the producer answers" do

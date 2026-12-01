@@ -6,8 +6,8 @@ defmodule AtlasControl.Answers do
   `"$now"` is the moment it is given, and `"$note"` the note it is given with (as it is
   given, so a field can keep it as well as the change's cause). A field it adds a line to
   (`append`, its line with `{note}` filled in) keeps what it holds (`current`), the line
-  on a line of its own after it. A submitted append requires the fact's read version and
-  asks Facts to refuse every version mismatch, even an identical independent append.
+  on a line of its own after it. An answer with a read version asks Facts to refuse every
+  version mismatch; an append requires that version.
   A note it needs and is given without is asked again, with its `prompt` when it has one.
   Its cause is the note, or its `cause` with `{note}` filled in when it words one
   (`asked: {note}`).
@@ -18,14 +18,15 @@ defmodule AtlasControl.Answers do
 
   def change(answer, key, by, note, now, version) do
     with {:ok, content, cause} <- change(answer, key, by, note, now) do
-      if map_size(answer["append"] || %{}) == 0 do
-        {:ok, content, cause}
-      else
-        if is_nil(version) do
-          {:error, "This item has no current version; open it again before adding your answer."}
-        else
+      cond do
+        not is_nil(version) ->
           {:ok, content |> Map.put("version", version) |> Map.put("strict_version", true), cause}
-        end
+
+        map_size(answer["append"] || %{}) > 0 ->
+          {:error, "This item has no current version; open it again before adding your answer."}
+
+        true ->
+          {:ok, content, cause}
       end
     end
   end

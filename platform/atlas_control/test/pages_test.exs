@@ -2099,11 +2099,15 @@ defmodule AtlasControl.PagesTest do
 
     page = render_run(route, model, "check", answers, %{by: "ada"})
     ids = Enum.map(page.blocks, & &1["id"])
-    assert Enum.find_index(ids, &(&1 == "section")) < Enum.find_index(ids, &(&1 == "items"))
-    assert %{"label" => "Check", "text" => "Please clarify."} = by_id(page)["section"]
+    assert Enum.find_index(ids, &(&1 == "todo")) < Enum.find_index(ids, &(&1 == "list:of_widget"))
+
+    assert Enum.any?(
+             by_id(page)["todo"]["fields"],
+             &(&1["label"] == "Check" and &1["value"] == "Please clarify.")
+           )
 
     other = render_run(route, model, "check", answers, %{by: "bob"})
-    refute "section" in Enum.map(other.blocks, & &1["id"])
+    refute "todo" in Enum.map(other.blocks, & &1["id"])
   end
 
   test "a fact's owner who decides sees one line of what to do, what is judged, then the fact" do
