@@ -5,6 +5,7 @@ defmodule AtlasControl.Pages.Panel do
 
   alias AtlasControl.Pages.Decision
   alias AtlasControl.Pages.Kinds
+  alias AtlasControl.Pages.Supervision
   alias AtlasControl.Pages.Todo
   alias AtlasControl.Pages.Values
 
@@ -303,7 +304,7 @@ defmodule AtlasControl.Pages.Panel do
           ),
         note: if(a.note, do: true),
         weight: weight,
-        button: AtlasControl.Pages.button(a.label),
+        button: Supervision.button(a.label),
         help: Map.get(a, :help) || a.label
       )
     end
@@ -315,7 +316,7 @@ defmodule AtlasControl.Pages.Panel do
         label: a["label"],
         key: a["key"],
         to: AtlasControl.Pages.path({:item, record_k.name, fact["key"]}),
-        button: AtlasControl.Pages.button(a["label"]),
+        button: Supervision.button(a["label"]),
         help: a["help"] || "Open #{String.downcase(record_k.label)} #{fact["key"]}"
       )
     end

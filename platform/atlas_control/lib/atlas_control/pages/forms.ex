@@ -5,6 +5,7 @@ defmodule AtlasControl.Pages.Forms do
 
   alias AtlasControl.Pages.Frame
   alias AtlasControl.Pages.Kinds
+  alias AtlasControl.Pages.Supervision
   alias AtlasControl.Pages.Values
   @doc false
   def page({:new, kind, {_relation, parent}} = route, kind, k, m, [], form) do
@@ -116,7 +117,7 @@ defmodule AtlasControl.Pages.Forms do
         held =
           if owners == [],
             do:
-              Enum.reject(AtlasControl.Pages.children(m, kind, answer), fn {_, keys} ->
+              Enum.reject(Supervision.children(m, kind, answer), fn {_, keys} ->
                 keys == []
               end),
             else: {:part_of, owners}
@@ -158,8 +159,8 @@ defmodule AtlasControl.Pages.Forms do
               Blocks.confirm(
                 title: "#{key} cannot be deleted",
                 text:
-                  "#{key} still has #{AtlasControl.Pages.counted(held)}. " <>
-                    AtlasControl.Pages.remove_first(held),
+                  "#{key} still has #{Supervision.counted(held)}. " <>
+                    Supervision.remove_first(held),
                 cancel_to: back
               )
 
