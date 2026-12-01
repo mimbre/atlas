@@ -127,30 +127,39 @@ defmodule AtlasFlow.Backend.Listener do
          {:ok, client, standing} <- lookup(credentials, state[:registered], token) do
       conn
       |> Plug.Conn.assign(:client, client)
-      |> Plug.Conn.assign(:standing, standing)
+      |> Plug.Conn.assign(:credential, registered_digest(standing, token))
       |> Router.call(router)
     else
       _ -> Router.error(conn, :unauthenticated)
     end
   end
 
-  # `{:ok, client, :current | :previous}`: the core secret's credentials are current.
+  # `{:ok, client, :secret | :registered}`: whose credential the token is.
   defp lookup(credentials, registered, token) do
     case Credentials.lookup(credentials, token) do
       :unauthenticated when is_atom(registered) and registered != nil ->
-        registered |> Registered.standing(token) |> unless_secret(credentials)
+        registered |> Registered.lookup(token) |> unless_secret(credentials)
 
       {:ok, client} ->
-        {:ok, client, :current}
+        {:ok, client, :secret}
 
       other ->
         other
     end
   end
 
+  # The sha256 of a registered credential (current or previous), which Dispatch checks again
+  # when it grants work; nil for the core secret's.
+  defp registered_digest(:registered, token), do: Credentials.token_sha256(token)
+  defp registered_digest(_secret, _token), do: nil
+
   # A registration for a Runtime id the secret names is never taken: the secret wins.
-  defp unless_secret({:ok, {runtime, _holder}, _standing} = found, credentials),
-    do: if(Map.has_key?(credentials, runtime), do: :unauthenticated, else: found)
+  defp unless_secret({:ok, {runtime, _holder} = client}, credentials),
+    do:
+      if(Map.has_key?(credentials, runtime),
+        do: :unauthenticated,
+        else: {:ok, client, :registered}
+      )
 
   defp unless_secret(other, _credentials), do: other
 

@@ -170,33 +170,21 @@ defmodule AtlasFlow.WorkSource.Registered do
   """
   @spec lookup(atom(), term()) :: {:ok, Credentials.client()} | :unauthenticated
   def lookup(name \\ __MODULE__, token) do
-    case standing(name, token) do
-      {:ok, client, _standing} -> {:ok, client}
-      :unauthenticated -> :unauthenticated
+    credentials = credentials(name)
+
+    with :unauthenticated <- Credentials.lookup(credentials, token) do
+      name |> previous_credentials(credentials) |> Credentials.lookup(token)
     end
   end
 
   @doc """
-  As `lookup/2`, with which of the machinery's credentials `token` is: `:current`, or
-  `:previous` (replaced, not yet retired), which may settle what its Runtime holds but is
-  granted no new work (`AtlasFlow.Dispatch`).
+  Whether `sha` (a token's sha256, hex) is `runtime`'s current registered credential, as last
+  read (false when that read is stale or the table is not running): Dispatch asks it when it
+  grants work, so a poll whose credential was replaced or revoked meanwhile gets none.
   """
-  @spec standing(atom(), String.t()) ::
-          {:ok, {String.t(), String.t()}, :current | :previous} | :unauthenticated
-  def standing(name \\ __MODULE__, token) do
-    credentials = credentials(name)
-
-    case Credentials.lookup(credentials, token) do
-      {:ok, client} ->
-        {:ok, client, :current}
-
-      :unauthenticated ->
-        case name |> previous_credentials(credentials) |> Credentials.lookup(token) do
-          {:ok, client} -> {:ok, client, :previous}
-          other -> other
-        end
-    end
-  end
+  @spec current?(atom(), String.t(), String.t()) :: boolean()
+  def current?(name \\ __MODULE__, runtime, sha),
+    do: (credentials(name)[runtime] || %{})[:token_sha256] == sha
 
   # The credentials the replaced ones still stand for.
   defp previous_credentials(name, credentials) do

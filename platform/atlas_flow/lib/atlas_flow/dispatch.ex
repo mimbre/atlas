@@ -43,6 +43,14 @@ defmodule AtlasFlow.Dispatch do
   Dispatch holds, and answers within `poll_max`, however slow Facts is (IS-Atlas-110). It
   starts no grant once half of `poll_max` has passed; the next poll takes the rest.
 
+  **Grants go to a current credential only (IS-Atlas-116).** A poll with a registered
+  credential carries its sha256 (`credential_sha256`, set by the router, never by the
+  request); each time Dispatch would grant to it, at the poll and when work comes for a poll
+  it holds open, it asks `registered` (`AtlasFlow.WorkSource.Registered.current?/3`)
+  whether that is still the Runtime's current credential. A replaced (not yet retired) or
+  revoked one, or no clear answer, is granted nothing and not held open; it still renews and
+  reports what it holds. A core-secret credential is always current.
+
   The sweep runs on its own timer (every 5 s) and on `sweep/1`, never on a poll, in
   `AtlasFlow.Dispatch.Sweep`: a process of Dispatch's own that does the sweep's reads (up
   to 6 s each when Facts is slow) while Dispatch answers polls. Facts takes the task
@@ -200,6 +208,7 @@ defmodule AtlasFlow.Dispatch do
       parked: %{},
       polls: %{},
       health: Keyword.get(opts, :health, AtlasFlow.Health),
+      registered: Keyword.get(opts, :registered, AtlasFlow.WorkSource.Registered),
       capability: Keyword.get(opts, :capability, fn _lease_id -> Capability.new() end),
       booted: false,
       sweeper: sweeper,
@@ -352,13 +361,17 @@ defmodule AtlasFlow.Dispatch do
     state = late_accepts(state, runtime_id, Enum.map(holdings, &elem(&1, 0)), budget)
     {renewed, lost, state} = renew(state, runtime_id, holdings)
     cancel = for id <- renewed, state.leases[id].cancel, do: id
+    # A replaced (not yet retired) or revoked registered credential settles what it holds and
+    # is granted nothing, nor held open for work.
+    credential = input["credential_sha256"]
+    offer = if current?(state, runtime_id, credential), do: offer, else: %{}
     {leases, state} = grant_offer(state, grantee, offer, budget)
     note_queue(state)
 
     answer = %{leases: leases, cancel: cancel, lease_lost: lost, timing: timing(state)}
 
     if leases == [] and cancel == [] and state.wait > 0 and offer != %{} do
-      {:noreply, park(state, runtime_id, from, grantee, offer, answer)}
+      {:noreply, park(state, runtime_id, from, {grantee, credential}, offer, answer)}
     else
       {:reply, {:polled, answer}, state}
     end
@@ -376,8 +389,6 @@ defmodule AtlasFlow.Dispatch do
          holdings when is_list(holdings) <- input["holdings"],
          true <- Enum.all?(holdings, &is_binary((&1 || %{})["lease_id"])) do
       held = Enum.map(holdings, &{&1["lease_id"], &1["capability"]})
-      # A replaced credential not yet retired settles what it holds, and is offered nothing.
-      offer = if input["previous_credential"] == true, do: %{}, else: offer
       {:ok, offer, held, input["capabilities"] in [true, "true"]}
     else
       _ -> :error
@@ -514,7 +525,17 @@ defmodule AtlasFlow.Dispatch do
 
     ref = make_ref()
     Clock.schedule(state.clock, self(), {:poll_max, runtime_id, ref}, state.wait)
-    entry = %{from: from, grantee: grantee, offer: offer, answer: answer, ref: ref}
+    {grantee, credential} = grantee
+
+    entry = %{
+      from: from,
+      grantee: grantee,
+      credential: credential,
+      offer: offer,
+      answer: answer,
+      ref: ref
+    }
+
     put_in(state.parked[runtime_id], entry)
   end
 
@@ -524,7 +545,10 @@ defmodule AtlasFlow.Dispatch do
 
     state =
       Enum.reduce(state.parked, state, fn {runtime_id, parked}, state ->
-        case grant_offer(state, parked.grantee, parked.offer, budget) do
+        # Checked again now: the credential may have been replaced or revoked since the poll.
+        offer = if current?(state, runtime_id, parked.credential), do: parked.offer, else: %{}
+
+        case grant_offer(state, parked.grantee, offer, budget) do
           {[], state} ->
             state
 
@@ -545,6 +569,18 @@ defmodule AtlasFlow.Dispatch do
   # offers every profile its total), never their sum. Tasks are granted oldest first among
   # the profiles that still have a slot, until the poll's slots are taken.
   # Each grant reads and writes Facts; none is started once `budget` (monotonic ms) passed.
+  # Whether a poll's registered credential (`sha`, nil for the core secret's) is its Runtime's
+  # current one now; anything but a clear yes grants nothing.
+  defp current?(_state, _runtime_id, nil), do: true
+
+  defp current?(state, runtime_id, sha) do
+    state.registered.current?(runtime_id, sha) == true
+  rescue
+    _ -> false
+  catch
+    _, _ -> false
+  end
+
   # `grantee` is `{client, capable}`: each lease has a capability when the poll takes them.
   defp grant_offer(state, grantee, offer, budget) do
     slots = offer |> Map.values() |> Enum.max(fn -> 0 end)

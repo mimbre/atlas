@@ -170,6 +170,47 @@ defmodule AtlasFlow.WorkSource.RotationTest do
     end_lease(ctx, @old, held)
   end
 
+  # A Task's poll, once Dispatch holds it open.
+  defp held_open(ctx, token) do
+    held = Task.async(fn -> poll(ctx, token, [], @slot) end)
+
+    AtlasTestAwait.until(
+      fn ->
+        {:current_stacktrace, stack} = Process.info(held.pid, :current_stacktrace)
+        Enum.any?(stack, &match?({:gen, :do_call, _, _}, &1))
+      end,
+      wake: {:trace, Dispatch}
+    )
+
+    held
+  end
+
+  for change <- [:rotated, :revoked] do
+    test "A's poll held open before its credential was #{change} is granted nothing", ctx do
+      :ok = stop_supervised(Dispatch)
+      L.start_dispatch(ctx.clock, poll_wait: 25_000)
+      held = held_open(ctx, @old)
+
+      case unquote(change) do
+        :rotated ->
+          rotate(ctx)
+
+        :revoked ->
+          machinery(%{"credential_sha256" => sha(@new), "bus_credential_sha256" => @bus_new})
+          :ok = Registered.refresh(ctx.table)
+      end
+
+      # Work becomes ready while A's poll is held: Dispatch checks A's credential again.
+      L.supervised_task("B-1", "ada")
+      Dispatch.ready("TK-B-1-1")
+      L.advance(ctx, 25)
+      assert {200, %{"leases" => []}} = Task.await(held)
+
+      # B's poll is granted it.
+      assert {200, %{"leases" => [%{"lease_id" => _}]}} = poll(ctx, @new, [], @slot)
+    end
+  end
+
   test "retiring (or revoking) the previous digests refuses A at once, live lease or not",
        ctx do
     lease = granted(ctx, @old, "B-1")

@@ -210,7 +210,7 @@ defmodule AtlasFlow.Backend.Router do
     with :ok <- length_fits(conn, limit),
          {:ok, body, conn} <- read_json(conn, limit),
          {:ok, input} <- input(capability, body, params) do
-      input = standing(capability, input, conn.assigns[:standing])
+      input = credential(capability, input, conn.assigns[:credential])
       answer = apply(opts.source, capability, [client, input, opts.source_opts])
       answer(conn, capability, Codec.outcome(capability, answer))
     else
@@ -219,10 +219,13 @@ defmodule AtlasFlow.Backend.Router do
     end
   end
 
-  # A poll with a replaced credential not yet retired (the listener's `:standing`): Dispatch
-  # renews and settles what it holds, and grants it nothing. Set here, never by the request.
-  defp standing(:poll, input, :previous), do: Map.put(input, "previous_credential", true)
-  defp standing(_capability, input, _standing), do: input
+  # A poll with a registered credential carries its sha256 (the listener's `:credential`),
+  # which Dispatch checks when it grants work: a replaced or revoked one gets none. Set here,
+  # never by the request.
+  defp credential(:poll, input, sha) when is_binary(sha),
+    do: Map.put(input, "credential_sha256", sha)
+
+  defp credential(_capability, input, _sha), do: input
 
   defp input(capability, body, params) do
     case Codec.input(capability, body, params) do
