@@ -79,7 +79,12 @@ if config_env() != :test do
               end
             )
           ),
-        "fields" => ["credential_sha256", "bus_credential_sha256"],
+        "fields" => [
+          "credential_sha256",
+          "bus_credential_sha256",
+          "previous_credential_sha256",
+          "previous_bus_credential_sha256"
+        ],
         "reason" =>
           "the core secret admits this machine: a registered credential would never be " <>
             "admitted, and installing it would replace the Mac's working token. Move it out " <>

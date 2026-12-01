@@ -1,8 +1,8 @@
 defmodule AtlasAgent.RuntimeInstallTest do
   # IS-Atlas-116: `atlas runtime install` makes the machinery by name, links its supervisor
-  # and registers only the sha256 of a credential made here, then prints the install
-  # command of the release (install-macos.sh), the credential in its environment and never
-  # in a process's arguments.
+  # and registers only the sha256 of two credentials made here (the work source's and the
+  # Bus link's), then prints the install command of the release (install-macos.sh), the
+  # credentials in its environment and never in a process's arguments.
   use ExUnit.Case, async: false
 
   alias AtlasAgent.RuntimeInstall
@@ -10,14 +10,15 @@ defmodule AtlasAgent.RuntimeInstallTest do
   @base ~w(--machine new-mac --workers dev1,dev2 --for ada --build master-0123456789ab
            --source https://flow.example.ts.net:7596)
   @tailnet ~w(--bus-host atlas-prod.example.ts.net --bus-port 7594)
-  @fly ~w(--fly-app eyra-atlas --fly-remote-port 7594)
-  @args @base ++ @tailnet ++ ~w(--infisical-project-id p-1)
+  @args @base ++ @tailnet
+  @now ~U[2026-12-01 12:00:00Z]
 
   defmodule Api do
     @moduledoc """
     Control, as far as the command uses it: what was asked goes to the test. `existing`:
-    the machineries there, each with its stored digest; `answer`: what a write gets
-    (`:ok`, `:refused` (the set), `:lost`; `{:lost_on, :put | :set}` loses only that one).
+    the machineries there, each with its stored digests (a string: the same for both);
+    `answer`: what a write gets (`:ok`, `:refused` (the set), `:lost`; `{:lost_on, :put |
+    :set}` loses only that one).
     """
     def exists(%{test: test, existing: existing}, "machinery", key) do
       send(test, {:exists, key})
@@ -34,16 +35,29 @@ defmodule AtlasAgent.RuntimeInstallTest do
       answer(client, :put, {:ok, values["name"]})
     end
 
+    def change_form(%{existing: existing}, key) do
+      stored = existing[key] || ""
+
+      {:ok,
+       %{
+         "inputs" => [
+           %{"name" => "credential_sha256", "value" => stored},
+           %{"name" => "bus_credential_sha256", "value" => stored <> "-bus"}
+         ]
+       }}
+    end
+
     def set(client, key, values, cause), do: set(client, key, values, cause, %{})
 
     # The form shows what a concurrent writer stored meanwhile (`stored_meanwhile`).
     def set(%{test: test} = client, key, values, _cause, expect) do
       send(test, {:set, key, values, expect})
+      stored = client[:stored_meanwhile] || client.existing[key] || ""
 
-      shown = %{
-        "credential_sha256" => client[:stored_meanwhile] || "",
-        "bus_credential_sha256" => client[:stored_meanwhile] || ""
-      }
+      shown =
+        if stored == "",
+          do: %{"credential_sha256" => "", "bus_credential_sha256" => ""},
+          else: %{"credential_sha256" => stored, "bus_credential_sha256" => stored <> "-bus"}
 
       if Enum.all?(expect, fn {name, value} -> shown[name] == value end),
         do: answer(client, :set, {:ok, key}),
@@ -76,7 +90,7 @@ defmodule AtlasAgent.RuntimeInstallTest do
   defp client(existing \\ %{}, answer \\ :ok, more \\ %{}),
     do: Map.merge(%{env: "prod", test: self(), existing: Map.new(existing), answer: answer}, more)
 
-  defp install(options, client), do: RuntimeInstall.run(options, client, Api)
+  defp install(options, client), do: RuntimeInstall.run(options, client, Api, fn -> @now end)
 
   defp token(made),
     do: Regex.run(~r/ATLAS_WORK_SOURCE_TOKEN='([^']+)'/, made["command"]) |> List.last()
@@ -92,31 +106,28 @@ defmodule AtlasAgent.RuntimeInstallTest do
     end
   end
 
+  defp options(extra \\ []),
+    do: with_as(nil, fn -> RuntimeInstall.options(@args ++ extra) end) |> elem(1)
+
   test "options: every one checked, the credential never one of them" do
     with_as(nil, fn ->
       assert {:ok, o} = RuntimeInstall.options(@args)
       assert o.machine == "new-mac" and o.workers == ["dev1", "dev2"] and o.for == "ada"
-      assert o.git == nil and o.fly == nil and o.bus == {"atlas-prod.example.ts.net", "7594"}
-      refute o.renew
+      assert o.git == nil and o.bus == {"atlas-prod.example.ts.net", "7594"}
+      refute o.renew or o.revoke
 
-      # Without a Fly proxy the Mac needs no Infisical identity; a Fly proxy does.
-      assert {:ok, %{infisical_project_id: nil}} = RuntimeInstall.options(@base ++ @tailnet)
-
-      assert {:error, "--fly-app needs --infisical-project-id" <> _} =
-               RuntimeInstall.options(@base ++ @fly)
-
-      assert {:ok, %{fly: {"eyra-atlas", "7594"}, bus: nil}} =
-               RuntimeInstall.options(@base ++ @fly ++ ~w(--infisical-project-id p-1))
-
-      # Exactly one route to the Bus, and never the Mac's loopback without a Fly proxy.
-      assert {:error, "the Bus needs a route" <> _} = RuntimeInstall.options(@base)
-
-      assert {:error, "one Bus route" <> _} =
-               RuntimeInstall.options(@args ++ @fly)
+      # The Bus only over the core's TLS edge: never without it, never to loopback.
+      assert {:error, "runtime install needs --bus-host and --bus-port" <> _} =
+               RuntimeInstall.options(@base)
 
       for host <- ["127.0.0.1", "localhost", "::1"] do
         assert {:error, "--bus-host is the core's TLS edge" <> _} =
                  RuntimeInstall.options(@base ++ ["--bus-host", host, "--bus-port", "7595"])
+      end
+
+      # No Fly proxy, no Infisical: a registered Bus token never goes over a plain route.
+      for extra <- [~w(--fly-app eyra-atlas), ~w(--infisical-project-id p-1)] do
+        assert {:error, "unknown option --" <> _} = RuntimeInstall.options(@args ++ extra)
       end
 
       assert {:error, "--bus-host and --bus-port go together"} =
@@ -144,10 +155,8 @@ defmodule AtlasAgent.RuntimeInstallTest do
                  end)
                )
 
-      assert {:error, "--fly-app and --fly-remote-port go together"} =
-               RuntimeInstall.options(
-                 @base ++ ~w(--infisical-project-id p-1 --fly-app eyra-atlas)
-               )
+      assert {:error, "--revoke-old goes only with --new-credential"} =
+               RuntimeInstall.options(@args ++ ["--revoke-old"])
 
       assert {:error, "unknown option --credential" <> _} =
                RuntimeInstall.options(@args ++ ["--credential", "x"])
@@ -161,13 +170,10 @@ defmodule AtlasAgent.RuntimeInstallTest do
     end)
   end
 
-  test "it makes the machinery by name, then links its supervisor and the credential's sha256" do
+  test "it makes the machinery by name, then links its supervisor and the credentials' sha256" do
     {:ok, o} =
       with_as(nil, fn ->
-        RuntimeInstall.options(
-          @base ++
-            ~w(--infisical-project-id p-1 --git https://code.example.ts.net:7597) ++ @fly
-        )
+        RuntimeInstall.options(@args ++ ~w(--git https://code.example.ts.net:7597))
       end)
 
     assert {:runtime_install, made} = install(o, client())
@@ -180,8 +186,9 @@ defmodule AtlasAgent.RuntimeInstallTest do
                        "runs_for" => "ada",
                        "credential_sha256" => sha,
                        "bus_credential_sha256" => bus_sha
-                     }, _}
+                     } = registered, _}
 
+    refute Map.has_key?(registered, "previous_credential_sha256")
     assert made["machinery"] == "new-mac"
 
     [_, credential] = Regex.run(~r/ATLAS_WORK_SOURCE_TOKEN='([^']+)'/, made["command"])
@@ -206,21 +213,21 @@ defmodule AtlasAgent.RuntimeInstallTest do
                "'--build' 'master-0123456789ab' " <>
                "'--environment' 'prod' '--machine' 'new-mac' '--workers' 'dev1,dev2' " <>
                "'--source-url' 'https://flow.example.ts.net:7596' " <>
-               "'--git-url' 'https://code.example.ts.net:7597' '--infisical-project-id' 'p-1' " <>
-               "'--fly-app' 'eyra-atlas' '--fly-remote-port' '7594'"
+               "'--git-url' 'https://code.example.ts.net:7597' " <>
+               "'--bus-host' 'atlas-prod.example.ts.net' '--bus-port' '7594'"
 
     [_, args] = String.split(zsh, " install-macos.sh ")
     refute args =~ credential
     refute args =~ bus
 
-    assert RuntimeInstall.text(made) =~ "\n #{made["command"]}\n"
-    assert RuntimeInstall.text(made) =~ "INFISICAL_UNIVERSAL_AUTH_CLIENT_ID"
+    text = RuntimeInstall.text(made)
+    assert text =~ "\n #{made["command"]}\n"
+    refute text =~ "INFISICAL"
+    assert text =~ "atlas set new-mac configuration=@policy.json"
+    refute text =~ "service stop"
   end
 
-  defp options(extra \\ []),
-    do: with_as(nil, fn -> RuntimeInstall.options(@args ++ extra) end) |> elem(1)
-
-  test "a plain install registers only over no digest: never one stored meanwhile" do
+  test "a plain install registers only over no digests: never ones stored meanwhile" do
     assert {:runtime_install, _} = install(options(), client())
 
     assert_received {:set, "new-mac", %{"credential_sha256" => _, "bus_credential_sha256" => _},
@@ -235,27 +242,65 @@ defmodule AtlasAgent.RuntimeInstallTest do
 
   test "a refused registration says so" do
     assert {:refused, [why | _]} = install(options(), client(%{}, :refused))
-    assert why == "this attempt did not register its credential on new-mac for ada"
+    assert why == "this attempt did not register its credentials on new-mac for ada"
   end
 
-  test "a machinery that is there is refused, unless it gets a new credential" do
+  test "new credentials keep the replaced ones admitted until the Runtime uses them, or 24 h" do
     assert {:refused, [why]} = install(options(), client(%{"new-mac" => "old"}))
     assert why =~ "--new-credential"
     refute_received {:put, _, _, _}
     refute_received {:set, _, _, _}
 
     assert {:runtime_install, made} =
-             install(options(~w(--new-credential --quiesced)), client(%{"new-mac" => "old"}))
+             install(options(["--new-credential"]), client(%{"new-mac" => "old"}))
 
     refute_received {:put, _, _, _}
-    # An explicit rotation: over whatever is stored.
-    assert_received {:set, "new-mac", %{"credential_sha256" => sha, "runs_for" => "ada"}, expect}
-    assert expect == %{}
-    assert RuntimeInstall.sha256(token(made)) == sha
+    # Over exactly the digests it read, which become the previous ones.
+    assert_received {:set, "new-mac", values, expect}
+    assert expect == %{"credential_sha256" => "old", "bus_credential_sha256" => "old-bus"}
+    assert values["previous_credential_sha256"] == "old"
+    assert values["previous_bus_credential_sha256"] == "old-bus"
+    assert values["previous_until"] == "2026-12-02T12:00:00Z"
+    assert RuntimeInstall.sha256(token(made)) == values["credential_sha256"]
+
+    # Changed meanwhile by another rotation: refused, nothing written over it.
+    assert {:refused, [_]} =
+             install(
+               options(["--new-credential"]),
+               client(%{"new-mac" => "old"}, :ok, %{stored_meanwhile: "newer"})
+             )
+
+    text = RuntimeInstall.text(made)
+    assert text =~ "given new credentials"
+    assert text =~ "stay admitted until the Runtime uses the new ones"
+    assert text =~ "atlas-runtime service stop"
+    assert text =~ "launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime"
+    assert text =~ "runtime_incarnation"
+    refute text =~ "drain"
+  end
+
+  test "--revoke-old turns the old credentials away at once, and says what that costs" do
+    assert {:runtime_install, made} =
+             install(options(~w(--new-credential --revoke-old)), client(%{"new-mac" => "old"}))
+
+    assert_received {:set, "new-mac", values, %{"credential_sha256" => "old"}}
+
+    assert Map.take(
+             values,
+             ~w(previous_credential_sha256 previous_bus_credential_sha256 previous_until)
+           ) ==
+             %{
+               "previous_credential_sha256" => "",
+               "previous_bus_credential_sha256" => "",
+               "previous_until" => ""
+             }
+
+    assert RuntimeInstall.text(made) =~ "refused from now on"
+    assert RuntimeInstall.text(made) =~ "cannot be"
   end
 
   test "Control or Facts not answering the read: nothing written, and it says so" do
-    for extra <- [[], ~w(--new-credential --quiesced)] do
+    for extra <- [[], ["--new-credential"]] do
       assert {:error, "cannot read new-mac, nothing written" <> _} =
                install(options(extra), client(%{"new-mac" => :unavailable}))
     end
@@ -268,67 +313,19 @@ defmodule AtlasAgent.RuntimeInstallTest do
     for {extra, existing, answer} <- [
           {[], %{}, {:lost_on, :put}},
           {[], %{}, {:lost_on, :set}},
-          {~w(--new-credential --quiesced), %{"new-mac" => "old"}, :lost}
+          {["--new-credential"], %{"new-mac" => "old"}, :lost}
         ] do
       assert {:error, why} = install(options(extra), client(existing, answer))
       assert why =~ "was lost"
-      assert why =~ "may or may not have been registered, and this one is not shown again"
-      # The recovery says to quiesce the Runtime first: a new credential revokes its own.
-      assert why =~ "--new-credential --quiesced"
-      assert why =~ "atlas-runtime service drain"
+      assert why =~ "may or may not have been registered, and these are not shown again"
+      assert why =~ "--new-credential"
       refute why =~ ~r/[A-Za-z0-9_-]{43}/
     end
 
     # Run again without --new-credential: the machinery is there, so it is refused: never an
     # implicit rotation.
     assert {:refused, [refusal]} = install(options(), client(%{"new-mac" => ""}))
-    assert refusal =~ "--new-credential --quiesced"
-    assert refusal =~ "atlas-runtime service drain"
-  end
-
-  test "a new credential only for a Runtime quiesced first: refused before anything is read or written" do
-    assert {:error, why} =
-             with_as(nil, fn -> RuntimeInstall.options(@args ++ ["--new-credential"]) end)
-
-    assert why =~ "--new-credential needs --quiesced; nothing read or written"
-    assert why =~ "atlas-runtime service drain"
-    assert why =~ "until no slot is busy"
-    refute_received {:exists, _}
-    refute_received {:set, _, _, _}
-
-    assert {:error, "--quiesced goes only with --new-credential"} =
-             with_as(nil, fn -> RuntimeInstall.options(@args ++ ["--quiesced"]) end)
-
-    assert RuntimeInstall.usage() =~ "--new-credential --quiesced"
-    assert RuntimeInstall.usage() =~ "atlas-runtime service drain"
-  end
-
-  test "after a new credential it says how to restart, check and resume the Runtime" do
-    assert {:runtime_install, made} =
-             install(options(~w(--new-credential --quiesced)), client(%{"new-mac" => "old"}))
-
-    text = RuntimeInstall.text(made)
-    assert text =~ "given a new credential"
-    assert text =~ "atlas-runtime service stop"
-    assert text =~ "launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime"
-    assert text =~ "atlas get new-mac"
-    assert text =~ "runtime_incarnation"
-    assert text =~ "atlas-runtime service resume"
-    assert text =~ "one that was drained before stays so"
-
-    # A first install says nothing of a restart.
-    assert {:runtime_install, first} = install(options(), client())
-    refute RuntimeInstall.text(first) =~ "service resume"
-    assert RuntimeInstall.text(first) =~ "atlas set new-mac configuration=@policy.json"
-  end
-
-  test "over the tailnet, with no Fly proxy: the Bus address given, no Infisical identity asked" do
-    args = @base ++ @tailnet
-    {:ok, o} = with_as(nil, fn -> RuntimeInstall.options(args) end)
-    assert {:runtime_install, made} = install(o, client())
-    assert made["command"] =~ "'--bus-host' 'atlas-prod.example.ts.net' '--bus-port' '7594'"
-    refute made["command"] =~ "--infisical-project-id"
-    refute RuntimeInstall.text(made) =~ "INFISICAL"
+    assert refusal =~ "--new-credential"
   end
 
   test "each command has its own credential" do

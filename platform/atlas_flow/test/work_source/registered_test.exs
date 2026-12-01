@@ -14,6 +14,8 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
   @token "token-of-the-new-mac"
   @sha Credentials.token_sha256(@token)
 
+  defp ms(iso), do: iso |> DateTime.from_iso8601() |> elem(1) |> DateTime.to_unix(:millisecond)
+
   defp machinery(key, values, links),
     do: %{"key" => key, "values" => values, "links" => links, "version" => 1}
 
@@ -90,7 +92,13 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
 
     :ok = Registered.refresh(name)
     raw = Base.decode16!(bus, case: :lower)
-    assert Registered.bus_digests(name) == %{"new-mac" => raw, "bus-only" => raw, "mini" => raw}
+
+    assert Registered.bus_digests(name) == %{
+             "new-mac" => [raw],
+             "bus-only" => [raw],
+             "mini" => [raw]
+           }
+
     assert Map.keys(Registered.credentials(name)) |> Enum.sort() == ["new-mac", "source-only"]
 
     # Cleared in Facts: gone at the next read.
@@ -110,7 +118,7 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
     Agent.update(agent, fn _ -> :down end)
     Agent.update(clock, &(&1 + 30_000))
     :ok = Registered.refresh(name)
-    assert Registered.bus_digests(name) == %{"new-mac" => raw}
+    assert Registered.bus_digests(name) == %{"new-mac" => [raw]}
     Agent.update(clock, &(&1 + 1))
     assert Registered.bus_digests(name) == %{}
   end
@@ -313,6 +321,93 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
 
       # Without the registered table only the secret's are admitted.
       assert poll(%{state | registered: nil}, @token).status == 401
+    end
+
+    test "a new credential overlaps the old one until the Runtime uses it, or until previous_until" do
+      new = "token-of-the-restarted-mac"
+      bus_old = Credentials.token_sha256("bus-old")
+      bus_new = Credentials.token_sha256("bus-new")
+
+      overlap = fn until ->
+        [
+          machinery(
+            "new-mac",
+            %{
+              "credential_sha256" => Credentials.token_sha256(new),
+              "bus_credential_sha256" => bus_new,
+              "previous_credential_sha256" => @sha,
+              "previous_bus_credential_sha256" => bus_old,
+              "previous_until" => until
+            },
+            %{"runs_for" => ["ada"]}
+          )
+        ]
+      end
+
+      {:ok, agent} = Agent.start_link(fn -> overlap.("2026-12-02T12:00:00Z") end)
+      {:ok, wall} = Agent.start_link(fn -> ms("2026-12-01T12:00:00Z") end)
+      name = :"registered-#{System.unique_integer([:positive])}"
+
+      start_supervised!(
+        {Registered,
+         name: name,
+         read: facts_read(agent),
+         ttl: 3_600_000,
+         wall: fn -> Agent.get(wall, & &1) end,
+         endpoint: nil}
+      )
+
+      :ok = Registered.refresh(name)
+      router = Router.init(source: Source, source_opts: [test: self()])
+      state = %{credentials: %{}, registered: name, router: router}
+      raw = &Base.decode16!(&1, case: :lower)
+
+      # The running Runtime still holds the old ones: admitted, for Flow, Code and the Bus.
+      poll(state, @token)
+      assert_received {:poll, {"new-mac", "ada"}}
+
+      assert Registered.runtime_digests(name)["new-mac"] |> Enum.sort() ==
+               Enum.sort([raw.(Credentials.token_sha256(new)), raw.(@sha)])
+
+      assert Registered.bus_digests(name)["new-mac"] |> Enum.sort() ==
+               Enum.sort([raw.(bus_new), raw.(bus_old)])
+
+      # The restarted one polls with the new credential: the handoff, after which the old
+      # ones are refused everywhere.
+      poll(state, new)
+      assert_received {:poll, {"new-mac", "ada"}}
+      assert poll(state, @token).status == 401
+      refute_received {:poll, _}
+      assert Registered.runtime_digests(name)["new-mac"] == [raw.(Credentials.token_sha256(new))]
+      assert Registered.bus_digests(name)["new-mac"] == [raw.(bus_new)]
+
+      # Without a handoff the old ones end at previous_until.
+      other = :"registered-#{System.unique_integer([:positive])}"
+      Agent.update(agent, fn _ -> overlap.("2026-12-02T12:00:00Z") end)
+
+      start_supervised!(
+        {Registered,
+         name: other,
+         read: facts_read(agent),
+         ttl: 3_600_000,
+         wall: fn -> Agent.get(wall, & &1) end,
+         endpoint: nil},
+        id: other
+      )
+
+      :ok = Registered.refresh(other)
+      state = %{state | registered: other}
+      poll(state, @token)
+      assert_received {:poll, {"new-mac", "ada"}}
+      Agent.update(wall, fn _ -> ms("2026-12-02T12:00:00Z") end)
+      assert poll(state, @token).status == 401
+      assert Registered.bus_digests(other)["new-mac"] == [raw.(bus_new)]
+
+      # A malformed or absent previous_until is no overlap.
+      Agent.update(agent, fn _ -> overlap.("tomorrow") end)
+      Agent.update(wall, fn _ -> ms("2026-12-01T12:00:00Z") end)
+      :ok = Registered.refresh(other)
+      assert poll(state, @token).status == 401
     end
 
     test "a registration for a Runtime id the secret names is never taken" do

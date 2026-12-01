@@ -29,8 +29,10 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
   `machine` is this service's own dedicated machine name, never one another Bus client uses;
   `workers` lists the local worker IDs that are reported (each must be a Server agent), and
   other workers run as before without any Facts write. `token_file` names a regular file in
-  the Runtime home, owned by the home's owner and readable by nobody else. The token goes
-  only to the Bus link: never to native agents, status, history or this module's messages.
+  the Runtime home, or (absolute) in the Runtime's credential root `~/.config/atlas-runtime`
+  (`:credential_root`), which every worker profile of every Runtime home denies; owned by
+  its folder's owner and readable by nobody else. The token goes only to the Bus link:
+  never to native agents, status, history or this module's messages.
   """
   use GenServer
 
@@ -123,46 +125,48 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
     tls
   end
 
-  # Inside the home, no symbolic link on the way, a regular file only its owner can read.
+  # Inside the home (or the credential root), no symbolic link on the way, a regular file
+  # only its owner can read.
   defp token!(dir, file) do
-    home = Path.expand(dir)
-
     if not is_binary(file) or file == "",
       do: invalid!("token_file must name a file in the Runtime home")
+
+    root = credential_root()
+
+    home =
+      if Path.type(file) == :absolute and inside?(Path.expand(file), root),
+        do: root,
+        else: Path.expand(dir)
 
     path = Path.expand(file, home)
     relative = Path.relative_to(path, home)
 
     if relative == path or relative == "." or String.starts_with?(relative, "../"),
-      do: invalid!("token_file must lie inside the Runtime home")
+      do: invalid!("token_file must lie inside the Runtime home or #{root}")
 
-    owner =
-      case File.stat(home) do
-        {:ok, %File.Stat{uid: uid}} ->
-          uid
-
-        {:error, reason} ->
-          invalid!("cannot read the Runtime home: #{:file.format_error(reason)}")
-      end
-
+    owner = owner!(home)
     steps = Enum.scan(Path.split(relative), home, &Path.join(&2, &1))
+    for step <- steps, do: step!(step, step == path, owner)
+    read_token!(path)
+  end
 
-    for {step, last?} <- Enum.zip(steps, Enum.map(steps, &(&1 == path))) do
-      case File.lstat(step) do
-        {:ok, %File.Stat{type: :directory}} when not last? ->
-          :ok
-
-        {:ok, %File.Stat{type: :regular} = stat} when last? ->
-          owner_only!(stat, owner)
-
-        {:ok, _} ->
-          invalid!("token_file must be a regular file, with no symbolic link on its path")
-
-        {:error, reason} ->
-          invalid!("cannot read token_file: #{:file.format_error(reason)}")
-      end
+  defp owner!(home) do
+    case File.stat(home) do
+      {:ok, %File.Stat{uid: uid}} -> uid
+      {:error, reason} -> invalid!("cannot read the Runtime home: #{:file.format_error(reason)}")
     end
+  end
 
+  defp step!(step, last?, owner) do
+    case File.lstat(step) do
+      {:ok, %File.Stat{type: :directory}} when not last? -> :ok
+      {:ok, %File.Stat{type: :regular} = stat} when last? -> owner_only!(stat, owner)
+      {:ok, _} -> invalid!("token_file must be a regular file, with no symbolic link on its path")
+      {:error, reason} -> invalid!("cannot read token_file: #{:file.format_error(reason)}")
+    end
+  end
+
+  defp read_token!(path) do
     token =
       case File.read(path) do
         {:ok, bytes} -> String.trim(bytes)
@@ -172,6 +176,14 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
     if token == "", do: invalid!("token_file is empty")
     token
   end
+
+  @doc "The Runtime's credential root, which every worker profile denies (~/.config/atlas-runtime)."
+  def credential_root do
+    Application.get_env(:atlas_runtime, :credential_root) ||
+      Path.join(System.user_home!(), ".config/atlas-runtime")
+  end
+
+  defp inside?(path, root), do: String.starts_with?(path, Path.expand(root) <> "/")
 
   defp owner_only!(%File.Stat{uid: uid, mode: mode, size: size}, owner) do
     if uid != owner, do: invalid!("token_file must belong to the Runtime home's owner")

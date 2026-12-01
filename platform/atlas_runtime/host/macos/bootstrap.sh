@@ -12,8 +12,9 @@
 #                                               RUNTIME_HOME/sources/SOURCE/token (0600)
 #   ATLAS_BUS_TOKEN                             the token the core's Bus link admits this
 #                                               machine with (registered through Control);
-#                                               stored as RUNTIME_HOME/server.token (0600),
-#                                               beside the source credential
+#                                               stored as ~/.config/atlas-runtime/bus.token
+#                                               (0600), which every worker profile denies;
+#                                               only over the TLS route (--bus-host)
 #   INFISICAL_UNIVERSAL_AUTH_CLIENT_ID/_SECRET  this machine's Infisical identity, only with
 #                                               --infisical-project-id (a Fly proxy's token,
 #                                               or a Bus token of the core secret); stored in
@@ -160,18 +161,25 @@ elif [[ ! -f $H/$TOKEN_FILE ]]; then
 fi
 # The Bus token registered through Control, kept as the source credential is; without one
 # (nor kept from an earlier install), the core secret's, which start.sh takes from Infisical.
+# It is kept in the credential root (~/.config/atlas-runtime), which every worker profile of
+# every Runtime home denies, and it only ever goes over TLS: never to a Fly proxy on loopback,
+# where whatever listens first would get it.
 REGISTERED=
+BUS_TOKEN=$C/bus.token
 if [[ -n ${ATLAS_BUS_TOKEN:-} ]]; then
   [[ $ATLAS_BUS_TOKEN =~ '^[A-Za-z0-9._~+/=-]+$' ]] || die "ATLAS_BUS_TOKEN holds characters a token does not"
+  [[ -n $BUS_TLS ]] || die "a registered Bus token goes only over TLS: --bus-host the core's TLS edge (its tailnet name), no --fly-app"
   REGISTERED=1
-  if [[ ! -f $H/server.token || $(<$H/server.token) != $ATLAS_BUS_TOKEN ]] && act "write $H/server.token"; then
-    (umask 077; print -rn -- $ATLAS_BUS_TOKEN > $H/server.token.tmp); mv $H/server.token.tmp $H/server.token
+  if [[ ! -f $BUS_TOKEN || $(<$BUS_TOKEN) != $ATLAS_BUS_TOKEN ]] && act "write $BUS_TOKEN"; then
+    mkdir -p -m 700 $C
+    (umask 077; print -rn -- $ATLAS_BUS_TOKEN > $BUS_TOKEN.tmp); mv $BUS_TOKEN.tmp $BUS_TOKEN
     NEW_CREDENTIAL=1
   fi
-elif [[ -f $H/server.token && $(/usr/bin/plutil -extract bus.registered raw -o - $C/machine.json 2>/dev/null) == true ]]; then
+elif [[ -f $BUS_TOKEN && $(/usr/bin/plutil -extract bus.registered raw -o - $C/machine.json 2>/dev/null) == true ]]; then
+  [[ -n $BUS_TLS ]] || die "a registered Bus token goes only over TLS: --bus-host the core's TLS edge (its tailnet name), no --fly-app"
   REGISTERED=1
 elif [[ -z $INFISICAL ]]; then
-  [[ -n $DRY ]] && note "would need ATLAS_BUS_TOKEN: no $H/server.token yet" || die "set ATLAS_BUS_TOKEN (no $H/server.token yet, and no Infisical for the core secret's)"
+  [[ -n $DRY ]] && note "would need ATLAS_BUS_TOKEN: no $BUS_TOKEN yet" || die "set ATLAS_BUS_TOKEN (no $BUS_TOKEN yet, and no Infisical for the core secret's)"
 fi
 json_list() { local out= w; for w in "$@"; do out+="${out:+,}\"$w\""; done; print -r -- "[$out]" }
 if [[ ! -f $H/policy.json ]] && act "write the first policy.json (version 1, source $SOURCE; Control's configuration replaces it)"; then
@@ -234,7 +242,7 @@ if ! grep -q 'ATLAS_RUNTIME_HOME' $HOME/.zshenv 2>/dev/null && act "add ATLAS_RU
 fi
 
 if [[ -n ${NEW_CREDENTIAL:-} ]] && ATLAS_RUNTIME_HOME=$H $BIN service status >/dev/null 2>&1; then
-  note "the running Runtime keeps its old credential until it is restarted: atlas-runtime service stop, then launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime; once Control's runtime_incarnation (atlas get ${O[machine]}) is the one atlas-runtime service status shows, atlas-runtime service resume if you drained it for this (a drain lasts across a restart)"
+  note "the running Runtime keeps its old credentials until it is restarted; they stay admitted until it polls with the new ones (at most 24 h): restart it within that time with atlas-runtime service stop, then launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime"
 fi
 
 # 4. The launch agents, from the release's install.sh.

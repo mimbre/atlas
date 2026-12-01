@@ -63,13 +63,21 @@ import json,sys
 p=json.load(open(sys.argv[1])).get("code",{}).get("git_port")
 print(p if type(p) is int and 1 <= p <= 65535 else "")
 ' "$settings")" || fail "cannot read the Code Git settings"
-# The Bus link's port for Runtimes, when the settings give one: a Runtime's link reaches it
-# over TLS here (AtlasBus.Link.Client), never in the clear over the tailnet.
-bus_port="$(python3 -c '
+# The Bus link's port for Runtimes, served over TLS here (AtlasBus.Link.Client) only when
+# ATLAS_CONTROL_TAILSCALE_BUS=1: a separate exposure decision from Control's (IS-Atlas-116),
+# off by default, so turning Control's tailnet ingress on never opens the Bus with it.
+case "${ATLAS_CONTROL_TAILSCALE_BUS:-0}" in
+  0) bus_port="" ;;
+  1)
+    bus_port="$(python3 -c '
 import json,sys
 p=(json.load(open(sys.argv[1])).get("bus_link") or {}).get("port")
 print(p if type(p) is int and 1 <= p <= 65535 else "")
 ' "$settings")" || fail "cannot read the Bus link settings"
+    [ -n "$bus_port" ] || fail "ATLAS_CONTROL_TAILSCALE_BUS=1 but the settings have no bus_link port"
+    ;;
+  *) fail "ATLAS_CONTROL_TAILSCALE_BUS must be 0 or 1" ;;
+esac
 hostname="${ATLAS_CONTROL_TS_HOSTNAME:-atlas-$ATLAS_ENV}"
 tls_port="${ATLAS_CONTROL_TLS_PORT:-443}"
 [[ "$tls_port" =~ ^[0-9]{1,5}$ ]] || fail "invalid TLS port"

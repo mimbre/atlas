@@ -136,15 +136,18 @@ defmodule AtlasFlow.Backend.Listener do
   defp lookup(credentials, registered, token) do
     case Credentials.lookup(credentials, token) do
       :unauthenticated when is_atom(registered) and registered != nil ->
-        registered
-        |> Registered.credentials()
-        |> Map.drop(Map.keys(credentials))
-        |> Credentials.lookup(token)
+        registered |> Registered.lookup(token) |> unless_secret(credentials)
 
       found ->
         found
     end
   end
+
+  # A registration for a Runtime id the secret names is never taken: the secret wins.
+  defp unless_secret({:ok, {runtime, _holder}} = found, credentials),
+    do: if(Map.has_key?(credentials, runtime), do: :unauthenticated, else: found)
+
+  defp unless_secret(other, _credentials), do: other
 
   defp bearer(conn) do
     with [value] <- Plug.Conn.get_req_header(conn, "authorization"),

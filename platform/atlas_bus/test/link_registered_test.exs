@@ -10,7 +10,7 @@ defmodule AtlasBus.LinkRegisteredTest do
 
   setup do
     Application.put_env(:atlas_bus, :environment, "test")
-    {:ok, digests} = Agent.start_link(fn -> %{"new-mac" => sha(@token)} end)
+    {:ok, digests} = Agent.start_link(fn -> %{"new-mac" => [sha(@token)]} end)
 
     start_supervised!(
       {Link.Server,
@@ -80,11 +80,30 @@ defmodule AtlasBus.LinkRegisteredTest do
     assert refused?(port, "new-mac", "")
   end
 
+  test "during an overlap the replaced token still links, until the handoff ends it", %{
+    port: port,
+    digests: digests
+  } do
+    Agent.update(digests, fn _ -> %{"new-mac" => [sha("the-next-token"), sha(@token)]} end)
+    s = connect(port, "new-mac", @token)
+    assert recv(s)["op"] == "welcome"
+    t = connect(port, "new-mac", "the-next-token")
+    assert recv(t)["op"] == "welcome"
+
+    # The handoff: only the new one is registered now; the old link is revoked, the new stays.
+    Agent.update(digests, fn _ -> %{"new-mac" => [sha("the-next-token")]} end)
+    assert recv(s) == %{"op" => "refused", "reason" => "revoked"}
+    attach(t, "runtime@new-mac")
+    Stream.repeatedly(fn -> attached?("runtime@new-mac") end) |> Enum.find(& &1)
+    :gen_tcp.close(s)
+    :gen_tcp.close(t)
+  end
+
   test "the core secret wins: a machine it names is never admitted by a registered token", %{
     port: port,
     digests: digests
   } do
-    Agent.update(digests, &Map.put(&1, "laptop", sha(@token)))
+    Agent.update(digests, &Map.put(&1, "laptop", [sha(@token)]))
     assert refused?(port, "laptop", @token)
 
     s = connect(port, "laptop", @secret)
@@ -98,11 +117,11 @@ defmodule AtlasBus.LinkRegisteredTest do
   } do
     for change <- [
           &Map.delete(&1, "new-mac"),
-          &Map.put(&1, "new-mac", sha("the-next-token")),
+          &Map.put(&1, "new-mac", [sha("the-next-token")]),
           fn _ -> :not_a_map end,
           fn _ -> :raise end
         ] do
-      Agent.update(digests, fn _ -> %{"new-mac" => sha(@token)} end)
+      Agent.update(digests, fn _ -> %{"new-mac" => [sha(@token)]} end)
       s = connect(port, "new-mac", @token)
       assert recv(s)["op"] == "welcome"
       attach(s, "runtime@new-mac")

@@ -343,6 +343,34 @@ defmodule AtlasRuntime.ServerLifecycleTest do
       refute error.message =~ "secret-link-token"
     end
 
+    # Or in the credential root every worker profile denies, by its absolute path.
+    root = Path.join(System.tmp_dir!(), "asl-root-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(root)
+    on_exit(fn -> File.rm_rf(root) end)
+    File.chmod!(root, 0o700)
+    Application.put_env(:atlas_runtime, :credential_root, root)
+    on_exit(fn -> Application.delete_env(:atlas_runtime, :credential_root) end)
+    rooted = Path.join(root, "bus.token")
+    File.write!(rooted, "rooted-link-token")
+    File.chmod!(rooted, 0o600)
+    write.(%{good | "token_file" => rooted})
+    assert Lifecycle.load!(dir).token == "rooted-link-token"
+    File.ln_s!(outside, Path.join(root, "linked.token"))
+
+    for {file, why} <- [
+          {Path.join(root, "linked.token"), "no symbolic link"},
+          {Path.join(root, "../outside.token"), "inside the Runtime home or"},
+          {outside, "inside the Runtime home or"}
+        ] do
+      write.(%{good | "token_file" => file})
+      error = assert_raise RuntimeError, fn -> Lifecycle.load!(dir) end
+      assert error.message =~ why
+    end
+
+    File.chmod!(rooted, 0o644)
+    write.(%{good | "token_file" => rooted})
+    assert_raise RuntimeError, ~r/readable by its owner only/, fn -> Lifecycle.load!(dir) end
+
     File.chmod!(token, 0o640)
     write.(good)
     assert_raise RuntimeError, ~r/readable by its owner only/, fn -> Lifecycle.load!(dir) end

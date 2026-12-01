@@ -186,8 +186,26 @@ class StartupTest(unittest.TestCase):
             {'env':'test','control':{'host':'::','port':self.port},'bus_link':{'host':'::','port':bus}}))
         return bus
 
+    def test_bus_link_is_not_served_without_its_own_switch(self):
+        # Prod turns Control's tailnet ingress on and has a bus_link: that alone never opens the Bus.
+        bus = self.bus_settings()
+        self.start()
+        self.until(lambda: any('serve' in e['args'] and '--tls-terminated-tcp=443' in e['args'] for e in self.events()))
+        self.until(lambda: 'ready' in (self.base/'output').read_text() or len(self.events()) > 4)
+        self.stop()
+        self.assertFalse(any(f'--tls-terminated-tcp={bus}' in e['args'] for e in self.events()))
+        self.assert_clean()
+
+    def test_bus_switch_must_be_0_or_1(self):
+        self.bus_settings()
+        self.env['ATLAS_CONTROL_TAILSCALE_BUS']='yes'
+        self.assertNotEqual(self.start().wait(timeout=8), 0)
+        self.assertIn('ATLAS_CONTROL_TAILSCALE_BUS must be 0 or 1', (self.base/'output').read_text())
+        self.assert_clean()
+
     def test_bus_link_is_served_over_tls_only_and_supervised(self):
         bus = self.bus_settings()
+        self.env['ATLAS_CONTROL_TAILSCALE_BUS']='1'
         self.start()
         self.until(lambda: any(f'--tls-terminated-tcp={bus}' in e['args'] for e in self.events()))
         route = next(e for e in self.events() if f'--tls-terminated-tcp={bus}' in e['args'])
@@ -200,6 +218,7 @@ class StartupTest(unittest.TestCase):
 
     def test_bus_serve_failure_stops_owned_core_and_daemon(self):
         bus = self.bus_settings()
+        self.env['ATLAS_CONTROL_TAILSCALE_BUS']='1'
         self.env['FAIL_BUS_SERVE']=str(bus)
         self.assertNotEqual(self.start().wait(timeout=8), 0)
         self.assertIn('Bus link Serve exited', (self.base/'output').read_text())

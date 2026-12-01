@@ -38,6 +38,16 @@ defmodule AtlasFlow.WorkSource.Registered do
   `exclude` (Runtime ids), `read` (a `Talk.read/2`-like function, for tests), `clock` (ms,
   default `System.monotonic_time(:millisecond)`, for tests) and `endpoint` (default
   `flow/registered`; nil attaches none, for tests). `refresh/1` reads at once, for tests.
+
+  **A new credential overlaps the old one** (`previous_credential_sha256`,
+  `previous_bus_credential_sha256`, `previous_until`, written with the new digests by
+  `atlas runtime install --new-credential`): the replaced credentials stay admitted, for Flow,
+  Code and the Bus, so the running Runtime renews, uploads and reports what it holds, until
+  the handoff: the first request the work source admits with the new credential (the
+  restarted Runtime polls with it), after which only the new one is; or until
+  `previous_until` (wall clock, `wall:` option) passes. The handoff is kept in this table:
+  after a core restart the previous ones are admitted again until the next request with the
+  new one, never past `previous_until`.
   """
   use GenServer
 
@@ -47,6 +57,9 @@ defmodule AtlasFlow.WorkSource.Registered do
   @kind "machinery"
   @sha "credential_sha256"
   @bus_sha "bus_credential_sha256"
+  @previous "previous_credential_sha256"
+  @previous_bus "previous_bus_credential_sha256"
+  @until "previous_until"
   @holder "runs_for"
   @ttl 10_000
   @max_age 30_000
@@ -62,7 +75,8 @@ defmodule AtlasFlow.WorkSource.Registered do
   def init(opts) do
     table = :ets.new(Keyword.fetch!(opts, :name), [:named_table, :public, read_concurrency: true])
     clock = Keyword.get(opts, :clock, &now/0)
-    :ets.insert(table, {:settings, clock, Keyword.get(opts, :max_age, @max_age)})
+    wall = Keyword.get(opts, :wall, fn -> System.os_time(:millisecond) end)
+    :ets.insert(table, {:settings, clock, Keyword.get(opts, :max_age, @max_age), wall})
 
     case Keyword.get(opts, :endpoint, @endpoint) do
       nil -> :ok
@@ -110,6 +124,7 @@ defmodule AtlasFlow.WorkSource.Registered do
       # The Bus has its own secret, which wins in the link server: the work source's static
       # Runtime ids say nothing about a machine's Bus link.
       :ets.insert(state.table, {:bus, bus_from_facts(facts), at})
+      :ets.insert(state.table, {:previous, previous_from_facts(facts), at})
     end
 
     state
@@ -132,12 +147,84 @@ defmodule AtlasFlow.WorkSource.Registered do
   The registered Bus link digests, `%{machine => raw 32-byte sha256}`, under the rules of
   `credentials/1`: `%{}` when stale, before the first read, or without the table.
   """
-  @spec bus_digests(atom()) :: %{String.t() => binary()}
-  def bus_digests(name \\ __MODULE__),
-    do: Map.new(fresh(name, :bus), fn {key, sha} -> {key, Base.decode16!(sha, case: :lower)} end)
+  @spec bus_digests(atom()) :: %{String.t() => [binary()]}
+  def bus_digests(name \\ __MODULE__) do
+    Map.new(fresh(name, :bus), fn {machine, sha} ->
+      {machine, raw([sha | List.wrap(overlap(name, machine)[:previous_bus_sha256])])}
+    end)
+  end
+
+  @doc """
+  The digests each registered Runtime is admitted with, `%{runtime_id => [raw sha256]}`:
+  its credential, and during an overlap the one it replaced (Code's Git endpoint).
+  """
+  @spec runtime_digests(atom()) :: %{String.t() => [binary()]}
+  def runtime_digests(name \\ __MODULE__) do
+    Map.new(credentials(name), fn {runtime, %{token_sha256: sha}} ->
+      {runtime, raw([sha | List.wrap(overlap(name, runtime)[:previous_sha256])])}
+    end)
+  end
+
+  @doc """
+  The client a registered bearer token stands for (`Credentials.lookup/2`): its current
+  credential, which completes a pending handoff, or, during an overlap, the one it replaced.
+  """
+  @spec lookup(atom(), term()) :: {:ok, Credentials.client()} | :unauthenticated
+  def lookup(name \\ __MODULE__, token) do
+    credentials = credentials(name)
+
+    case Credentials.lookup(credentials, token) do
+      {:ok, {runtime, _holder}} = found ->
+        handed_off(name, runtime, credentials[runtime].token_sha256)
+        found
+
+      :unauthenticated ->
+        name |> previous_credentials(credentials) |> Credentials.lookup(token)
+    end
+  end
+
+  # The credentials the replaced ones still stand for, during an overlap.
+  defp previous_credentials(name, credentials) do
+    for {runtime, entry} <- credentials,
+        %{previous_sha256: sha} <- [overlap(name, runtime)],
+        into: %{},
+        do: {runtime, %{entry | token_sha256: sha}}
+  end
+
+  # The handoff: once the new credential is used, the one it replaced no longer is.
+  defp handed_off(name, runtime, sha) do
+    if overlap(name, runtime) != %{}, do: :ets.insert(name, {{:handed_off, runtime}, sha})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  # The previous credentials of `runtime` still admitted: before `previous_until` and
+  # before the handoff to its current credential. `%{}` when none.
+  defp overlap(name, runtime) do
+    with [{:settings, _clock, _max_age, wall}] <- :ets.lookup(name, :settings),
+         %{until: until} = previous <- fresh(name, :previous)[runtime],
+         true <- wall.() < until,
+         false <- handed_off?(name, runtime) do
+      Map.delete(previous, :until)
+    else
+      _ -> %{}
+    end
+  rescue
+    ArgumentError -> %{}
+  end
+
+  defp handed_off?(name, runtime) do
+    current = (fresh(name, :credentials)[runtime] || %{})[:token_sha256]
+
+    current != nil and
+      :ets.lookup(name, {:handed_off, runtime}) == [{{:handed_off, runtime}, current}]
+  end
+
+  defp raw(shas), do: Enum.map(shas, &Base.decode16!(&1, case: :lower))
 
   defp fresh(name, tag) do
-    with [{:settings, clock, max_age}] <- :ets.lookup(name, :settings),
+    with [{:settings, clock, max_age, _wall}] <- :ets.lookup(name, :settings),
          [{^tag, values, read_at}] <- :ets.lookup(name, tag),
          true <- clock.() - read_at <= max_age do
       values
@@ -150,10 +237,8 @@ defmodule AtlasFlow.WorkSource.Registered do
 
   @doc "The registered token digests (raw 32 bytes), for Code's Git endpoint."
   @spec digests(atom()) :: [binary()]
-  def digests(name \\ __MODULE__) do
-    for {_runtime, %{token_sha256: sha}} <- credentials(name),
-        do: Base.decode16!(sha, case: :lower)
-  end
+  def digests(name \\ __MODULE__),
+    do: name |> runtime_digests() |> Map.values() |> List.flatten()
 
   @doc "The credentials the machinery facts `facts` (Facts' wire form) stand for."
   @spec from_facts([map()]) :: AtlasFlow.WorkSource.Credentials.t()
@@ -179,6 +264,31 @@ defmodule AtlasFlow.WorkSource.Registered do
         is_binary(holder) and holder != "",
         into: %{},
         do: {key, sha}
+  end
+
+  @doc """
+  The overlaps the machinery facts `facts` stand for, by key: `%{previous_sha256,
+  previous_bus_sha256, until}` (hex digests, `until` in Unix ms), for a fact whose
+  `previous_until` is an ISO 8601 time and that has a well-formed previous digest.
+  """
+  @spec previous_from_facts([map()]) :: %{String.t() => map()}
+  def previous_from_facts(facts) when is_list(facts) do
+    for %{"key" => key} = fact <- facts,
+        is_binary(key) and key != "",
+        values = fact["values"] || %{},
+        {:ok, until, _} <- [DateTime.from_iso8601(to_string(values[@until]))],
+        previous = digests_of(values),
+        previous != %{},
+        into: %{},
+        do: {key, Map.put(previous, :until, DateTime.to_unix(until, :millisecond))}
+  end
+
+  defp digests_of(values) do
+    for {field, name} <- [{@previous, :previous_sha256}, {@previous_bus, :previous_bus_sha256}],
+        sha = values[field],
+        is_binary(sha) and Regex.match?(@sha_pattern, sha),
+        into: %{},
+        do: {name, sha}
   end
 
   defp fetch(read) do

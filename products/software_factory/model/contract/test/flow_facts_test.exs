@@ -94,6 +94,7 @@ defmodule Model.FlowFactsTest do
     # IS-Atlas-116: the digest of its credential, and the build and incarnation it polls from.
     assert Enum.sort(Map.keys(entities["machinery"]["properties"])) ==
              ~w(applied_version bus_credential_sha256 configuration credential_sha256 name
+               previous_bus_credential_sha256 previous_credential_sha256 previous_until
                refused_reason refused_version runtime_build runtime_incarnation)
   end
 
@@ -209,12 +210,21 @@ defmodule Model.FlowFactsTest do
 
     held = %{"runs_for" => ["holder-1"]}
     # Unlinked, or handed to another: the old digest goes with the old supervisor.
-    cleared = %{"credential_sha256" => "", "bus_credential_sha256" => ""}
+    cleared = %{
+      "credential_sha256" => "",
+      "bus_credential_sha256" => "",
+      "previous_credential_sha256" => "",
+      "previous_bus_credential_sha256" => "",
+      "previous_until" => ""
+    }
+
     assert own.(held, %{}, %{"runs_for" => []}) == cleared
     assert own.(%{}, %{}, %{"runs_for" => ["holder-2"]}) == cleared
     # Linked together with fresh digests: those are kept.
     fresh = %{"credential_sha256" => "cd", "bus_credential_sha256" => "ef"}
-    assert own.(%{}, fresh, %{"runs_for" => ["holder-2"]}) == fresh
+
+    assert own.(%{}, fresh, %{"runs_for" => ["holder-2"]}) ==
+             Map.merge(cleared, fresh)
 
     # The same supervisor, or no link in the write: nothing cleared.
     assert own.(held, %{}, %{"runs_for" => ["holder-1"]}) == %{}
@@ -240,7 +250,10 @@ defmodule Model.FlowFactsTest do
       {"machinery", "configuration"},
       {"machinery", "name"},
       {"machinery", "credential_sha256"},
-      {"machinery", "bus_credential_sha256"}
+      {"machinery", "bus_credential_sha256"},
+      {"machinery", "previous_credential_sha256"},
+      {"machinery", "previous_bus_credential_sha256"},
+      {"machinery", "previous_until"}
     ]
 
     for {kind, name} <- by_hand,

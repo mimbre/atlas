@@ -1,11 +1,11 @@
 #!/bin/zsh
 # Run by launchd at login (com.mimbre.atlas-runtime): starts this Mac's standalone Runtime
-# with its Bus link, as configured in ~/.config/atlas-runtime/machine.json. The Bus token
-# is either the one registered through Control (`bus.registered`: kept in the Runtime home
-# as server.token, mode 600, beside the work source's sources/*/token), or the core
-# secret's (secret.sh, from Infisical), which exists on disk only between writing
-# server.token and the service having loaded it. The link goes over TLS (`bus.tls`, the
-# core's tailnet edge) or to this Mac's loopback (a Fly proxy), never in the clear elsewhere.
+# with its Bus link, as configured in ~/.config/atlas-runtime/machine.json. The Bus token is
+# kept in that folder, the credential root every worker profile of every Runtime home
+# denies, as bus.token (mode 600): the one registered through Control (`bus.registered`),
+# which goes only over TLS (`bus.tls`, the core's tailnet edge, verified by name); or the
+# core secret's, from Infisical (secret.sh), which is there only between writing it and the
+# service having loaded it, and goes to a Fly proxy on this Mac's loopback.
 set -e
 umask 077
 C=$HOME/.config/atlas-runtime
@@ -16,6 +16,7 @@ export ATLAS_RUNTIME_HOME=$(get runtime_home)
 H=$ATLAS_RUNTIME_HOME
 BUS_HOST=$(get bus.host)
 BUS_PORT=$(get bus.port)
+BUS_TOKEN=$C/bus.token
 TLS=; on bus.tls && TLS=',"tls":true'
 # After a reboot the network or the login keychain may not be ready yet: one try here; on a
 # failure this exits non-zero and launchd starts it again a minute later (KeepAlive
@@ -23,19 +24,20 @@ TLS=; on bus.tls && TLS=',"tls":true'
 # service started it exits 0 and launchd leaves it: a later `service stop`, drain or update
 # is never undone by launchd.
 if on bus.registered; then
-  [[ -s $H/server.token ]] || { echo "$(date '+%F %T') no $H/server.token: run the install command from Control again"; exit 1; }
+  [[ -n $TLS ]] || { echo "$(date '+%F %T') a registered Bus token goes only over TLS: bus.tls in machine.json"; exit 1; }
+  [[ -s $BUS_TOKEN ]] || { echo "$(date '+%F %T') no $BUS_TOKEN: run the install command from Control again"; exit 1; }
 else
-  trap 'rm -f $H/server.token' EXIT
+  trap 'rm -f $BUS_TOKEN' EXIT
   T=$($C/secret.sh ATLAS_BUS_LINK_TOKEN 2>/dev/null || true)
   [[ $T =~ '^[A-Za-z0-9._~+/=-]+$' ]] || { echo "$(date '+%F %T') no bus token yet; launchd tries again in a minute"; exit 75; }
-  printf "%s" "$T" > $H/server.token; chmod 600 $H/server.token; unset T
+  printf "%s" "$T" > $BUS_TOKEN; chmod 600 $BUS_TOKEN; unset T
 fi
 cat > $H/server.json <<J
-{"environment":"$(get environment)","host":"$BUS_HOST","port":$BUS_PORT,"machine":"$(get machine)","token_file":"server.token","workers":$(get workers json)$TLS}
+{"environment":"$(get environment)","host":"$BUS_HOST","port":$BUS_PORT,"machine":"$(get machine)","token_file":"$BUS_TOKEN","workers":$(get workers json)$TLS}
 J
 # The Bus tunnel (com.mimbre.atlas-fly-proxy) may still be opening: wait up to 60 s for it.
 for i in $(seq 1 60); do nc -z $BUS_HOST $BUS_PORT 2>/dev/null && break; sleep 1; done
 set +e
 atlas-runtime service start; rc=$?
-on bus.registered || rm -f $H/server.token
+on bus.registered || rm -f $BUS_TOKEN
 exit $rc

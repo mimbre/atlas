@@ -32,14 +32,17 @@ Flow's work source port, Code's Git port and the Bus link's port (`bus_link.port
 TLS-terminated the same way. The existing Fly Control listener/private path stays intact,
 and so does the Bus's Fly private path (`fly proxy` to `bus_link.port`).
 
-The Bus route (IS-Atlas-116) is what lets a Mac link over the tailnet without a Fly token:
-its link client sends its token only over TLS, verified against this node's certificate
-name, or in the clear to its own loopback (a Fly proxy). Observed read-only on
-2026-12-01, before this route: the core's userspace `tailscaled` hands a tailnet
-connection to a port Serve does not own to the core's own listener, so the link server
-(7594) and the plain Control port (7591) answered in the clear on the tailnet. Serve
-owning 7594 is expected to replace that with TLS; verify after deploying (a plain
-connect to 7594 then gets no `{"op":"refused"}` line).
+The Bus route (IS-Atlas-116) lets a Mac installed through Control link over the tailnet
+with its registered Bus token, which its link client sends only over TLS, verified against
+this node's certificate name. It is served only with `ATLAS_CONTROL_TAILSCALE_BUS=1`, which
+no environment sets: turning Control's ingress on never opens the Bus with it, and enabling
+it is its own operator permission and exposure review (the tailnet grant is broad). Observed
+read-only on 2026-12-01: the core's userspace `tailscaled` hands a tailnet connection to a
+port Serve does not own to the core's own listener, so the link server (7594) and the plain
+Control port (7591) answer in the clear on the tailnet today; a link client never sends a
+token there (TLS, or its own loopback only). With the route enabled, Serve owning 7594 is
+expected to replace the plain answer with TLS; verify then (a plain connect to 7594 gets no
+`{"op":"refused"}` line).
 
 The supervised foreground command is
 `tailscale serve --tls-terminated-tcp=<port> tcp://localhost:<control-port>`

@@ -82,6 +82,24 @@ defmodule Model.Machinery do
           "(`atlas runtime install`). Empty: none is admitted"
     )
 
+    field(:previous_credential_sha256, :string,
+      description:
+        "After a new credential: the sha256 of the one it replaced, still admitted until the " <>
+          "Runtime polls with the new one or previous_until passes, so a running Runtime " <>
+          "settles its work before its restart. Empty: none"
+    )
+
+    field(:previous_bus_credential_sha256, :string,
+      description:
+        "After a new credential: the sha256 of the Bus token it replaced, admitted as long as " <>
+          "previous_credential_sha256. Empty: none"
+    )
+
+    field(:previous_until, :string,
+      description:
+        "Until when the previous credentials are admitted at most (ISO 8601, UTC). Empty: none"
+    )
+
     field(:configuration, :string,
       description:
         "The Runtime's configuration, its whole policy.json as JSON: version (raise it on " <>
@@ -151,7 +169,13 @@ defmodule Model.Machinery do
     inverse: {:machineries, "machineries"},
     only_target: [
       error: "only the supervisor sets runs_for, to themselves",
-      fields: [:credential_sha256, :bus_credential_sha256],
+      fields: [
+        :credential_sha256,
+        :bus_credential_sha256,
+        :previous_credential_sha256,
+        :previous_bus_credential_sha256,
+        :previous_until
+      ],
       fields_error:
         "only the supervisor runs_for names sets credential_sha256 and bus_credential_sha256, as themselves (atlas runtime install)",
       senders: ["control/session-"],

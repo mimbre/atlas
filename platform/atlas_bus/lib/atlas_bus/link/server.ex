@@ -5,7 +5,8 @@ defmodule AtlasBus.Link.Server do
   A hello is admitted by the token its machine has in `tokens` (the core secret), or, for
   a machine `tokens` does not name, by a token whose sha256 is the one `registered`
   answers for that machine: `{module, function}` (or a 0-arity function) giving
-  `%{machine => raw sha256}`, read at each hello (IS-Atlas-116: a Runtime installed
+  `%{machine => [raw sha256]}` (its current digest and, while a new credential overlaps the
+  one it replaced, that one too), read at each hello (IS-Atlas-116: a Runtime installed
   through Control, its digest registered on its machinery). `tokens` wins: a machine it
   names is never admitted by a registered token. A link admitted by a registered token is
   checked again every `recheck_ms` (5 s): once its machine's digest is another, gone, or
@@ -118,8 +119,10 @@ defmodule AtlasBus.Link.Server do
       Map.has_key?(tokens, machine) ->
         if Link.same_token?(token, tokens[machine]), do: {:ok, nil}, else: :refused
 
-      is_binary(digest = registered(settings)[machine]) and is_binary(token) and token != "" ->
-        if :crypto.hash_equals(:crypto.hash(:sha256, token), digest),
+      is_binary(token) and token != "" ->
+        digest = :crypto.hash(:sha256, token)
+
+        if registered?(registered(settings)[machine], digest),
           do: {:ok, {settings, digest}},
           else: :refused
 
@@ -143,6 +146,17 @@ defmodule AtlasBus.Link.Server do
     _, _ -> %{}
   end
 
+  # Whether `digest` is one of the machine's registered digests (its current one, and during
+  # an overlap the one it replaced).
+  defp registered?(digests, digest) when is_list(digests),
+    do:
+      Enum.any?(
+        digests,
+        &(is_binary(&1) and byte_size(&1) == 32 and :crypto.hash_equals(&1, digest))
+      )
+
+  defp registered?(_digests, _digest), do: false
+
   defp recheck(nil), do: :ok
 
   defp recheck({settings, _digest}),
@@ -152,7 +166,7 @@ defmodule AtlasBus.Link.Server do
   defp still?({settings, digest}, machine),
     do:
       not Map.has_key?(settings["tokens"] || %{}, machine) and
-        registered(settings)[machine] == digest
+        registered?(registered(settings)[machine], digest)
 
   defp loop(socket, machine, endpoints, check) do
     receive do

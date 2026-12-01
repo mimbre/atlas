@@ -87,8 +87,9 @@ elif ! on bus.registered; then
   die "$M: no infisical and no registered Bus token (bus.registered): the Bus token comes from one of them"
 fi
 if on bus.registered; then
-  [[ -s $HOME_DIR/server.token && $(stat -f %Lp $HOME_DIR/server.token) == 600 ]] ||
-    die "no $HOME_DIR/server.token (mode 600): run the install command from Control again"
+  on bus.tls || die "$M: a registered Bus token goes only over TLS (bus.tls true)"
+  [[ -s $C/bus.token && $(stat -f %Lp $C/bus.token) == 600 ]] ||
+    die "no $C/bus.token (mode 600): run the install command from Control again"
 fi
 [[ -z ${ATLAS_RUNTIME_HOME:-} || ${ATLAS_RUNTIME_HOME:A} == ${HOME_DIR:A} ]] ||
   echo "install: warning: shell ATLAS_RUNTIME_HOME=$ATLAS_RUNTIME_HOME differs from runtime_home $HOME_DIR" >&2
