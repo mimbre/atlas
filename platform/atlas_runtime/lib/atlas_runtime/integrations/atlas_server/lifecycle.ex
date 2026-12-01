@@ -28,11 +28,13 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
   tunnel (a Fly proxy) listens (`AtlasBus.Link.Client`).
   `machine` is this service's own dedicated machine name, never one another Bus client uses;
   `workers` lists the local worker IDs that are reported (each must be a Server agent), and
-  other workers run as before without any Facts write. `token_file` names a regular file in
-  the Runtime home, or (absolute) in the Runtime's credential root `~/.config/atlas-runtime`
-  (`:credential_root`), which every worker profile of every Runtime home denies; owned by
-  its folder's owner and readable by nobody else. The token goes only to the Bus link:
-  never to native agents, status, history or this module's messages.
+  other workers run as before without any Facts write. `token_file` names (absolute) a
+  regular file in the Runtime's credential root `~/.config/atlas-runtime`
+  (`:credential_root`), which every worker profile of every Runtime home denies; or, on a
+  Mac whose `machine.json` does not keep credentials in the root, a file in the Runtime
+  home, for the default or the registered home only (`AtlasRuntime.Sources.Credential.place/1`);
+  owned by its folder's owner and readable by nobody else. The token goes only to the Bus
+  link: never to native agents, status, history or this module's messages.
   """
   use GenServer
 
@@ -126,29 +128,41 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
     tls
   end
 
-  # Inside the home (or the credential root), no symbolic link on the way, a regular file
-  # only its owner can read.
+  # Inside the credential root (or, where `Credential.place/1` says so, the home), no
+  # symbolic link on the way, a regular file only its owner can read.
   defp token!(dir, file) do
     if not is_binary(file) or file == "",
-      do: invalid!("token_file must name a file in the Runtime home")
+      do: invalid!("token_file must name a file in #{credential_root()}")
 
-    root = credential_root()
-
-    home =
-      if Path.type(file) == :absolute and inside?(Path.expand(file), root),
-        do: root,
-        else: Path.expand(dir)
-
+    home = token_base!(dir, file)
     path = Path.expand(file, home)
     relative = Path.relative_to(path, home)
 
     if relative == path or relative == "." or String.starts_with?(relative, "../"),
-      do: invalid!("token_file must lie inside the Runtime home or #{root}")
+      do: invalid!("token_file must lie inside the Runtime home or #{credential_root()}")
 
     owner = owner!(home)
     steps = Enum.scan(Path.split(relative), home, &Path.join(&2, &1))
     for step <- steps, do: step!(step, step == path, owner)
     read_token!(path)
+  end
+
+  defp token_base!(dir, file) do
+    root = credential_root()
+
+    cond do
+      Path.type(file) == :absolute and inside?(Path.expand(file), root) ->
+        root
+
+      Credential.place(dir) == :home ->
+        Path.expand(dir)
+
+      true ->
+        invalid!(
+          "token_file must lie inside #{root}: no worker of any Runtime home reads it there " <>
+            "(a Runtime home keeps one only on a Mac installed before, for its default or registered home)"
+        )
+    end
   end
 
   defp owner!(home) do

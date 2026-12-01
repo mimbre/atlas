@@ -5,19 +5,22 @@ defmodule AtlasRuntime.Sources.Credential do
   the Runtime by this per-Runtime bearer token; the Runtime authenticates the source by TLS
   (`AtlasRuntime.Sources.Transport`).
 
-  Where it is read (IS-Atlas-116): only where no worker of any Runtime home on this Mac can
-  read it, since a worker runs as the same user and file modes do not stop it.
-  - The Runtime installed from Control (its home is `runtime_home` in the credential root's
-    `machine.json`) reads `sources/<name>/token` in the credential root
-    `~/.config/atlas-runtime` (`root/0`), which every worker profile denies by path, also
-    before it exists; the installer writes it there.
-  - Otherwise, or while the credential root holds none for it, `sources/<name>/token` in
-    the Runtime home, but only for the default home (`~/.local/state/atlas-runtime`) or the
-    registered one, which every worker profile denies too. A Runtime in any other home
-    (`ATLAS_RUNTIME_HOME` pointing elsewhere) reads no credential (`:unprotected`): another
-    home's worker could read it.
+  Where it is read (IS-Atlas-116, `place/1`), as the credential root's `machine.json` says
+  (`~/.config/atlas-runtime`, `root/0`, which every worker profile of every Runtime home
+  denies by path, also before it exists):
+  - With `"credentials": "root"` (every install from Control): only the Runtime whose home
+    is `runtime_home` there reads one, and only `sources/<name>/token` in the credential
+    root, where the installer writes it; never one in a Runtime home. Any other Runtime
+    reads none (`:unprotected`).
+  - Without it (a Mac installed before, or by hand): as before, `sources/<name>/token` in
+    the Runtime home, for the default home (`~/.local/state/atlas-runtime`) or the
+    registered one only. Workers of another Runtime home started before that home was
+    registered (or by an older build) do not deny it, so this layout does not keep the
+    token from them; the installer's migration (`bootstrap.sh`) moves it into the root and
+    marks `machine.json`, after which the token is better replaced. A Runtime in any other
+    home reads none (`:unprotected`).
 
-  The operator puts a home's own one there (M2 plan §7 step 4):
+  The operator of a Mac without the mark puts a home's own one there (M2 plan §7 step 4):
 
       install -d -m 0700 "$HOME_RT/sources/<name>"
       install -m 0600 /dev/stdin "$HOME_RT/sources/<name>/token"
@@ -82,7 +85,7 @@ defmodule AtlasRuntime.Sources.Credential do
           {:ok, secret()} | {:error, {:credential, reason()}}
   def load(home, name, opts \\ []) do
     with :ok <- name(name),
-         {:ok, home} <- base(home, name),
+         {:ok, home} <- base(home),
          :ok <- directory(Path.join(home, "sources")),
          :ok <- directory(Path.join([home, "sources", name])),
          {:ok, stat} <- file(path(home, name)),
@@ -109,26 +112,40 @@ defmodule AtlasRuntime.Sources.Credential do
       Path.join(System.user_home!(), ".local/state/atlas-runtime")
   end
 
-  # Where `home`'s credential for `name` is read: see the moduledoc. The test suite's own
-  # homes are temporary folders: it sets `:unprotected_homes` (test_helper.exs only).
-  defp base(home, name) do
-    registered? = registered?(home)
+  @doc """
+  Where the Runtime in `home` keeps its credentials (see the moduledoc): `:root` (the
+  credential root, `root/0`), `:home` (its own home, a Mac without the mark), or
+  `{:error, :unprotected}`. The test suite's own homes are temporary folders: it sets
+  `:unprotected_homes` (test_helper.exs only), which counts for a Mac without the mark.
+  """
+  @spec place(Path.t()) :: :root | :home | {:error, :unprotected}
+  def place(home) do
+    machine = machine()
+    registered? = Path.expand(home) == Path.expand(machine["runtime_home"] || "/nonexistent/")
 
     cond do
-      registered? and match?({:ok, _}, File.lstat(path(root(), name))) -> {:ok, root()}
-      registered? or Path.expand(home) == Path.expand(default_home()) -> {:ok, home}
-      Application.get_env(:atlas_runtime, :unprotected_homes) == true -> {:ok, home}
+      machine["credentials"] == "root" -> if registered?, do: :root, else: {:error, :unprotected}
+      registered? or Path.expand(home) == Path.expand(default_home()) -> :home
+      Application.get_env(:atlas_runtime, :unprotected_homes) == true -> :home
       true -> {:error, :unprotected}
     end
   end
 
-  # The home the install registered: `runtime_home` in the credential root's machine.json.
-  defp registered?(home) do
+  defp base(home) do
+    case place(home) do
+      :root -> {:ok, root()}
+      :home -> {:ok, home}
+      error -> error
+    end
+  end
+
+  # The credential root's machine.json; none, or one that does not parse, says nothing.
+  defp machine do
     with {:ok, bytes} <- File.read(Path.join(root(), "machine.json")),
-         {:ok, %{"runtime_home" => registered}} when is_binary(registered) <- JSON.decode(bytes) do
-      Path.expand(registered) == Path.expand(home)
+         {:ok, %{} = machine} <- JSON.decode(bytes) do
+      Map.filter(machine, fn {_key, value} -> is_binary(value) end)
     else
-      _ -> false
+      _ -> %{}
     end
   end
 

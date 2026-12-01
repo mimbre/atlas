@@ -148,7 +148,11 @@ fi
 
 # The Runtime home, and its source credential in the credential root (~/.config/atlas-
 # runtime), which every worker profile of every Runtime home denies by path, also before
-# it exists: the Runtime reads it there, as the home machine.json registers.
+# it exists. machine.json marks it ("credentials": "root"): the Runtime then reads its
+# credentials only there, never from a Runtime home. A Mac installed before kept the source
+# credential in the Runtime home: it is copied into the root (the migration). The copy in
+# the home stays for the Runtime still running on it until its restart; then remove it and
+# replace the credential, since workers of other homes did not deny it there.
 if [[ ! -d $H ]] && act "create the Runtime home $H"; then mkdir -p -m 700 $H; fi
 TOKEN_FILE=sources/$SOURCE/token
 if [[ -n ${ATLAS_WORK_SOURCE_TOKEN:-} ]]; then
@@ -159,9 +163,16 @@ if [[ -n ${ATLAS_WORK_SOURCE_TOKEN:-} ]]; then
     # A running Runtime keeps the credential it started with: a new one needs a restart.
     NEW_CREDENTIAL=1
   fi
-elif [[ ! -f $C/$TOKEN_FILE && ! -f $H/$TOKEN_FILE ]]; then
+elif [[ ! -f $C/$TOKEN_FILE && -f $H/$TOKEN_FILE ]]; then
+  if act "copy $H/$TOKEN_FILE into $C (from the Runtime's next start, it reads it only there)"; then
+    mkdir -p -m 700 $C $C/sources $C/sources/$SOURCE
+    cp $H/$TOKEN_FILE $C/$TOKEN_FILE.tmp; chmod 600 $C/$TOKEN_FILE.tmp; mv $C/$TOKEN_FILE.tmp $C/$TOKEN_FILE
+    NEW_CREDENTIAL=1
+  fi
+elif [[ ! -f $C/$TOKEN_FILE ]]; then
   [[ -n $DRY ]] && note "would need ATLAS_WORK_SOURCE_TOKEN: no $C/$TOKEN_FILE yet" || die "set ATLAS_WORK_SOURCE_TOKEN (no $C/$TOKEN_FILE yet)"
 fi
+[[ ! -f $H/$TOKEN_FILE ]] || note "$H/$TOKEN_FILE is no longer read once the Runtime restarts: remove it then, and replace that credential (workers of other homes could read it there)"
 # The Bus token registered through Control, kept as the source credential is; without one
 # (nor kept from an earlier install), the core secret's, which start.sh takes from Infisical.
 # It is kept in the credential root (~/.config/atlas-runtime), which every worker profile of
@@ -224,6 +235,7 @@ M=$C/machine.json
 {
   print -r -- "{"
   print -r -- "  \"machine\": \"$MACHINE\", \"environment\": \"${O[environment]}\", \"runtime_home\": \"$H\","
+  print -r -- "  \"credentials\": \"root\","
   print -r -- "  \"workers\": $(json_list $WORKERS),"
   print -r -- "  \"path\": \"${O[path]}\","
   [[ -z ${O[fly-app]:-} ]] || print -r -- "  \"fly_proxy\": {\"app\": \"${O[fly-app]}\", \"remote_port\": ${O[fly-remote-port]}},"
