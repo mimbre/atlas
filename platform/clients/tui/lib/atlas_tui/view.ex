@@ -145,14 +145,16 @@ defmodule AtlasTui.View do
       end)
 
   @doc "The screen as ANSI, ready to write from the top-left corner."
-  def to_ansi(lines, theme) do
-    base = AtlasTui.Palette.ansi(:plain, theme)
+  def to_ansi(lines, theme, truecolor \\ true) do
+    base = AtlasTui.Palette.ansi(:plain, theme, truecolor)
 
     rows =
       Enum.map(lines, fn line ->
         [
           base,
-          Enum.map(line, fn {style, text} -> [AtlasTui.Palette.ansi(style, theme), text] end),
+          Enum.map(line, fn {style, text} ->
+            [AtlasTui.Palette.ansi(style, theme, truecolor), text]
+          end),
           base,
           "\e[K"
         ]
@@ -777,7 +779,9 @@ defmodule AtlasTui.View do
 
     prepared =
       Enum.map(rows, fn row ->
-        {single_line(row.id), single_line(row.label), row_summary(row.detail)}
+        {single_line(row.id),
+         tone_label(row.tone, model.console.truecolor) <> single_line(row.label),
+         row_summary(row.detail)}
       end)
 
     pending = Enum.map(rows, &(&1.pending == true))
@@ -858,11 +862,19 @@ defmodule AtlasTui.View do
 
         label_style = read_style(unread, style, label_style)
 
+        status_style = inbox_status_style(unread, style, tone, label_style)
+        title_style = inbox_title_style(id, id_room, status_style, label_style)
+
         kind =
           cond do
-            glyph_room == 0 -> []
-            glyph == nil -> [{label_style, "  "}]
-            true -> [{Map.get(@tone_styles, tone, label_style), glyph}, {label_style, " "}]
+            glyph_room == 0 ->
+              []
+
+            glyph == nil ->
+              [{label_style, "  "}]
+
+            true ->
+              [{inbox_kind_style(unread, style, tone, label_style), glyph}, {label_style, " "}]
           end
 
         aged =
@@ -884,9 +896,9 @@ defmodule AtlasTui.View do
         coalesce(
           [{label_style, marker}] ++
             kind ++
-            [{label_style, identity}] ++
+            [{status_style, identity}] ++
             aged ++
-            [{label_style, cell_pad(title, title_room)}] ++
+            [{title_style, cell_pad(title, title_room)}] ++
             mark ++ if(metadata == "", do: [], else: [{detail, "  " <> metadata}])
         )
       end)
@@ -1434,17 +1446,21 @@ defmodule AtlasTui.View do
   # `kind` is `:card`, `:card_selected` (the one selected: the
   # primary tinted surface) or `:card_error` (what went wrong: a card, its heading in the
   # error colour and saying so). Where the terminal reports no truecolor
-  # (`console.truecolor`), a surface could not be told from the page: a card is its lines
-  # behind a left bar ▌ instead, grey, in primary when selected, in the error colour for
-  # what went wrong. Too narrow for a card: its lines alone. Its lines fit `card_width/1`.
+  # (`console.truecolor`), a card is its lines behind a left bar ▌, or ▉ when selected.
+  # Too narrow for a card: its lines alone. Its lines fit `card_width/1`.
   defp card([], _width, _kind, _model), do: []
   defp card(lines, width, _kind, _model) when width < 6, do: lines
 
   defp card(lines, width, kind, %Model{console: %{truecolor: false}}) do
-    bar = %{card: :rest_frame, card_selected: :frame, card_error: :error_frame}[kind]
+    {bar, glyph} =
+      %{
+        card: {:rest_frame, "▌"},
+        card_selected: {:frame, "▉"},
+        card_error: {:error_frame, "▌"}
+      }[kind]
 
     for line <- lines,
-        do: [{:plain, " "}, {bar, "▌"}, {:plain, " "} | fit(line, card_width(width))]
+        do: [{:plain, " "}, {bar, glyph}, {:plain, " "} | fit(line, card_width(width))]
   end
 
   defp card(lines, width, kind, _model) do
@@ -1998,6 +2014,9 @@ defmodule AtlasTui.View do
     end
   end
 
+  defp tone_label(tone, false) when is_map_key(@tone_styles, tone), do: "[#{tone}] "
+  defp tone_label(_tone, _truecolor), do: ""
+
   defp row_marker(style, unread, room) do
     selection = if style == :selected, do: "›", else: " "
     mark = if unread == true, do: "*", else: " "
@@ -2007,8 +2026,32 @@ defmodule AtlasTui.View do
   defp narrow_marker("›", _mark), do: "›"
   defp narrow_marker(_, mark), do: mark
 
+  defp read_style(false, :selected, _label_style), do: {:selected, :regular}
   defp read_style(false, style, _label_style), do: muted(style)
   defp read_style(_, _style, label_style), do: label_style
+
+  defp inbox_kind_style(nil, _style, tone, label_style),
+    do: Map.get(@tone_styles, tone, label_style)
+
+  defp inbox_kind_style(unread, :selected, _tone, _label_style),
+    do: {:selected, if(unread, do: :inbox_unread, else: :inbox_read)}
+
+  defp inbox_kind_style(unread, _style, _tone, _label_style),
+    do: if(unread, do: :inbox_unread, else: :inbox_read)
+
+  defp inbox_status_style(read, style, tone, label_style) when is_boolean(read) do
+    case @tone_styles[tone] do
+      nil -> label_style
+      status when style == :selected -> {:selected, status}
+      status -> status
+    end
+  end
+
+  defp inbox_status_style(_, _, _, label_style), do: label_style
+
+  defp inbox_title_style("", _, status_style, _), do: status_style
+  defp inbox_title_style(_, 0, status_style, _), do: status_style
+  defp inbox_title_style(_, _, _, label_style), do: label_style
 
   # A pending row as {label, mark, detail}: the selection still wins, muted inside it; the
   # mark stays the pending colour; the detail is muted either way.

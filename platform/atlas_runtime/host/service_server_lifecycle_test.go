@@ -33,12 +33,20 @@ func TestServiceStartsWithServerLifecycleAndItsModel(t *testing.T) {
 	}
 	port := closed.Addr().(*net.TCPAddr).Port
 	closed.Close()
-	server := fmt.Sprintf(`{"environment":"test","host":"127.0.0.1","port":%d,"machine":"lifecycle-test",`+
-		`"token_file":"server.token","workers":["w1"]}`, port)
-	if err = os.WriteFile(filepath.Join(dir, "server.json"), []byte(server), 0600); err != nil {
+	// The token in the credential root of a user home of the test's own (the service's):
+	// a Runtime home that is neither the default nor a registered one keeps none.
+	user := t.TempDir()
+	credentials := filepath.Join(user, ".config", "atlas-runtime")
+	if err = os.MkdirAll(credentials, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(filepath.Join(dir, "server.token"), []byte("token\n"), 0600); err != nil {
+	token := filepath.Join(credentials, "bus.token")
+	if err = os.WriteFile(token, []byte("token\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := fmt.Sprintf(`{"environment":"test","host":"127.0.0.1","port":%d,"machine":"lifecycle-test",`+
+		`"token_file":%q,"workers":["w1"]}`, port, token)
+	if err = os.WriteFile(filepath.Join(dir, "server.json"), []byte(server), 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -62,6 +70,14 @@ func TestServiceStartsWithServerLifecycleAndItsModel(t *testing.T) {
 		t.Fatalf("Runtime build: %v\n%s", err, output)
 	}
 
+	// The service's user home is the test's; an asdf shim for elixir keeps finding its tools
+	// in the real one.
+	run.Env = append(run.Env, "HOME="+user)
+	if os.Getenv("ASDF_DATA_DIR") == "" {
+		if real, err := os.UserHomeDir(); err == nil {
+			run.Env = append(run.Env, "ASDF_DATA_DIR="+filepath.Join(real, ".asdf"))
+		}
+	}
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)

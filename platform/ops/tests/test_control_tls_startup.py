@@ -45,6 +45,12 @@ if name=='tailscale':
     try: os.kill(int(socket_arg().read_text()),0)
     except (OSError,ValueError):
         print('failed to connect to local tailscaled',file=sys.stderr); sys.exit(1)
+    if 'serve' in args and 'status' in args:
+        # The routes the serve sessions started so far, as `serve status` lists their ports.
+        for line in (root/'events').read_text().splitlines():
+            for a in json.loads(line)['args']:
+                if a.startswith('--tls-terminated-tcp='): print('tcp://node:'+a.split('=',1)[1])
+        sys.exit(0)
     if 'status' in args:
         print(json.dumps({'BackendState':(root/'state').read_text()})); sys.exit(0)
     if 'up' in args:
@@ -52,6 +58,8 @@ if name=='tailscale':
         (root/'state').write_text('Running'); sys.exit(0)
     if 'serve' in args and 'reset' not in args:
         if os.environ.get('FAIL_SERVE'): sys.exit(7)
+        if os.environ.get('FAIL_BUS_SERVE') and any(a=='--tls-terminated-tcp='+os.environ['FAIL_BUS_SERVE'] for a in args):
+            time.sleep(.3); sys.exit(7)
     else: sys.exit(0)
 if name=='apply-move.sh':
     if os.environ.get('END_HOLD'): Path(os.environ['ATLAS_HOLD_FILE']).unlink(missing_ok=True)
@@ -169,6 +177,52 @@ class StartupTest(unittest.TestCase):
         self.assertEqual(serve['args'][1:], ['serve','--tls-terminated-tcp=443',f'tcp://localhost:{self.port}'])
         self.assertNotIn('--bg', serve['args'])
         self.stop(); self.assert_clean()
+
+    def bus_settings(self):
+        import socket
+        with socket.socket(socket.AF_INET6) as sock:
+            sock.bind(('::1', 0)); bus = sock.getsockname()[1]
+        (self.base/'settings.json').write_text(json.dumps(
+            {'env':'test','control':{'host':'::','port':self.port},'bus_link':{'host':'::','port':bus}}))
+        return bus
+
+    def test_bus_link_is_not_served_without_its_own_switch(self):
+        # Prod turns Control's tailnet ingress on and has a bus_link: that alone never opens the Bus.
+        bus = self.bus_settings()
+        self.start()
+        self.until(lambda: any('serve' in e['args'] and '--tls-terminated-tcp=443' in e['args'] for e in self.events()))
+        self.until(lambda: 'ready' in (self.base/'output').read_text() or len(self.events()) > 4)
+        self.stop()
+        self.assertFalse(any(f'--tls-terminated-tcp={bus}' in e['args'] for e in self.events()))
+        self.assert_clean()
+
+    def test_bus_switch_must_be_0_or_1(self):
+        self.bus_settings()
+        self.env['ATLAS_CONTROL_TAILSCALE_BUS']='yes'
+        self.assertNotEqual(self.start().wait(timeout=8), 0)
+        self.assertIn('ATLAS_CONTROL_TAILSCALE_BUS must be 0 or 1', (self.base/'output').read_text())
+        self.assert_clean()
+
+    def test_bus_link_is_served_over_tls_only_and_supervised(self):
+        bus = self.bus_settings()
+        self.env['ATLAS_CONTROL_TAILSCALE_BUS']='1'
+        self.start()
+        self.until(lambda: any(f'--tls-terminated-tcp={bus}' in e['args'] for e in self.events()))
+        route = next(e for e in self.events() if f'--tls-terminated-tcp={bus}' in e['args'])
+        # TLS terminated by the node, to the link server on loopback; no Funnel, no --bg.
+        self.assertEqual(route['args'][1:], ['serve',f'--tls-terminated-tcp={bus}',f'tcp://localhost:{bus}'])
+        self.assertNotIn('--bg', route['args'])
+        self.assertFalse(any('funnel' in e['args'] or any(a.startswith('--tcp=') for a in e['args'])
+                             for e in self.events()))
+        self.stop(); self.assert_clean()
+
+    def test_bus_serve_failure_stops_owned_core_and_daemon(self):
+        bus = self.bus_settings()
+        self.env['ATLAS_CONTROL_TAILSCALE_BUS']='1'
+        self.env['FAIL_BUS_SERVE']=str(bus)
+        self.assertNotEqual(self.start().wait(timeout=8), 0)
+        self.assertIn('Bus link Serve exited', (self.base/'output').read_text())
+        self.assert_clean()
 
     def test_first_login_uses_private_file_and_no_secret_in_any_child(self):
         (self.base/'state').write_text('NeedsLogin')

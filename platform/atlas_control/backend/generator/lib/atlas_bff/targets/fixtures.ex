@@ -5,8 +5,8 @@ defmodule AtlasBFF.Targets.Fixtures do
   """
 
   alias AtlasBFF.Samples
-  alias AtlasBFF.Targets.FixtureCoverage
-  alias AtlasBFF.Targets.FixtureVariants
+  alias AtlasBFF.Targets.Fixtures.Coverage, as: FixtureCoverage
+  alias AtlasBFF.Targets.Fixtures.Variants, as: FixtureVariants
   alias AtlasBFF.Targets.Json
   alias AtlasBFF.Targets.Swift
 

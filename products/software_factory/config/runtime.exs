@@ -32,7 +32,17 @@ if config_env() != :test do
 
   if link do
     tokens = System.fetch_env!("ATLAS_BUS_LINK_TOKEN") |> JSON.decode!()
-    config :atlas_bus, link: Map.merge(link, %{"mode" => "server", "tokens" => tokens})
+
+    # A Runtime installed through Control links with the Bus token registered on its
+    # machinery (IS-Atlas-116), read by Flow's work source with its credentials; the core
+    # secret's tokens win (AtlasBus.Link.Server).
+    registered =
+      if get_in(settings, ["flow", "work_source"]),
+        do: %{"registered" => {AtlasFlow.WorkSource.Registered, :bus_digests}},
+        else: %{}
+
+    config :atlas_bus,
+      link: link |> Map.merge(%{"mode" => "server", "tokens" => tokens}) |> Map.merge(registered)
   end
 
   # What Facts stores by is the model's (config :atlas, model:), compiled in; rela must
@@ -47,7 +57,40 @@ if config_env() != :test do
     # Facts' own data folder (`facts.data`; settings files before the rename said `state`).
     data_dir: expand.(get_in(settings, ["facts", "data"]) || raise("#{file} has no facts.data")),
     # The connectors at Facts' edge: only those this environment has settings for.
-    connectors: settings["connectors"] || %{}
+    connectors: settings["connectors"] || %{},
+    # The machines the core's secrets admit (Flow's work source credentials, the Bus link's
+    # tokens) get no registered credential (IS-Atlas-116): theirs would never be admitted,
+    # since the secrets win, and its install would replace the Mac's working token with it.
+    reserved: %{
+      "machinery" => %{
+        "keys" =>
+          Enum.uniq(
+            Enum.flat_map(
+              [
+                get_in(settings, ["flow", "work_source", "credentials_env"]),
+                if(link, do: "ATLAS_BUS_LINK_TOKEN")
+              ],
+              fn name ->
+                with name when is_binary(name) <- name,
+                     value when is_binary(value) <- System.get_env(name),
+                     {:ok, %{} = secret} <- JSON.decode(value),
+                     do: Map.keys(secret),
+                     else: (_ -> [])
+              end
+            )
+          ),
+        "fields" => [
+          "credential_sha256",
+          "bus_credential_sha256",
+          "previous_credential_sha256",
+          "previous_bus_credential_sha256"
+        ],
+        "reason" =>
+          "the core secret admits this machine: a registered credential would never be " <>
+            "admitted, and installing it would replace the Mac's working token. Move it out " <>
+            "of the core secret first"
+      }
+    }
 
   config :atlas_control,
     host: settings["control"]["host"],
@@ -72,7 +115,9 @@ if config_env() != :test do
 
   # Flow as the Runtimes' work source (work acquisition M3): only with a `flow.work_source`
   # block, none by default. `credentials_env` names the environment variable that holds
-  # the per-Runtime credentials (a core secret: runtime id → holder and token sha256).
+  # the per-Runtime credentials (a core secret: runtime id → holder and token sha256; `{}`
+  # when every Runtime is installed through Control, whose credentials are on their
+  # machinery facts, AtlasFlow.WorkSource.Registered).
   # With `port`, Flow listens on 127.0.0.1 at that port, behind the tailnet edge (TLS ends
   # there); without one it has no listener. Flow keeps no result store: a result travels
   # over Git (IS-Atlas-100), so a `results` folder is no setting any more.
@@ -156,12 +201,26 @@ if config_env() != :test do
         config(:atlas_code, service: %{"home" => expand.(home), "repositories" => sources})
 
         # Code's Git endpoint (AtlasCode.Git): Runtimes fetch their bases from Code over Git,
-        # on 127.0.0.1 at `code.git_port` behind the tailnet edge, with their work source token.
-        if port = code["git_port"],
-          do:
-            config(:atlas_code,
-              git: %{"port" => port, "credentials_env" => source["credentials_env"]}
-            )
+        # on 127.0.0.1 at `code.git_port` behind the tailnet edge, with their work source token,
+        # which names the Runtime. A Runtime installed through Control is admitted by the
+        # credential registered on its machinery fact too (AtlasFlow.WorkSource.Registered,
+        # IS-Atlas-116). A push writes only the result ref of a lease that Runtime holds live,
+        # with that lease's capability when it was granted one, and how (created once, or a
+        # legacy one moved), as Flow's Delivery reads it then. At the lease's `ended`, Delivery
+        # has Code pin that ref's commit into a settled ref no Runtime writes (`settle`), which
+        # is what every later task and publication reads.
+        if port = code["git_port"] do
+          config(:atlas_code,
+            git: %{
+              "port" => port,
+              "credentials_env" => source["credentials_env"],
+              "registered" => {AtlasFlow.WorkSource.Registered, :runtime_digests},
+              "leases" => {AtlasFlow.Delivery, :result_write}
+            }
+          )
+
+          config(:atlas_flow, :work_source, settle: {AtlasCode.Git, :settle})
+        end
       end
     end
   end

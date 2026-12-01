@@ -111,10 +111,10 @@ For every block, markup and model it includes required-only and all-present spec
 each optional field present alone and absent alone, and per-field representative values
 against the all-present specimen: short/normal/long intent-bearing strings, empty/one/
 three-member lists and maps, both booleans and zero/one integers. The JSON also records
-each entry's optional field names. `AtlasBFF.Targets.FixtureVariants.combinations(entry)`
+each entry's optional field names. `AtlasBFF.Targets.Fixtures.Variants.combinations(entry)`
 lazily enumerates all $2^n$ local presence masks; `combine(entry, present, overrides)`
 constructs one mask and can select generated value cases for several fields at once.
-For nested interactions, `AtlasBFF.Targets.FixtureCombinations.stream(schema, kind, name)`
+For nested interactions, `AtlasBFF.Targets.Fixtures.Combinations.stream(schema, kind, name)`
 lazily combines optional fields and finite value choices recursively, including each
 member of a 0/1/3-element list or map independently. In the contract project, for example,
 `mix atlas.fixtures --kind block --name item --offset 0 --limit 20` emits JSON lines; kinds
@@ -133,6 +133,13 @@ combinations or recursively vary every ancestor and descendant together.
 The schema does not declare enum domains, action-key grammars, routable targets or other
 cross-field semantics, so these are structural specimens, not operational pages or
 real-server checks.
+
+The real Console also offers **Blocks** (`g b`) as a separate browse tab. Its
+`/_blocks` page links the required-only and all-present structural specimens from
+the current BFF schema. Example destinations and keys are made safe for navigation;
+submissions are refused while viewing the gallery. These examples illustrate shape,
+not product semantics. `console_action` is protocol metadata rather than a visual
+block and is represented by the real Console projection instead of a sample card.
 
 The separate operational replay path below uses synthetic facts through the real product
 model and BFF, with a local in-process Bus and test FakeStore. It writes native pages and

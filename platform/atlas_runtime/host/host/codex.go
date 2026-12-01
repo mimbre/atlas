@@ -54,7 +54,7 @@ func permissionArguments(scope any, scratch, inspector, home string) ([]string, 
 
 // repositoryArguments translates a dedicated-repository scope into the Codex permission profile:
 // write the repository and its .git, keep .agents, .codex and .aws read-only, deny the Runtime home
-// and the Code token as repositoryRuntimeEntries describes.
+// and the Code token as repositoryRuntimeEntries describes, and the runtimeCredentialEntries.
 func repositoryArguments(fields map[string]any, home string) ([]string, error) {
 	root, ok := fields["root"].(string)
 	if !ok {
@@ -69,6 +69,11 @@ func repositoryArguments(fields map[string]any, home string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	credentials, err := runtimeCredentialEntries(home, root)
+	if err != nil {
+		return nil, err
+	}
+	denied = append(denied, credentials...)
 	arguments, err := profileArguments("atlas_repository", append(entries, denied...),
 		`network={enabled=true,domains={"github.com"="allow","api.github.com"="allow"}}`)
 	if err != nil {
@@ -78,9 +83,9 @@ func repositoryArguments(fields map[string]any, home string) ([]string, error) {
 }
 
 // sandboxArguments translates a plain --sandbox mode into the permission profile extending the same
-// Codex built-in (:read-only or :workspace) that additionally denies the Runtime home and the Code token,
-// without network. A workspace (resolved through symlinks) below the home keeps the mode's access to it
-// as the more specific path.
+// Codex built-in (:read-only or :workspace) that additionally denies the Runtime home, the Code token
+// and the runtimeCredentialEntries, without network. A workspace (resolved through symlinks) below the
+// home keeps the mode's access to it as the more specific path.
 func sandboxArguments(sandbox, workspace, home string) ([]string, error) {
 	base, name, access := ":read-only", "atlas_read_only", "read"
 	if sandbox == "workspace-write" {
@@ -94,6 +99,11 @@ func sandboxArguments(sandbox, workspace, home string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	credentials, err := runtimeCredentialEntries(home, workspace)
+	if err != nil {
+		return nil, err
+	}
+	denied = append(denied, credentials...)
 	if within(home, workspace) {
 		denied = append([][2]string{{workspace, access}}, denied...)
 	}
@@ -229,10 +239,13 @@ func socketEntries(home string, projects ...string) ([][2]string, error) {
 //     local_source; work acquisition M2, decision F4);
 //   - bases: every client's uploaded base records and the core's import staging (S5c; a base work's
 //     folder <home>/workers/work-<work_id> lies in the home, so every profile denies it by path);
-//   - <name>.json.tmp for each <name>.json above: the sibling an atomic write (write <path>.tmp, then
-//     rename) fills before the rename, with the whole new content (execution_events.ex and
-//     availability.ex write execution-events.json and availability.json so on every change). A
-//     sibling is not below the denied file, so it is denied by its own path.
+//   - server.token: a Bus token kept in the home as server.json's token_file (host/macos/start.sh),
+//     denied by name so that a worker started before it is written cannot read it later;
+//   - <name>.json.tmp for each <name>.json above, and server.token.tmp: the sibling an atomic write
+//     (write <path>.tmp, then rename) fills before the rename, with the whole new content
+//     (execution_events.ex and availability.ex write execution-events.json and availability.json so
+//     on every change, host/macos/bootstrap.sh server.token). A sibling is not below the denied file,
+//     so it is denied by its own path.
 //
 // Every name the Runtime joins to its home is classified by TestS6HomeCensus
 // (runtime_home_census_test.go): a new one fails that test until it is listed here or shown not to be
@@ -241,9 +254,10 @@ var sensitiveHomeNames = append(slices.Clone(runtimeSockets), "turns", "code.jso
 	"backends.json", "policy.json", "availability.json", "service.log", "service.lock", "passes",
 	"snapshots", "materializations", "scratch", "work", "admissions", "preparations", "packets",
 	"submissions", "rebinds", "frozen", "execution-events.json", "mode.json", "clients.json", "sources", "local-source", "bases",
-	"update.json", "update.lock", "update.log",
+	"update.json", "update.lock", "update.log", "server.token",
 	"code.json.tmp", "server.json.tmp", "backends.json.tmp", "policy.json.tmp", "availability.json.tmp",
-	"execution-events.json.tmp", "mode.json.tmp", "clients.json.tmp", "update.json.tmp", "update.lock.tmp", "update.log.tmp")
+	"execution-events.json.tmp", "mode.json.tmp", "clients.json.tmp", "update.json.tmp", "update.lock.tmp", "update.log.tmp",
+	"server.token.tmp")
 
 // repositoryRuntimeEntries are the runtimeEntries of a Codex dedicated repository. Codex cannot even
 // lstat below a denied directory, and Git lstats every ancestor of its worktree, so a Runtime home or
@@ -350,9 +364,74 @@ func offChainEntries(top, root string) ([][2]string, error) {
 	return denied, nil
 }
 
+// credentialRoot is the Runtime install's configuration directory, relative to the user home: its
+// machine.json and scripts and the Runtime's long-lived credentials, such as the Bus token bus.token
+// (host/macos). Every worker profile of every Runtime home denies it (runtimeCredentialEntries).
+const credentialRoot = ".config/atlas-runtime"
+
+// defaultRuntimeHome is the Runtime home without ATLAS_RUNTIME_HOME, relative to the user home.
+const defaultRuntimeHome = ".local/state/atlas-runtime"
+
 // credentialPaths are the user's known credential and control locations, relative to the user home.
 var credentialPaths = []string{".codex", ".config/gh", ".ssh", ".aws", ".docker", "Library/Keychains", ".git-credentials",
-	".config/git", ".netrc", ".claude", ".claude.json", ".local/state/atlas-runtime", ".gitconfig", ".erlang.cookie"}
+	".config/git", ".netrc", ".claude", ".claude.json", defaultRuntimeHome, credentialRoot, ".gitconfig", ".erlang.cookie"}
+
+// registeredRuntimeHome is the runtime_home that the install registers in <credentialRoot>/machine.json
+// below user (host/macos/bootstrap.sh), resolved, or empty without that file. Another Runtime's home is
+// denied to a worker only when it is the default or this registered home: homes register nowhere else.
+func registeredRuntimeHome(user string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(user, credentialRoot, "machine.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	var machine struct {
+		RuntimeHome string `json:"runtime_home"`
+	}
+	if json.Unmarshal(data, &machine) != nil || !filepath.IsAbs(machine.RuntimeHome) {
+		return "", errors.New("Runtime install machine.json must name an absolute runtime_home")
+	}
+	return resolvePath(machine.RuntimeHome)
+}
+
+// runtimeCredentialEntries are what a dedicated-repository or plain profile denies beside its own
+// Runtime home (folder profiles deny them as credentialPaths and in deniedEntries): the credential root,
+// the default Runtime home and the registeredRuntimeHome, resolved below the user home. One that is
+// home is left to the profile's own home rule; one that contains a project path refuses the launch.
+func runtimeCredentialEntries(home string, projects ...string) ([][2]string, error) {
+	user, err := homeDirectory()
+	if err == nil {
+		user, err = resolvePath(user)
+	}
+	if err != nil {
+		return nil, err
+	}
+	registered, err := registeredRuntimeHome(user)
+	if err != nil {
+		return nil, err
+	}
+	paths := []string{filepath.Join(user, credentialRoot), filepath.Join(user, defaultRuntimeHome)}
+	if registered != "" {
+		paths = append(paths, registered)
+	}
+	var denied [][2]string
+	for _, path := range paths {
+		if path, err = resolvePath(path); err != nil {
+			return nil, err
+		}
+		if path == home || slices.Contains(denied, [2]string{path, "none"}) {
+			continue
+		}
+		for _, project := range projects {
+			if within(path, project) {
+				return nil, fmt.Errorf("Protected path %s contains %s", path, project)
+			}
+		}
+		denied = append(denied, [2]string{path, "none"})
+	}
+	return denied, nil
+}
 
 // homeReadNames are the toolchain locations, relative to the user home, that materialized-folder
 // workers may read in their otherwise denied home: asdf (the shims' targets) and its fallback
@@ -392,7 +471,7 @@ func homeReadable(user string, denied, writable []string) ([]string, error) {
 // folderArguments translates a materialized-folder scope into the Codex permission profile:
 // write only the folder and scratch, deny the user home except the homeReadable toolchain paths
 // (read-only), read only the snapshot record and baseline, deny Git metadata, the Runtime home,
-// the Code token and user credentials under user, loopback networking only: the network proxy
+// the Code token, user credentials under user and the registered Runtime home (deniedEntries), loopback networking only: the network proxy
 // allows no domain, so external connections fail. Unix-domain sockets bind and connect only
 // inside scratch. Workers may read (and so execute) the inspector even inside a denied path.
 //
@@ -527,7 +606,7 @@ const setupProfile = "atlas_setup"
 // setupArguments translates a materialized-folder scope into the Codex permission profile of its
 // preparation: write only the writable outputs and the owned scratch, keep the rest of the folder
 // read-only, deny Git metadata, the Runtime home (its records and diagnostics included), the Code
-// token, the worker credential paths and ~/.npmrc. With network an npm-ci reaches only the public npm
+// token, the worker credential paths, the registered Runtime home and ~/.npmrc. With network an npm-ci reaches only the public npm
 // registry through Codex's network proxy; without, an npm-run has no network at all.
 func setupArguments(scope map[string]any, writable []string, scratch, user string, network bool) ([]string, error) {
 	root, _ := scope["root"].(string)
@@ -592,8 +671,8 @@ func tokenEntries(home string, writable ...string) ([][2]string, error) {
 	return [][2]string{{token, "none"}, {directory, "none"}}, nil
 }
 
-// deniedEntries are the tokenEntries and the user's credential paths plus extra (relative to user)
-// and CODEX_HOME, resolved through symlinks.
+// deniedEntries are the tokenEntries and the user's credential paths plus extra (relative to user),
+// CODEX_HOME and the registeredRuntimeHome, resolved through symlinks.
 func deniedEntries(home, user string, extra []string, writable ...string) ([][2]string, error) {
 	entries, err := tokenEntries(home, writable...)
 	if err != nil {
@@ -606,6 +685,13 @@ func deniedEntries(home, user string, extra []string, writable ...string) ([][2]
 	// Codex authentication lives in CODEX_HOME when it is set.
 	if codexHome := os.Getenv("CODEX_HOME"); codexHome != "" {
 		credentials = append(credentials, codexHome)
+	}
+	registered, err := registeredRuntimeHome(user)
+	if err != nil {
+		return nil, err
+	}
+	if registered != "" {
+		credentials = append(credentials, registered)
 	}
 	for _, credential := range credentials {
 		path, err := resolvePath(credential)

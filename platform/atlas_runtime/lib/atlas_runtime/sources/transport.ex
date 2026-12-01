@@ -468,12 +468,18 @@ defmodule AtlasRuntime.Sources.Transport do
   end
 
   @doc false
-  # The logger primary filter: the event with the token replaced by `[redacted]`. It never
-  # raises (logger would drop a raising filter, and with it the redaction): when the
+  # The logger primary filter: the event with the token replaced by `[redacted]`, and every
+  # `Lease-Capability` header's value (a lease's capability, `work_source` 0.7.0) too. It
+  # never raises (logger would drop a raising filter, and with it the redaction): when the
   # redaction fails, the event is replaced by a notice.
   def log_filter(%{msg: msg, meta: meta} = event, {secret, _tag}) do
     "Bearer " <> token = secret.()
-    %{event | msg: Credential.redact(msg, token), meta: Credential.redact(meta, token)}
+
+    %{
+      event
+      | msg: msg |> Credential.redact(token) |> capability_free(),
+        meta: meta |> Credential.redact(token) |> capability_free()
+    }
   catch
     _kind, _reason ->
       %{
@@ -485,6 +491,53 @@ defmodule AtlasRuntime.Sources.Transport do
   end
 
   def log_filter(event, _config), do: event
+
+  @capability_header ~r/(lease-capability["',:=\s]+)[A-Za-z0-9_-]+/i
+
+  # A term without the value of any `Lease-Capability` header it holds: a header pair (as
+  # :httpc keeps it, charlists) or text that quotes one.
+  defp capability_free({name, _value} = pair) when is_list(name) or is_binary(name) do
+    if header_name(name) == "lease-capability",
+      do: {name, ~c"[redacted]"},
+      else: pair |> Tuple.to_list() |> Enum.map(&capability_free/1) |> List.to_tuple()
+  end
+
+  defp capability_free(text) when is_binary(text),
+    do: Regex.replace(@capability_header, text, "\\1[redacted]")
+
+  defp capability_free(tuple) when is_tuple(tuple),
+    do: tuple |> Tuple.to_list() |> Enum.map(&capability_free/1) |> List.to_tuple()
+
+  defp capability_free(%_{} = struct), do: struct
+
+  defp capability_free(map) when is_map(map),
+    do: Map.new(map, fn {k, v} -> {k, capability_free(v)} end)
+
+  defp capability_free(list) when is_list(list) do
+    cond do
+      not proper?(list) ->
+        list
+
+      List.ascii_printable?(list) ->
+        list |> List.to_string() |> capability_free() |> to_charlist()
+
+      true ->
+        Enum.map(list, &capability_free/1)
+    end
+  end
+
+  defp capability_free(other), do: other
+
+  defp header_name(name) when is_binary(name), do: String.downcase(name)
+
+  defp header_name(name) do
+    if proper?(name) and List.ascii_printable?(name),
+      do: name |> List.to_string() |> String.downcase()
+  end
+
+  defp proper?([]), do: true
+  defp proper?([_ | rest]), do: proper?(rest)
+  defp proper?(_), do: false
 
   defimpl Inspect do
     def inspect(conn, _opts), do: "#AtlasRuntime.Sources.Transport<#{conn.name} #{conn.base}>"

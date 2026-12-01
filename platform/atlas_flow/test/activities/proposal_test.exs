@@ -240,7 +240,7 @@ end
 defmodule AtlasFlow.Activities.ProposalTest do
   @moduledoc """
   Slice 7: a task that proposes facts (`creates`). Its agent writes them to a file at the
-  top of the repository in its result commit (`refs/atlas/results/<key>`, read through
+  top of the repository in its result commit (its lease's result ref, read through
   Bases and Code); once it completed, Flow makes one fact per entry under the subject,
   numbered after those there are, by Flow; with no such file the task ends stuck. Slice
   9: one that writes a field of its subject (`writes`) has Flow put the file's text there.
@@ -259,6 +259,7 @@ defmodule AtlasFlow.Activities.ProposalTest do
   alias AtlasFlow.Activities.ProposalTest.Bench
   alias AtlasFlow.FakeFacts.Leasing, as: L
   alias AtlasFlow.Runs.Store
+  alias AtlasFlow.WorkSource.Translate
 
   @epoch ~U[2026-11-17 12:00:00Z]
   @repository "example.org/acme/proposal"
@@ -298,7 +299,12 @@ defmodule AtlasFlow.Activities.ProposalTest do
 
     start_supervised!(
       Supervisor.child_spec(
-        {Delivery, model: Bench, actors: @actors, clock: clock, engine: self()},
+        {Delivery,
+         model: Bench,
+         actors: @actors,
+         clock: clock,
+         engine: self(),
+         settle: FakeCode.settler(code)},
         id: Delivery
       )
     )
@@ -358,7 +364,8 @@ defmodule AtlasFlow.Activities.ProposalTest do
              WorkSource.poll(@mini, L.poll_input(id, [], %{"deep_coding" => 1}))
 
     tree = Map.new([{"README.md", "# Proposal\n"} | files])
-    FakeCode.put(c.code, @repository, "refs/atlas/results/TK-#{key}-1", "rev_#{key}", tree)
+    ref = Translate.lease_ref(lease)
+    FakeCode.put(c.code, @repository, ref, "rev_#{key}", tree)
     report = &WorkSource.report(@mini, %{lease_id: lease, revision: &1, report: &2})
     assert {:recorded, _} = report.(1, %{state: :accepted})
     assert {:recorded, _} = report.(2, %{state: :started})

@@ -1,7 +1,8 @@
 defmodule AtlasTui.GeneratedFixturesTest do
   use ExUnit.Case, async: true
 
-  alias AtlasBFF.Targets.{Fixtures, FixtureVariants}
+  alias AtlasBFF.Targets.Fixtures
+  alias AtlasBFF.Targets.Fixtures.Variants, as: FixtureVariants
   alias AtlasTui.Blocks
 
   test "every generated block variant survives the TUI decoder" do

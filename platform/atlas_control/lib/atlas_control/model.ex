@@ -60,8 +60,9 @@ defmodule AtlasControl.Model do
   presented, so a read of them asks Facts for their `"presentation"`; `icon`: the kind's
   semantic icon name, or nil). `id` is `%{prefix,
   digits, first, from, template, prefixes}`; `fields` are in the order pages show them, each
-  `%{name, label, type, values, labels, required, hint, settable, set_by, multiline,
-  format, url, cause}`; `relations` are those that start at the kind, sorted by name, each
+  `%{name, label, type, values, labels, required, hint, settable, set_by, multiline, guard,
+  format, url, cause}` (`guard`: a change from the kind's form is made over the field's
+  value as the form showed it); `relations` are those that start at the kind, sorted by name, each
   `%{name, label, description, from, to, one, parent, inverse_label, component, set_by,
   only_target, set, remove, change, requires_completed_children, closes_parent, limit,
   add}`.
