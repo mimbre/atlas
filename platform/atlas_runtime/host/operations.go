@@ -164,10 +164,12 @@ func serviceStart(dir string) (map[string]any, error) {
 		return nil, err
 	}
 	build, cmd := serviceCommands(dir, executable)
-	build.Stdout = os.Stderr
-	build.Stderr = os.Stderr
-	if err = build.Run(); err != nil {
-		return nil, fmt.Errorf("Runtime build: %w", err)
+	if build != nil {
+		build.Stdout = os.Stderr
+		build.Stderr = os.Stderr
+		if err = build.Run(); err != nil {
+			return nil, fmt.Errorf("Runtime build: %w", err)
+		}
 	}
 	log, err := os.OpenFile(filepath.Join(dir, "service.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {

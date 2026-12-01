@@ -72,11 +72,6 @@ if has code; then
     die "atlas-runtime version names no release"
   [[ -x $ROOT/code/bin/atlas_code ]] ||
     die "no atlas_code release in $ROOT: install a released build (atlas-runtime service update --build BUILD)"
-  PATH=$PATH_FOR_RUNTIME whence -p erl >/dev/null || die "erl is not on machine.json's path (the Code release carries no ERTS)"
-  # It boots on this Mac's Erlang (in the tree, as code.sh runs it), which must be the one it was built with.
-  WANT=$(<$ROOT/code/releases/start_erl.data); WANT=${WANT%% *}
-  HAVE=$(cd $ROOT && PATH=$PATH_FOR_RUNTIME erl -noshell -eval 'io:format("~s",[erlang:system_info(version)]),halt().' 2>/dev/null) || HAVE=none
-  [[ $HAVE == $WANT ]] || die "the Code release needs ERTS $WANT (the Erlang of $ROOT/.tool-versions); erl here runs $HAVE"
 fi
 if has infisical; then
   for s in atlas-infisical-client-id atlas-infisical-client-secret; do
