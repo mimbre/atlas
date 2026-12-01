@@ -1,8 +1,10 @@
 # Reruns a CI run that failed only because GitHub had no hosted runner for some jobs (macOS
 # capacity): such a job ends cancelled without a runner and without steps, with the annotation
 # "The job was not acquired by Runner of type hosted even after multiple attempts", and the
-# run ends as a failure. At most until the third attempt. A run with a failed or timed-out job
-# is left alone (a new push reruns it anyway), as is a run cancelled by someone.
+# run ends as a failure. At most until the third attempt. `gh run rerun --failed` reruns every
+# cancelled job, so the run is rerun only when each job that neither succeeded nor was skipped
+# is such a job: a failed job, a cancellation by someone, or a deploy cancelled by its
+# concurrency group (an older revision) leaves the run alone.
 name: Rerun CI after runner capacity cancellation
 
 on:
@@ -12,6 +14,7 @@ on:
 
 permissions:
   actions: write
+  checks: read
 
 jobs:
   rerun:
@@ -25,13 +28,19 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
-          verdict=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" --jq '
-            [.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out")] as $failed
-            | [.jobs[] | select(.conclusion == "cancelled" and (.runner_name // "") == "" and (.steps | length) == 0)] as $unrun
-            | if ($failed | length) > 0 then "failed jobs: \([$failed[].name] | join(", "))"
-              elif ($unrun | length) == 0 then "no job without a runner"
-              else "rerun: \([$unrun[].name] | join(", "))" end')
-          echo "Run $RUN_ID attempt $ATTEMPT, $verdict"
-          case "$verdict" in
-            rerun:*) gh run rerun "$RUN_ID" --failed --repo "$REPO" ;;
-          esac
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" --jq '
+            .jobs[] | select(.conclusion != "success" and .conclusion != "skipped")
+            | [.id, .conclusion, ((.conclusion == "cancelled" and (.runner_name // "") == "" and (.steps | length) == 0) | tostring), .name] | @tsv')
+          if [ -z "$jobs" ]; then echo "Run $RUN_ID attempt $ATTEMPT: no job to rerun"; exit 0; fi
+          while IFS=$'\t' read -r id conclusion unrun name; do
+            capacity=false
+            if [ "$unrun" = true ]; then
+              capacity=$(gh api "repos/$REPO/check-runs/$id/annotations" --jq 'any(.[]; .message | contains("was not acquired by Runner"))')
+            fi
+            if [ "$capacity" != true ]; then
+              echo "Run $RUN_ID attempt $ATTEMPT left alone: $name ($conclusion) is not a runner capacity cancellation"
+              exit 0
+            fi
+            echo "Run $RUN_ID attempt $ATTEMPT: $name never got a runner"
+          done <<< "$jobs"
+          gh run rerun "$RUN_ID" --failed --repo "$REPO"
