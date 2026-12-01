@@ -393,4 +393,54 @@ defmodule AtlasFlow.WorkSource.TranslateTest do
     assert Translate.latest_result([author, %{"outcome" => "held"}]) == "TK-1"
     assert Translate.latest_result([t.("TK-1", "author", "stuck")]) == nil
   end
+
+  test "each attempt of a writable task pushes to its own result ref, which names its task (IS-Atlas-116)" do
+    spec = %{
+      spec(1)
+      | "kind" => "fix",
+        "input" => %{"repository" => "github.com/mimbre/atlas", "result" => "latest"}
+    }
+
+    fix =
+      spec
+      |> Translate.intent(%{"key" => "IS-1"}, "TK-IS-1-2", L.base(), "robot-1", L.epoch())
+      |> Translate.result_ref("TK-IS-1-2")
+
+    ref = &(&1 |> Translate.attempt(&2) |> Translate.offered_work() |> Map.get(:input))
+    assert ref.(fix, 1).result_ref == "refs/atlas/results/TK-IS-1-2"
+    assert ref.(fix, 2).result_ref == "refs/atlas/attempts/TK-IS-1-2/2"
+
+    assert Translate.input_result_ref(Translate.lease_input(Translate.attempt(fix, 3))) ==
+             "refs/atlas/attempts/TK-IS-1-2/3"
+
+    # A read-only task has none, whatever its attempt.
+    review =
+      Translate.intent(
+        %{spec | "kind" => "review"},
+        %{"key" => "IS-1"},
+        "TK-IS-1-3",
+        L.base(),
+        "r",
+        L.epoch()
+      )
+
+    refute Map.has_key?(ref.(review, 2), :result_ref)
+
+    assert Translate.result_task("refs/atlas/results/TK-IS-1-2") == {:ok, "TK-IS-1-2"}
+    assert Translate.result_task("refs/atlas/attempts/TK-IS-1-2/2") == {:ok, "TK-IS-1-2"}
+
+    for other <- ~w(refs/atlas/attempts/TK-IS-1-2 refs/atlas/attempts/TK-IS-1-2/0
+                    refs/atlas/results/ refs/atlas/bases/code-1 refs/heads/develop) do
+      assert Translate.result_task(other) == :error
+    end
+  end
+
+  test "the latest result's ref is the one its task fact named at its ended, else its key's" do
+    author = %{"key" => "TK-1", "task_kind" => "author", "outcome" => "completed"}
+    review = %{"key" => "TK-2", "task_kind" => "review", "outcome" => "completed"}
+    assert Translate.latest_result_ref([]) == nil
+    assert Translate.latest_result_ref([author, review]) == "refs/atlas/results/TK-1"
+    again = Map.put(author, "result_ref", "refs/atlas/attempts/TK-1/2")
+    assert Translate.latest_result_ref([again, review]) == "refs/atlas/attempts/TK-1/2"
+  end
 end

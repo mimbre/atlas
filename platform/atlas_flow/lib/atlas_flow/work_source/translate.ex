@@ -98,7 +98,8 @@ defmodule AtlasFlow.WorkSource.Translate do
   The Runtime makes such a task's folder a Git checkout of its base; a subject's fix too, its
   result on the author's. A read-only task (`permissions/1`) brings back its answer only and
   gets no `result_ref`: a subject's review gets its checkout through `checkout` instead, so
-  no `refs/atlas/results/<review task>` is ever pushed.
+  no `refs/atlas/results/<review task>` is ever pushed. Each lease gets its attempt's own
+  ref (`attempt/2`).
   """
   def result_ref(intent, key) do
     if get_in(intent, ["work", "input", "permissions"]) == "workspace-write",
@@ -108,6 +109,43 @@ defmodule AtlasFlow.WorkSource.Translate do
 
   @doc "The ref the result commit of task `key` is pushed to: `refs/atlas/results/<key>`."
   def result_ref(key), do: "refs/atlas/results/" <> key
+
+  @doc """
+  The intent as attempt `n` of its task is leased (IS-Atlas-116): a writable task's
+  `result_ref` is that attempt's own. The first keeps `refs/atlas/results/<key>`; attempt
+  `n` > 1 gets `refs/atlas/attempts/<key>/<n>`. Code lets only the Runtime that holds that
+  very lease, while it is live, create it, once (Code's Git endpoint), and the task fact names
+  the ref of the lease whose `ended` Delivery recorded (`result_ref`), which every later
+  task and publication reads (`latest_result_ref/1`). So a push of an expired, lost or
+  earlier attempt of the task, by any Runtime, lands on its own attempt's ref, which nothing
+  reads.
+  """
+  def attempt(intent, n) when is_integer(n) and n > 0 do
+    case get_in(intent, ["work", "input", "result_ref"]) do
+      "refs/atlas/results/" <> key when n > 1 ->
+        put_in(intent, ["work", "input", "result_ref"], attempt_ref(key, n))
+
+      _first_or_none ->
+        intent
+    end
+  end
+
+  defp attempt_ref(key, n), do: "refs/atlas/attempts/#{key}/#{n}"
+
+  @doc """
+  The task whose result `ref` names: `{:ok, key}` for `refs/atlas/results/<key>` or
+  `refs/atlas/attempts/<key>/<n>` (`attempt/2`), `:error` for any other ref.
+  """
+  def result_task(ref) when is_binary(ref) do
+    case Regex.run(~r{\Arefs/atlas/(?:results/([^/]+)|attempts/([^/]+)/[1-9][0-9]*)\z}, ref,
+           capture: :all_but_first
+         ) do
+      nil -> :error
+      groups -> {:ok, Enum.join(groups)}
+    end
+  end
+
+  def result_task(_ref), do: :error
 
   @doc """
   The key of a subject run's latest result: its latest task (`pending.tasks`) that is no
@@ -122,6 +160,19 @@ defmodule AtlasFlow.WorkSource.Translate do
     |> Enum.find_value(fn t ->
       t["task_kind"] != "review" and t["outcome"] in ["completed", "check_failed"] and t["key"]
     end)
+  end
+
+  @doc """
+  The ref of a subject run's latest result (`latest_result/1`): the one its task fact named
+  when its `ended` was recorded (`result_ref` in its run's result), that attempt's own; a
+  result the run took before results were named so, `refs/atlas/results/<key>`. Nil while
+  it has none.
+  """
+  def latest_result_ref(tasks) do
+    with key when is_binary(key) <- latest_result(tasks) do
+      recorded = tasks |> Enum.reverse() |> Enum.find(&(&1["key"] == key))
+      recorded["result_ref"] || result_ref(key)
+    end
   end
 
   @doc """

@@ -83,7 +83,8 @@ defmodule AtlasCode.Service do
 
   @doc """
   `POST /v1/references/resolve`: the revision handle of a branch's current commit, of a
-  subject's result (`refs/atlas/results/<task>`, the commit a Runtime pushed to Code's copy of
+  subject's result (`refs/atlas/results/<task>`, or `refs/atlas/attempts/<task>/<n>` for a
+  later attempt: the commit a Runtime pushed to Code's copy of
   the repository), which a review then gets as its base, or of an update of an open pull
   (`refs/atlas/updates/<number>/<base>`): `base` merged into the pull's head, a merge commit
   Code makes in its copy (`update/4`), whose conflicting files hold Git's conflict markers
@@ -284,14 +285,24 @@ defmodule AtlasCode.Service do
   end
 
   @doc """
-  The result commit a Runtime pushed to `ref` (`refs/atlas/results/<task>`, through Code's Git
-  endpoint) in the cache repository of `repository`, where its base was served from:
-  `{:ok, %{"dir" => git_dir, "commit" => commit}}`, or `:error` when there is no such commit.
-  For Code's publication of a subject's result (`AtlasCode.Effects`); clients never see either.
+  The result commit a Runtime pushed to `ref` (`refs/atlas/results/<task>`, or
+  `refs/atlas/attempts/<task>/<n>` for its attempt `n` > 1, through Code's Git endpoint,
+  which lets each be created once and never moved by a Runtime) in the cache repository of
+  `repository`, where its base was served from: `{:ok, %{"dir" => git_dir, "commit" =>
+  commit}}`, or `:error` when there is no such commit. For Code's publication of a
+  subject's result (`AtlasCode.Effects`); clients never see either.
   """
   @spec result(settings(), String.t(), String.t()) ::
           {:ok, %{String.t() => String.t()}} | :error
-  def result(settings, repository, "refs/atlas/results/" <> _ = ref) do
+  def result(settings, repository, "refs/atlas/results/" <> _ = ref),
+    do: result_commit(settings, repository, ref)
+
+  def result(settings, repository, "refs/atlas/attempts/" <> _ = ref),
+    do: result_commit(settings, repository, ref)
+
+  def result(_settings, _repository, _ref), do: :error
+
+  defp result_commit(settings, repository, ref) do
     with %{^repository => url} <- settings.repositories,
          dir = cache(settings.home, repository, url),
          true <- File.dir?(dir),
@@ -306,8 +317,6 @@ defmodule AtlasCode.Service do
       _ -> :error
     end
   end
-
-  def result(_settings, _repository, _ref), do: :error
 
   @doc "`POST /v1/changes`."
   @spec create_change(settings(), term()) :: response()
@@ -428,7 +437,19 @@ defmodule AtlasCode.Service do
     end
   end
 
-  defp resolve(settings, repository, "refs/atlas/results/" <> _ = reference) do
+  defp resolve(settings, repository, "refs/atlas/results/" <> _ = reference),
+    do: resolve_result(settings, repository, reference)
+
+  defp resolve(settings, repository, "refs/atlas/attempts/" <> _ = reference),
+    do: resolve_result(settings, repository, reference)
+
+  defp resolve(settings, repository, "refs/atlas/updates/" <> rest = reference),
+    do: resolve_update(settings, repository, rest, reference)
+
+  defp resolve(settings, repository, reference),
+    do: resolve_branch(settings, repository, reference)
+
+  defp resolve_result(settings, repository, reference) do
     case result(settings, repository, reference) do
       {:ok, %{"commit" => commit}} ->
         {200,
@@ -446,7 +467,7 @@ defmodule AtlasCode.Service do
     end
   end
 
-  defp resolve(settings, repository, "refs/atlas/updates/" <> rest = reference) do
+  defp resolve_update(settings, repository, rest, reference) do
     with [_, number, base] <- Regex.run(~r{\A([1-9][0-9]*)/(.+)\z}, rest),
          {:ok, commit} <- update(settings, repository, number, base) do
       {200,
@@ -464,7 +485,7 @@ defmodule AtlasCode.Service do
     end
   end
 
-  defp resolve(settings, repository, reference) do
+  defp resolve_branch(settings, repository, reference) do
     case ls_remote(
            read_config(settings, repository),
            [],

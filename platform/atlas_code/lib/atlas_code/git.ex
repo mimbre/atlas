@@ -7,7 +7,8 @@ defmodule AtlasCode.Git do
   `refs/atlas/bases/<base_id>` on the base's prepared commit, the base's commit plus its
   dependencies (`AtlasCode.Service.base_repository/2`): a Runtime fetches that ref and never
   names a commit. A Runtime pushes a subject's result commit to the same URL, under the ref
-  Flow named for it (`refs/atlas/results/<task>`).
+  Flow named for its lease (`refs/atlas/results/<task>` for a task's first attempt,
+  `refs/atlas/attempts/<task>/<n>` for attempt `n` > 1).
 
   **Who.** Every request needs `Authorization: Bearer <token>` with a Runtime's work source
   token, which names the Runtime: the credentials secret Flow's work source reads
@@ -18,16 +19,24 @@ defmodule AtlasCode.Git do
   Such a function caches its own reads. The secret wins: a digest registered for a Runtime
   it names is never admitted, and a token two registered Runtimes share admits neither.
 
-  **Writes (IS-Atlas-116).** A Runtime writes only the result ref of a task whose live lease
-  it holds, on that lease's base: never another Runtime's result, a base, any other ref, a
-  delete, nor once its lease ended, expired or was lost. Before Git runs a push
-  (`git-receive-pack`), Code asks `"leases" => {module, function}` about each ref the
-  push's commands name, `function.(runtime_id, base_id, ref)`, which answers `true` only
-  for such a ref, from the lease as it is then. Git's `pre-receive` hook (`core.hooksPath`,
-  `<Code home>/git-hooks`, written before each run) then refuses the whole push when any
-  command updates a ref not so answered, or deletes one. So what Git applies is checked,
-  not what Code read of the request. Without `leases` nothing is written. A lease that
-  ends while a push it allowed runs is not seen by that push.
+  **Writes (IS-Atlas-116).** A Runtime creates only the result ref of the lease it holds
+  live, on that lease's base, and only once: never another Runtime's or another attempt's
+  result, a base, any other ref; it never moves or deletes a ref, nor writes once its lease
+  ended, expired or was lost. Before Git runs a push (`git-receive-pack`), Code asks
+  `"leases" => {module, function}` about each ref the push's commands name,
+  `function.(runtime_id, base_id, ref)`, which answers `true` only for such a ref, from the
+  lease as it is then. Git's `pre-receive` hook (`core.hooksPath`, `<Code home>/git-hooks`,
+  written before each run) then refuses the whole push when any command writes a ref not so
+  answered, or one that exists already, or deletes one. So what Git applies is checked, not
+  what Code read of the request.
+
+  That answer is taken before Git runs: a lease can end while a push it allowed runs, and
+  Facts says a lease expired only once Flow's sweep wrote it. Neither lets anything else be
+  read as the task's result: every lease has its own ref, which only a push allowed for that
+  lease creates, once; and what a later task or a publication reads is the ref Flow
+  recorded at the `ended` of the lease that has the task's result (fenced by its lease, as
+  every report is), never a ref another attempt or Runtime could create. Without `leases`
+  nothing is written.
 
   **Reads.** A fetch is bound to no lease: an admitted Runtime reads every base it names and
   every ref of that base's repository copy, other tasks' results too. A read changes
@@ -46,8 +55,9 @@ defmodule AtlasCode.Git do
 
   @hook """
   #!/bin/sh
-  # AtlasCode.Git: a push updates only the refs Code found this Runtime may write
-  # (ATLAS_GIT_WRITABLE, one per line) and deletes none; any other command refuses it all.
+  # AtlasCode.Git: a push creates only the refs Code found this Runtime may write
+  # (ATLAS_GIT_WRITABLE, one per line), each once, and moves or deletes none; any other
+  # command refuses it all.
   refused=0
   while read -r old new ref; do
     case "$new" in
@@ -57,7 +67,11 @@ defmodule AtlasCode.Git do
     if ! printf '%s\\n' "$ATLAS_GIT_WRITABLE" | grep -qxF -e "$ref"; then
       echo "atlas: $ref: not the result of a live lease this Runtime holds" >&2
       refused=1
+      continue
     fi
+    case "$old" in
+      *[!0]*) echo "atlas: $ref: a result is pushed once, never moved" >&2; refused=1 ;;
+    esac
   done
   exit $refused
   """

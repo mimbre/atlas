@@ -71,8 +71,8 @@ defmodule AtlasFlow.Activities.Task do
 
   **A subject's review and fix.** A review or fix names `input:
   %{"repository", "result" => "latest"}`: its base is the run's latest result
-  (`Translate.latest_result/1`), the commit its author's Runtime pushed to
-  `refs/atlas/results/<key>`, which Bases resolves through Code like a branch. It works
+  (`Translate.latest_result_ref/1`), the commit its author's Runtime pushed to the result
+  ref of the lease whose `ended` was recorded, which Bases resolves through Code like a branch. It works
   writable (`Translate.permissions/1`) in a Git checkout of that result. A review's
   instructions end with the review's answer format, and its verdict and findings join its
   result in the run (its verdict also on its task fact), where a publication reads them; a
@@ -139,8 +139,11 @@ defmodule AtlasFlow.Activities.Task do
   ignored by the run, because the run left the state and no longer holds its key.
 
   **Results travel over Git (IS-Atlas-100).** A writable task's Runtime pushes its result
-  commit to `refs/atlas/results/<key>` (`Translate.result_ref/2`); a later task starts from
-  that commit. No task reads or offers a change set, and none is a step of a review → fix
+  commit to its lease's own ref (`Translate.result_ref/2`, `Translate.attempt/2`:
+  `refs/atlas/results/<key>` for the first attempt, `refs/atlas/attempts/<key>/<n>` for a
+  later one); the task fact names it at that lease's `ended`, and its run's result keeps it
+  (`result_ref`), so a later task starts from that commit, never from another attempt's
+  (IS-Atlas-116). No task reads or offers a change set, and none is a step of a review → fix
   ladder: a subflow sequences its own author, review and fix states.
   """
 
@@ -607,8 +610,7 @@ defmodule AtlasFlow.Activities.Task do
 
         %{"result" => "latest"} ->
           tasks = run["pending"]["tasks"] || []
-          key = Translate.latest_result(tasks)
-          {key && Translate.result_ref(key), result_sections(spec, tasks, subject)}
+          {Translate.latest_result_ref(tasks), result_sections(spec, tasks, subject)}
       end
 
     with true <- is_binary(reference),
@@ -762,15 +764,18 @@ defmodule AtlasFlow.Activities.Task do
   end
 
   # The task ended: its result for the run, and the task fact's `state`, the only field
-  # the Engine writes after the create (a review's verdict and reviewed revision too).
+  # the Engine writes after the create (a review's verdict and reviewed revision too). The
+  # result names the ref the fact recorded at the lease's `ended` (`result_ref`, that
+  # attempt's own): what a later task and a publication read, never another attempt's.
   defp ended(run, intent, spec, outcome, detail, fact, ctx) do
-    attempt = get_in(fact || %{}, ["values", "attempt"])
+    values = (fact || %{})["values"] || %{}
 
     result =
       compact(%{
         "key" => intent["key"],
         "machinery" => intent["machinery"],
-        "attempt" => attempt,
+        "attempt" => values["attempt"],
+        "result_ref" => values["result_ref"],
         "outcome" => outcome,
         "kind" => detail["kind"],
         "reason" => detail["reason"],
@@ -800,7 +805,7 @@ defmodule AtlasFlow.Activities.Task do
     values = %{"state" => outcome, "verdict" => result["verdict"]}
     run_outcome = if asks?, do: "changes_required", else: outcome
 
-    with {next, made} <- proposed(spec, run_outcome, run, intent, ctx),
+    with {next, made} <- proposed(spec, run_outcome, run, intent, result_ref(result), ctx),
          {:ok, follow_ups} <- follow_ups(spec, outcome, answer, run, intent, ctx) do
       result =
         if next in [run_outcome, "asked"],
@@ -822,6 +827,10 @@ defmodule AtlasFlow.Activities.Task do
       :unavailable -> :none
     end
   end
+
+  # The ref of a task's result: the one its task fact named at its lease's `ended`; a
+  # result recorded before results were named so, its key's.
+  defp result_ref(result), do: result["result_ref"] || Translate.result_ref(result["key"])
 
   # A task that ended without a result (`stuck` or `abandoned`) whose spec names a field
   # of its subject, `failure`: Flow writes there which task it was, in which state of the
@@ -887,11 +896,12 @@ defmodule AtlasFlow.Activities.Task do
          "completed",
          run,
          intent,
+         ref,
          ctx
        ) do
-    without = fn -> proposed(Map.delete(spec, "asks"), "completed", run, intent, ctx) end
+    without = fn -> proposed(Map.delete(spec, "asks"), "completed", run, intent, ref, ctx) end
 
-    case result_file(run, repository(spec), intent["key"], file) do
+    case result_file(run, repository(spec), ref, file) do
       {:ok, text} ->
         if text?(text) do
           supervisor = run["supervised_by"]
@@ -928,9 +938,10 @@ defmodule AtlasFlow.Activities.Task do
          "completed",
          run,
          intent,
+         ref,
          ctx
        ) do
-    with {:ok, entries} <- proposal(run, repository(spec), intent["key"], spec["creates"]),
+    with {:ok, entries} <- proposal(run, repository(spec), ref, spec["creates"]),
          [relation] <-
            for([r, to] <- (ctx[:parents] || %{})[kind] || [], to == run["subject_kind"], do: r),
          {:ok, made} <-
@@ -960,9 +971,10 @@ defmodule AtlasFlow.Activities.Task do
          "completed",
          run,
          intent,
+         ref,
          _ctx
        ) do
-    with {:ok, text} <- result_file(run, repository(spec), intent["key"], file),
+    with {:ok, text} <- result_file(run, repository(spec), ref, file),
          true <- text?(text) || :no_proposal do
       supervisor = run["supervised_by"]
       by = if is_binary(supervisor), do: "For #{supervisor}: ", else: ""
@@ -983,7 +995,7 @@ defmodule AtlasFlow.Activities.Task do
     end
   end
 
-  defp proposed(_spec, outcome, _run, _intent, _ctx), do: {outcome, []}
+  defp proposed(_spec, outcome, _run, _intent, _ref, _ctx), do: {outcome, []}
 
   # A review's follow-ups (a spec's `follow_ups` names their kind), whatever its verdict:
   # outside the subject's scope, so never fixed now; one fact of that kind per follow-up,
@@ -1144,14 +1156,14 @@ defmodule AtlasFlow.Activities.Task do
   defp produced(_kind, _supervisor, _ctx), do: {:ok, %{}}
 
   # The entries of the file at the top of the repository in the task's result commit
-  # (`refs/atlas/results/<key>`), which Bases resolves through Code like a branch (asked
+  # (its `result_ref`), which Bases resolves through Code like a branch (asked
   # for, and the run reconciled once it is there): each with a title, and its description
   # when it has one. The file's blob is read from Code here, on the Engine's path: one
   # small read, once per break-down.
   # Each entry: its title and description, the texts of the creates' `fields` it has, the
   # creates' `values`, and its place in the list in the creates' `order` field.
-  defp proposal(run, repository, task_key, %{"file" => file} = creates) do
-    with {:ok, content} <- result_file(run, repository, task_key, file),
+  defp proposal(run, repository, ref, %{"file" => file} = creates) do
+    with {:ok, content} <- result_file(run, repository, ref, file),
          {:ok, list} <- JSON.decode(content) do
       more = fn e ->
         for(f <- creates["fields"] || [], text?(e[f]), into: %{}, do: {f, String.trim(e[f])})
@@ -1178,10 +1190,10 @@ defmodule AtlasFlow.Activities.Task do
   # The content of the file at the top of the repository in the task's result commit:
   # `:no_proposal` when it has no such file, `:unavailable` while its result or Code does
   # not answer.
-  defp result_file(run, repository, task_key, file) do
+  defp result_file(run, repository, ref, file) do
     root = Bases.root_of(repository)
 
-    with {:ok, base} <- base(run, repository, Translate.result_ref(task_key)),
+    with {:ok, base} <- base(run, repository, ref),
          {:ok, %{"roots" => roots}} <- read_json(base.manifest, base.snapshot_id),
          %{"sha256" => sha} <-
            Enum.find_value(roots, :no_proposal, fn r ->

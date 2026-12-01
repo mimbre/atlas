@@ -75,7 +75,7 @@ defmodule AtlasRuntime.Sources.Upload do
     with {:ok, work} <- read_work(reader, work_id),
          {:ok, attempt} <- ended_attempt(work, Keyword.get(options, :attempt)),
          {:ok, redact} <- redaction(client, work_id, options),
-         :ok <- push(work_id, options[:git]),
+         :ok <- push(work_id, attempt, options[:git]),
          report = report(lease_id, work, attempt, redact),
          {:recorded, missing} <- call(source, :report, report) do
       recorded(lease_id, missing)
@@ -89,11 +89,16 @@ defmodule AtlasRuntime.Sources.Upload do
   # ignore, less the dependencies Code's prepared base added, committed on the base's commit
   # under it, and pushed to the source's Code as `ref`: it diffs against the repository's base
   # with the agent's changes only. A lease without a result_ref (a read-only work) pushes
-  # nothing: its result is its answer.
-  defp push(_work_id, nil), do: :ok
+  # nothing: its result is its answer. The commit is dated by its attempt, so a repeat makes
+  # the same commit, which Code already holds: Code lets a result ref be created once only
+  # (IS-Atlas-116), so the repeat pushes nothing.
+  defp push(_work_id, _attempt, nil), do: :ok
 
-  defp push(work_id, git) do
+  defp push(work_id, attempt, git) do
     index = Path.join(git.dir, "index-" <> work_id)
+
+    date =
+      "@#{DateTime.to_unix(attempt.timestamps.ended_at || attempt.timestamps.received_at)} +0000"
 
     env =
       [
@@ -103,8 +108,10 @@ defmodule AtlasRuntime.Sources.Upload do
         {"GIT_TERMINAL_PROMPT", "0"},
         {"GIT_AUTHOR_NAME", "Atlas Runtime"},
         {"GIT_AUTHOR_EMAIL", "runtime@atlas"},
+        {"GIT_AUTHOR_DATE", date},
         {"GIT_COMMITTER_NAME", "Atlas Runtime"},
-        {"GIT_COMMITTER_EMAIL", "runtime@atlas"}
+        {"GIT_COMMITTER_EMAIL", "runtime@atlas"},
+        {"GIT_COMMITTER_DATE", date}
       ] ++ git.env.()
 
     git_cmd = fn args ->

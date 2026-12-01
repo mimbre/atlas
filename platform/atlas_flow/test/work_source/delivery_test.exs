@@ -10,6 +10,7 @@ defmodule AtlasFlow.WorkSource.DeliveryTest do
 
   alias AtlasFlow.{Bases, Delivery, Dispatch, FakeCode, FakeFacts, WorkSource}
   alias AtlasFlow.FakeFacts.Leasing, as: L
+  alias AtlasFlow.Runs.Run
   alias AtlasFlow.WorkSource.Translate
 
   @mini {"mini", "ada"}
@@ -278,6 +279,48 @@ defmodule AtlasFlow.WorkSource.DeliveryTest do
       Dispatch.sweep()
       assert L.values(task)["lease_state"] == "expired"
       refute Delivery.result_writable?("mini", base, ref)
+    end
+
+    test "each attempt has a result ref of its own: an earlier one, by the same Runtime, never writes a later one's (IS-Atlas-116)",
+         ctx do
+      %{lease: first, task: task} = grant_writable(ctx)
+      %{"base_id" => base, "input" => input} = L.values(task)
+      earlier = Translate.input_result_ref(input)
+      assert earlier == "refs/atlas/results/" <> task
+      assert {:recorded, _} = report(@mini, first, 1, state(:accepted))
+      assert {:recorded, _} = report(@mini, first, 2, state(:started))
+
+      # Past its deadline, before the sweep wrote it: Facts still holds it live, so it may
+      # still write its own ref, as its ended would still be recorded (one sweep at most).
+      L.advance(ctx, 900)
+      assert Delivery.result_writable?("mini", base, earlier)
+
+      # Expired, then lost: the task is leased again, to the same Runtime, as attempt 2.
+      Dispatch.sweep()
+      L.advance(ctx, 120)
+      Dispatch.sweep()
+      assert L.values(task)["lease_state"] == "lost"
+      Dispatch.resync()
+      assert {:polled, %{lease_lost: [^first]}} = poll(@mini, [first])
+      # Its run counts the silent attempt and starts it once more (`Translate.retried/1`).
+      L.retried(Run.key("watch", "bin", "B-1", 1), [1])
+      assert {:polled, %{leases: [%{lease_id: second, work: work}]}} = poll(@mini)
+      later = "refs/atlas/attempts/#{task}/2"
+      assert work.input.result_ref == later
+      assert Translate.input_result_ref(L.values(task)["input"]) == later
+      assert L.values(task)["result_ref"] == nil
+
+      # Attempt 1's ref is no longer writable, and never names attempt 2's result; attempt 2
+      # writes its own once accepted.
+      refute Delivery.result_writable?("mini", base, later)
+      assert {:recorded, _} = report(@mini, second, 1, state(:accepted))
+      refute Delivery.result_writable?("mini", base, earlier)
+      assert Delivery.result_writable?("mini", base, later)
+
+      # Attempt 1's late ended is not recorded; attempt 2's names its own ref on the task.
+      assert :lease_lost = report(@mini, first, 3, ended([]))
+      assert {:recorded, _} = report(@mini, second, 2, ended([]))
+      assert L.values(task)["result_ref"] == later
     end
 
     test "a task with no fact, or a ref that names no task, writes nothing" do

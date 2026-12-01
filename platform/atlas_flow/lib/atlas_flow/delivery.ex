@@ -114,15 +114,19 @@ defmodule AtlasFlow.Delivery do
 
   @doc """
   Whether the Runtime `runtime_id` may now write `ref` on the base `base_id` in Code's Git
-  endpoint: `ref` is `refs/atlas/results/<task>`, and the Runtime holds the live lease on
-  that task fact whose input names `ref`, on that base (`Leases.writes_result?/4`). False
-  otherwise, and when Facts or Delivery does not answer within 10 s.
+  endpoint: `ref` names a task's result (`Translate.result_task/1`), and the Runtime holds
+  the live lease on that task fact whose input names `ref`, its attempt's own, on that base
+  (`Leases.writes_result?/4`). False otherwise, and when Facts or Delivery does not answer
+  within 10 s.
   """
   def result_writable?(runtime_id, base_id, ref, server \\ __MODULE__)
 
-  def result_writable?(runtime_id, base_id, "refs/atlas/results/" <> task = ref, server)
-      when is_binary(runtime_id) and is_binary(base_id) and task != "" do
-    GenServer.call(server, {:result, runtime_id, base_id, task, ref}, 10_000) == true
+  def result_writable?(runtime_id, base_id, ref, server)
+      when is_binary(runtime_id) and is_binary(base_id) do
+    case Translate.result_task(ref) do
+      {:ok, task} -> GenServer.call(server, {:result, runtime_id, base_id, task, ref}, 10_000)
+      :error -> false
+    end == true
   catch
     :exit, _ -> false
   end

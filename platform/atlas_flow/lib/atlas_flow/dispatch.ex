@@ -23,7 +23,8 @@ defmodule AtlasFlow.Dispatch do
   2. the lease is created on the task fact by a fenced change (`was` the previous
      `lease_id`): `lease_id`, `runtime`, `done_for` the holder, `granted_at`, `expires_at`
      (as granted), `attempt` n + 1, `lease_state` offered, and the lease's input (`input`,
-     `base_id`, `base_snapshot`);
+     `base_id`, `base_snapshot`), whose `result_ref` is attempt n + 1's own
+     (`Translate.attempt/2`), as in the offered work;
   3. the supervision is read again after the write: if it changed, the lease is written
      `lost` (`lease_end_cause` supervision) and not offered;
   4. the lease is in the poll's answer.
@@ -624,7 +625,7 @@ defmodule AtlasFlow.Dispatch do
       wire = %{
         lease_id: lease_id,
         expires_at: values["expires_at"],
-        work: Translate.offered_work(entry.intent)
+        work: Translate.offered_work(Translate.attempt(entry.intent, values["attempt"]))
       }
 
       superseded = for {id, l} <- state.leases, l.task_key == entry.key, do: id
@@ -650,7 +651,9 @@ defmodule AtlasFlow.Dispatch do
         "attempt" => attempt,
         "lease_state" => "offered",
         "lease_end_cause" => nil,
-        "input" => Translate.lease_input(entry.intent),
+        "input" => Translate.lease_input(Translate.attempt(entry.intent, attempt)),
+        # Delivery names this lease's result ref at its `ended`; none before.
+        "result_ref" => nil,
         "base_id" => entry.intent["work"]["input"]["base"]["base_id"],
         "base_snapshot" => entry.intent["base_snapshot"]
       }

@@ -15,15 +15,26 @@ defmodule AtlasCode.GitTest do
   @env "ATLAS_CODE_GIT_TEST_CREDENTIALS"
 
   defmodule Leases do
-    @moduledoc "The live leases a test granted, as Flow's `leases` answers: {runtime, base, ref}."
+    @moduledoc """
+    The live leases a test granted, as Flow's `leases` answers: {runtime, base, ref}. A lease
+    granted `ending` ends right after it was asked about: the push it allowed still runs.
+    """
     use Agent
 
     def start_link(_), do: Agent.start_link(fn -> MapSet.new() end, name: __MODULE__)
     def grant(lease), do: Agent.update(__MODULE__, &MapSet.put(&1, lease))
     def revoke(lease), do: Agent.update(__MODULE__, &MapSet.delete(&1, lease))
+    def ending(lease), do: Agent.update(__MODULE__, &MapSet.put(&1, {:ending, lease}))
 
-    def writes?(runtime, base_id, ref),
-      do: Agent.get(__MODULE__, &MapSet.member?(&1, {runtime, base_id, ref}))
+    def writes?(runtime, base_id, ref) do
+      lease = {runtime, base_id, ref}
+
+      Agent.get_and_update(__MODULE__, fn leases ->
+        if MapSet.member?(leases, {:ending, lease}),
+          do: {true, MapSet.delete(leases, {:ending, lease})},
+          else: {MapSet.member?(leases, lease), leases}
+      end)
+    end
   end
 
   setup %{tmp_dir: dir} do
@@ -225,6 +236,54 @@ defmodule AtlasCode.GitTest do
     assert status != 0
     assert refs.() == before
     assert {:ok, %{"commit" => ^mine}} = result.()
+  end
+
+  test "a result ref is created once, by its own lease; a push its lease outlived lands on that lease's ref only (IS-Atlas-116)",
+       %{url: url, dir: dir} do
+    base_id = "code-" <> snapshot()
+    base = "refs/atlas/bases/" <> base_id
+    url = "#{url}/bases/#{base_id}"
+    cache = fetched(dir, url, base_id, @token)
+    first = "refs/atlas/results/TK-7"
+    second = "refs/atlas/attempts/TK-7/2"
+    late = result_commit(cache, dir, base, "late\n")
+    good = result_commit(cache, dir, base, "good\n")
+    again = result_commit(cache, dir, base, "again\n")
+    {:ok, code} = AtlasCode.Service.base_repository(AtlasCode.settings(), base_id)
+
+    tip = fn ref ->
+      case System.cmd("git", ["--git-dir", code, "rev-parse", "--verify", "-q", ref]) do
+        {out, 0} -> String.trim(out)
+        _ -> nil
+      end
+    end
+
+    # Attempt 1, the other Runtime's, is asked about while live and ends while its push runs:
+    # that push still lands, on attempt 1's own ref.
+    Leases.ending({"other", base_id, first})
+    assert {_, 0} = push(cache, url, "#{late}:#{first}", @other)
+    assert tip.(first) == late
+
+    # Attempt 2, the mini's, has a ref of its own, which attempt 1 cannot write.
+    assert {_, status} = push(cache, url, "#{late}:#{second}", @other)
+    assert status != 0
+    assert tip.(second) == nil
+    Leases.grant({"mini", base_id, second})
+    assert {_, 0} = push(cache, url, "#{good}:#{second}", @token)
+    assert tip.(second) == good
+
+    # Created once: its own Runtime, its lease live, moves it no more; the same commit again
+    # (a repeated upload) is no push at all.
+    assert {out, status} = push(cache, url, "+#{again}:#{second}", @token)
+    assert tip.(second) == good
+    assert status != 0
+    assert out =~ "atlas: #{second}: a result is pushed once, never moved"
+    assert {_, 0} = push(cache, url, "#{good}:#{second}", @token)
+
+    # Code publishes, and resolves for a later task, each attempt's own (`Service.result/3`).
+    result = &AtlasCode.Service.result(AtlasCode.settings(), "github.com/test/app", &1)
+    assert {:ok, %{"commit" => ^good}} = result.(second)
+    assert {:ok, %{"commit" => ^late}} = result.(first)
   end
 
   test "a Runtime pushes a result commit on the base under the ref Flow named", %{

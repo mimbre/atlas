@@ -564,6 +564,41 @@ defmodule Model.IssueRunsTest do
     refute Map.has_key?(working["pending"]["task"], "retried")
   end
 
+  # IS-Atlas-116: a push its lease outlived (lost while it ran, or past its deadline before
+  # the sweep wrote it) is never the task's result, even by the same Runtime.
+  test "an author's lost first attempt pushes late: the second attempt's result is reviewed and published, never the first's",
+       c do
+    started(c)
+    {first, work} = lease!()
+    assert work.input.result_ref == "refs/atlas/results/" <> @author
+    run(first)
+    silent(c)
+    assert %{"retried" => [1]} = settle(c)["pending"]["task"]
+
+    # The same task on the same Runtime again, as attempt 2: its result has a ref of its own.
+    {_second, work} = leased = lease!()
+    later = "refs/atlas/attempts/#{@author}/2"
+    assert work.input.result_ref == later
+    finish(lease: leased, answer: "Done.")
+    FakeCode.put(c.code, @repository, later, "rev_good", %{"README.md" => "# Atlas\n\nGood.\n"})
+
+    # The first attempt's push lands after all: on its own ref, which nothing reads.
+    FakeCode.put(c.code, @repository, "refs/atlas/results/" <> @author, "rev_late", %{
+      "README.md" => "# Atlas\n\nLate.\n"
+    })
+
+    assert [%{"key" => @author, "attempt" => 2, "result_ref" => ^later}] =
+             until(c, "reviewing")["pending"]["tasks"]
+
+    reviewing = intent(c)
+    {:ok, base} = Bases.cached(@repository, later)
+    assert reviewing["pending"]["task"]["work"]["input"]["base"]["base_id"] == base.base_id
+
+    finish(answer: verdict("approved", [], []))
+    publishing = until(c, "publishing")
+    assert publishing["pending"]["effect"]["request"]["input"]["result"] == later
+  end
+
   test "a Flow restart between two silences neither resets nor doubles the count", c do
     started(c)
     {first, _} = lease!()
