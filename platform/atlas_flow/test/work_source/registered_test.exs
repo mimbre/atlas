@@ -51,6 +51,72 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
            }
   end
 
+  test "a machinery's Bus link digest is its own: read with the credentials, under the same rules" do
+    bus = Credentials.token_sha256("bus-token-of-the-new-mac")
+
+    {:ok, agent} =
+      Agent.start_link(fn ->
+        [
+          machinery("new-mac", %{"credential_sha256" => @sha, "bus_credential_sha256" => bus}, %{
+            "runs_for" => ["ada"]
+          }),
+          # A Bus digest alone is no work source credential, and the other way round.
+          machinery("bus-only", %{"bus_credential_sha256" => bus}, %{"runs_for" => ["ada"]}),
+          machinery("source-only", %{"credential_sha256" => @sha}, %{"runs_for" => ["ada"]}),
+          # No supervisor, a malformed digest, or one the core secret names: none.
+          machinery("orphan", %{"bus_credential_sha256" => bus}, %{}),
+          machinery("upper", %{"bus_credential_sha256" => String.upcase(bus)}, %{
+            "runs_for" => ["ada"]
+          }),
+          machinery("mini", %{"bus_credential_sha256" => bus}, %{"runs_for" => ["ada"]})
+        ]
+      end)
+
+    {:ok, clock} = Agent.start_link(fn -> 0 end)
+    name = :"registered-#{System.unique_integer([:positive])}"
+
+    start_supervised!(
+      {Registered,
+       name: name,
+       read: facts_read(agent),
+       ttl: 3_600_000,
+       max_age: 30_000,
+       exclude: ["mini"],
+       clock: fn -> Agent.get(clock, & &1) end,
+       endpoint: nil}
+    )
+
+    :ok = Registered.refresh(name)
+    raw = Base.decode16!(bus, case: :lower)
+    assert Registered.bus_digests(name) == %{"new-mac" => raw, "bus-only" => raw}
+    assert Map.keys(Registered.credentials(name)) |> Enum.sort() == ["new-mac", "source-only"]
+
+    # Cleared in Facts: gone at the next read.
+    Agent.update(agent, fn _ ->
+      [machinery("new-mac", %{"bus_credential_sha256" => ""}, %{"runs_for" => ["ada"]})]
+    end)
+
+    :ok = Registered.refresh(name)
+    assert Registered.bus_digests(name) == %{}
+
+    # While Facts is down they expire with the credentials, max_age after the last read.
+    Agent.update(agent, fn _ ->
+      [machinery("new-mac", %{"bus_credential_sha256" => bus}, %{"runs_for" => ["ada"]})]
+    end)
+
+    :ok = Registered.refresh(name)
+    Agent.update(agent, fn _ -> :down end)
+    Agent.update(clock, &(&1 + 30_000))
+    :ok = Registered.refresh(name)
+    assert Registered.bus_digests(name) == %{"new-mac" => raw}
+    Agent.update(clock, &(&1 + 1))
+    assert Registered.bus_digests(name) == %{}
+  end
+
+  test "without its table there are no Bus digests" do
+    assert Registered.bus_digests(:"no-such-table-#{System.unique_integer([:positive])}") == %{}
+  end
+
   test "read when it starts and on each refresh, never by a caller; while Facts is down the last ones stay" do
     {:ok, agent} = Agent.start_link(fn -> [] end)
     test = self()

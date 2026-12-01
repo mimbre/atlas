@@ -36,7 +36,11 @@ defmodule AtlasAgent.RuntimeInstallTest do
     # The form shows what a concurrent writer stored meanwhile (`stored_meanwhile`).
     def set(%{test: test} = client, key, values, _cause, expect) do
       send(test, {:set, key, values, expect})
-      shown = %{"credential_sha256" => client[:stored_meanwhile] || ""}
+
+      shown = %{
+        "credential_sha256" => client[:stored_meanwhile] || "",
+        "bus_credential_sha256" => client[:stored_meanwhile] || ""
+      }
 
       if Enum.all?(expect, fn {name, value} -> shown[name] == value end),
         do: answer(client, :set, {:ok, key}),
@@ -89,11 +93,27 @@ defmodule AtlasAgent.RuntimeInstallTest do
     with_as(nil, fn ->
       assert {:ok, o} = RuntimeInstall.options(@args)
       assert o.machine == "new-mac" and o.workers == ["dev1", "dev2"] and o.for == "ada"
-      assert o.git == nil and o.fly == nil
+      assert o.git == nil and o.fly == nil and o.bus == nil
       refute o.renew
 
-      assert {:error, "runtime install needs --infisical-project-id" <> _} =
-               RuntimeInstall.options(Enum.drop(@args, -2))
+      # Without a Fly proxy the Mac needs no Infisical identity; a Fly proxy does.
+      assert {:ok, %{infisical_project_id: nil}} = RuntimeInstall.options(Enum.drop(@args, -2))
+
+      assert {:error, "--fly-app needs --infisical-project-id" <> _} =
+               RuntimeInstall.options(
+                 Enum.drop(@args, -2) ++ ~w(--fly-app eyra-atlas --fly-remote-port 7594)
+               )
+
+      assert {:ok, %{bus: {"atlas-prod.example.ts.net", "7594"}}} =
+               RuntimeInstall.options(
+                 @args ++ ~w(--bus-host atlas-prod.example.ts.net --bus-port 7594)
+               )
+
+      assert {:error, "--bus-host and --bus-port go together"} =
+               RuntimeInstall.options(@args ++ ~w(--bus-host atlas-prod.example.ts.net))
+
+      assert {:error, "--bus-host must be a host name" <> _} =
+               RuntimeInstall.options(@args ++ ["--bus-host", "a b", "--bus-port", "7594"])
 
       assert {:error, "--machine must be" <> _} =
                RuntimeInstall.options(["--machine", "Mac Mini" | Enum.drop(@args, 2)])
@@ -142,28 +162,44 @@ defmodule AtlasAgent.RuntimeInstallTest do
 
     assert_received {:put, "machinery", %{"name" => "new-mac"} = values, nil}
     refute Map.has_key?(values, "credential_sha256")
-    assert_received {:set, "new-mac", %{"runs_for" => "ada", "credential_sha256" => sha}, _}
+
+    assert_received {:set, "new-mac",
+                     %{
+                       "runs_for" => "ada",
+                       "credential_sha256" => sha,
+                       "bus_credential_sha256" => bus_sha
+                     }, _}
+
     assert made["machinery"] == "new-mac"
 
     [_, credential] = Regex.run(~r/ATLAS_WORK_SOURCE_TOKEN='([^']+)'/, made["command"])
+    [_, bus] = Regex.run(~r/ATLAS_BUS_TOKEN='([^']+)'/, made["command"])
     assert RuntimeInstall.sha256(credential) == sha
+    assert RuntimeInstall.sha256(bus) == bus_sha
     assert byte_size(Base.url_decode64!(credential, padding: false)) == 32
+    assert byte_size(Base.url_decode64!(bus, padding: false)) == 32
+    # Two credentials: the Bus link's is not the work source's.
+    refute bus == credential
 
-    # The credential is in zsh's environment, not in curl's or zsh's arguments.
+    # The credentials are in zsh's environment, not in curl's or zsh's arguments.
     [curl, zsh] = String.split(made["command"], " && ")
     refute curl =~ credential
+    refute curl =~ bus
 
     assert curl ==
              "curl -fsSLO 'https://github.com/mimbre/atlas/releases/download/atlas-runtime-master-0123456789ab/install-macos.sh'"
 
     assert zsh ==
-             "ATLAS_WORK_SOURCE_TOKEN='#{credential}' zsh install-macos.sh '--build' 'master-0123456789ab' " <>
+             "ATLAS_WORK_SOURCE_TOKEN='#{credential}' ATLAS_BUS_TOKEN='#{bus}' zsh install-macos.sh " <>
+               "'--build' 'master-0123456789ab' " <>
                "'--environment' 'prod' '--machine' 'new-mac' '--workers' 'dev1,dev2' " <>
-               "'--source-url' 'https://flow.example.ts.net:7596' '--infisical-project-id' 'p-1' " <>
-               "'--git-url' 'https://code.example.ts.net:7597' '--fly-app' 'eyra-atlas' '--fly-remote-port' '7594'"
+               "'--source-url' 'https://flow.example.ts.net:7596' " <>
+               "'--git-url' 'https://code.example.ts.net:7597' '--infisical-project-id' 'p-1' " <>
+               "'--fly-app' 'eyra-atlas' '--fly-remote-port' '7594'"
 
     [_, args] = String.split(zsh, " install-macos.sh ")
     refute args =~ credential
+    refute args =~ bus
 
     assert RuntimeInstall.text(made) =~ "\n #{made["command"]}\n"
     assert RuntimeInstall.text(made) =~ "INFISICAL_UNIVERSAL_AUTH_CLIENT_ID"
@@ -174,7 +210,9 @@ defmodule AtlasAgent.RuntimeInstallTest do
 
   test "a plain install registers only over no digest: never one stored meanwhile" do
     assert {:runtime_install, _} = install(options(), client())
-    assert_received {:set, "new-mac", %{"credential_sha256" => _}, %{"credential_sha256" => ""}}
+
+    assert_received {:set, "new-mac", %{"credential_sha256" => _, "bus_credential_sha256" => _},
+                     %{"credential_sha256" => "", "bus_credential_sha256" => ""}}
 
     # Made by another run just before this one registered: refused, nothing replaced.
     assert {:refused, [_, why]} =
@@ -270,6 +308,15 @@ defmodule AtlasAgent.RuntimeInstallTest do
     assert {:runtime_install, first} = install(options(), client())
     refute RuntimeInstall.text(first) =~ "service resume"
     assert RuntimeInstall.text(first) =~ "atlas set new-mac configuration=@policy.json"
+  end
+
+  test "over the tailnet, with no Fly proxy: the Bus address given, no Infisical identity asked" do
+    args = Enum.drop(@args, -2) ++ ~w(--bus-host atlas-prod.example.ts.net --bus-port 7594)
+    {:ok, o} = with_as(nil, fn -> RuntimeInstall.options(args) end)
+    assert {:runtime_install, made} = install(o, client())
+    assert made["command"] =~ "'--bus-host' 'atlas-prod.example.ts.net' '--bus-port' '7594'"
+    refute made["command"] =~ "--infisical-project-id"
+    refute RuntimeInstall.text(made) =~ "INFISICAL"
   end
 
   test "each command has its own credential" do

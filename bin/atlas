@@ -37,10 +37,11 @@
 #   atlas migrate-done-owner [--dry-run]     IS-Atlas-88: a done fact has no owner: removes the owner a
 #                      migration gave a fact Flow expects nothing of; never one set by hand or Flow
 #   atlas runtime install --machine <name> --workers <w1,w2> --for <you> --build <build>
-#                      --source <URL> --infisical-project-id <id> [--git <URL>] [--fly-app <app>
-#                      --fly-remote-port <port>] [--new-credential]   as yourself (no ATLAS_AS):
-#                      make your machinery with a new credential's sha256, and print the one
-#                      command that installs its Runtime on a Mac (IS-Atlas-116)
+#                      --source <URL> [--git <URL>] [--bus-host <host> --bus-port <port>]
+#                      [--infisical-project-id <id> [--fly-app <app> --fly-remote-port <port>]]
+#                      [--new-credential --quiesced]   as yourself (no ATLAS_AS): make your
+#                      machinery with the sha256 of new work source and Bus credentials, and
+#                      print the one command that installs its Runtime on a Mac (IS-Atlas-116)
 #
 # Everything else is another command:
 #   atlas-ops          operating an environment: its processes, logs, tunnel, data moves, and

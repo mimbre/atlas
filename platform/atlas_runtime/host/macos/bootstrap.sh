@@ -3,16 +3,20 @@
 # proxy and Code service (IS-Atlas-116, UC-Atlas-50). It is the command a supervisor runs on
 # a Mac that has no Runtime; published next to the release as install-macos.sh (release.sh).
 #
-#   INFISICAL_UNIVERSAL_AUTH_CLIENT_ID=… INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET=… \
-#   ATLAS_WORK_SOURCE_TOKEN=… zsh install-macos.sh --build BUILD --environment test|prod \
-#     --machine NAME --workers dev1,dev2 --source-url https://… [options]
+#   ATLAS_WORK_SOURCE_TOKEN=… ATLAS_BUS_TOKEN=… zsh install-macos.sh --build BUILD \
+#     --environment test|prod --machine NAME --workers dev1,dev2 --source-url https://… [options]
 #
 # Secrets come only from the environment, never from an argument (`ps` shows none):
-#   INFISICAL_UNIVERSAL_AUTH_CLIENT_ID/_SECRET  this machine's Infisical identity; stored in
-#                                               the login keychain for secret.sh
 #   ATLAS_WORK_SOURCE_TOKEN                     the credential the work source admits this
 #                                               Runtime with; stored as
 #                                               RUNTIME_HOME/sources/SOURCE/token (0600)
+#   ATLAS_BUS_TOKEN                             the token the core's Bus link admits this
+#                                               machine with (registered through Control);
+#                                               stored in the login keychain (atlas-bus-token)
+#   INFISICAL_UNIVERSAL_AUTH_CLIENT_ID/_SECRET  this machine's Infisical identity, only with
+#                                               --infisical-project-id (a Fly proxy's token,
+#                                               or a Bus token of the core secret); stored in
+#                                               the login keychain for secret.sh
 # Each may be left out once it is stored. What it does, each step skipped when done already:
 #   1. the keychain items, the Runtime home with its source credential, and a first
 #      policy.json (version 1: the work source and the slots, no profile) when there is none.
@@ -31,8 +35,9 @@
 #   --source-name NAME [flow]  --git-url URL  --source-max-slots N [number of workers]
 #   --runtime-home DIR [~/.local/state/atlas-runtime]  --path PATH [~/.local/bin:$PATH]
 #   --bus-host HOST [127.0.0.1]  --bus-port PORT [7595]
-#   --fly-app APP --fly-remote-port PORT        (both, or neither: the Bus without a tunnel)
-#   --infisical-domain URL [https://eu.infisical.com] --infisical-project-id ID
+#   --fly-app APP --fly-remote-port PORT        (both, or neither: the Bus without a tunnel;
+#                                                a tunnel needs --infisical-project-id)
+#   --infisical-domain URL [https://eu.infisical.com] --infisical-project-id ID (no Infisical without)
 #   --infisical-env ENV [the environment] --infisical-path PATH [/runtimes/MACHINE]
 #   --code-home DIR [~/.local/state/atlas-code]  --code-port PORT [7596]
 #   --code-repository NAME=REMOTE (repeatable) [github.com/mimbre/atlas=https://github.com/mimbre/atlas.git]
@@ -59,9 +64,11 @@ while (( $# )); do
     *) die "unknown argument $1 (see the head of this script)" ;;
   esac
 done
-for k in build environment machine workers source-url infisical-project-id; do
+for k in build environment machine workers source-url; do
   [[ -n ${O[$k]:-} ]] || die "--$k is required"
 done
+INFISICAL=${O[infisical-project-id]:-}
+[[ -n $INFISICAL || -z ${O[fly-app]:-}${O[fly-remote-port]:-} ]] || die "--fly-app needs --infisical-project-id: its Fly token comes from Infisical"
 : ${O[infisical-env]:=${O[environment]}} ${O[infisical-path]:=/runtimes/${O[machine]}}
 (( ${#REPOS} )) || REPOS=(github.com/mimbre/atlas=https://github.com/mimbre/atlas.git)
 
@@ -85,8 +92,10 @@ plain bus-host ${O[bus-host]}; port bus-port ${O[bus-port]}
 if [[ -n ${O[fly-app]:-}${O[fly-remote-port]:-} ]]; then
   plain fly-app ${O[fly-app]:-}; port fly-remote-port ${O[fly-remote-port]:-}
 fi
-https infisical-domain ${O[infisical-domain]}
-for k in infisical-project-id infisical-env infisical-path; do plain $k ${O[$k]}; done
+if [[ -n $INFISICAL ]]; then
+  https infisical-domain ${O[infisical-domain]}
+  for k in infisical-project-id infisical-env infisical-path; do plain $k ${O[$k]}; done
+fi
 if [[ -n $CODE ]]; then
   [[ ${O[code-home]} == /* ]] || die "--code-home must be absolute"; port code-port ${O[code-port]}
   for r in $REPOS; do
@@ -104,7 +113,7 @@ act() { if [[ -n $DRY ]]; then note "would $1"; return 1; fi; note "$1" }
 
 # Tools the Runtime and its scripts need, on the Runtime's path.
 for t in elixir erl; do PATH=${O[path]} whence -p $t >/dev/null || die "$t is not on --path (install Erlang and Elixir, e.g. with asdf)"; done
-PATH=/opt/homebrew/bin:/usr/local/bin:$PATH whence -p infisical >/dev/null || die "the Infisical CLI is not installed (brew install infisical/get-cli/infisical)"
+[[ -z $INFISICAL ]] || PATH=/opt/homebrew/bin:/usr/local/bin:$PATH whence -p infisical >/dev/null || die "the Infisical CLI is not installed (brew install infisical/get-cli/infisical)"
 [[ -z ${O[fly-app]:-} ]] || PATH=/opt/homebrew/bin:/usr/local/bin:$PATH whence -p fly >/dev/null || die "flyctl (fly) is not installed"
 PATH=${O[path]} whence -p codex >/dev/null || PATH=${O[path]} whence -p claude >/dev/null ||
   note "warning: neither codex nor claude is on --path; the Runtime runs no turn without one"
@@ -122,8 +131,15 @@ keychain() {
   act "store $service for $MACHINE in the login keychain" || return 0
   print -r -- "add-generic-password -U -a \"$MACHINE\" -s \"$service\" -w \"$value\"" | security -i >/dev/null
 }
-keychain atlas-infisical-client-id INFISICAL_UNIVERSAL_AUTH_CLIENT_ID
-keychain atlas-infisical-client-secret INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET
+if [[ -n $INFISICAL ]]; then
+  keychain atlas-infisical-client-id INFISICAL_UNIVERSAL_AUTH_CLIENT_ID
+  keychain atlas-infisical-client-secret INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET
+fi
+# The Bus token registered through Control; without one (nor stored), the Bus token is the
+# core secret's, from Infisical.
+if [[ -n ${ATLAS_BUS_TOKEN:-} || -z $INFISICAL ]]; then
+  keychain atlas-bus-token ATLAS_BUS_TOKEN
+fi
 
 # The Runtime home and its source credential.
 if [[ ! -d $H ]] && act "create the Runtime home $H"; then mkdir -p -m 700 $H; fi
@@ -181,13 +197,13 @@ M=$C/machine.json
   print -r -- "  \"machine\": \"$MACHINE\", \"environment\": \"${O[environment]}\", \"runtime_home\": \"$H\","
   print -r -- "  \"workers\": $(json_list $WORKERS),"
   print -r -- "  \"path\": \"${O[path]}\","
-  print -r -- "  \"bus\": {\"host\": \"${O[bus-host]}\", \"port\": ${O[bus-port]}},"
   [[ -z ${O[fly-app]:-} ]] || print -r -- "  \"fly_proxy\": {\"app\": \"${O[fly-app]}\", \"remote_port\": ${O[fly-remote-port]}},"
   if [[ -n $CODE ]]; then
     repos=; for r in $REPOS; do repos+="${repos:+, }\"${r%%=*}\": \"${r#*=}\""; done
     print -r -- "  \"code\": {\"home\": \"${O[code-home]}\", \"config\": {\"port\": ${O[code-port]}, \"repositories\": {$repos}}},"
   fi
-  print -r -- "  \"infisical\": {\"domain\": \"${O[infisical-domain]}\", \"project_id\": \"${O[infisical-project-id]}\", \"env\": \"${O[infisical-env]}\", \"path\": \"${O[infisical-path]}\"}"
+  [[ -z $INFISICAL ]] || print -r -- "  \"infisical\": {\"domain\": \"${O[infisical-domain]}\", \"project_id\": \"${O[infisical-project-id]}\", \"env\": \"${O[infisical-env]}\", \"path\": \"${O[infisical-path]}\"},"
+  print -r -- "  \"bus\": {\"host\": \"${O[bus-host]}\", \"port\": ${O[bus-port]}}"
   print -r -- "}"
 } > ${TMPDIR:-/tmp}/machine.json.$$
 chmod 600 ${TMPDIR:-/tmp}/machine.json.$$

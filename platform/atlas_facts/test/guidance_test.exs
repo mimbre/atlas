@@ -541,6 +541,68 @@ defmodule AtlasFacts.GuidanceTest do
     assert {:ok, []} = Rela.list(c.rela, "interactions")
   end
 
+  test "a Runtime endpoint writes only its own machine's turns, never as another writer (IS-Atlas-116)",
+       c do
+    turn = fn op, key, values, more ->
+      Map.merge(%{"op" => op, "key" => key, "values" => values}, more)
+    end
+
+    own = turn.("create", "run-own", %{"host" => "box", "fence" => "f1", "status" => "live"}, %{})
+    assert {"stored", _, _} = as("runtime@box", "unused", own, kind: "run")
+
+    ended = turn.("change", "run-own", %{"status" => "ended"}, %{"by" => "runtime"})
+    assert {"stored", _, _} = as("runtime@box", "unused", ended, kind: "run")
+
+    # As another writer, or any kind that is not its turn: refused, whatever the turn.
+    as_other = turn.("change", "run-own", %{"status" => "live"}, %{"by" => "alice"})
+
+    assert {"refused", %{"code" => "runtime_authority"}, _} =
+             as("runtime@box", "unused", as_other, kind: "run")
+
+    assert {"refused", %{"code" => "runtime_authority"}, _} =
+             as("runtime@box", "unused", turn.("create", "x", %{}, %{"by" => "runtime"}),
+               kind: "other_kind"
+             )
+
+    # Another machine's turns: neither made for it, nor changed, fenced or not.
+    others =
+      turn.("create", "run-other", %{"host" => "box", "fence" => "f2", "status" => "live"}, %{})
+
+    assert {"refused", %{"code" => "turn_authority"}, _} =
+             as("runtime@intruder", "unused", others, kind: "run")
+
+    assert {"refused", %{"code" => "turn_authority"}, _} =
+             as(
+               "runtime@intruder",
+               "unused",
+               turn.("change", "run-own", %{"status" => "live"}, %{}),
+               kind: "run"
+             )
+
+    assert {:ok, []} =
+             Rela.create(c.rela, "runs", "run-b", %{"host" => "box", "status" => "live"}, %{})
+
+    :ok = AtlasFacts.Server.reload(c.server)
+
+    assert {"refused", %{"code" => "turn_authority"}, _} =
+             as(
+               "runtime@intruder",
+               "unused",
+               turn.("change", "run-b", %{"status" => "ended"}, %{}),
+               kind: "run"
+             )
+
+    unfenced = turn.("create", "run-c", %{"host" => "box", "status" => "live"}, %{})
+
+    assert {"refused", %{"code" => "turn_authority"}, _} =
+             as("runtime@intruder", "unused", unfenced, kind: "run")
+
+    assert {:ok, %{properties: %{"status" => "ended"}}} = Rela.get(c.rela, "runs", "run-own")
+    assert {:ok, %{properties: %{"status" => "live"}}} = Rela.get(c.rela, "runs", "run-b")
+    assert {:error, :not_found} = Rela.get(c.rela, "runs", "run-other")
+    assert {:error, :not_found} = Rela.get(c.rela, "runs", "run-c")
+  end
+
   test "P1 successful unfenced read retains legacy write compatibility", c do
     assert {:ok, []} =
              Rela.create(c.rela, "runs", "run-b", %{"host" => "box", "status" => "live"}, %{})

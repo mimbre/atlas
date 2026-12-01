@@ -93,8 +93,8 @@ defmodule Model.FlowFactsTest do
     # IS-Atlas-27: the Runtime's configuration, and what the Runtime did with it;
     # IS-Atlas-116: the digest of its credential, and the build and incarnation it polls from.
     assert Enum.sort(Map.keys(entities["machinery"]["properties"])) ==
-             ~w(applied_version configuration credential_sha256 name refused_reason
-               refused_version runtime_build runtime_incarnation)
+             ~w(applied_version bus_credential_sha256 configuration credential_sha256 name
+               refused_reason refused_version runtime_build runtime_incarnation)
   end
 
   test "a supervisor makes a machinery and registers its credential's digest for themselves alone (IS-Atlas-116)" do
@@ -127,6 +127,15 @@ defmodule Model.FlowFactsTest do
 
     assert why =~ "only the supervisor runs_for names sets credential_sha256"
 
+    assert {:refuse, [_]} =
+             check(
+               create("machinery", "new-mac", %{
+                 "name" => "new-mac",
+                 "bus_credential_sha256" => sha
+               }),
+               @session
+             )
+
     # The supervisor links themselves, then (or in the same write) sets the digest.
     assert change.(%{}, %{}, %{"runs_for" => ["holder-1"]}, @session) == :ok
 
@@ -136,6 +145,8 @@ defmodule Model.FlowFactsTest do
     held = %{"runs_for" => ["holder-1"]}
     assert change.(held, %{"credential_sha256" => sha}, %{}, @session) == :ok
     assert change.(held, %{"credential_sha256" => ""}, %{}, @session) == :ok
+    # The Bus link's digest under the same rules.
+    assert change.(held, %{"bus_credential_sha256" => sha}, %{}, @session) == :ok
 
     # Nobody else: not for another person, not over another's, not an agent; anyone may
     # still set the configuration.
@@ -144,6 +155,9 @@ defmodule Model.FlowFactsTest do
     assert {:refuse, [_]} = change.(held, %{"credential_sha256" => sha}, %{}, other)
     assert {:refuse, [_]} = change.(held, %{"credential_sha256" => sha}, %{}, agent)
     assert {:refuse, [_]} = change.(%{}, %{"credential_sha256" => sha}, %{}, @session)
+    assert {:refuse, [_]} = change.(held, %{"bus_credential_sha256" => sha}, %{}, other)
+    assert {:refuse, [_]} = change.(held, %{"bus_credential_sha256" => sha}, %{}, agent)
+    assert {:refuse, [_]} = change.(%{}, %{"bus_credential_sha256" => sha}, %{}, @session)
 
     assert {:refuse, [_, _]} =
              change.(held, %{"credential_sha256" => sha}, %{"runs_for" => ["holder-2"]}, other)
@@ -156,10 +170,14 @@ defmodule Model.FlowFactsTest do
     link = %{"by" => "holder-1", "writer" => "holder-1", "sender" => "runtime@rt-1"}
 
     sender_refusal =
-      "runs_for and credential_sha256 are set only from a Control session, as its own person"
+      "runs_for and the credential digests are set only from a Control session, as its own person"
 
     assert {:refuse, [^sender_refusal]} = change.(%{}, %{}, %{"runs_for" => ["holder-1"]}, link)
     assert {:refuse, [^sender_refusal]} = change.(held, %{"credential_sha256" => sha}, %{}, link)
+
+    assert {:refuse, [^sender_refusal]} =
+             change.(held, %{"bus_credential_sha256" => sha}, %{}, link)
+
     assert {:refuse, [^sender_refusal]} = change.(held, %{}, %{"runs_for" => []}, link)
 
     assert {:refuse, [_ | _]} =
@@ -171,12 +189,12 @@ defmodule Model.FlowFactsTest do
     assert change.(held, %{"configuration" => "{}"}, %{}, link) == :ok
   end
 
-  test "changing a machinery's supervisor clears its digest in the same write (IS-Atlas-116)" do
+  test "changing a machinery's supervisor clears its digests in the same write (IS-Atlas-116)" do
     sha = String.duplicate("ab", 32)
 
     own = fn stored_links, values, links ->
       current = %{
-        "values" => %{"name" => "m", "credential_sha256" => sha},
+        "values" => %{"name" => "m", "credential_sha256" => sha, "bus_credential_sha256" => sha},
         "links" => stored_links
       }
 
@@ -191,12 +209,12 @@ defmodule Model.FlowFactsTest do
 
     held = %{"runs_for" => ["holder-1"]}
     # Unlinked, or handed to another: the old digest goes with the old supervisor.
-    assert own.(held, %{}, %{"runs_for" => []}) == %{"credential_sha256" => ""}
-    assert own.(%{}, %{}, %{"runs_for" => ["holder-2"]}) == %{"credential_sha256" => ""}
-    # Linked together with a fresh digest: that one is kept.
-    assert own.(%{}, %{"credential_sha256" => "cd"}, %{"runs_for" => ["holder-2"]}) == %{
-             "credential_sha256" => "cd"
-           }
+    cleared = %{"credential_sha256" => "", "bus_credential_sha256" => ""}
+    assert own.(held, %{}, %{"runs_for" => []}) == cleared
+    assert own.(%{}, %{}, %{"runs_for" => ["holder-2"]}) == cleared
+    # Linked together with fresh digests: those are kept.
+    fresh = %{"credential_sha256" => "cd", "bus_credential_sha256" => "ef"}
+    assert own.(%{}, fresh, %{"runs_for" => ["holder-2"]}) == fresh
 
     # The same supervisor, or no link in the write: nothing cleared.
     assert own.(held, %{}, %{"runs_for" => ["holder-1"]}) == %{}
@@ -221,7 +239,8 @@ defmodule Model.FlowFactsTest do
     by_hand = [
       {"machinery", "configuration"},
       {"machinery", "name"},
-      {"machinery", "credential_sha256"}
+      {"machinery", "credential_sha256"},
+      {"machinery", "bus_credential_sha256"}
     ]
 
     for {kind, name} <- by_hand,

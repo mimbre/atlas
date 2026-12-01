@@ -33,6 +33,14 @@ defmodule Model.Machinery do
   `runtime_incarnation`), so Control shows the Runtime linked, and `applied_version`
   shows the configuration it runs under.
 
+  Its Bus link (`bus_credential_sha256`, a separate token under the same rules, cleared
+  with the link too): the core's Bus admits a link that says it is this machinery and
+  whose token hashes to it, as `runtime@<key>` only, unless the core secret
+  (`ATLAS_BUS_LINK_TOKEN`) names that machine, which wins. Facts takes from a
+  `runtime@<machine>` sender only that machine's own Runtime writes (its fenced turns,
+  their execution records and receipts), so the link names no person. Clearing it ends
+  the link within the Bus's recheck (`AtlasBus.Link.Server`).
+
   Its Runtime's configuration (IS-Atlas-27): a person sets `configuration` through
   Control (the Console or `atlas set`), the whole `policy.json` of the Runtime; Flow's
   work source serves it to the Runtime whose id is this fact's key, and writes back what
@@ -65,6 +73,13 @@ defmodule Model.Machinery do
         "The sha256 (64 lowercase hex) of the bearer token its Runtime is admitted with by " <>
           "Flow's work source and Code's Git endpoint; never the token. Only the supervisor " <>
           "runs_for names sets it (`atlas runtime install`). Empty: none is admitted"
+    )
+
+    field(:bus_credential_sha256, :string,
+      description:
+        "The sha256 (64 lowercase hex) of the token its Runtime's Bus link is admitted with, " <>
+          "as runtime@<id> only; never the token. Only the supervisor runs_for names sets it " <>
+          "(`atlas runtime install`). Empty: none is admitted"
     )
 
     field(:configuration, :string,
@@ -119,7 +134,7 @@ defmodule Model.Machinery do
     )
 
     delete_error(
-      "a machinery is never deleted: its supervisor clears credential_sha256 to turn its Runtime away"
+      "a machinery is never deleted: its supervisor clears credential_sha256 and bus_credential_sha256 to turn its Runtime away"
     )
   end
 
@@ -136,12 +151,12 @@ defmodule Model.Machinery do
     inverse: {:machineries, "machineries"},
     only_target: [
       error: "only the supervisor sets runs_for, to themselves",
-      fields: [:credential_sha256],
+      fields: [:credential_sha256, :bus_credential_sha256],
       fields_error:
-        "only the supervisor runs_for names sets credential_sha256, as themselves (atlas runtime install)",
+        "only the supervisor runs_for names sets credential_sha256 and bus_credential_sha256, as themselves (atlas runtime install)",
       senders: ["control/session-"],
       sender_error:
-        "runs_for and credential_sha256 are set only from a Control session, as its own person"
+        "runs_for and the credential digests are set only from a Control session, as its own person"
     ]
   )
 end

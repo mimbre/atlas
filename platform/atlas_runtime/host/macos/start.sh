@@ -1,11 +1,14 @@
 #!/bin/zsh
 # Run by launchd at login (com.mimbre.atlas-runtime): starts this Mac's standalone Runtime
-# with its Bus link, as configured in ~/.config/atlas-runtime/machine.json. The Bus token
-# exists on disk only between writing server.token and the service having loaded it.
+# with its Bus link, as configured in ~/.config/atlas-runtime/machine.json. The Bus token is
+# the one registered through Control (login keychain, atlas-bus-token), else the core
+# secret's (secret.sh, from Infisical); it exists on disk only between writing server.token
+# and the service having loaded it.
 set -e
 umask 077
 C=$HOME/.config/atlas-runtime
 get() { /usr/bin/plutil -extract "$1" "${2:-raw}" -o - $C/machine.json }
+has() { /usr/bin/plutil -extract "$1" json -o /dev/null $C/machine.json >/dev/null 2>&1 }
 export PATH=$(get path)
 export ATLAS_RUNTIME_HOME=$(get runtime_home)
 H=$ATLAS_RUNTIME_HOME
@@ -17,7 +20,8 @@ trap 'rm -f $H/server.token' EXIT
 # SuccessfulExit false, ThrottleInterval 60, install.sh), for as long as it fails. Once the
 # service started it exits 0 and launchd leaves it: a later `service stop`, drain or update
 # is never undone by launchd.
-T=$($C/secret.sh ATLAS_BUS_LINK_TOKEN 2>/dev/null || true)
+T=$(security find-generic-password -a "$(get machine)" -s atlas-bus-token -w 2>/dev/null ||
+  { has infisical && $C/secret.sh ATLAS_BUS_LINK_TOKEN 2>/dev/null } || true)
 [[ $T =~ '^[A-Za-z0-9._~+/=-]+$' ]] || { echo "$(date '+%F %T') no bus token yet; launchd tries again in a minute"; exit 75; }
 printf "%s" "$T" > $H/server.token; chmod 600 $H/server.token; unset T
 cat > $H/server.json <<J

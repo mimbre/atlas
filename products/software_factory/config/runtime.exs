@@ -32,7 +32,17 @@ if config_env() != :test do
 
   if link do
     tokens = System.fetch_env!("ATLAS_BUS_LINK_TOKEN") |> JSON.decode!()
-    config :atlas_bus, link: Map.merge(link, %{"mode" => "server", "tokens" => tokens})
+
+    # A Runtime installed through Control links with the Bus token registered on its
+    # machinery (IS-Atlas-116), read by Flow's work source with its credentials; the core
+    # secret's tokens win (AtlasBus.Link.Server).
+    registered =
+      if get_in(settings, ["flow", "work_source"]),
+        do: %{"registered" => {AtlasFlow.WorkSource.Registered, :bus_digests}},
+        else: %{}
+
+    config :atlas_bus,
+      link: link |> Map.merge(%{"mode" => "server", "tokens" => tokens}) |> Map.merge(registered)
   end
 
   # What Facts stores by is the model's (config :atlas, model:), compiled in; rela must

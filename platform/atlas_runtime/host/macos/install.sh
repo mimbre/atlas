@@ -43,10 +43,14 @@ WORKERS=$(get workers json)
 [[ $WORKERS =~ '^\["[A-Za-z0-9._-]+"(,"[A-Za-z0-9._-]+")*\]$' ]] || die "$M: workers must be a nonempty list of worker IDs"
 word bus.host >/dev/null
 [[ $(get bus.port) == <1-65535> ]] || die "$M: bus.port must be a port number"
-for k in domain project_id env path; do word infisical.$k >/dev/null; done
+# Infisical only for a Fly proxy's token or a Bus token of the core secret.
+if has infisical; then
+  for k in domain project_id env path; do word infisical.$k >/dev/null; done
+fi
+! has fly_proxy || has infisical || die "$M: fly_proxy needs infisical (its Fly token comes from there)"
 PATH_FOR_RUNTIME=$(get path)
 PATH=$PATH_FOR_RUNTIME whence -p atlas-runtime >/dev/null || die "atlas-runtime is not on machine.json's path"
-PATH=/opt/homebrew/bin:/usr/local/bin:$PATH whence -p infisical >/dev/null || die "infisical CLI not installed"
+! has infisical || PATH=/opt/homebrew/bin:/usr/local/bin:$PATH whence -p infisical >/dev/null || die "infisical CLI not installed"
 if has fly_proxy; then
   word fly_proxy.app >/dev/null
   [[ $(get fly_proxy.remote_port) == <1-65535> ]] || die "$M: fly_proxy.remote_port must be a port number"
@@ -69,10 +73,15 @@ if has code; then
   HAVE=$(cd $ROOT && PATH=$PATH_FOR_RUNTIME erl -noshell -eval 'io:format("~s",[erlang:system_info(version)]),halt().' 2>/dev/null) || HAVE=none
   [[ $HAVE == $WANT ]] || die "the Code release needs ERTS $WANT (the Erlang of $ROOT/.tool-versions); erl here runs $HAVE"
 fi
-for s in atlas-infisical-client-id atlas-infisical-client-secret; do
-  security find-generic-password -a "$MACHINE" -s $s >/dev/null 2>&1 ||
-    die "no keychain item $s for account $MACHINE: security add-generic-password -a $MACHINE -s $s -w"
-done
+if has infisical; then
+  for s in atlas-infisical-client-id atlas-infisical-client-secret; do
+    security find-generic-password -a "$MACHINE" -s $s >/dev/null 2>&1 ||
+      die "no keychain item $s for account $MACHINE: security add-generic-password -a $MACHINE -s $s -w"
+  done
+else
+  security find-generic-password -a "$MACHINE" -s atlas-bus-token >/dev/null 2>&1 ||
+    die "no keychain item atlas-bus-token for account $MACHINE (the Bus token registered through Control), and no infisical in $M"
+fi
 [[ -z ${ATLAS_RUNTIME_HOME:-} || ${ATLAS_RUNTIME_HOME:A} == ${HOME_DIR:A} ]] ||
   echo "install: warning: shell ATLAS_RUNTIME_HOME=$ATLAS_RUNTIME_HOME differs from runtime_home $HOME_DIR" >&2
 

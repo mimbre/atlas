@@ -4,24 +4,30 @@ defmodule AtlasAgent.RuntimeInstall do
   the one command that installs a Runtime on a Mac.
 
       atlas runtime install --machine <name> --workers <w1,w2> --for <you> \\
-        --build <released build> --source <work source URL> --infisical-project-id <id> \\
-        [--git <Code Git URL>] [--fly-app <app> --fly-remote-port <port>] \\
-        [--releases <URL>] [--new-credential] [--env test|prod]
+        --build <released build> --source <work source URL> [--git <Code Git URL>] \\
+        [--bus-host <host> --bus-port <port>] \\
+        [--infisical-project-id <id> [--fly-app <app> --fly-remote-port <port>]] \\
+        [--releases <URL>] [--new-credential --quiesced] [--env test|prod]
 
   It runs as the user at this Control client (Control's `tui_user`), never as an agent
   (`ATLAS_AS` set is refused): it makes the machinery `<name>` through Control, links that
-  user as its supervisor (`runs_for`) and registers the sha256 of a credential it makes
-  here, 32 random bytes that never reach Control, rela or a log. Facts stores the link and
-  the digest only from that supervisor, for themselves (the model's write rules), so
-  `--for` must name you. Flow's work source and Code's Git endpoint admit the Runtime by
-  it (the credentials registered in Facts), without a core secret.
+  user as its supervisor (`runs_for`) and registers the sha256 of two credentials it makes
+  here, 32 random bytes each that never reach Control, rela or a log: the work source's
+  (`credential_sha256`) and the Bus link's (`bus_credential_sha256`). Facts stores the
+  link and the digests only from that supervisor, for themselves (the model's write
+  rules), so `--for` must name you. Flow's work source and Code's Git endpoint admit the
+  Runtime by the first, the core's Bus link by the second, as `runtime@<name>` only: no
+  core secret. The Bus is reached at `--bus-host`/`--bus-port` (the core's tailnet name
+  and Bus port, say), or by default through a Fly proxy (`--fly-app`), whose token comes
+  from Infisical (`--infisical-project-id`); without a Fly proxy the Mac needs no
+  Infisical identity.
 
   Then it prints the install command: the release's `install-macos.sh`
-  (`platform/atlas_runtime/host/macos/bootstrap.sh`), with the credential in its
-  environment (`ATLAS_WORK_SOURCE_TOKEN=…`), never in a process's arguments. The Mac's
-  Infisical identity is not Control's: the supervisor exports
-  `INFISICAL_UNIVERSAL_AUTH_CLIENT_ID`/`_SECRET` before running it, unless that Mac's
-  keychain holds them already.
+  (`platform/atlas_runtime/host/macos/bootstrap.sh`), with the credentials in its
+  environment (`ATLAS_WORK_SOURCE_TOKEN=…`, `ATLAS_BUS_TOKEN=…`), never in a process's
+  arguments. A Mac's Infisical identity, when it has one, is not Control's: the supervisor
+  exports `INFISICAL_UNIVERSAL_AUTH_CLIENT_ID`/`_SECRET` before running it, unless that
+  Mac's keychain holds them already.
 
   The credential is shown once. For a machinery that is there already the command is
   refused, unless `--new-credential` replaces its credential (the old one is turned away
@@ -58,8 +64,9 @@ defmodule AtlasAgent.RuntimeInstall do
 
   @usage """
   atlas runtime install --machine <name> --workers <w1,w2> --for <you> --build <build>
-                        --source <work source https URL> --infisical-project-id <id>
-                        [--git <Code Git https URL>] [--fly-app <app> --fly-remote-port <port>]
+                        --source <work source https URL> [--git <Code Git https URL>]
+                        [--bus-host <host> --bus-port <port>]
+                        [--infisical-project-id <id> [--fly-app <app> --fly-remote-port <port>]]
                         [--releases <URL>] [--new-credential --quiesced]
 
   --new-credential turns the running Runtime's credential away within 10 s, so it goes only
@@ -80,7 +87,8 @@ defmodule AtlasAgent.RuntimeInstall do
   (the first install's answer was lost), there is nothing to quiesce.
   """
 
-  @known ~w(machine workers for build source git infisical-project-id fly-app fly-remote-port releases)
+  @known ~w(machine workers for build source git bus-host bus-port infisical-project-id fly-app
+             fly-remote-port releases)
 
   def usage, do: @usage
 
@@ -118,14 +126,14 @@ defmodule AtlasAgent.RuntimeInstall do
            ),
          {:ok, source} <- want(flags, "source", &https?/1, "the work source's https:// URL"),
          {:ok, infisical} <-
-           want(
-             flags,
-             "infisical-project-id",
+           optional(
+             flags["infisical-project-id"],
              &Regex.match?(@plain, &1),
-             "the Infisical project of the machine's secrets"
+             "--infisical-project-id must be the Infisical project of the machine's secrets"
            ),
          {:ok, git} <- optional(flags["git"], &https?/1, "--git must be Code's Git https:// URL"),
-         {:ok, fly} <- fly(flags["fly-app"], flags["fly-remote-port"]),
+         {:ok, bus} <- bus(flags["bus-host"], flags["bus-port"]),
+         {:ok, fly} <- fly(flags["fly-app"], flags["fly-remote-port"], infisical),
          {:ok, releases} <- releases(flags["releases"]) do
       {:ok,
        %{
@@ -135,6 +143,7 @@ defmodule AtlasAgent.RuntimeInstall do
          build: build,
          source: source,
          git: git,
+         bus: bus,
          infisical_project_id: infisical,
          fly: fly,
          releases: releases,
@@ -175,11 +184,11 @@ defmodule AtlasAgent.RuntimeInstall do
   def sha256(credential), do: Base.encode16(:crypto.hash(:sha256, credential), case: :lower)
 
   @doc """
-  The install command for `options` in environment `env` with `credential`: the
-  release's `install-macos.sh`, downloaded, then run by zsh with its arguments, the
-  credential in its environment only.
+  The install command for `options` in environment `env` with the work source's
+  `credential` and the Bus link's `bus`: the release's `install-macos.sh`, downloaded,
+  then run by zsh with its arguments, the credentials in its environment only.
   """
-  def command(options, env, credential) do
+  def command(options, env, credential, bus) do
     installer = "#{options.releases}/atlas-runtime-#{options.build}/install-macos.sh"
 
     args =
@@ -193,18 +202,25 @@ defmodule AtlasAgent.RuntimeInstall do
         "--workers",
         Enum.join(options.workers, ","),
         "--source-url",
-        options.source,
-        "--infisical-project-id",
-        options.infisical_project_id
+        options.source
       ] ++
         if(options.git, do: ["--git-url", options.git], else: []) ++
+        case options.bus do
+          {host, port} -> ["--bus-host", host, "--bus-port", port]
+          nil -> []
+        end ++
+        if(options.infisical_project_id,
+          do: ["--infisical-project-id", options.infisical_project_id],
+          else: []
+        ) ++
         case options.fly do
           {app, port} -> ["--fly-app", app, "--fly-remote-port", port]
           nil -> []
         end ++
         if(options.releases == @releases, do: [], else: ["--releases", options.releases])
 
-    "curl -fsSLO #{sh_quote(installer)} && ATLAS_WORK_SOURCE_TOKEN=#{sh_quote(credential)} zsh install-macos.sh " <>
+    "curl -fsSLO #{sh_quote(installer)} && ATLAS_WORK_SOURCE_TOKEN=#{sh_quote(credential)} " <>
+      "ATLAS_BUS_TOKEN=#{sh_quote(bus)} zsh install-macos.sh " <>
       Enum.map_join(args, " ", &sh_quote/1)
   end
 
@@ -218,7 +234,14 @@ defmodule AtlasAgent.RuntimeInstall do
   """
   def run(options, client, api \\ AtlasAgent) do
     credential = credential()
-    register = %{"runs_for" => options.for, "credential_sha256" => sha256(credential)}
+    bus = credential()
+
+    register = %{
+      "runs_for" => options.for,
+      "credential_sha256" => sha256(credential),
+      "bus_credential_sha256" => sha256(bus)
+    }
+
     cause = "atlas runtime install: #{options.machine} for #{options.for}"
 
     answer =
@@ -227,7 +250,10 @@ defmodule AtlasAgent.RuntimeInstall do
           with {:ok, key} <-
                  sent(api.put(client, "machinery", %{"name" => options.machine}, nil, cause)) do
             # Only over no digest: never a credential stored meanwhile.
-            api.set(client, key, register, cause, %{"credential_sha256" => ""})
+            api.set(client, key, register, cause, %{
+              "credential_sha256" => "",
+              "bus_credential_sha256" => ""
+            })
             |> sent()
             |> made(key, options.for)
           end
@@ -253,8 +279,9 @@ defmodule AtlasAgent.RuntimeInstall do
          %{
            "machinery" => key,
            "for" => options.for,
-           "command" => command(options, client.env, credential),
-           "renew" => options.renew
+           "command" => command(options, client.env, credential, bus),
+           "renew" => options.renew,
+           "infisical" => options.infisical_project_id != nil
          }}
 
       {:lost, why} ->
@@ -286,17 +313,22 @@ defmodule AtlasAgent.RuntimeInstall do
     Machinery #{key} is #{if made["renew"], do: "given a new credential", else: "made"} for #{holder}. Control keeps only the sha256
     of its credential, which is in the command below and shown only now.
 
-    On the Mac, logged in as the user that runs the Runtime, with the Mac's Infisical
-    identity exported (INFISICAL_UNIVERSAL_AUTH_CLIENT_ID and _SECRET; not needed once its
-    login keychain holds them), run:
+    On the Mac, logged in as the user that runs the Runtime#{if made["infisical"], do: infisical(), else: ""}, run:
 
      #{command}
 
-    The credential is in the installer's environment, never in a process's arguments; the
-    command starts with a space, so a shell with HIST_IGNORE_SPACE keeps it out of its
-    history. #{if made["renew"], do: renewed(key), else: installed(key)}
+    The credentials (the work source's and the Bus link's) are in the installer's
+    environment, never in a process's arguments; the command starts with a space, so a shell
+    with HIST_IGNORE_SPACE keeps them out of its history. #{if made["renew"], do: renewed(key), else: installed(key)}
     """
   end
+
+  defp infisical,
+    do: """
+    , with the Mac's Infisical
+    identity exported (INFISICAL_UNIVERSAL_AUTH_CLIENT_ID and _SECRET; not needed once its
+    login keychain holds them)\
+    """
 
   defp installed(key) do
     """
@@ -342,16 +374,35 @@ defmodule AtlasAgent.RuntimeInstall do
   defp optional(value, check, error),
     do: if(check.(value), do: {:ok, value}, else: {:error, error})
 
-  defp fly(nil, nil), do: {:ok, nil}
+  # The Bus link's address on the Mac: the core's tailnet name and Bus port, say; without
+  # both, the installer's default (a local Fly proxy).
+  defp bus(nil, nil), do: {:ok, nil}
 
-  defp fly(app, port) when is_binary(app) and is_binary(port) do
-    if Regex.match?(~r/\A[a-z0-9][a-z0-9-]{0,62}\z/, app) and
-         Regex.match?(~r/\A[1-9][0-9]{0,4}\z/, port) and String.to_integer(port) <= 65_535,
-       do: {:ok, {app, port}},
-       else: {:error, "--fly-app must be a Fly app name and --fly-remote-port a port number"}
+  defp bus(host, port) when is_binary(host) and is_binary(port) do
+    if Regex.match?(~r/\A[A-Za-z0-9.-]{1,253}\z/, host) and port?(port),
+      do: {:ok, {host, port}},
+      else: {:error, "--bus-host must be a host name and --bus-port a port number"}
   end
 
-  defp fly(_app, _port), do: {:error, "--fly-app and --fly-remote-port go together"}
+  defp bus(_host, _port), do: {:error, "--bus-host and --bus-port go together"}
+
+  defp port?(port),
+    do: Regex.match?(~r/\A[1-9][0-9]{0,4}\z/, port) and String.to_integer(port) <= 65_535
+
+  defp fly(nil, nil, _infisical), do: {:ok, nil}
+
+  # The Fly proxy's token comes from Infisical: a Fly proxy needs its project.
+  defp fly(_app, _port, nil),
+    do: {:error, "--fly-app needs --infisical-project-id: its Fly token comes from Infisical"}
+
+  defp fly(app, port, _infisical) when is_binary(app) and is_binary(port) do
+    if Regex.match?(~r/\A[a-z0-9][a-z0-9-]{0,62}\z/, app) and port?(port),
+      do: {:ok, {app, port}},
+      else: {:error, "--fly-app must be a Fly app name and --fly-remote-port a port number"}
+  end
+
+  defp fly(_app, _port, _infisical),
+    do: {:error, "--fly-app and --fly-remote-port go together"}
 
   defp releases(nil), do: {:ok, @releases}
 

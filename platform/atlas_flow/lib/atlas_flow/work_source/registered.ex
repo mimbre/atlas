@@ -27,6 +27,12 @@ defmodule AtlasFlow.WorkSource.Registered do
 
   `credentials/1` serves Flow's listener (`AtlasFlow.Backend.Listener`) and `digests/1`
   Code's Git endpoint (through the `registered` of Code's `git` settings).
+
+  The Bus link's tokens (`bus_digests/1`, for `AtlasBus.Link.Server` through the
+  `registered` of the core's `bus_link` settings) are read in the same read, under the
+  same rules: a machinery whose `bus_credential_sha256` is 64 lowercase hex and whose
+  `runs_for` links one holder, never one the core secret names, kept at most `max_age`.
+  The Bus's own secret (`ATLAS_BUS_LINK_TOKEN`) wins in the link server.
   Options of `start_link/1`: `name` (default this module), `ttl` and `max_age` (ms),
   `exclude` (Runtime ids), `read` (a `Talk.read/2`-like function, for tests), `clock` (ms,
   default `System.monotonic_time(:millisecond)`, for tests) and `endpoint` (default
@@ -39,6 +45,7 @@ defmodule AtlasFlow.WorkSource.Registered do
 
   @kind "machinery"
   @sha "credential_sha256"
+  @bus_sha "bus_credential_sha256"
   @holder "runs_for"
   @ttl 10_000
   @max_age 30_000
@@ -96,9 +103,10 @@ defmodule AtlasFlow.WorkSource.Registered do
 
   # A read that fails keeps the last credentials, which then expire with their age.
   defp read_now(state) do
-    with {:ok, credentials} <- fetch(state.read) do
-      credentials = Map.drop(credentials, state.exclude)
-      :ets.insert(state.table, {:credentials, credentials, state.clock.()})
+    with {:ok, facts} <- fetch(state.read) do
+      at = state.clock.()
+      :ets.insert(state.table, {:credentials, Map.drop(from_facts(facts), state.exclude), at})
+      :ets.insert(state.table, {:bus, Map.drop(bus_from_facts(facts), state.exclude), at})
     end
 
     state
@@ -115,11 +123,21 @@ defmodule AtlasFlow.WorkSource.Registered do
   table `name` is not running.
   """
   @spec credentials(atom()) :: AtlasFlow.WorkSource.Credentials.t()
-  def credentials(name \\ __MODULE__) do
+  def credentials(name \\ __MODULE__), do: fresh(name, :credentials)
+
+  @doc """
+  The registered Bus link digests, `%{machine => raw 32-byte sha256}`, under the rules of
+  `credentials/1`: `%{}` when stale, before the first read, or without the table.
+  """
+  @spec bus_digests(atom()) :: %{String.t() => binary()}
+  def bus_digests(name \\ __MODULE__),
+    do: Map.new(fresh(name, :bus), fn {key, sha} -> {key, Base.decode16!(sha, case: :lower)} end)
+
+  defp fresh(name, tag) do
     with [{:settings, clock, max_age}] <- :ets.lookup(name, :settings),
-         [{:credentials, credentials, read_at}] <- :ets.lookup(name, :credentials),
+         [{^tag, values, read_at}] <- :ets.lookup(name, tag),
          true <- clock.() - read_at <= max_age do
-      credentials
+      values
     else
       _ -> %{}
     end
@@ -147,9 +165,22 @@ defmodule AtlasFlow.WorkSource.Registered do
         do: {key, %{holder: holder, token_sha256: sha}}
   end
 
+  @doc "The Bus link digests (hex) the machinery facts `facts` stand for, by machine."
+  @spec bus_from_facts([map()]) :: %{String.t() => String.t()}
+  def bus_from_facts(facts) when is_list(facts) do
+    for %{"key" => key} = fact <- facts,
+        is_binary(key) and key != "",
+        sha = (fact["values"] || %{})[@bus_sha],
+        is_binary(sha) and Regex.match?(@sha_pattern, sha),
+        [holder] <- [List.wrap((fact["links"] || %{})[@holder])],
+        is_binary(holder) and holder != "",
+        into: %{},
+        do: {key, sha}
+  end
+
   defp fetch(read) do
     case read.(@kind, %{"linked" => %{}, "plain" => true}) do
-      %{"facts" => facts} when is_list(facts) -> {:ok, from_facts(facts)}
+      %{"facts" => facts} when is_list(facts) -> {:ok, facts}
       _ -> :unavailable
     end
   catch

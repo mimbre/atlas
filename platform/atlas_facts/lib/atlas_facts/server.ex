@@ -697,23 +697,35 @@ defmodule AtlasFacts.Server do
   end
 
   defp fact(envelope, content, binding, state) do
-    if Ledger.matches_request?(state.ledger, envelope.id, binding) do
-      rela = state.rela
-      log = Changes.open()
+    cond do
+      not Ledger.matches_request?(state.ledger, envelope.id, binding) ->
+        refusal(envelope, :request_conflict, state)
 
-      # Every write rela accepts while this fact is handled is noted, for its hint.
-      recording = Changes.recorder(rela, log)
+      # A Runtime's Bus endpoint writes only its own Runtime's records (IS-Atlas-116); the
+      # inbox answers every sender that is not Control itself.
+      envelope.kind != @inbox and
+          AtlasFacts.Guidance.runtime_write(context(state), envelope, content) != :ok ->
+        refusal(envelope, :runtime_authority, state)
 
-      try do
-        {:noreply, state} =
-          dispatch(envelope, content, Map.merge(state, %{rela: recording, changes: log}))
+      true ->
+        stored_fact(envelope, content, state)
+    end
+  end
 
-        {:noreply, %{Map.delete(state, :changes) | rela: rela}}
-      after
-        Changes.close(log)
-      end
-    else
-      refusal(envelope, :request_conflict, state)
+  defp stored_fact(envelope, content, state) do
+    rela = state.rela
+    log = Changes.open()
+
+    # Every write rela accepts while this fact is handled is noted, for its hint.
+    recording = Changes.recorder(rela, log)
+
+    try do
+      {:noreply, state} =
+        dispatch(envelope, content, Map.merge(state, %{rela: recording, changes: log}))
+
+      {:noreply, %{Map.delete(state, :changes) | rela: rela}}
+    after
+      Changes.close(log)
     end
   end
 
