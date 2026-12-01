@@ -60,12 +60,20 @@ defmodule AtlasControl.SupervisionTest do
       if presentation, do: Map.put(fact, "presentation", presentation), else: fact
     end
 
-    case for({relation, "card", spec} <- Pages.components(m, "widget"), do: {relation, spec}) do
+    case for(
+           {relation, "card", spec} <- Pages.Kinds.components(m, "widget"),
+           do: {relation, spec}
+         ) do
       [] ->
         {shown.(widget), nil}
 
       [{relation, spec}] ->
-        card = %{"key" => Pages.part_key(spec, key), "values" => %{"of" => key}, "links" => %{}}
+        card = %{
+          "key" => Pages.Kinds.part_key(spec, key),
+          "values" => %{"of" => key},
+          "links" => %{}
+        }
+
         {put_in(widget, ["links", relation], [card["key"]]), shown.(card)}
     end
   end

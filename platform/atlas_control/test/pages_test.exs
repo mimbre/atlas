@@ -112,7 +112,7 @@ defmodule AtlasControl.PagesTest do
   end
 
   test "only kinds without a parent are on top; one top kind opens its list at once" do
-    assert Pages.top_kinds(@d) == ["widget"]
+    assert Pages.Kinds.top_kinds(@d) == ["widget"]
     assert Pages.reads(:home, @d) == [{"widget", %{}}]
     page = render(:home, @d, [%{"facts" => []}])
     assert %{title: "Widgets", back: nil, blocks: [%{"type" => "list"}]} = page
@@ -463,7 +463,7 @@ defmodule AtlasControl.PagesTest do
   end
 
   test "a client that knows only a key: _ becomes the kind with that id prefix" do
-    prefix = fn kind -> Pages.kind_view(@d, kind).id.prefix end
+    prefix = fn kind -> Pages.Kinds.kind_view(@d, kind).id.prefix end
     part = prefix.("part") <> "07"
     assert Pages.resolve(Pages.route("/k/_/#{part}"), @d) == {:item, "part", part}
     assert Pages.resolve(Pages.route("/k/_/#{part}/edit"), @d) == {:edit, "part", part}
@@ -499,7 +499,7 @@ defmodule AtlasControl.PagesTest do
   end
 
   test "every action is Create, Update or Delete: the same words and keys everywhere" do
-    widget = Pages.kind_view(@d, "widget")
+    widget = Pages.Kinds.kind_view(@d, "widget")
     assert Pages.operation(:create, widget) == {"Create widget", "c"}
     assert Pages.operation(:update, widget) == {"Update widget", "u"}
     assert Pages.operation(:delete, widget) == {"Delete widget", "d"}
@@ -791,7 +791,7 @@ defmodule AtlasControl.PagesTest do
     assert %{"kind" => "multiline", "value" => ^notes} =
              Enum.find(form["inputs"], &(&1["name"] == "notes"))
 
-    assert Pages.values_for(Pages.kind_view(@d, "widget"), %{"notes" => notes}) == %{
+    assert Pages.values_for(Pages.Kinds.kind_view(@d, "widget"), %{"notes" => notes}) == %{
              "notes" => notes
            }
   end
@@ -874,13 +874,13 @@ defmodule AtlasControl.PagesTest do
   end
 
   test "the next free key, and the values of a new fact" do
-    spec = Pages.kind_view(@d, "widget")
+    spec = Pages.Kinds.kind_view(@d, "widget")
     assert Pages.next_key(spec, []) == {"W-01", 1}
     assert Pages.next_key(spec, ["W-01", "W-07", "W-x", "Z-99"]) == {"W-08", 8}
     assert Pages.next_key(spec, ["W-01"], 4) == {"W-05", 5}
 
     # A ledger whose lower numbers are kept for facts added later starts at its first.
-    ledger = Pages.kind_view(shop(Logged), "log")
+    ledger = Pages.Kinds.kind_view(shop(Logged), "log")
 
     assert Pages.next_key(ledger, []) == {"L-0024", 24}
     assert Pages.next_key(ledger, ["L-0003", "L-0023"]) == {"L-0024", 24}
@@ -915,8 +915,8 @@ defmodule AtlasControl.PagesTest do
   test "a kind whose id is made from a property: the key is made, never typed or changed" do
     assert Shop.key("tag", %{"name" => " #a.b/12 "}) == {:ok, "T-a_b-12"}
     assert Shop.key("tag", %{"name" => "a.b"}) == {:error, "name must look like #word/1"}
-    assert Pages.kind_view(@d, "tag").id.from == "name"
-    assert Pages.kind_view(@d, "widget").id.from == nil
+    assert Pages.Kinds.kind_view(@d, "tag").id.from == "name"
+    assert Pages.Kinds.kind_view(@d, "widget").id.from == nil
 
     %{blocks: [%{"props" => form}]} = render({:new, "tag", {"on_part", "P-1"}}, @d, [])
     assert Enum.map(form["inputs"], &{&1["name"], &1["kind"]}) == [{"name", "text"}]
@@ -973,7 +973,7 @@ defmodule AtlasControl.PagesTest do
   end
 
   test "form text becomes the described types" do
-    spec = Pages.kind_view(@d, "widget")
+    spec = Pages.Kinds.kind_view(@d, "widget")
 
     assert Pages.values_for(spec, %{
              "_key" => "W-1",
@@ -989,7 +989,7 @@ defmodule AtlasControl.PagesTest do
   @logged AtlasControl.Model.catalog(Shop.Logged)
 
   test "a kind kept off the start page: an action there opens its list, newest first" do
-    assert Pages.top_kinds(@logged) == ["widget"]
+    assert Pages.Kinds.top_kinds(@logged) == ["widget"]
     %{blocks: [%{"props" => start}]} = render(:home, @logged, [%{"facts" => []}])
 
     assert [%{"key" => "c"}, %{"key" => "w", "label" => "What happened", "to" => "/k/log"}] =
@@ -1063,7 +1063,7 @@ defmodule AtlasControl.PagesTest do
   @due AtlasControl.Model.catalog(Shop.Due)
 
   test "a kind changed by hand only, with a time it is due: shown, marked late, typed" do
-    spec = Pages.kind_view(@due, "task")
+    spec = Pages.Kinds.kind_view(@due, "task")
 
     task =
       fact("T-1", %{"title" => "Wrap", "todo" => "Wrap it", "due" => "2026-11-04T11:00:00Z"})
@@ -2508,7 +2508,7 @@ defmodule AtlasControl.PagesTest do
     test "an association is no parent: it moves nothing on top, nor the way back" do
       # widget is in checked_by's from, at most one, and still on top; member is reached
       # only through what points at it.
-      assert Pages.top_kinds(@d) == ["widget"]
+      assert Pages.Kinds.top_kinds(@d) == ["widget"]
 
       assert Pages.resolve(Pages.route("/k/part/new/_parent/W-1"), @d) ==
                {:new, "part", {"of_widget", "W-1"}}
@@ -2623,17 +2623,17 @@ defmodule AtlasControl.PagesTest do
         render({:links, "widget", "W-1", "seen_in"}, @d, [answer, %{"facts" => []}])
 
       assert confirm["text"] =~ "only a migration sets it"
-      refute Pages.settable_relation?(@d, "seen_in")
-      refute Pages.settable_relation?(@d, "of_widget")
-      assert Pages.settable_relation?(@d, "checked_by")
+      refute Pages.Kinds.settable_relation?(@d, "seen_in")
+      refute Pages.Kinds.settable_relation?(@d, "of_widget")
+      assert Pages.Kinds.settable_relation?(@d, "checked_by")
     end
 
     test "a member has no section on the start page, though no fact is above it" do
-      assert Pages.top_kinds(@d) == ["widget"]
+      assert Pages.Kinds.top_kinds(@d) == ["widget"]
       assert Pages.reads(:home, @d) == [{"widget", %{}}]
 
       shown = shop(Shown)
-      assert Enum.sort(Pages.top_kinds(shown)) == ["member", "widget"]
+      assert Enum.sort(Pages.Kinds.top_kinds(shown)) == ["member", "widget"]
     end
 
     test "the kinds page lists a kind's associations" do

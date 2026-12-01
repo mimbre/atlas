@@ -10,6 +10,8 @@ defmodule Model.ControlViewsTest do
   """
   use ExUnit.Case, async: true
 
+  alias AtlasControl.Pages.Kinds
+
   @served Model.AtlasEyra.rela_schema()
   @additions Model.AtlasEyra.__rela__(:description).extension
   @kinds Map.new(Model.AtlasEyra.kinds(), &{&1.name, &1})
@@ -121,7 +123,7 @@ defmodule Model.ControlViewsTest do
                do: pair
              )
 
-    refute AtlasControl.Pages.settable_relation?(m, "produced_by", "ada")
+    refute Kinds.settable_relation?(m, "produced_by", "ada")
   end
 
   defp plan_page(values, viewer, opts \\ []) do

@@ -122,8 +122,8 @@ defmodule Model.OpenForYouTest do
     })
 
     Engine.round(c.engine)
-    [spec] = for {_relation, "assignment", spec} <- Pages.components(m, "issue"), do: spec
-    assignment = Pages.part_key(spec, @issue)
+    [spec] = for {_relation, "assignment", spec} <- Pages.Kinds.components(m, "issue"), do: spec
+    assignment = Pages.Kinds.part_key(spec, @issue)
 
     await("assignment", fn ->
       p =
@@ -201,10 +201,13 @@ defmodule Model.OpenForYouTest do
            )
 
     # A pickup of it all the same (an input of the flow) is refused by Flow.
-    [spec] = for {_relation, "assignment", spec} <- Pages.components(m, "issue"), do: spec
+    [spec] = for {_relation, "assignment", spec} <- Pages.Kinds.components(m, "issue"), do: spec
 
     %{"run" => run, "waiting_for" => "IS-Atlas-02"} =
-      read("assignment", %{"key" => Pages.part_key(spec, "IS-Atlas-01"), "presentation" => true})[
+      read("assignment", %{
+        "key" => Pages.Kinds.part_key(spec, "IS-Atlas-01"),
+        "presentation" => true
+      })[
         "fact"
       ]["presentation"]
 

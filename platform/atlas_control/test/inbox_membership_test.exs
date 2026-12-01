@@ -76,8 +76,8 @@ defmodule AtlasControl.InboxMembershipTest do
   test "component-presented work is identified by its subject, not the component" do
     catalog = InboxMembership.catalog(Shop.SupervisedOnCard)
     span = hd(Pages.open_for_you_rule(catalog).spans)
-    [{relation, _kind, spec}] = Pages.components(catalog, "widget")
-    card_key = Pages.part_key(spec, "W-1")
+    [{relation, _kind, spec}] = Pages.Kinds.components(catalog, "widget")
+    card_key = Pages.Kinds.part_key(spec, "W-1")
     subject = fact("W-1", %{"checked_by" => ["ada"], relation => [card_key]})
 
     card =

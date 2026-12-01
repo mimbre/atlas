@@ -526,7 +526,7 @@ defmodule AtlasControl.Session do
               request["kind"]
             end
 
-          if is_binary(kind) and Pages.kind?(state.model, kind) do
+          if is_binary(kind) and Pages.Kinds.kind?(state.model, kind) do
             content =
               if request["key"],
                 do: %{"key" => request["key"], "plain" => true},
@@ -928,7 +928,7 @@ defmodule AtlasControl.Session do
   # `{:ok, kind}`; else the first failed read when one failed (it may have been that kind);
   # else nil.
   defp kind_holding(key, state) do
-    Enum.reduce_while(Pages.unprefixed_kinds(state.model), nil, fn kind, failed ->
+    Enum.reduce_while(Pages.Kinds.unprefixed_kinds(state.model), nil, fn kind, failed ->
       case ask(kind, %{"key" => key}) do
         %{"fact" => %{}} -> {:halt, {:ok, kind}}
         %{"error" => _} = answer -> {:cont, failed || answer}
@@ -992,8 +992,8 @@ defmodule AtlasControl.Session do
 
   defp submit({:edit, kind, key} = route, raw, state) do
     # The field the id was made from is shown, never changed.
-    k = Pages.kind_view(state.model, kind)
-    {parents, fields} = Map.split(raw, Pages.parent_relations(state.model, kind))
+    k = Pages.Kinds.kind_view(state.model, kind)
+    {parents, fields} = Map.split(raw, Pages.Kinds.parent_relations(state.model, kind))
     values = Pages.values_for(k, Map.drop(fields, List.wrap(k && k.id.from)))
     state = %{state | route: route, form: Map.put(state.form, :values, raw)}
     was = state.form[:parents] || %{}
@@ -1019,7 +1019,7 @@ defmodule AtlasControl.Session do
 
       seen =
         Map.merge(
-          Map.new(Map.keys(values) ++ Pages.guards(k), &{&1, read[&1]}),
+          Map.new(Map.keys(values) ++ Pages.Kinds.guards(k), &{&1, read[&1]}),
           Map.merge(
             Map.new(linked, fn {relation, keys} -> {relation, List.wrap(keys)} end),
             Map.new(links, fn {relation, _} -> {relation, List.wrap(was[relation])} end)
@@ -1059,7 +1059,7 @@ defmodule AtlasControl.Session do
   # A kind that is never deleted: its page says why; nothing goes to Facts (which refuses
   # a delete of it too).
   defp submit({:delete, kind, key} = route, _raw, state) do
-    case Pages.kind_view(state.model, kind) do
+    case Pages.Kinds.kind_view(state.model, kind) do
       %{delete_error: why} when is_binary(why) -> not_sent(%{state | route: route}, route, [why])
       _ -> delete(route, kind, key, state)
     end
@@ -1082,7 +1082,10 @@ defmodule AtlasControl.Session do
 
     # What the change also asks (`with`) goes in the same change as the link.
     with_fields = if change, do: change.with, else: []
-    values = Pages.values_for(Pages.kind_view(state.model, kind), Map.take(raw, with_fields))
+
+    values =
+      Pages.values_for(Pages.Kinds.kind_view(state.model, kind), Map.take(raw, with_fields))
+
     content = %{link(key, relation, keys) | "values" => values}
     put_fact(state, kind, content, {:item, kind, key})
   end
@@ -1398,7 +1401,7 @@ defmodule AtlasControl.Session do
   # that names it is refused before anything is sent. So is the one who proposes it
   # (`create.proposer`, D-0106).
   defp create(route, kind, raw, links, state) do
-    k = Pages.kind_view(state.model, kind)
+    k = Pages.Kinds.kind_view(state.model, kind)
 
     case Pages.put_in_by(state.model, kind, raw, viewer(state)) do
       {:refuse, reasons} ->
@@ -1512,7 +1515,10 @@ defmodule AtlasControl.Session do
 
   defp retry_create(state, pending) do
     kind = pending.envelope.kind
-    {key, number} = Pages.next_key(Pages.kind_view(state.model, kind), [], pending.retry.number)
+
+    {key, number} =
+      Pages.next_key(Pages.Kinds.kind_view(state.model, kind), [], pending.retry.number)
+
     content = %{pending.content | "key" => key}
     skipped = pending.retry.skipped ++ [pending.content["key"]]
     retry = %{number: number, tries: pending.retry.tries + 1, skipped: skipped}
@@ -1630,7 +1636,7 @@ defmodule AtlasControl.Session do
     by_name =
       cond do
         by_kind == nil -> nil
-        fact != nil -> Pages.Values.label(Pages.kind_view(state.model, by_kind), fact)
+        fact != nil -> Pages.Values.label(Pages.Kinds.kind_view(state.model, by_kind), fact)
         by_kind == state.by_kind and state.by_name != nil -> state.by_name
         true -> state.by
       end
