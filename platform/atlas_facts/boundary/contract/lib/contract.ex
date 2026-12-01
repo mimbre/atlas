@@ -7,8 +7,6 @@ defmodule AtlasFacts.Boundary.Contract do
   This is not a direct caller API: the Bus authenticates the sender and orders reads
   against its pending writes before Facts invokes the generated target.
   """
-  def selection, do: %{operation: :read_one, kinds: :all, fields: :all, relations: :all}
-
   @doc "The separate generated target belonging to a composed model."
   def target(model), do: Module.concat([AtlasFacts.Boundary.Targets | Module.split(model)])
 end

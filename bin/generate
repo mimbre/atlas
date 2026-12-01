@@ -10,6 +10,7 @@
 # unchanged contracts rewrites nothing.
 #
 #   model             products/software_factory/model/targets (the Rela project, diagrams, ...)
+#                     platform/atlas_facts/boundary/targets (Facts read resolvers)
 #   atlas             platform/atlas_control/backend/targets (blocks.json, the Swift package)
 #   runtime_boundary  platform/atlas_runtime/boundary/targets
 #   code_boundary     platform/atlas_code/boundary/targets

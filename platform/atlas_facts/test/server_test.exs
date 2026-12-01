@@ -1,4 +1,4 @@
-defmodule AtlasFactsTest do
+defmodule AtlasFacts.ServerTest do
   use ExUnit.Case, async: false
 
   alias AtlasBus.Envelope
@@ -30,7 +30,7 @@ defmodule AtlasFactsTest do
     defdelegate guidance(), to: Stale
   end
 
-  defmodule :"Elixir.AtlasFacts.Boundary.Targets.AtlasFactsTest.Stale" do
+  defmodule :"Elixir.AtlasFacts.Boundary.Targets.AtlasFacts.ServerTest.Stale" do
     def collections do
       AtlasFacts.Workshop.rela_schema()["entities"]
       |> Map.new(fn {kind, spec} -> {kind, spec["plural"]} end)
@@ -87,13 +87,8 @@ defmodule AtlasFactsTest do
 
   test "the composed read boundary selects the model and serves a plain fact", %{server: server} do
     target = Contract.target(AtlasFacts.Workshop)
-    boundary = target.facts_boundary()
-    assert boundary.kinds["widget"].plural == "widgets"
-    assert boundary.kinds["widget"].fields["title"]["type"] == "string"
-    assert boundary.kinds["widget"].relations["made_by"]["to"] == ["maker"]
     assert target.collection("widget") == "widgets"
     assert target.collection("new_kind") == :not_described
-    refute Map.has_key?(boundary.kinds["widget"].relations, "of_widget")
 
     assert {"stored", _, _} = fact("create", "W-boundary", %{"title" => "Boundary"})
     assert :sys.get_state(server).boundary == target

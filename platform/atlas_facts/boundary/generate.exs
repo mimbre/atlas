@@ -9,7 +9,6 @@ for name <- models do
 
   AtlasFacts.Boundary.Generator.generate(
     model.rela_schema(),
-    AtlasFacts.Boundary.Contract.selection(),
     AtlasFacts.Boundary.Contract.target(model),
     directory
   )

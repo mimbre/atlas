@@ -37,8 +37,7 @@ defmodule AtlasFacts.TestModel do
     served = Served.of(schema)
     target = Contract.target(env.module)
 
-    body =
-      Generator.body(served, Contract.selection())
+    body = Generator.body(served)
 
     Module.create(target, body, Macro.Env.location(env))
 
@@ -63,11 +62,7 @@ defmodule AtlasFacts.TestModel do
   def boundary(model) do
     target = Contract.target(model)
 
-    body =
-      Generator.body(
-        model.rela_schema(),
-        Contract.selection()
-      )
+    body = Generator.body(model.rela_schema())
 
     Module.create(target, body, Macro.Env.location(__ENV__))
     target

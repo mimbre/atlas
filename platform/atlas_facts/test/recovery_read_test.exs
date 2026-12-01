@@ -74,10 +74,7 @@ defmodule AtlasFacts.RecoveryReadTest do
 
   Module.create(
     Contract.target(Expanded),
-    Generator.body(
-      Current.rela_schema(),
-      Contract.selection()
-    ),
+    Generator.body(Current.rela_schema()),
     Macro.Env.location(__ENV__)
   )
 

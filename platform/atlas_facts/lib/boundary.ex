@@ -4,6 +4,7 @@ defmodule AtlasFacts.Boundary do
   # A missing or stale generated target is not a schema gate. The live description is
   # checked against this model by Facts before it is published to readers.
   def resolver(model) do
+    # Contract is compile-only; this name must match Contract.target/1.
     target = Module.concat([AtlasFacts.Boundary.Targets | Module.split(model)])
 
     if Code.ensure_loaded?(target) and function_exported?(target, :collections, 0) and
