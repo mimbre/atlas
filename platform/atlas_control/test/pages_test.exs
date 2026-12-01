@@ -12,7 +12,7 @@ defmodule AtlasControl.PagesTest do
     model = Map.put(@d, :actors, %{"decider" => %{"key" => "ada"}})
     form = %{by: "bob", by_kind: "member", assists: "ada", decider: "bob"}
 
-    assert Pages.answer_viewer(model, form) ==
+    assert Pages.AnswerPage.answer_viewer(model, form) ==
              %{key: "bob", kind: "member", assists: "ada", decider: "ada"}
   end
 
@@ -2793,7 +2793,7 @@ defmodule AtlasControl.PagesTest do
     assert Enum.find(answers, &(&1["key"] == "f"))["to"] ==
              Pages.path({:answer, "widget", "W-1", "f"})
 
-    assert Pages.declared_answer(
+    assert Pages.AnswerPage.declared_answer(
              description,
              "widget",
              "a",
@@ -2817,7 +2817,7 @@ defmodule AtlasControl.PagesTest do
             answer
         end)
 
-      assert Pages.declared_answer(
+      assert Pages.AnswerPage.declared_answer(
                description,
                "widget",
                "a",
@@ -2835,7 +2835,13 @@ defmodule AtlasControl.PagesTest do
       render_run({:answer, "widget", "W-1", "a"}, description, "check", reads, form)
 
     # What the answer writes: its values, linked to whoever answers; a reject needs a note.
-    item = Pages.answer_item(description, "widget", running(reads, route, description, "check"))
+    item =
+      Pages.AnswerPage.answer_item(
+        description,
+        "widget",
+        running(reads, route, description, "check")
+      )
+
     viewer = %{key: "ada", kind: "member"}
 
     assert {:write,
