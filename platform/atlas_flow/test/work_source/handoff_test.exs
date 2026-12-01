@@ -306,6 +306,41 @@ defmodule AtlasFlow.WorkSource.HandoffTest do
     assert_old_refused(ctx)
   end
 
+  # A turn of the Runtime's in Facts (`running` until `lease_until`), as its Lifecycle
+  # reports native turns over its Bus link.
+  defp native_turn(state, lease_until) do
+    FakeFacts.put("turn", %{
+      "key" => "TU-#{@runtime}-native",
+      "values" => %{"machine" => @runtime, "state" => state, "lease_until" => lease_until}
+    })
+  end
+
+  test "a partitioned A's unsettled native turn holds the handoff off, and the deadline too",
+       ctx do
+    ctx = with_presence(ctx, fn -> true end)
+    # A runs a native turn, then loses its link (partitioned for longer than the grace); it
+    # holds no lease. B's poll from elsewhere must not retire A: it may still report the turn.
+    native_turn("running", "2026-12-02T13:00:00Z")
+    rotate(ctx)
+    assert {200, _} = poll(ctx, @new, [])
+    assert Registered.hand_off(ctx.table, @runtime, sha(@new)) == {:error, :turns}
+    assert FakeFacts.get("machinery", @runtime)["values"]["handed_off_sha256"] == nil
+    assert_old_admitted(ctx, [])
+
+    # Past previous_until, no lease, no link: still admitted while the turn is unsettled.
+    Agent.update(ctx.wall, fn _ -> ms(@until) end)
+    :ok = Registered.refresh(ctx.table)
+    assert_old_admitted(ctx, [])
+
+    # The turn ended (A reported it): the next B poll hands off.
+    Agent.update(ctx.wall, fn _ -> ms("2026-12-01T12:00:00Z") end)
+    native_turn("ended", nil)
+    :ok = Registered.refresh(ctx.table)
+    assert {200, _} = poll(ctx, @new, [])
+    assert FakeFacts.get("machinery", @runtime)["values"]["handed_off_sha256"] == sha(@new)
+    assert_old_refused(ctx)
+  end
+
   for {what, answer} <- [
         raise: quote(do: fn -> raise "the link server is down" end),
         exit: quote(do: fn -> exit(:noproc) end),

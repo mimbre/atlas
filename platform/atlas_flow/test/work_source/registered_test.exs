@@ -28,14 +28,28 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
   end
 
   # A read that answers what the test's process dictionary-free agent holds.
-  defp facts_read(agent) do
-    fn "machinery", %{"linked" => %{}, "plain" => true} ->
-      case Agent.get(agent, & &1) do
-        :down -> %{"error" => "unavailable"}
-        facts -> %{"facts" => facts}
-      end
+  # Facts' machineries as `agent` holds them; its turns as `turns` does (none without it).
+  defp facts_read(agent, turns \\ nil) do
+    fn
+      "machinery", %{"linked" => %{}, "plain" => true} ->
+        case Agent.get(agent, & &1) do
+          :down -> %{"error" => "unavailable"}
+          facts -> %{"facts" => facts}
+        end
+
+      "turn", %{"linked" => %{}, "plain" => true} ->
+        case turns && Agent.get(turns, & &1) do
+          :down -> %{"error" => "unavailable"}
+          facts -> %{"facts" => facts || []}
+        end
     end
   end
+
+  defp turn(machine, state, lease_until),
+    do: %{
+      "key" => "TU-#{machine}-1",
+      "values" => %{"machine" => machine, "state" => state, "lease_until" => lease_until}
+    }
 
   test "a machinery with a credential digest and one supervisor is a credential" do
     facts = [
@@ -323,7 +337,7 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
       assert poll(%{state | registered: nil}, @token).status == 401
     end
 
-    test "a new credential overlaps the old one until the recorded handoff, or past previous_until while no live lease may be the old one's" do
+    test "a new credential overlaps the old one until the recorded handoff, or past previous_until while no live lease and no old link may be the old one's" do
       new = "token-of-the-restarted-mac"
       bus_old = Credentials.token_sha256("bus-old")
       bus_new = Credentials.token_sha256("bus-new")
@@ -352,15 +366,28 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
       {:ok, wall} = Agent.start_link(fn -> ms("2026-12-01T12:00:00Z") end)
       # The credentials Dispatch's live leases of new-mac were granted with.
       {:ok, held} = Agent.start_link(fn -> [@sha] end)
+      # What the Bus says of new-mac's link admitted by the replaced Bus credential: gone
+      # (true), there or within its reconnect grace (false), or no answer (it raises).
+      {:ok, gone} = Agent.start_link(fn -> true end)
+      # Facts' turns: a Runtime still running on the old credentials, its native turns.
+      {:ok, turns} = Agent.start_link(fn -> [] end)
       name = :"registered-#{System.unique_integer([:positive])}"
 
       start_supervised!(
         {Registered,
          name: name,
-         read: facts_read(agent),
+         read: facts_read(agent, turns),
          ttl: 3_600_000,
          wall: fn -> Agent.get(wall, & &1) end,
          held: fn "new-mac" -> Agent.get(held, & &1) end,
+         presence: fn "new-mac", [digest] ->
+           true = digest == Base.decode16!(bus_old, case: :lower)
+
+           case Agent.get(gone, & &1) do
+             :raise -> raise "no answer"
+             answer -> answer
+           end
+         end,
          endpoint: nil}
       )
 
@@ -395,7 +422,42 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
         assert_received {:poll, {"new-mac", "ada"}}
       end
 
+      # No such lease, the new credential never used: while the replaced Bus credential's
+      # link is there or was within its grace (a Runtime still running on the old ones, its
+      # native turns reported over it), or the Bus cannot tell, they stay admitted.
       Agent.update(held, fn _ -> [new_sha] end)
+
+      for answer <- [false, :raise] do
+        Agent.update(gone, fn _ -> answer end)
+        poll(state, @token)
+        assert_received {:poll, {"new-mac", "ada"}}
+        assert Enum.sort(Registered.runtime_digests(name)["new-mac"]) == both.(new_sha, @sha)
+        assert Enum.sort(Registered.bus_digests(name)["new-mac"]) == both.(bus_new, bus_old)
+      end
+
+      # Nor while Facts holds an unsettled turn of new-mac's (running, its lease not run out),
+      # or cannot tell: its Runtime may still report it, even with its link gone a while.
+      Agent.update(gone, fn _ -> true end)
+
+      for facts <- [[turn("new-mac", "running", "2026-12-02T12:05:00Z")], :down] do
+        Agent.update(turns, fn _ -> facts end)
+        :ok = Registered.refresh(name)
+        poll(state, @token)
+        assert_received {:poll, {"new-mac", "ada"}}
+        assert Enum.sort(Registered.bus_digests(name)["new-mac"]) == both.(bus_new, bus_old)
+        assert Registered.hand_off(name, "new-mac", new_sha) == {:error, :turns}
+      end
+
+      # Ended, lapsed, or another machine's: settled for new-mac.
+      Agent.update(turns, fn _ ->
+        [
+          turn("new-mac", "ended", nil),
+          turn("new-mac", "running", "2026-12-02T11:00:00Z"),
+          turn("old-mac", "running", "2026-12-02T12:05:00Z")
+        ]
+      end)
+
+      :ok = Registered.refresh(name)
       assert poll(state, @token).status == 401
       assert Registered.runtime_digests(name)["new-mac"] == [raw.(new_sha)]
       assert Registered.bus_digests(name)["new-mac"] == [raw.(bus_new)]

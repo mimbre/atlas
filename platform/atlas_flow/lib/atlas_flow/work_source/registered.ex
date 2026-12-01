@@ -45,9 +45,12 @@ defmodule AtlasFlow.WorkSource.Registered do
   `atlas runtime install --new-credential`): the replaced credentials stay admitted, for Flow,
   Code and the Bus, so the Runtime that still holds them renews, uploads and reports what it
   holds, until the handoff; or once `previous_until` (wall clock, `wall:` option) has passed
-  while no live lease is left that they may hold. Such a lease is one Dispatch holds for the
-  Runtime that no poll with the current credential was granted (`held:` option, default
-  `AtlasFlow.Dispatch.granted_with/1`; while Dispatch cannot tell, every lease counts).
+  while no live lease is left that they may hold, no link admitted by the replaced Bus
+  credential is there or was within its reconnect grace (`presence`, below), and Facts
+  holds no unsettled turn of the machine's (below); while either cannot be told, they stay.
+  Such a lease is one Dispatch holds for the Runtime that no poll with the current
+  credential was granted (`held:` option, default `AtlasFlow.Dispatch.granted_with/1`;
+  while Dispatch cannot tell, every lease counts).
 
   The handoff is Dispatch's (`hand_off/3`), never a request's: a poll with the current
   credential that proves it holds every such lease (by each lease's capability, which only
@@ -60,9 +63,13 @@ defmodule AtlasFlow.WorkSource.Registered do
   (`presence`: a `{module, function}` or 2-arity function given the machine and `[raw
   sha256]`, true once no such link is or was; default `config :atlas_flow,
   :bus_link_presence`, `AtlasBus.Link.Server.gone?/2` where the core has a Bus link). That
-  process may report over its link what no lease shows (its native turns). Without a
-  replaced Bus credential, or without a Bus link server (`presence` nil), there is no such
-  link to wait for; while `presence` cannot answer, nothing is handed off. The handoff is
+  process may report over its link what no lease shows (its native turns): nor, then, while
+  Facts holds a turn of the machine's that is `running` and whose `lease_until` has not
+  passed, read when the handoff is asked (and for `previous_until` on each read, only while
+  an overlap is pending), or Facts cannot tell. A link gone a while proves nothing alone: a
+  partitioned process may still report its turn. Without a replaced Bus credential, or
+  without a Bus link server (`presence` nil), there is no link to wait for; while
+  `presence` cannot answer, nothing is handed off. The handoff is
   durable: this process records the current digest as the machinery's `handed_off_sha256`
   (Flow's own field) in Facts first, so a core restart never admits the replaced ones
   again; until that write is stored nothing is handed off, and the next such poll tries
@@ -76,6 +83,7 @@ defmodule AtlasFlow.WorkSource.Registered do
   alias AtlasFlow.WorkSource.Credentials
 
   @kind "machinery"
+  @turn "turn"
   @sha "credential_sha256"
   @bus_sha "bus_credential_sha256"
   @previous "previous_credential_sha256"
@@ -105,7 +113,10 @@ defmodule AtlasFlow.WorkSource.Registered do
         Application.get_env(:atlas_flow, :bus_link_presence)
       end)
 
-    :ets.insert(table, {:settings, clock, Keyword.get(opts, :max_age, @max_age), wall, held})
+    :ets.insert(
+      table,
+      {:settings, clock, Keyword.get(opts, :max_age, @max_age), wall, held, presence}
+    )
 
     case Keyword.get(opts, :endpoint, @endpoint) do
       nil -> :ok
@@ -117,6 +128,7 @@ defmodule AtlasFlow.WorkSource.Registered do
       read: Keyword.get(opts, :read, &Talk.read/2),
       ttl: Keyword.get(opts, :ttl, @ttl),
       clock: clock,
+      wall: wall,
       presence: presence,
       exclude: Keyword.get_lazy(opts, :exclude, &secret_ids/0)
     }
@@ -155,6 +167,9 @@ defmodule AtlasFlow.WorkSource.Registered do
       not old_link_gone?(state, runtime) ->
         {:reply, {:error, :old_link}, state}
 
+      busy(state, [runtime]) != %{known: true, machines: []} ->
+        {:reply, {:error, :turns}, state}
+
       write_hand_off(runtime, sha) == :ok ->
         :ets.insert(state.table, {{:handed_off, runtime}, sha})
         {:reply, :ok, state}
@@ -165,15 +180,13 @@ defmodule AtlasFlow.WorkSource.Registered do
   end
 
   # No link admitted by the replaced Bus credential, now or within the Bus's reconnect grace.
-  defp old_link_gone?(state, runtime) do
-    case fresh(state.table, :previous)[runtime] do
-      %{previous_bus_sha256: sha} when state.presence != nil ->
-        gone?(state.presence, runtime, raw([sha]))
+  defp old_link_gone?(state, runtime),
+    do: link_gone?(state.presence, runtime, fresh(state.table, :previous)[runtime])
 
-      _no_replaced_bus_credential_or_no_bus_link ->
-        true
-    end
-  end
+  defp link_gone?(presence, runtime, %{previous_bus_sha256: sha}) when presence != nil,
+    do: gone?(presence, runtime, raw([sha]))
+
+  defp link_gone?(_presence, _runtime, _no_replaced_bus_credential_or_no_bus_link), do: true
 
   # True only when the link server says so; nothing it raises or exits with hands off.
   defp gone?(presence, machine, digests) do
@@ -221,14 +234,67 @@ defmodule AtlasFlow.WorkSource.Registered do
   defp read_now(state) do
     with {:ok, facts} <- fetch(state.read) do
       at = state.clock.()
-      :ets.insert(state.table, {:credentials, Map.drop(from_facts(facts), state.exclude), at})
+      credentials = Map.drop(from_facts(facts), state.exclude)
+      :ets.insert(state.table, {:credentials, credentials, at})
       # The Bus has its own secret, which wins in the link server: the work source's static
       # Runtime ids say nothing about a machine's Bus link.
       :ets.insert(state.table, {:bus, bus_from_facts(facts), at})
-      :ets.insert(state.table, {:previous, previous_from_facts(facts), at})
+      previous = previous_from_facts(facts)
+      :ets.insert(state.table, {:previous, previous, at})
+      :ets.insert(state.table, {:busy, busy(state, overlapping(previous, credentials)), at})
     end
 
     state
+  end
+
+  # The machines whose replaced credentials are not handed off yet: only theirs are asked
+  # about (Facts' turns are read only while there is such an overlap).
+  defp overlapping(previous, credentials) do
+    for {machine, %{handed_off: handed_off}} <- previous,
+        handed_off != (credentials[machine] || %{})[:token_sha256],
+        do: machine
+  end
+
+  # `%{known: true, machines: [machine]}`: those of `machines` with an unsettled turn in
+  # Facts (`running`, its lease not yet run out: its Runtime may still report it, over the
+  # Bus link of the credentials it runs on); `%{}` (unknown) when Facts does not answer.
+  defp busy(_state, []), do: %{known: true, machines: []}
+
+  defp busy(state, machines) do
+    case fetch(state.read, @turn) do
+      {:ok, turns} ->
+        wall = state.wall.()
+        %{known: true, machines: Enum.filter(machines, &unsettled?(turns, &1, wall))}
+
+      :unavailable ->
+        %{}
+    end
+  end
+
+  defp unsettled?(turns, machine, wall) do
+    Enum.any?(turns, fn turn ->
+      values = turn["values"] || %{}
+
+      values["machine"] == machine and values["state"] == "running" and
+        not lapsed?(values["lease_until"], wall)
+    end)
+  end
+
+  defp lapsed?(until, wall) when is_binary(until) do
+    case DateTime.from_iso8601(until) do
+      {:ok, at, _} -> DateTime.to_unix(at, :millisecond) <= wall
+      _ -> false
+    end
+  end
+
+  defp lapsed?(_no_lease_until, _wall), do: false
+
+  # An unsettled turn of `runtime`'s, as last read; also while that is unknown or stale.
+  defp busy?(name, runtime) do
+    case fresh(name, :busy) do
+      %{known: true, machines: machines} -> runtime in machines
+      _unknown -> true
+    end
   end
 
   defp now, do: System.monotonic_time(:millisecond)
@@ -331,13 +397,17 @@ defmodule AtlasFlow.WorkSource.Registered do
   end
 
   # The previous credentials of `runtime` still admitted: before the handoff to its current
-  # credential, and before `previous_until` or while a live lease may still be theirs.
-  # `%{}` when none.
+  # credential, and before `previous_until`, or after it while a live lease may still be
+  # theirs or the replaced Bus credential's link is there or was within the reconnect grace
+  # (a Runtime still running on them, its native turns reported over that link). `%{}` when
+  # none.
   defp overlap(name, runtime) do
-    with [{:settings, _clock, _max_age, wall, held}] <- :ets.lookup(name, :settings),
+    with [{:settings, _clock, _max_age, wall, held, presence}] <- :ets.lookup(name, :settings),
          %{until: until} = previous <- fresh(name, :previous)[runtime],
          false <- handed_off?(name, runtime),
-         true <- wall.() < until or held_otherwise?(held.(runtime), current(name, runtime)) do
+         true <-
+           wall.() < until or held_otherwise?(held.(runtime), current(name, runtime)) or
+             not link_gone?(presence, runtime, previous) or busy?(name, runtime) do
       Map.drop(previous, [:until, :handed_off])
     else
       _ -> %{}
@@ -364,7 +434,7 @@ defmodule AtlasFlow.WorkSource.Registered do
   defp raw(shas), do: Enum.map(shas, &Base.decode16!(&1, case: :lower))
 
   defp fresh(name, tag) do
-    with [{:settings, clock, max_age, _wall, _held}] <- :ets.lookup(name, :settings),
+    with [{:settings, clock, max_age, _wall, _held, _presence}] <- :ets.lookup(name, :settings),
          [{^tag, values, read_at}] <- :ets.lookup(name, tag),
          true <- clock.() - read_at <= max_age do
       values
@@ -430,8 +500,8 @@ defmodule AtlasFlow.WorkSource.Registered do
         do: {name, sha}
   end
 
-  defp fetch(read) do
-    case read.(@kind, %{"linked" => %{}, "plain" => true}) do
+  defp fetch(read, kind \\ @kind) do
+    case read.(kind, %{"linked" => %{}, "plain" => true}) do
       %{"facts" => facts} when is_list(facts) -> {:ok, facts}
       _ -> :unavailable
     end
