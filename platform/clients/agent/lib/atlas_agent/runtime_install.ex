@@ -25,7 +25,11 @@ defmodule AtlasAgent.RuntimeInstall do
 
   The credential is shown once. For a machinery that is there already the command is
   refused, unless `--new-credential` replaces its credential (the old one is turned away
-  within 10 s) and prints the command with the new one.
+  within 10 s) and prints the command with the new one. A running Runtime keeps the
+  credential it started with until it is restarted: quiesce it first (`atlas-runtime
+  service drain` on the Mac, until `service status` shows no busy slot), then run the new
+  command there and restart it (`atlas-runtime service stop`, then `launchctl kickstart
+  gui/$(id -u)/com.mimbre.atlas-runtime`).
 
   It first reads whether the machinery exists. Control or Facts not answering stops it
   with nothing written. A plain install never replaces a stored credential: it makes the
@@ -252,12 +256,20 @@ defmodule AtlasAgent.RuntimeInstall do
      #{command}
 
     It installs the released Runtime and Code and loads their launch agents; running it again
-    changes nothing. On a Mac whose Runtime runs already (a new credential), it replaces the
-    credential, and the running Runtime takes it at its next poll, without a restart; use the
-    build that Mac runs, and only the newest command (an older one holds a revoked
-    credential). The credential is in the installer's environment, never in a process's
+    changes nothing. The credential is in the installer's environment, never in a process's
     arguments; the command starts with a space, so a shell with HIST_IGNORE_SPACE keeps it
-    out of its history. Then give the Runtime its configuration through Control:
+    out of its history.
+
+    A new credential (--new-credential) for a Mac whose Runtime runs already: the old one is
+    refused from now on, and the running Runtime keeps using it until it is restarted. Its
+    work should have been quiesced before (atlas-runtime service drain, until service status
+    shows no busy slot). On that Mac, run the command above with the build it runs (only the
+    newest command: an older one holds a revoked credential), then restart the Runtime:
+
+      atlas-runtime service stop
+      launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime
+
+    Then give the Runtime its configuration through Control:
 
       atlas set #{key} configuration=@policy.json
     """

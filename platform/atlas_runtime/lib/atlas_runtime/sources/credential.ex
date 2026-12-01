@@ -88,15 +88,7 @@ defmodule AtlasRuntime.Sources.Credential do
   `term` with every occurrence of `token` (in a binary or a charlist, at any depth) replaced
   by `[redacted]`.
   """
-  def redact(term, token) when is_binary(token) and token != "", do: scrub(term, {:token, token})
-
-  @doc """
-  `term` with every bearer credential of an `Authorization` value (`Bearer <token68>`, in a
-  binary or a charlist, at any depth) replaced by `Bearer [redacted]`, whichever token it is:
-  the header a request was sent with stays redacted however many rotations later its
-  handler's state reaches a log (IS-Atlas-116).
-  """
-  def redact_bearer(term), do: scrub(term, :bearer)
+  def redact(term, token) when is_binary(token) and token != "", do: scrub(term, token)
 
   ## The checks
 
@@ -198,57 +190,41 @@ defmodule AtlasRuntime.Sources.Credential do
 
   ## Redaction
 
-  defp scrub(bin, matcher) when is_binary(bin), do: replace(bin, matcher)
-
-  defp scrub(list, matcher) when is_list(list) do
-    if chars?(list),
-      do: scrub_chars(list, :unicode.characters_to_binary(list), matcher),
-      else: scrub_items(list, matcher)
-  end
-
-  defp scrub(tuple, matcher) when is_tuple(tuple),
-    do: tuple |> Tuple.to_list() |> scrub_items(matcher) |> List.to_tuple()
-
-  defp scrub(map, matcher) when is_map(map),
-    do:
-      :maps.fold(
-        fn k, v, acc -> Map.put(acc, scrub(k, matcher), scrub(v, matcher)) end,
-        %{},
-        map
-      )
-
-  defp scrub(other, _matcher), do: other
-
-  # A charlist as its text: unchanged unless the matcher replaced something in it.
-  defp scrub_chars(list, bin, matcher) when is_binary(bin) do
-    case replace(bin, matcher) do
-      ^bin -> list
-      replaced -> String.to_charlist(replaced)
-    end
-  end
-
-  defp scrub_chars(list, _not_unicode, _matcher), do: list
-
-  defp replace(bin, {:token, token}) do
+  defp scrub(bin, token) when is_binary(bin) do
     if :binary.match(bin, token) == :nomatch,
       do: bin,
       else: :binary.replace(bin, token, @redacted, [:global])
   end
 
-  defp replace(bin, :bearer) do
-    if :binary.match(bin, "Bearer ") == :nomatch,
-      do: bin,
-      else: Regex.replace(~r/Bearer [A-Za-z0-9._~+\/-]+=*/, bin, "Bearer " <> @redacted)
+  defp scrub(list, token) when is_list(list) do
+    if chars?(list),
+      do: scrub_chars(list, :unicode.characters_to_binary(list), token),
+      else: scrub_items(list, token)
   end
+
+  defp scrub(tuple, token) when is_tuple(tuple),
+    do: tuple |> Tuple.to_list() |> scrub_items(token) |> List.to_tuple()
+
+  defp scrub(map, token) when is_map(map),
+    do: :maps.fold(fn k, v, acc -> Map.put(acc, scrub(k, token), scrub(v, token)) end, %{}, map)
+
+  defp scrub(other, _token), do: other
+
+  # A charlist as its text: unchanged unless the token is in it.
+  defp scrub_chars(list, bin, token) when is_binary(bin) do
+    if :binary.match(bin, token) == :nomatch,
+      do: list,
+      else: String.to_charlist(:binary.replace(bin, token, @redacted, [:global]))
+  end
+
+  defp scrub_chars(list, _not_unicode, _token), do: list
 
   defp chars?([c | rest]) when is_integer(c) and c in 0..0x10FFFF, do: chars?(rest)
   defp chars?([]), do: true
   defp chars?(_), do: false
 
   # Also an improper list's tail.
-  defp scrub_items([item | rest], matcher),
-    do: [scrub(item, matcher) | scrub_items(rest, matcher)]
-
-  defp scrub_items([], _matcher), do: []
-  defp scrub_items(tail, matcher), do: scrub(tail, matcher)
+  defp scrub_items([item | rest], token), do: [scrub(item, token) | scrub_items(rest, token)]
+  defp scrub_items([], _token), do: []
+  defp scrub_items(tail, token), do: scrub(tail, token)
 end

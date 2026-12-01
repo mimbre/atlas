@@ -5,10 +5,7 @@ defmodule AtlasRuntime.Sources.Puller.Target do
   reaches it for one lease's `ended` at a given report revision. The in-BEAM target is
   `AtlasRuntime.Sources.InBeamTarget`, the HTTP client target
   `AtlasRuntime.Sources.HttpTarget`. A target may also export `close(ref)`, called when the
-  puller ends, and `rotate(ref)`: takes the credential on disk when it is another than the
-  ref's (a rotation, IS-Atlas-116), answering `{:ok, ref}`, `:unchanged` or `{:error, _}`;
-  the puller asks it when the source refuses the credential (`{:error, :unauthenticated}`,
-  a 401).
+  puller ends.
   """
 
   @type polled :: %{
@@ -30,8 +27,6 @@ defmodule AtlasRuntime.Sources.Puller.Target do
   """
   @callback get_blob(ref :: term(), lease_id :: String.t(), sha256 :: String.t()) ::
               {:ok, AtlasRuntime.Sources.Store.blob()} | term()
-  @callback rotate(ref :: term()) :: {:ok, term()} | :unchanged | {:error, term()}
-  @optional_callbacks rotate: 1
 end
 
 defmodule AtlasRuntime.Sources.Puller do
@@ -150,25 +145,13 @@ defmodule AtlasRuntime.Sources.Puller do
   `LeaseClock.check_interval_ms/0`) or `:manual` (only `check_now/1`); `polling:` `:auto`
   (default) or `:manual` (only `poll_now/1`); `retry_ms:` the wait after a failed poll
   (5 s); `min_poll_ms:` the least time between two polls without news (1 s);
-  `accept_deadline_ms:` (30 s); `runtime_id:` (default the host's name; `host/service.exs`
-  gives the Bus link's machine); `upload:` options for `Upload.run/5`; `import:` options
-  for `Import.base/5` (`max_base_bytes`, `max_base_entries`, `timeout_ms`); `import_timeout_ms:` (default and most: the grace
+  `accept_deadline_ms:` (30 s); `runtime_id:` (default the machine's name); `upload:` options
+  for `Upload.run/5`; `import:` options for `Import.base/5` (`max_base_bytes`,
+  `max_base_entries`, `timeout_ms`); `import_timeout_ms:` (default and most: the grace
   bound, `lease_ttl` + 2 min less two check intervals); `report_timeout_ms:` (35 s);
   `upload_timeout_ms:` (10 min); `register:` a name to register the puller under (the local
   source's puller, which that source nudges when work is added: a `:poll` message polls at
   once).
-
-  **A rotated credential** (IS-Atlas-116): when a poll is refused as `:unauthenticated` (a
-  401), the puller asks the target to take the credential on disk if it is another
-  (`rotate/1`), and polls at once when it did. The target puts it in its connection in
-  place: no connection is stopped, so an import, report or upload in flight goes on, and
-  their next requests bear the new credential. The refused poll is still a failed poll: a
-  lease adopted after a restart and not renewed yet is fenced by it, as by any failed poll,
-  and a lease whose renewal waits past its ttl expires as always. A 401 with the same
-  credential on disk is a failed poll as before; every later 401 asks again, so a credential
-  that could not be read at the first one is taken at a later one.
-  An import whose blob is refused first takes the rotated credential itself (`HttpTarget`
-  `get_blob`, a bounded retry inside the import's deadline).
   """
   use GenServer
   require Logger
@@ -673,53 +656,24 @@ defmodule AtlasRuntime.Sources.Puller do
           {grouped(state, :error, waiting, &fence_unrenewed/1), false}
       end
 
-    # A refused credential that was rotated on disk: open again, and poll at once.
-    {state, reopened?} = reopened(state, answer)
-
-    next_poll(state, answer, news? or reopened?)
+    next_poll(state, answer, news?)
   end
 
-  # Polling by itself: at once after news (or a credential opened again), after
-  # `retry_ms` when it failed, else after `min_poll_ms`.
-  defp next_poll(%{polling: :auto} = state, answer, now?) do
+  # The next automatic poll: after a failed one, the retry delay; with news, at once.
+  defp next_poll(%{polling: :auto} = state, answer, news?) do
     delay =
       cond do
-        now? -> 0
         not match?({:polled, _}, answer) -> state.retry_ms
+        news? -> 0
         true -> state.min_poll_ms
       end
 
     %{state | next_poll: Process.send_after(self(), :poll, delay)}
   end
 
-  defp next_poll(state, _answer, _now?), do: state
+  defp next_poll(state, _answer, _news?), do: state
 
   defp answer_name({name, _}), do: name
-
-  defp reopened(%{target: {module, ref}} = state, {:error, :unauthenticated}) do
-    if function_exported?(module, :rotate, 1) do
-      case module.rotate(ref) do
-        {:ok, new} ->
-          Logger.info("work source #{state.name}: credential refused; took the new one on disk")
-          {%{state | target: {module, new}}, true}
-
-        :unchanged ->
-          {state, false}
-
-        {:error, reason} ->
-          Logger.warning(
-            "work source #{state.name}: credential refused; the one on disk could not be taken: " <>
-              inspect(short(reason))
-          )
-
-          {state, false}
-      end
-    else
-      {state, false}
-    end
-  end
-
-  defp reopened(state, _answer), do: {state, false}
 
   # The answer's own shape (its leases are checked one by one, by the executor): lists of
   # leases and of lease ids, and a timing within the contract's ranges.

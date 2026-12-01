@@ -6,8 +6,7 @@ defmodule AtlasRuntime.Sources.HttpTarget do
   TLS 1.3 only, the peer verified, no redirect, no proxy) with the source's bearer credential
   (`AtlasRuntime.Sources.Credential`, `<home>/sources/<name>/token`).
 
-  The ref is `%{conn: conn, credential: ...}`, `conn` from `open/3`, with where its credential
-  comes from (`rotate/1`); the puller closes it with `close/1`.
+  The ref is `%{conn: conn}`, `conn` from `open/3`; the puller closes it with `close/1`.
 
   It implements the puller's seam (`AtlasRuntime.Sources.Puller.Target`) and `Upload`'s
   (`AtlasRuntime.Sources.Upload`, with the ref and the lease's report revision):
@@ -22,10 +21,7 @@ defmodule AtlasRuntime.Sources.HttpTarget do
 
   require Logger
 
-  alias AtlasRuntime.Sources.{Credential, InBeamTarget, Transport}
-
-  # A blob refused as :unauthenticated is asked again this often, this far apart.
-  @auth_retry {30, 2_000}
+  alias AtlasRuntime.Sources.{InBeamTarget, Transport}
 
   defmodule Client do
     @moduledoc "The `work_source` HTTP client target on W3's transport."
@@ -40,37 +36,10 @@ defmodule AtlasRuntime.Sources.HttpTarget do
   """
   def open(name, url, home, opts \\ []) do
     case Transport.open(name, url, Keyword.put(opts, :home, home)) do
-      {:ok, conn} ->
-        {:ok,
-         %{
-           conn: conn,
-           credential: {home, name, Keyword.take(opts, [:uid])},
-           auth_retry: Keyword.get(opts, :auth_retry, @auth_retry)
-         }}
-
-      {:error, _} = error ->
-        error
-    end
-  end
-
-  @doc """
-  Takes a rotated credential (IS-Atlas-116): the credential on disk
-  (`AtlasRuntime.Sources.Credential.load/3`), read and compared with the connection's newest
-  inside its lock (`Transport.reload/2`), is put in the ref's connection in place when it is
-  another, so every copy of the ref, and the requests in flight, go on with the same
-  connection. `{:ok, ref}`, `:unchanged`, or `{:error, reason}` (an unreadable credential, a
-  superseded connection, too many rotations).
-  """
-  @impl AtlasRuntime.Sources.Puller.Target
-  def rotate(%{conn: conn, credential: {home, name, opts}} = ref) do
-    case Transport.reload(conn, fn -> Credential.load(home, name, opts) end) do
-      {:ok, :rotated} -> {:ok, ref}
-      :unchanged -> :unchanged
+      {:ok, conn} -> {:ok, %{conn: conn}}
       {:error, _} = error -> error
     end
   end
-
-  def rotate(_ref), do: :unchanged
 
   @doc """
   `open/4` trusting only the CAs of the source's own `ca_file` (pull-e2e D5): the checked
@@ -111,37 +80,11 @@ defmodule AtlasRuntime.Sources.HttpTarget do
 
   # M2 A3: one blob of the lease's input, as the client streams it (the import counts and
   # checks it as it reads).
-  #
-  # A blob refused as :unauthenticated (401) may be a rotation the source saw before this
-  # Runtime's next poll did (IS-Atlas-116): the import takes the credential on disk when it
-  # is another (`rotate/1`) and asks again at once; while it is the same, it asks again
-  # after a pause. At most `auth_retry` {tries, ms} (default 30 tries, 2 s apart): a refusal
-  # past that fails the import as before, well inside its deadline (the lease's ttl and
-  # grace), so the lease's fencing is unchanged.
   @impl AtlasRuntime.Sources.Puller.Target
-  def get_blob(ref, lease_id, sha256),
-    do: get_blob(ref, lease_id, sha256, Map.get(ref, :auth_retry, @auth_retry))
-
-  defp get_blob(%{conn: conn} = ref, lease_id, sha256, {tries, ms}) do
+  def get_blob(%{conn: conn}, lease_id, sha256) do
     case Client.get_blob(%{lease_id: lease_id, sha256: sha256}, transport: [conn: conn]) do
-      {:blob, %{sha256: _, size: _, content: _} = blob} ->
-        {:ok, blob}
-
-      {:error, :unauthenticated} when tries > 0 ->
-        ref =
-          case rotate(ref) do
-            {:ok, rotated} ->
-              rotated
-
-            _unchanged_or_unreadable ->
-              Process.sleep(ms)
-              ref
-          end
-
-        get_blob(ref, lease_id, sha256, {tries - 1, ms})
-
-      other ->
-        {:not_served, name(other)}
+      {:blob, %{sha256: _, size: _, content: _} = blob} -> {:ok, blob}
+      other -> {:not_served, name(other)}
     end
   end
 

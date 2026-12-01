@@ -133,6 +133,8 @@ if [[ -n ${ATLAS_WORK_SOURCE_TOKEN:-} ]]; then
   if [[ ! -f $H/$TOKEN_FILE || $(<$H/$TOKEN_FILE) != $ATLAS_WORK_SOURCE_TOKEN ]] && act "write $H/$TOKEN_FILE"; then
     mkdir -p -m 700 $H/sources/$SOURCE
     (umask 077; print -rn -- $ATLAS_WORK_SOURCE_TOKEN > $H/$TOKEN_FILE.tmp); mv $H/$TOKEN_FILE.tmp $H/$TOKEN_FILE
+    # A running Runtime keeps the credential it started with: a new one needs a restart.
+    NEW_CREDENTIAL=1
   fi
 elif [[ ! -f $H/$TOKEN_FILE ]]; then
   [[ -n $DRY ]] && note "would need ATLAS_WORK_SOURCE_TOKEN: no $H/$TOKEN_FILE yet" || die "set ATLAS_WORK_SOURCE_TOKEN (no $H/$TOKEN_FILE yet)"
@@ -195,6 +197,10 @@ fi
 rm -f ${TMPDIR:-/tmp}/machine.json.$$
 if ! grep -q 'ATLAS_RUNTIME_HOME' $HOME/.zshenv 2>/dev/null && act "add ATLAS_RUNTIME_HOME=$H to ~/.zshenv"; then
   print -r -- "export ATLAS_RUNTIME_HOME=$H" >> $HOME/.zshenv
+fi
+
+if [[ -n ${NEW_CREDENTIAL:-} ]] && ATLAS_RUNTIME_HOME=$H $BIN service status >/dev/null 2>&1; then
+  note "the running Runtime keeps its old credential until it is restarted: atlas-runtime service stop, then launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime"
 fi
 
 # 4. The launch agents, from the release's install.sh.
