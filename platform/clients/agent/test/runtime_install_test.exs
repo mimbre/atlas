@@ -7,8 +7,11 @@ defmodule AtlasAgent.RuntimeInstallTest do
 
   alias AtlasAgent.RuntimeInstall
 
-  @args ~w(--machine new-mac --workers dev1,dev2 --for ada --build master-0123456789ab
-           --source https://flow.example.ts.net:7596 --infisical-project-id p-1)
+  @base ~w(--machine new-mac --workers dev1,dev2 --for ada --build master-0123456789ab
+           --source https://flow.example.ts.net:7596)
+  @tailnet ~w(--bus-host atlas-prod.example.ts.net --bus-port 7594)
+  @fly ~w(--fly-app eyra-atlas --fly-remote-port 7594)
+  @args @base ++ @tailnet ++ ~w(--infisical-project-id p-1)
 
   defmodule Api do
     @moduledoc """
@@ -93,27 +96,34 @@ defmodule AtlasAgent.RuntimeInstallTest do
     with_as(nil, fn ->
       assert {:ok, o} = RuntimeInstall.options(@args)
       assert o.machine == "new-mac" and o.workers == ["dev1", "dev2"] and o.for == "ada"
-      assert o.git == nil and o.fly == nil and o.bus == nil
+      assert o.git == nil and o.fly == nil and o.bus == {"atlas-prod.example.ts.net", "7594"}
       refute o.renew
 
       # Without a Fly proxy the Mac needs no Infisical identity; a Fly proxy does.
-      assert {:ok, %{infisical_project_id: nil}} = RuntimeInstall.options(Enum.drop(@args, -2))
+      assert {:ok, %{infisical_project_id: nil}} = RuntimeInstall.options(@base ++ @tailnet)
 
       assert {:error, "--fly-app needs --infisical-project-id" <> _} =
-               RuntimeInstall.options(
-                 Enum.drop(@args, -2) ++ ~w(--fly-app eyra-atlas --fly-remote-port 7594)
-               )
+               RuntimeInstall.options(@base ++ @fly)
 
-      assert {:ok, %{bus: {"atlas-prod.example.ts.net", "7594"}}} =
-               RuntimeInstall.options(
-                 @args ++ ~w(--bus-host atlas-prod.example.ts.net --bus-port 7594)
-               )
+      assert {:ok, %{fly: {"eyra-atlas", "7594"}, bus: nil}} =
+               RuntimeInstall.options(@base ++ @fly ++ ~w(--infisical-project-id p-1))
+
+      # Exactly one route to the Bus, and never the Mac's loopback without a Fly proxy.
+      assert {:error, "the Bus needs a route" <> _} = RuntimeInstall.options(@base)
+
+      assert {:error, "one Bus route" <> _} =
+               RuntimeInstall.options(@args ++ @fly)
+
+      for host <- ["127.0.0.1", "localhost", "::1"] do
+        assert {:error, "--bus-host is the core's TLS edge" <> _} =
+                 RuntimeInstall.options(@base ++ ["--bus-host", host, "--bus-port", "7595"])
+      end
 
       assert {:error, "--bus-host and --bus-port go together"} =
-               RuntimeInstall.options(@args ++ ~w(--bus-host atlas-prod.example.ts.net))
+               RuntimeInstall.options(@base ++ ~w(--bus-host atlas-prod.example.ts.net))
 
       assert {:error, "--bus-host must be a host name" <> _} =
-               RuntimeInstall.options(@args ++ ["--bus-host", "a b", "--bus-port", "7594"])
+               RuntimeInstall.options(@base ++ ["--bus-host", "a b", "--bus-port", "7594"])
 
       assert {:error, "--machine must be" <> _} =
                RuntimeInstall.options(["--machine", "Mac Mini" | Enum.drop(@args, 2)])
@@ -135,7 +145,9 @@ defmodule AtlasAgent.RuntimeInstallTest do
                )
 
       assert {:error, "--fly-app and --fly-remote-port go together"} =
-               RuntimeInstall.options(@args ++ ["--fly-app", "eyra-atlas"])
+               RuntimeInstall.options(
+                 @base ++ ~w(--infisical-project-id p-1 --fly-app eyra-atlas)
+               )
 
       assert {:error, "unknown option --credential" <> _} =
                RuntimeInstall.options(@args ++ ["--credential", "x"])
@@ -153,8 +165,8 @@ defmodule AtlasAgent.RuntimeInstallTest do
     {:ok, o} =
       with_as(nil, fn ->
         RuntimeInstall.options(
-          @args ++
-            ~w(--git https://code.example.ts.net:7597 --fly-app eyra-atlas --fly-remote-port 7594)
+          @base ++
+            ~w(--infisical-project-id p-1 --git https://code.example.ts.net:7597) ++ @fly
         )
       end)
 
@@ -311,7 +323,7 @@ defmodule AtlasAgent.RuntimeInstallTest do
   end
 
   test "over the tailnet, with no Fly proxy: the Bus address given, no Infisical identity asked" do
-    args = Enum.drop(@args, -2) ++ ~w(--bus-host atlas-prod.example.ts.net --bus-port 7594)
+    args = @base ++ @tailnet
     {:ok, o} = with_as(nil, fn -> RuntimeInstall.options(args) end)
     assert {:runtime_install, made} = install(o, client())
     assert made["command"] =~ "'--bus-host' 'atlas-prod.example.ts.net' '--bus-port' '7594'"

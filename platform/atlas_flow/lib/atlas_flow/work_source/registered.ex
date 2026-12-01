@@ -31,8 +31,9 @@ defmodule AtlasFlow.WorkSource.Registered do
   The Bus link's tokens (`bus_digests/1`, for `AtlasBus.Link.Server` through the
   `registered` of the core's `bus_link` settings) are read in the same read, under the
   same rules: a machinery whose `bus_credential_sha256` is 64 lowercase hex and whose
-  `runs_for` links one holder, never one the core secret names, kept at most `max_age`.
-  The Bus's own secret (`ATLAS_BUS_LINK_TOKEN`) wins in the link server.
+  `runs_for` links one holder, kept at most `max_age`. The Bus's own secret
+  (`ATLAS_BUS_LINK_TOKEN`) wins in the link server; the work source's secret (`exclude`)
+  does not concern the Bus.
   Options of `start_link/1`: `name` (default this module), `ttl` and `max_age` (ms),
   `exclude` (Runtime ids), `read` (a `Talk.read/2`-like function, for tests), `clock` (ms,
   default `System.monotonic_time(:millisecond)`, for tests) and `endpoint` (default
@@ -106,7 +107,9 @@ defmodule AtlasFlow.WorkSource.Registered do
     with {:ok, facts} <- fetch(state.read) do
       at = state.clock.()
       :ets.insert(state.table, {:credentials, Map.drop(from_facts(facts), state.exclude), at})
-      :ets.insert(state.table, {:bus, Map.drop(bus_from_facts(facts), state.exclude), at})
+      # The Bus has its own secret, which wins in the link server: the work source's static
+      # Runtime ids say nothing about a machine's Bus link.
+      :ets.insert(state.table, {:bus, bus_from_facts(facts), at})
     end
 
     state

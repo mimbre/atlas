@@ -194,13 +194,23 @@ defmodule AtlasFacts.Guidance do
     machine = existing[turn["machine"]] || values[turn["machine"]]
     runtime = runtime?(e.sender, machine, content["key"])
 
-    # A Runtime endpoint writes only turns of its own machine, fenced or not.
-    own = runtime or not String.starts_with?(e.sender || "", "runtime@")
+    own =
+      not String.starts_with?(e.sender || "", "runtime@") or owned?(e, content, turn, existing)
 
     own and
       (not fenced?(turn, existing, values) or
          (unchanged_fence?(turn, existing, values) and
             (runtime or outcome_only?(e, content, turn, values))))
+  end
+
+  # A Runtime endpoint writes only its own machine's turns: a new one made for its machine,
+  # or one stored as its machine's, whose machine it never changes, fenced or not.
+  defp owned?(e, content, turn, existing) do
+    values = content["values"] || %{}
+    owner = if existing == %{}, do: values[turn["machine"]], else: existing[turn["machine"]]
+
+    runtime?(e.sender, owner, content["key"]) and
+      Map.get(values, turn["machine"], owner) == owner
   end
 
   defp fenced?(turn, existing, values),

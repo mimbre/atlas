@@ -12,7 +12,8 @@
 #                                               RUNTIME_HOME/sources/SOURCE/token (0600)
 #   ATLAS_BUS_TOKEN                             the token the core's Bus link admits this
 #                                               machine with (registered through Control);
-#                                               stored in the login keychain (atlas-bus-token)
+#                                               stored as RUNTIME_HOME/server.token (0600),
+#                                               beside the source credential
 #   INFISICAL_UNIVERSAL_AUTH_CLIENT_ID/_SECRET  this machine's Infisical identity, only with
 #                                               --infisical-project-id (a Fly proxy's token,
 #                                               or a Bus token of the core secret); stored in
@@ -34,9 +35,11 @@
 # Options (defaults in brackets):
 #   --source-name NAME [flow]  --git-url URL  --source-max-slots N [number of workers]
 #   --runtime-home DIR [~/.local/state/atlas-runtime]  --path PATH [~/.local/bin:$PATH]
-#   --bus-host HOST [127.0.0.1]  --bus-port PORT [7595]
-#   --fly-app APP --fly-remote-port PORT        (both, or neither: the Bus without a tunnel;
-#                                                a tunnel needs --infisical-project-id)
+#   --bus-host HOST [127.0.0.1]  --bus-port PORT [7595]   the Bus route: the core's TLS edge
+#                                (its tailnet name, port 7594; verified by name before the
+#                                token is sent), or this Mac's loopback with a Fly proxy
+#   --fly-app APP --fly-remote-port PORT        (both, with a loopback --bus-host: the Fly
+#                                                proxy; it needs --infisical-project-id)
 #   --infisical-domain URL [https://eu.infisical.com] --infisical-project-id ID (no Infisical without)
 #   --infisical-env ENV [the environment] --infisical-path PATH [/runtimes/MACHINE]
 #   --code-home DIR [~/.local/state/atlas-code]  --code-port PORT [7596]
@@ -89,6 +92,11 @@ H=${O[runtime-home]}; [[ $H == /* ]] || die "--runtime-home must be absolute"
 [[ ${O[path]} =~ '^[A-Za-z0-9._/:@+-]+$' ]] || die "--path holds characters a PATH here may not (only letters, digits and ._/:@+-)"
 for k in runtime-home code-home; do plain $k ${O[$k]}; done
 plain bus-host ${O[bus-host]}; port bus-port ${O[bus-port]}
+# The Bus route: TLS to the core's edge, or this Mac's loopback through a Fly proxy; the
+# token never goes in the clear over a network.
+BUS_TLS=1; [[ ${O[bus-host]} == (127.0.0.1|localhost|::1) ]] && BUS_TLS=
+[[ -n $BUS_TLS || -n ${O[fly-app]:-} ]] || die "the Bus needs a route: --bus-host the core's TLS edge (its tailnet name), or a Fly proxy (--fly-app) on this Mac's loopback"
+[[ -z $BUS_TLS || -z ${O[fly-app]:-} ]] || die "a Fly proxy listens on this Mac's loopback: --bus-host 127.0.0.1 with --fly-app"
 if [[ -n ${O[fly-app]:-}${O[fly-remote-port]:-} ]]; then
   plain fly-app ${O[fly-app]:-}; port fly-remote-port ${O[fly-remote-port]:-}
 fi
@@ -135,11 +143,6 @@ if [[ -n $INFISICAL ]]; then
   keychain atlas-infisical-client-id INFISICAL_UNIVERSAL_AUTH_CLIENT_ID
   keychain atlas-infisical-client-secret INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET
 fi
-# The Bus token registered through Control; without one (nor stored), the Bus token is the
-# core secret's, from Infisical.
-if [[ -n ${ATLAS_BUS_TOKEN:-} || -z $INFISICAL ]]; then
-  keychain atlas-bus-token ATLAS_BUS_TOKEN
-fi
 
 # The Runtime home and its source credential.
 if [[ ! -d $H ]] && act "create the Runtime home $H"; then mkdir -p -m 700 $H; fi
@@ -154,6 +157,21 @@ if [[ -n ${ATLAS_WORK_SOURCE_TOKEN:-} ]]; then
   fi
 elif [[ ! -f $H/$TOKEN_FILE ]]; then
   [[ -n $DRY ]] && note "would need ATLAS_WORK_SOURCE_TOKEN: no $H/$TOKEN_FILE yet" || die "set ATLAS_WORK_SOURCE_TOKEN (no $H/$TOKEN_FILE yet)"
+fi
+# The Bus token registered through Control, kept as the source credential is; without one
+# (nor kept from an earlier install), the core secret's, which start.sh takes from Infisical.
+REGISTERED=
+if [[ -n ${ATLAS_BUS_TOKEN:-} ]]; then
+  [[ $ATLAS_BUS_TOKEN =~ '^[A-Za-z0-9._~+/=-]+$' ]] || die "ATLAS_BUS_TOKEN holds characters a token does not"
+  REGISTERED=1
+  if [[ ! -f $H/server.token || $(<$H/server.token) != $ATLAS_BUS_TOKEN ]] && act "write $H/server.token"; then
+    (umask 077; print -rn -- $ATLAS_BUS_TOKEN > $H/server.token.tmp); mv $H/server.token.tmp $H/server.token
+    NEW_CREDENTIAL=1
+  fi
+elif [[ -f $H/server.token && $(/usr/bin/plutil -extract bus.registered raw -o - $C/machine.json 2>/dev/null) == true ]]; then
+  REGISTERED=1
+elif [[ -z $INFISICAL ]]; then
+  [[ -n $DRY ]] && note "would need ATLAS_BUS_TOKEN: no $H/server.token yet" || die "set ATLAS_BUS_TOKEN (no $H/server.token yet, and no Infisical for the core secret's)"
 fi
 json_list() { local out= w; for w in "$@"; do out+="${out:+,}\"$w\""; done; print -r -- "[$out]" }
 if [[ ! -f $H/policy.json ]] && act "write the first policy.json (version 1, source $SOURCE; Control's configuration replaces it)"; then
@@ -203,7 +221,7 @@ M=$C/machine.json
     print -r -- "  \"code\": {\"home\": \"${O[code-home]}\", \"config\": {\"port\": ${O[code-port]}, \"repositories\": {$repos}}},"
   fi
   [[ -z $INFISICAL ]] || print -r -- "  \"infisical\": {\"domain\": \"${O[infisical-domain]}\", \"project_id\": \"${O[infisical-project-id]}\", \"env\": \"${O[infisical-env]}\", \"path\": \"${O[infisical-path]}\"},"
-  print -r -- "  \"bus\": {\"host\": \"${O[bus-host]}\", \"port\": ${O[bus-port]}}"
+  print -r -- "  \"bus\": {\"host\": \"${O[bus-host]}\", \"port\": ${O[bus-port]}${BUS_TLS:+, \"tls\": true}${REGISTERED:+, \"registered\": true}}"
   print -r -- "}"
 } > ${TMPDIR:-/tmp}/machine.json.$$
 chmod 600 ${TMPDIR:-/tmp}/machine.json.$$

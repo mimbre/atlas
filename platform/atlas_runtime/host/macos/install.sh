@@ -41,8 +41,13 @@ HOME_DIR=$(word runtime_home)
 [[ $HOME_DIR == /* && -d $HOME_DIR ]] || die "$M: runtime_home $HOME_DIR is not an existing absolute directory"
 WORKERS=$(get workers json)
 [[ $WORKERS =~ '^\["[A-Za-z0-9._-]+"(,"[A-Za-z0-9._-]+")*\]$' ]] || die "$M: workers must be a nonempty list of worker IDs"
-word bus.host >/dev/null
+BUS_HOST=$(word bus.host)
 [[ $(get bus.port) == <1-65535> ]] || die "$M: bus.port must be a port number"
+on() { [[ $(/usr/bin/plutil -extract "$1" raw -o - "$M" 2>/dev/null) == true ]] }
+# The token leaves this Mac only over TLS (the core's edge) or to its loopback (a Fly proxy).
+on bus.tls || [[ $BUS_HOST == (127.0.0.1|localhost|::1) ]] ||
+  die "$M: bus.host $BUS_HOST is not this Mac's loopback: set bus.tls true (the core's TLS edge)"
+! on bus.tls || ! has fly_proxy || die "$M: a Fly proxy listens on loopback: no bus.tls with fly_proxy"
 # Infisical only for a Fly proxy's token or a Bus token of the core secret.
 if has infisical; then
   for k in domain project_id env path; do word infisical.$k >/dev/null; done
@@ -78,9 +83,12 @@ if has infisical; then
     security find-generic-password -a "$MACHINE" -s $s >/dev/null 2>&1 ||
       die "no keychain item $s for account $MACHINE: security add-generic-password -a $MACHINE -s $s -w"
   done
-else
-  security find-generic-password -a "$MACHINE" -s atlas-bus-token >/dev/null 2>&1 ||
-    die "no keychain item atlas-bus-token for account $MACHINE (the Bus token registered through Control), and no infisical in $M"
+elif ! on bus.registered; then
+  die "$M: no infisical and no registered Bus token (bus.registered): the Bus token comes from one of them"
+fi
+if on bus.registered; then
+  [[ -s $HOME_DIR/server.token && $(stat -f %Lp $HOME_DIR/server.token) == 600 ]] ||
+    die "no $HOME_DIR/server.token (mode 600): run the install command from Control again"
 fi
 [[ -z ${ATLAS_RUNTIME_HOME:-} || ${ATLAS_RUNTIME_HOME:A} == ${HOME_DIR:A} ]] ||
   echo "install: warning: shell ATLAS_RUNTIME_HOME=$ATLAS_RUNTIME_HOME differs from runtime_home $HOME_DIR" >&2

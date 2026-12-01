@@ -17,10 +17,12 @@ defmodule AtlasAgent.RuntimeInstall do
   link and the digests only from that supervisor, for themselves (the model's write
   rules), so `--for` must name you. Flow's work source and Code's Git endpoint admit the
   Runtime by the first, the core's Bus link by the second, as `runtime@<name>` only: no
-  core secret. The Bus is reached at `--bus-host`/`--bus-port` (the core's tailnet name
-  and Bus port, say), or by default through a Fly proxy (`--fly-app`), whose token comes
-  from Infisical (`--infisical-project-id`); without a Fly proxy the Mac needs no
-  Infisical identity.
+  core secret; a machine either core secret names is refused (Facts keeps its digests
+  empty), since its install would only replace the Mac's working tokens. The Bus is
+  reached by exactly one route: the core's TLS edge (`--bus-host`/`--bus-port`, its
+  tailnet name and Bus port), verified by name before the token is sent; or a Fly proxy on
+  the Mac's loopback (`--fly-app`), whose token comes from Infisical
+  (`--infisical-project-id`). Without a Fly proxy the Mac needs no Infisical identity.
 
   Then it prints the install command: the release's `install-macos.sh`
   (`platform/atlas_runtime/host/macos/bootstrap.sh`), with the credentials in its
@@ -134,6 +136,7 @@ defmodule AtlasAgent.RuntimeInstall do
          {:ok, git} <- optional(flags["git"], &https?/1, "--git must be Code's Git https:// URL"),
          {:ok, bus} <- bus(flags["bus-host"], flags["bus-port"]),
          {:ok, fly} <- fly(flags["fly-app"], flags["fly-remote-port"], infisical),
+         :ok <- route(bus, fly),
          {:ok, releases} <- releases(flags["releases"]) do
       {:ok,
        %{
@@ -374,17 +377,37 @@ defmodule AtlasAgent.RuntimeInstall do
   defp optional(value, check, error),
     do: if(check.(value), do: {:ok, value}, else: {:error, error})
 
-  # The Bus link's address on the Mac: the core's tailnet name and Bus port, say; without
-  # both, the installer's default (a local Fly proxy).
+  # The Bus link's route from the Mac: the core's TLS edge (its tailnet name and Bus port),
+  # verified by name before the token is sent; or, without it, a Fly proxy on the Mac's
+  # loopback (`--fly-app`). A loopback host here would be a route to nothing.
   defp bus(nil, nil), do: {:ok, nil}
 
   defp bus(host, port) when is_binary(host) and is_binary(port) do
-    if Regex.match?(~r/\A[A-Za-z0-9.-]{1,253}\z/, host) and port?(port),
-      do: {:ok, {host, port}},
-      else: {:error, "--bus-host must be a host name and --bus-port a port number"}
+    cond do
+      host in ["127.0.0.1", "::1", "localhost"] ->
+        {:error, "--bus-host is the core's TLS edge; for a Fly proxy on loopback give --fly-app"}
+
+      Regex.match?(~r/\A[A-Za-z0-9.-]{1,253}\z/, host) and port?(port) ->
+        {:ok, {host, port}}
+
+      true ->
+        {:error, "--bus-host must be a host name and --bus-port a port number"}
+    end
   end
 
   defp bus(_host, _port), do: {:error, "--bus-host and --bus-port go together"}
+
+  # Exactly one route to the Bus.
+  defp route(nil, nil),
+    do:
+      {:error,
+       "the Bus needs a route: --bus-host/--bus-port (the core's TLS edge, its tailnet name), " <>
+         "or --fly-app/--fly-remote-port (a Fly proxy, with --infisical-project-id)"}
+
+  defp route(bus, fly) when bus != nil and fly != nil,
+    do: {:error, "one Bus route: --bus-host/--bus-port or --fly-app/--fly-remote-port"}
+
+  defp route(_bus, _fly), do: :ok
 
   defp port?(port),
     do: Regex.match?(~r/\A[1-9][0-9]{0,4}\z/, port) and String.to_integer(port) <= 65_535

@@ -164,6 +164,10 @@ defmodule AtlasFacts.Server do
       description: schema,
       actors: Keyword.get_lazy(opts, :actors, &AtlasBus.Actors.configured/0),
       input_clock: Keyword.get(opts, :flow_input_clock, fn -> DateTime.utc_now() end),
+      reserved:
+        Keyword.get_lazy(opts, :reserved, fn ->
+          Application.get_env(:atlas_facts, :reserved, %{})
+        end),
       inbox_initialized: false
     }
 
@@ -707,10 +711,32 @@ defmodule AtlasFacts.Server do
           AtlasFacts.Guidance.runtime_write(context(state), envelope, content) != :ok ->
         refusal(envelope, :runtime_authority, state)
 
+      reason = reserved(state.reserved, envelope.kind, content) ->
+        reply(envelope, "refused", %{"code" => "reserved", "reasons" => [reason]}, nil)
+        {:noreply, state}
+
       true ->
         stored_fact(envelope, content, state)
     end
   end
+
+  # A value the configuration keeps for itself (`config :atlas_facts, reserved: %{kind =>
+  # %{"keys", "fields", "reason"}}`): those fields are set (to anything but empty) on none
+  # of those keys, whoever writes; clearing them stays open. The core names the Runtimes its
+  # secrets admit, so no registered credential is made for one (IS-Atlas-116). Its reason,
+  # or nil.
+  defp reserved(reserved, kind, %{"op" => op, "key" => key} = content)
+       when op in ["create", "change"] and is_map_key(reserved, kind) do
+    rule = reserved[kind]
+    values = if is_map(content["values"]), do: content["values"], else: %{}
+
+    if key in List.wrap(rule["keys"]) and
+         Enum.any?(List.wrap(rule["fields"]), &(values[&1] not in [nil, ""])),
+       do: rule["reason"] || "#{key} is reserved",
+       else: nil
+  end
+
+  defp reserved(_reserved, _kind, _content), do: nil
 
   defp stored_fact(envelope, content, state) do
     rela = state.rela

@@ -57,7 +57,35 @@ if config_env() != :test do
     # Facts' own data folder (`facts.data`; settings files before the rename said `state`).
     data_dir: expand.(get_in(settings, ["facts", "data"]) || raise("#{file} has no facts.data")),
     # The connectors at Facts' edge: only those this environment has settings for.
-    connectors: settings["connectors"] || %{}
+    connectors: settings["connectors"] || %{},
+    # The machines the core's secrets admit (Flow's work source credentials, the Bus link's
+    # tokens) get no registered credential (IS-Atlas-116): theirs would never be admitted,
+    # since the secrets win, and its install would replace the Mac's working token with it.
+    reserved: %{
+      "machinery" => %{
+        "keys" =>
+          Enum.uniq(
+            Enum.flat_map(
+              [
+                get_in(settings, ["flow", "work_source", "credentials_env"]),
+                if(link, do: "ATLAS_BUS_LINK_TOKEN")
+              ],
+              fn name ->
+                with name when is_binary(name) <- name,
+                     value when is_binary(value) <- System.get_env(name),
+                     {:ok, %{} = secret} <- JSON.decode(value),
+                     do: Map.keys(secret),
+                     else: (_ -> [])
+              end
+            )
+          ),
+        "fields" => ["credential_sha256", "bus_credential_sha256"],
+        "reason" =>
+          "the core secret admits this machine: a registered credential would never be " <>
+            "admitted, and installing it would replace the Mac's working token. Move it out " <>
+            "of the core secret first"
+      }
+    }
 
   config :atlas_control,
     host: settings["control"]["host"],

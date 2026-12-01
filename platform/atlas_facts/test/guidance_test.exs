@@ -603,6 +603,98 @@ defmodule AtlasFacts.GuidanceTest do
     assert {:error, :not_found} = Rela.get(c.rela, "runs", "run-c")
   end
 
+  test "a Runtime endpoint never hands its turn to another machine, fenced or not (IS-Atlas-116)",
+       c do
+    for {key, values} <- [
+          {"run-unfenced", %{"host" => "box", "status" => "live"}},
+          {"run-fenced", %{"host" => "box", "fence" => "f1", "status" => "live"}}
+        ] do
+      assert {:ok, []} = Rela.create(c.rela, "runs", key, values, %{})
+    end
+
+    # A stored turn with no machine is no Runtime's own.
+    assert {:ok, []} = Rela.create(c.rela, "runs", "run-nobody", %{"status" => "live"}, %{})
+    :ok = AtlasFacts.Server.reload(c.server)
+
+    move = fn key, values -> %{"op" => "change", "key" => key, "values" => values} end
+
+    for key <- ["run-unfenced", "run-fenced"] do
+      # Its own Runtime cannot move it to another machine, alone or with another change.
+      for values <- [%{"host" => "other"}, %{"host" => "other", "status" => "ended"}] do
+        assert {"refused", %{"code" => "turn_authority"}, _} =
+                 as("runtime@box", "unused", move.(key, values), kind: "run")
+      end
+
+      # So the other machine never gets to write it.
+      assert {"refused", %{"code" => "turn_authority"}, _} =
+               as("runtime@other", "unused", move.(key, %{"status" => "ended"}), kind: "run")
+
+      # Naming its own machine again is no change of owner.
+      assert {"stored", _, _} =
+               as("runtime@box", "unused", move.(key, %{"host" => "box", "status" => "ended"}),
+                 kind: "run"
+               )
+
+      assert {:ok, %{properties: %{"host" => "box", "status" => "ended"}}} =
+               Rela.get(c.rela, "runs", key)
+    end
+
+    assert {"refused", %{"code" => "turn_authority"}, _} =
+             as("runtime@box", "unused", move.("run-nobody", %{"host" => "box"}), kind: "run")
+
+    assert {:ok, %{properties: %{"status" => "live"} = nobody}} =
+             Rela.get(c.rela, "runs", "run-nobody")
+
+    refute Map.has_key?(nobody, "host")
+  end
+
+  test "a value the configuration reserves is set on none of its keys, by anyone (IS-Atlas-116)",
+       c do
+    stop_supervised!(AtlasFacts.Server)
+
+    reserved = %{
+      "run" => %{
+        "keys" => ["run-static"],
+        "fields" => ["status"],
+        "reason" => "run-static is in the core secret"
+      }
+    }
+
+    start_supervised!(
+      {AtlasFacts.Server, rela: c.rela, data_dir: c.dir, model: Guided, reserved: reserved}
+    )
+
+    with_status = %{"op" => "create", "key" => "run-static", "values" => %{"status" => "live"}}
+
+    for sender <- ["control/session-x", "runtime@box"] do
+      assert {"refused",
+              %{"code" => "reserved", "reasons" => ["run-static is in the core secret"]},
+              _} = as(sender, "unused", with_status, kind: "run")
+    end
+
+    # Without it, clearing it, or another key: as ever.
+    assert {"stored", _, _} =
+             as("control/session-x", "unused", %{with_status | "values" => %{"host" => "box"}},
+               kind: "run"
+             )
+
+    assert {"stored", _, _} =
+             as(
+               "control/session-x",
+               "unused",
+               %{"op" => "change", "key" => "run-static", "values" => %{"status" => ""}},
+               kind: "run"
+             )
+
+    assert {"stored", _, _} =
+             as("control/session-x", "unused", %{with_status | "key" => "run-dynamic"},
+               kind: "run"
+             )
+
+    assert {:ok, %{properties: static}} = Rela.get(c.rela, "runs", "run-static")
+    assert static["status"] in [nil, ""]
+  end
+
   test "P1 successful unfenced read retains legacy write compatibility", c do
     assert {:ok, []} =
              Rela.create(c.rela, "runs", "run-b", %{"host" => "box", "status" => "live"}, %{})

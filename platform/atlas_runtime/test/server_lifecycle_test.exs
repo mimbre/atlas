@@ -279,8 +279,42 @@ defmodule AtlasRuntime.ServerLifecycleTest do
              "host" => "127.0.0.1",
              "port" => 4100,
              "machine" => "box",
-             "token" => "secret-link-token"
+             "token" => "secret-link-token",
+             "tls" => false
            }
+
+    # Off this machine only over TLS, verified by the system's CAs or a PEM file in the home.
+    remote = %{good | "host" => "atlas-prod.example.ts.net"}
+    write.(remote)
+    assert_raise RuntimeError, ~r/goes elsewhere only over TLS/, fn -> Lifecycle.load!(dir) end
+    write.(Map.put(remote, "tls", true))
+    config = Lifecycle.load!(dir)
+    assert %{"tls" => true, "host" => "atlas-prod.example.ts.net"} = Lifecycle.link(config)
+    refute Map.has_key?(Lifecycle.link(config), "cacerts")
+
+    %{cacerts: [der | _]} =
+      Map.new(:public_key.pkix_test_data(%{root: [], peer: []}) |> Keyword.take([:cacerts]))
+
+    File.write!(
+      Path.join(dir, "ca.pem"),
+      :public_key.pem_encode([{:Certificate, der, :not_encrypted}])
+    )
+
+    File.write!(Path.join(dir, "not.pem"), "no certificate here")
+    write.(Map.merge(remote, %{"tls" => true, "ca_file" => "ca.pem"}))
+    assert %{"cacerts" => [^der]} = Lifecycle.link(Lifecycle.load!(dir))
+
+    for {change, why} <- [
+          {%{"tls" => true, "ca_file" => "../ca.pem"},
+           "ca_file must name a file in the Runtime home"},
+          {%{"tls" => true, "ca_file" => "not.pem"}, "ca_file holds no certificate"},
+          {%{"tls" => "yes"}, "tls must be true or false"},
+          {%{"host" => "127.0.0.1", "ca_file" => "ca.pem"}, "ca_file goes only with tls"}
+        ] do
+      write.(Map.merge(remote, change))
+      error = assert_raise RuntimeError, fn -> Lifecycle.load!(dir) end
+      assert error.message =~ why
+    end
 
     write.(%{good | "token_file" => token})
     assert Lifecycle.load!(dir).token == "secret-link-token"

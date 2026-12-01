@@ -20,7 +20,12 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
   replay or crash reconciliation: an unconfirmed write stays unconfirmed, and a turn left
   running by a daemon that died keeps a lease that runs out.
 
-  `server.json` is `{"environment", "machine", "host", "port", "token_file", "workers"}`:
+  `server.json` is `{"environment", "machine", "host", "port", "token_file", "workers"}`,
+  and optionally `"tls": true` with `"ca_file"`. The token leaves this machine only over
+  TLS (`tls`): its peer verified by the system's CAs (or the PEM `ca_file` in the Runtime
+  home, for a private CA) and by `host`'s name before the token is sent, as over the core's
+  tailnet edge; without `tls`, `host` must be this machine's loopback, where a private
+  tunnel (a Fly proxy) listens (`AtlasBus.Link.Client`).
   `machine` is this service's own dedicated machine name, never one another Bus client uses;
   `workers` lists the local worker IDs that are reported (each must be a Server agent), and
   other workers run as before without any Facts write. `token_file` names a regular file in
@@ -35,6 +40,8 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
   import Bitwise
 
   @keys ~w(environment host machine port token_file workers)
+  @optional ~w(tls ca_file)
+  @loopback ["127.0.0.1", "::1", "localhost"]
   @machine ~r/\A[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}\z/
   @names ~w(kind by state running ended machine lease activity why ended_at attempt)
 
@@ -57,35 +64,63 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
           invalid!("cannot read #{path}: #{:file.format_error(reason)}")
       end
 
-    if config do
-      if Enum.sort(Map.keys(config)) != @keys,
-        do: invalid!("#{path} must have exactly #{Enum.join(@keys, ", ")}")
+    if config, do: config!(dir, path, config)
+  end
 
-      %{"environment" => env, "machine" => machine, "host" => host, "port" => port} = config
-      workers = config["workers"]
-      if env not in ["test", "prod"], do: invalid!("environment must be test or prod")
+  defp config!(dir, path, config) do
+    if @keys -- Map.keys(config) != [] or Map.keys(config) -- (@keys ++ @optional) != [],
+      do:
+        invalid!(
+          "#{path} must have exactly #{Enum.join(@keys, ", ")}, and may have #{Enum.join(@optional, ", ")}"
+        )
 
-      if not (is_binary(machine) and Regex.match?(@machine, machine)),
-        do: invalid!("machine must be an explicit name of letters, digits, _, . or -")
+    %{"environment" => env, "machine" => machine, "host" => host, "port" => port} = config
+    workers = config["workers"]
 
-      if not (is_binary(host) and host != "" and String.trim(host) == host),
-        do: invalid!("host must be a host name or address")
+    for {false, why} <- [
+          {env in ["test", "prod"], "environment must be test or prod"},
+          {machine?(machine), "machine must be an explicit name of letters, digits, _, . or -"},
+          {host?(host), "host must be a host name or address"},
+          {is_integer(port) and port in 1..65_535, "port must be 1..65535"},
+          {workers?(workers), "workers must be a nonempty list of distinct worker IDs"}
+        ],
+        do: invalid!(why)
 
-      if not (is_integer(port) and port in 1..65_535), do: invalid!("port must be 1..65535")
+    tls = route!(host, config)
 
-      if not (is_list(workers) and workers != [] and Enum.all?(workers, &valid_worker_id?/1) and
-                Enum.uniq(workers) == workers),
-         do: invalid!("workers must be a nonempty list of distinct worker IDs")
+    %{
+      environment: env,
+      machine: machine,
+      host: host,
+      port: port,
+      workers: workers,
+      tls: tls,
+      cacerts: if(file = config["ca_file"], do: cacerts!(dir, file)),
+      token: token!(dir, config["token_file"])
+    }
+  end
 
-      %{
-        environment: env,
-        machine: machine,
-        host: host,
-        port: port,
-        workers: workers,
-        token: token!(dir, config["token_file"])
-      }
-    end
+  defp machine?(machine), do: is_binary(machine) and Regex.match?(@machine, machine)
+  defp host?(host), do: is_binary(host) and host != "" and String.trim(host) == host
+
+  defp workers?(workers),
+    do:
+      is_list(workers) and workers != [] and Enum.all?(workers, &valid_worker_id?/1) and
+        Enum.uniq(workers) == workers
+
+  # TLS, or this machine's loopback: the token never goes elsewhere in the clear.
+  defp route!(host, config) do
+    tls = Map.get(config, "tls", false)
+    if not is_boolean(tls), do: invalid!("tls must be true or false")
+
+    if not tls and host not in @loopback,
+      do:
+        invalid!(
+          "host #{host} is not this machine's loopback: the token goes elsewhere only over TLS (\"tls\": true)"
+        )
+
+    if config["ca_file"] && not tls, do: invalid!("ca_file goes only with tls")
+    tls
   end
 
   # Inside the home, no symbolic link on the way, a regular file only its owner can read.
@@ -153,8 +188,27 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
       "host" => config.host,
       "port" => config.port,
       "machine" => config.machine,
-      "token" => config.token
+      "token" => config.token,
+      "tls" => Map.get(config, :tls, false)
     }
+    |> then(&if(certs = config[:cacerts], do: Map.put(&1, "cacerts", certs), else: &1))
+  end
+
+  # The CAs of a PEM file in the Runtime home (DER), for a TLS peer under a private CA.
+  defp cacerts!(dir, file) do
+    path = Path.expand(file, dir)
+
+    if not (is_binary(file) and Path.type(file) == :relative and
+              String.starts_with?(path, Path.expand(dir) <> "/")),
+       do: invalid!("ca_file must name a file in the Runtime home")
+
+    certs =
+      case File.read(path) do
+        {:ok, pem} -> for {:Certificate, der, _} <- :public_key.pem_decode(pem), do: der
+        {:error, reason} -> invalid!("cannot read ca_file: #{:file.format_error(reason)}")
+      end
+
+    if certs == [], do: invalid!("ca_file holds no certificate"), else: certs
   end
 
   @doc """

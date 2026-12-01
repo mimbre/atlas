@@ -63,11 +63,13 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
           # A Bus digest alone is no work source credential, and the other way round.
           machinery("bus-only", %{"bus_credential_sha256" => bus}, %{"runs_for" => ["ada"]}),
           machinery("source-only", %{"credential_sha256" => @sha}, %{"runs_for" => ["ada"]}),
-          # No supervisor, a malformed digest, or one the core secret names: none.
+          # No supervisor or a malformed digest: none.
           machinery("orphan", %{"bus_credential_sha256" => bus}, %{}),
           machinery("upper", %{"bus_credential_sha256" => String.upcase(bus)}, %{
             "runs_for" => ["ada"]
           }),
+          # The work source's secret names mini: that is no word about its Bus link, whose
+          # own secret wins in the link server.
           machinery("mini", %{"bus_credential_sha256" => bus}, %{"runs_for" => ["ada"]})
         ]
       end)
@@ -88,7 +90,7 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
 
     :ok = Registered.refresh(name)
     raw = Base.decode16!(bus, case: :lower)
-    assert Registered.bus_digests(name) == %{"new-mac" => raw, "bus-only" => raw}
+    assert Registered.bus_digests(name) == %{"new-mac" => raw, "bus-only" => raw, "mini" => raw}
     assert Map.keys(Registered.credentials(name)) |> Enum.sort() == ["new-mac", "source-only"]
 
     # Cleared in Facts: gone at the next read.
