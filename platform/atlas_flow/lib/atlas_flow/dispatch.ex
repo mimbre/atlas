@@ -583,11 +583,21 @@ defmodule AtlasFlow.Dispatch do
 
   # `grantee` is `{client, capable}`: each lease has a capability when the poll takes them.
   # `credential`: the poll's registered credential (nil for the core secret's), checked again
-  # after each lease is written and before it is disclosed: one replaced or revoked meanwhile
-  # gets that lease ended `lost` (never disclosed) and no more.
+  # after each lease is written and once more before the batch is disclosed: one replaced or
+  # revoked meanwhile gets every lease of the batch ended `lost` (none disclosed).
   defp grant_offer(state, grantee, offer, budget, credential) do
     slots = offer |> Map.values() |> Enum.max(fn -> 0 end)
-    grant_slots(state, {grantee, credential}, offer, slots, [], budget)
+    {{runtime_id, _holder}, _capable} = grantee
+    {leases, state} = grant_slots(state, {grantee, credential}, offer, slots, [], budget)
+    disclose(state, runtime_id, credential, leases)
+  end
+
+  defp disclose(state, _runtime_id, _credential, []), do: {[], state}
+
+  defp disclose(state, runtime_id, credential, leases) do
+    if current?(state, runtime_id, credential),
+      do: {leases, state},
+      else: {[], undisclosed(state, leases)}
   end
 
   defp grant_slots(state, _grantee, _offer, 0, leases, _budget), do: {leases, state}
@@ -605,25 +615,22 @@ defmodule AtlasFlow.Dispatch do
           offer = Map.update!(offer, profile, &(&1 - 1))
           grant_slots(state, poll, offer, slots - 1, leases ++ [lease], budget)
         else
-          {leases, undisclosed(state, lease.lease_id)}
+          {[], undisclosed(state, leases ++ [lease])}
         end
     end
   end
 
-  # A lease written for a credential no longer current: ended `lost`, never disclosed. When
-  # Facts does not take that now, the accept deadline ends it (the sweep).
-  defp undisclosed(state, id) do
-    case end_lease(
-           state,
-           state.leases[id].task_key,
-           id,
-           ["offered"],
-           "lost",
-           "credential_replaced"
-         ) do
-      :ended -> drop(state, id)
-      _ -> state
-    end
+  # Leases written for a credential no longer current: ended `lost`, never disclosed. One
+  # Facts does not take that now the accept deadline ends (the sweep).
+  defp undisclosed(state, leases) do
+    Enum.reduce(leases, state, fn %{lease_id: id}, state ->
+      task_key = state.leases[id].task_key
+
+      case end_lease(state, task_key, id, ["offered"], "lost", "credential_replaced") do
+        :ended -> drop(state, id)
+        _ -> state
+      end
+    end)
   end
 
   # Half of poll_max: what a poll may spend on its grants, so it answers within poll_max.

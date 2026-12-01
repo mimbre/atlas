@@ -234,11 +234,12 @@ defmodule AtlasFlow.WorkSource.RotationTest do
 
   # The credential replaced while Dispatch grants a poll: after each lease is written to its
   # task fact, before it is disclosed, Dispatch asks again.
-  for {what, answers, disclosed} <- [
-        {"during the first lease's write", [true, false], 0},
-        {"between two grants of one poll", [true, true, false], 1}
+  for {what, answers, written} <- [
+        {"during the first lease's write", [true, false], 1},
+        {"between two grants of one poll", [true, true, false], 2},
+        {"before the batch is answered", [true, true, true, false], 2}
       ] do
-    test "a credential replaced #{what} is disclosed no lease written after", ctx do
+    test "a credential replaced #{what} is disclosed no lease of the batch", ctx do
       alias AtlasFlow.WorkSource.RotationTest.Answers
       :ok = stop_supervised(Dispatch)
       L.start_dispatch(ctx.clock, registered: Answers)
@@ -246,18 +247,17 @@ defmodule AtlasFlow.WorkSource.RotationTest do
       for bin <- ["B-1", "B-2"], do: L.supervised_task(bin, "ada")
       Dispatch.resync()
 
-      {200, %{"leases" => leases}} = poll(ctx, @old, [], %{"deep_coding" => 2})
-      assert length(leases) == unquote(disclosed)
+      # Nothing of the batch is disclosed: every lease written for it is ended lost.
+      assert {200, %{"leases" => []}} = poll(ctx, @old, [], %{"deep_coding" => 2})
       for _ <- unquote(answers), do: assert_received({:current?, @runtime, _})
 
-      # The lease written last was ended lost, never disclosed; its task is ready again.
       undisclosed =
         for bin <- ["B-1", "B-2"],
             fact = FakeFacts.get("task", "TK-#{bin}-1"),
             fact["values"]["lease_end_cause"] == "credential_replaced",
-            do: fact
+            do: fact["values"]["lease_state"]
 
-      assert [%{"values" => %{"lease_state" => "lost"}}] = undisclosed
+      assert undisclosed == List.duplicate("lost", unquote(written))
     end
   end
 
