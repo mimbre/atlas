@@ -103,8 +103,11 @@ defmodule AtlasRuntime.Sources.Puller do
 
   **Bounded tasks.** At most `max_jobs` (8) lease tasks run at once, each a connection to
   the source: a lease whose report, upload or import would start another waits for one to
-  end, then takes its step (or at the next check). An `accepted` never waits (its accept
-  deadline); nor does the import a recorded accept starts, which the slots bound already.
+  end, then takes its step, in the order the leases began to wait (or at the next check).
+  A lease whose own task just ended waits for the next check, so a failing source gets
+  each lease's report once a check, not again and again. An `accepted` never waits (its
+  accept deadline); nor does the import a recorded accept starts, which the slots bound
+  already.
 
   **Self-fencing (§5.3 item 2, F2).** Every `check_interval_ms` (5 s) each live lease whose
   age (`LeaseClock`: the larger of the monotonic and the wall-clock time since its last
@@ -252,8 +255,8 @@ defmodule AtlasRuntime.Sources.Puller do
           # ctx}; at most one per lease.
           tasks: tasks,
           jobs: %{},
-          # A lease waited for a free task (`bounded/2`): the next ended task takes the steps.
-          deferred: false,
+          # The leases waiting for a free task (`bounded/3`), in the order they began to.
+          deferred: [],
           # The callers of poll_now/check_now waiting for the tasks of their group:
           # group => {reply, [from]}; `group` is the one new tasks join now.
           groups: %{},
@@ -481,13 +484,21 @@ defmodule AtlasRuntime.Sources.Puller do
 
   defp busy?(state, id), do: Enum.any?(state.jobs, fn {_ref, job} -> job.lease_id == id end)
 
-  # Starts a lease's task with `start`, unless `max_jobs` tasks run already: then the lease
-  # waits for one to end (`refill/1`), or for the next check. Each task is a connection to
-  # the source, so a restart that takes over many leases reports them a few at a time.
-  defp bounded(state, start) do
-    if map_size(state.jobs) < state.max_jobs,
-      do: start.(state),
-      else: %{state | deferred: true}
+  # Starts lease `id`'s task with `start`, unless `max_jobs` tasks run already: then the
+  # lease waits for one to end (`refill/2`), or for the next check. Each task is a
+  # connection to the source, so a restart that takes over many leases reports them a few
+  # at a time.
+  defp bounded(state, id, start) do
+    cond do
+      map_size(state.jobs) < state.max_jobs ->
+        start.(%{state | deferred: List.delete(state.deferred, id)})
+
+      id in state.deferred ->
+        state
+
+      true ->
+        %{state | deferred: state.deferred ++ [id]}
+    end
   end
 
   # A task ended (`{:done, answer}`) or did not (`{:exit, reason}`, `:timeout` when its
@@ -499,18 +510,33 @@ defmodule AtlasRuntime.Sources.Puller do
 
     %{state | jobs: jobs, group: job.group}
     |> job_done(job, outcome)
-    |> refill()
+    |> refill(job.lease_id)
     |> Map.put(:group, outer)
     |> settle()
   end
 
-  defp refill(%{deferred: true} = state) do
-    if map_size(state.jobs) < state.max_jobs, do: steps(state), else: state
+  # The leases that waited for a free task take their steps, in the order they began to
+  # wait, while tasks are free. Never the lease whose task just ended (`done`): a report of
+  # it that failed is sent again at the next check, not at once.
+  defp refill(state, done) do
+    case List.delete(state.deferred, done) do
+      waiting when waiting != [] and map_size(state.jobs) < state.max_jobs ->
+        holdings = Map.new(Work.holdings(state.name), &{&1.lease_id, &1})
+        Enum.reduce_while(waiting, state, &refill_one(&1, &2, holdings))
+
+      _ ->
+        state
+    end
   end
 
-  defp refill(state), do: state
+  defp refill_one(id, state, holdings) do
+    if map_size(state.jobs) < state.max_jobs,
+      do: {:cont, step(%{state | deferred: List.delete(state.deferred, id)}, id, holdings[id])},
+      else: {:halt, state}
+  end
 
-  # Every task whose deadline has passed on the puller's clock is killed.
+  # Every task whose deadline has passed on the puller's clock is killed. One that an
+  # earlier one's end dropped already (its lease lost or fenced) is left alone.
   defp expire_jobs(state) do
     expired =
       for {ref, job} <- state.jobs,
@@ -518,14 +544,18 @@ defmodule AtlasRuntime.Sources.Puller do
           do: {ref, job}
 
     Enum.reduce(expired, state, fn {ref, job}, state ->
-      outcome =
-        case Task.shutdown(job.task, :brutal_kill) do
-          {:ok, answer} -> {:done, answer}
-          _killed -> {:exit, :timeout}
-        end
-
-      finish_job(state, ref, outcome)
+      if is_map_key(state.jobs, ref), do: expire(state, ref, job), else: state
     end)
+  end
+
+  defp expire(state, ref, job) do
+    outcome =
+      case Task.shutdown(job.task, :brutal_kill) do
+        {:ok, answer} -> {:done, answer}
+        _killed -> {:exit, :timeout}
+      end
+
+    finish_job(state, ref, outcome)
   end
 
   # A fenced or lost lease: its task is killed and its answer dropped.
@@ -1090,9 +1120,7 @@ defmodule AtlasRuntime.Sources.Puller do
     state.leases
     |> Map.keys()
     |> Enum.sort()
-    |> Enum.reduce(%{state | deferred: false}, fn id, state ->
-      step(state, id, holdings[id])
-    end)
+    |> Enum.reduce(state, fn id, state -> step(state, id, holdings[id]) end)
   end
 
   # The capabilities of leases the puller no longer holds live are removed from disk.
@@ -1193,7 +1221,7 @@ defmodule AtlasRuntime.Sources.Puller do
 
       # Adopted at a restart: imported once delivered again, or given up at the deadline.
       lease.phase == :importing and is_map_key(lease, :lease) ->
-        bounded(state, &start_import(&1, id))
+        bounded(state, id, &start_import(&1, id))
 
       lease.phase == :importing and is_map_key(lease, :waiting) ->
         if LeaseClock.age(lease.waiting, state.clock) >= import_timeout(state),
@@ -1208,11 +1236,11 @@ defmodule AtlasRuntime.Sources.Puller do
         send_accepted(state, id)
 
       lease.phase == :released and holding.ran ->
-        bounded(state, &send_started(&1, id))
+        bounded(state, id, &send_started(&1, id))
 
       holding.state in Queue.terminal() and holding.quiescent ->
         revision = if lease.phase == :started, do: 3, else: 2
-        bounded(state, &upload(&1, id, revision, holding.ran))
+        bounded(state, id, &upload(&1, id, revision, holding.ran))
 
       true ->
         state

@@ -376,6 +376,79 @@ defmodule AtlasRuntime.Sources.PullerTest do
     assert phase(puller) == [:done, :done, :done]
   end
 
+  @tag max_slots: 3, policy: %{"slots" => ["s1", "s2", "s3"]}
+  test "a source failing every report: each waiting lease is tried once a check, none starved",
+       ctx do
+    for key <- ["task-1", "task-2", "task-3"], do: add(ctx, key, "write a.txt alpha")
+    puller = puller!(ctx, max_jobs: 1)
+    assert :polled = Puller.poll_now(puller)
+    settled = &(&1.state == :completed and hd(&1.attempts).quiescent)
+    for %{work_id: id} <- Work.holdings(@name), do: await_work(id, settled, @client)
+
+    # The source fails the first ten started reports: a puller that retried a failed lease
+    # as its task ended would spend them all on one lease, and keep the others waiting.
+    {:ok, failures} = Agent.start_link(fn -> 0 end)
+
+    FakeSourceTarget.hook(ctx.target, :report, fn call, input ->
+      if input.report.state == :started and Agent.get_and_update(failures, &{&1 < 10, &1 + 1}),
+        do: {:error, :unreachable},
+        else: call.()
+    end)
+
+    tried = fn ->
+      for(
+        %{report: %{state: :started}} = r <- FakeSourceTarget.calls(ctx.target, :report),
+        do: r.lease_id
+      )
+      |> Enum.frequencies()
+      |> Map.values()
+      |> Enum.sort()
+    end
+
+    assert :ok = Puller.check_now(puller)
+    assert tried.() == [1, 1, 1]
+    assert :ok = Puller.check_now(puller)
+    assert tried.() == [2, 2, 2]
+  end
+
+  @tag max_slots: 3, policy: %{"slots" => ["s1", "s2", "s3"]}
+  test "a check that expires tasks and gives up accepts past their deadline goes on", ctx do
+    add(ctx, "task-1", "write a.txt alpha")
+    puller = puller!(ctx, max_jobs: 2)
+    assert :polled = Puller.poll_now(puller)
+    [%{work_id: id, lease_id: first}] = Work.holdings(@name)
+    await_work(id, &(&1.state == :completed and hd(&1.attempts).quiescent), @client)
+
+    # Two more leases, whose accepts the source never answers: they fill the tasks, so
+    # task-1's started waits.
+    add(ctx, "task-2", "hang")
+    add(ctx, "task-3", "hang")
+    test = self()
+
+    FakeSourceTarget.hook(ctx.target, :report, fn call, input ->
+      if input.report.state == :accepted do
+        send(test, :accepting)
+        receive do: (:never -> :ok)
+      end
+
+      call.()
+    end)
+
+    send(puller, :poll)
+    assert_receive :accepting
+    assert_receive :accepting
+    assert :ok = Puller.check_now(puller)
+    assert length(Puller.jobs(puller)) == 2
+
+    # Both accepts pass the report deadline (35 s), and with it the accept deadline (30 s).
+    Agent.update(ctx.clock, fn {m, s} -> {m + 35_000, s + 35_000} end)
+    FakeSourceTarget.hook(ctx.target, :report, nil)
+    assert :ok = Puller.check_now(puller)
+
+    assert [:lost, :lost] =
+             for({id, %{phase: phase}} <- Puller.leases(puller), id != first, do: phase)
+  end
+
   test "the source's cancel runs the cancel stages, and the cancelled end is reported", ctx do
     add(ctx, "task-1", "hang")
     puller = puller!(ctx)
