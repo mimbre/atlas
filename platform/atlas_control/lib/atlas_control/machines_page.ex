@@ -704,7 +704,7 @@ defmodule AtlasControl.MachinesPage do
       {:ok,
        %{
          key: key,
-         title: Pages.label(Pages.kind_view(c.m, kind), fact),
+         title: Pages.Values.label(Pages.kind_view(c.m, kind), fact),
          stage: work["stage"] && stage(task["values"][work["stage"]]),
          to: Pages.path({:item, kind, key}),
          kind_label: kind_label(c, kind),
@@ -785,7 +785,7 @@ defmodule AtlasControl.MachinesPage do
 
   defp created(up, u), do: get_in(up, ["origins", u["of"], "since"])
 
-  defp name(fact, c), do: Pages.label(Pages.kind_view(c.m, c.n["kind"]), fact)
+  defp name(fact, c), do: Pages.Values.label(Pages.kind_view(c.m, c.n["kind"]), fact)
 
   defp kind_label(c, kind) do
     case kind && Pages.kind_view(c.m, kind) do
