@@ -129,6 +129,7 @@ defmodule AtlasFlow.Backend.Listener do
       |> Plug.Conn.assign(:client, client)
       |> Router.call(router)
     else
+      # Also a handoff Facts has not recorded yet (Registered): the Runtime asks again.
       _ -> Router.error(conn, :unauthenticated)
     end
   end

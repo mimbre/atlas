@@ -112,7 +112,8 @@ defmodule Model.FlowRun do
   # task fields (the leaser and the receiver) and task_attempt fields (the receiver),
   # nothing else, and never a run. The receiver (Delivery) also runs the poll's
   # configuration and upgrade steps, so it writes Flow's machinery fields (IS-Atlas-27) and
-  # runtime_upgrade fields (IS-Atlas-26). (Flow's Landing, which published results to Code,
+  # runtime_upgrade fields (IS-Atlas-26); Flow's registered credentials (`flow/registered`)
+  # record a credential handoff on the machinery (IS-Atlas-116). (Flow's Landing, which published results to Code,
   # was retired with the package kind: IS-Atlas-100.)
   flow_runtime(
     runs: :flow_run,
@@ -122,7 +123,7 @@ defmodule Model.FlowRun do
     senders: [
       task: [:"flow/dispatch", :"flow/delivery"],
       task_attempt: [:"flow/delivery"],
-      machinery: [:"flow/delivery"],
+      machinery: [:"flow/delivery", :"flow/registered"],
       runtime_upgrade: [:"flow/delivery"]
     ]
   )

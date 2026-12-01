@@ -5,8 +5,19 @@ defmodule AtlasRuntime.Sources.Credential do
   the Runtime by this per-Runtime bearer token; the Runtime authenticates the source by TLS
   (`AtlasRuntime.Sources.Transport`).
 
-  It lives in the Runtime home at `sources/<name>/token`, which I8 denies to every agent
-  profile (F4). The operator puts it there (M2 plan §7 step 4):
+  Where it is read (IS-Atlas-116): only where no worker of any Runtime home on this Mac can
+  read it, since a worker runs as the same user and file modes do not stop it.
+  - The Runtime installed from Control (its home is `runtime_home` in the credential root's
+    `machine.json`) reads `sources/<name>/token` in the credential root
+    `~/.config/atlas-runtime` (`root/0`), which every worker profile denies by path, also
+    before it exists; the installer writes it there.
+  - Otherwise, or while the credential root holds none for it, `sources/<name>/token` in
+    the Runtime home, but only for the default home (`~/.local/state/atlas-runtime`) or the
+    registered one, which every worker profile denies too. A Runtime in any other home
+    (`ATLAS_RUNTIME_HOME` pointing elsewhere) reads no credential (`:unprotected`): another
+    home's worker could read it.
+
+  The operator puts a home's own one there (M2 plan §7 step 4):
 
       install -d -m 0700 "$HOME_RT/sources/<name>"
       install -m 0600 /dev/stdin "$HOME_RT/sources/<name>/token"
@@ -48,6 +59,7 @@ defmodule AtlasRuntime.Sources.Credential do
           | :unreadable
           | :empty
           | :malformed
+          | :unprotected
 
   @typedoc "Answers the `Authorization` header's value."
   @type secret :: (-> String.t())
@@ -70,6 +82,7 @@ defmodule AtlasRuntime.Sources.Credential do
           {:ok, secret()} | {:error, {:credential, reason()}}
   def load(home, name, opts \\ []) do
     with :ok <- name(name),
+         {:ok, home} <- base(home, name),
          :ok <- directory(Path.join(home, "sources")),
          :ok <- directory(Path.join([home, "sources", name])),
          {:ok, stat} <- file(path(home, name)),
@@ -81,6 +94,41 @@ defmodule AtlasRuntime.Sources.Credential do
       {:ok, fn -> header end}
     else
       {:error, reason} -> {:error, {:credential, reason}}
+    end
+  end
+
+  @doc "The Runtime's credential root, which every worker profile denies (`~/.config/atlas-runtime`)."
+  def root do
+    Application.get_env(:atlas_runtime, :credential_root) ||
+      Path.join(System.user_home!(), ".config/atlas-runtime")
+  end
+
+  @doc "The default Runtime home (`~/.local/state/atlas-runtime`), which every worker profile denies."
+  def default_home do
+    Application.get_env(:atlas_runtime, :default_home) ||
+      Path.join(System.user_home!(), ".local/state/atlas-runtime")
+  end
+
+  # Where `home`'s credential for `name` is read: see the moduledoc. The test suite's own
+  # homes are temporary folders: it sets `:unprotected_homes` (test_helper.exs only).
+  defp base(home, name) do
+    registered? = registered?(home)
+
+    cond do
+      registered? and match?({:ok, _}, File.lstat(path(root(), name))) -> {:ok, root()}
+      registered? or Path.expand(home) == Path.expand(default_home()) -> {:ok, home}
+      Application.get_env(:atlas_runtime, :unprotected_homes) == true -> {:ok, home}
+      true -> {:error, :unprotected}
+    end
+  end
+
+  # The home the install registered: `runtime_home` in the credential root's machine.json.
+  defp registered?(home) do
+    with {:ok, bytes} <- File.read(Path.join(root(), "machine.json")),
+         {:ok, %{"runtime_home" => registered}} when is_binary(registered) <- JSON.decode(bytes) do
+      Path.expand(registered) == Path.expand(home)
+    else
+      _ -> false
     end
   end
 

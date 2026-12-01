@@ -327,37 +327,61 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
       new = "token-of-the-restarted-mac"
       bus_old = Credentials.token_sha256("bus-old")
       bus_new = Credentials.token_sha256("bus-new")
+      new_sha = Credentials.token_sha256(new)
 
-      overlap = fn until ->
+      # Facts as the test keeps it: the machinery, and Flow's handoff written into it.
+      overlap = fn until, handed_off ->
         [
           machinery(
             "new-mac",
             %{
-              "credential_sha256" => Credentials.token_sha256(new),
+              "credential_sha256" => new_sha,
               "bus_credential_sha256" => bus_new,
               "previous_credential_sha256" => @sha,
               "previous_bus_credential_sha256" => bus_old,
-              "previous_until" => until
+              "previous_until" => until,
+              "handed_off_sha256" => handed_off
             },
             %{"runs_for" => ["ada"]}
           )
         ]
       end
 
-      {:ok, agent} = Agent.start_link(fn -> overlap.("2026-12-02T12:00:00Z") end)
+      {:ok, agent} = Agent.start_link(fn -> overlap.("2026-12-02T12:00:00Z", nil) end)
       {:ok, wall} = Agent.start_link(fn -> ms("2026-12-01T12:00:00Z") end)
-      name = :"registered-#{System.unique_integer([:positive])}"
+      {:ok, facts_up} = Agent.start_link(fn -> true end)
+      test = self()
 
-      start_supervised!(
-        {Registered,
-         name: name,
-         read: facts_read(agent),
-         ttl: 3_600_000,
-         wall: fn -> Agent.get(wall, & &1) end,
-         endpoint: nil}
-      )
+      hand_off = fn runtime, sha ->
+        send(test, {:hand_off, runtime})
 
-      :ok = Registered.refresh(name)
+        if Agent.get(facts_up, & &1) do
+          Agent.update(agent, fn _ -> overlap.("2026-12-02T12:00:00Z", sha) end)
+          :ok
+        else
+          :error
+        end
+      end
+
+      registered = fn ->
+        name = :"registered-#{System.unique_integer([:positive])}"
+
+        start_supervised!(
+          {Registered,
+           name: name,
+           read: facts_read(agent),
+           ttl: 3_600_000,
+           wall: fn -> Agent.get(wall, & &1) end,
+           hand_off: hand_off,
+           endpoint: nil},
+          id: name
+        )
+
+        :ok = Registered.refresh(name)
+        name
+      end
+
+      name = registered.()
       router = Router.init(source: Source, source_opts: [test: self()])
       state = %{credentials: %{}, registered: name, router: router}
       raw = &Base.decode16!(&1, case: :lower)
@@ -366,36 +390,38 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
       poll(state, @token)
       assert_received {:poll, {"new-mac", "ada"}}
 
-      assert Registered.runtime_digests(name)["new-mac"] |> Enum.sort() ==
-               Enum.sort([raw.(Credentials.token_sha256(new)), raw.(@sha)])
+      assert Enum.sort(Registered.runtime_digests(name)["new-mac"]) ==
+               Enum.sort([raw.(new_sha), raw.(@sha)])
 
-      assert Registered.bus_digests(name)["new-mac"] |> Enum.sort() ==
+      assert Enum.sort(Registered.bus_digests(name)["new-mac"]) ==
                Enum.sort([raw.(bus_new), raw.(bus_old)])
 
-      # The restarted one polls with the new credential: the handoff, after which the old
-      # ones are refused everywhere.
+      # The new credential while Facts cannot record the handoff: refused, nothing changes.
+      Agent.update(facts_up, fn _ -> false end)
+      assert poll(state, new).status == 401
+      assert_received {:hand_off, "new-mac"}
+      poll(state, @token)
+      assert_received {:poll, {"new-mac", "ada"}}
+
+      # Recorded: the handoff, after which the old ones are refused everywhere.
+      Agent.update(facts_up, fn _ -> true end)
       poll(state, new)
+      assert_received {:hand_off, "new-mac"}
       assert_received {:poll, {"new-mac", "ada"}}
       assert poll(state, @token).status == 401
       refute_received {:poll, _}
-      assert Registered.runtime_digests(name)["new-mac"] == [raw.(Credentials.token_sha256(new))]
+      assert Registered.runtime_digests(name)["new-mac"] == [raw.(new_sha)]
       assert Registered.bus_digests(name)["new-mac"] == [raw.(bus_new)]
 
+      # A core restart (a new table reading Facts): the old ones stay refused.
+      restarted = registered.()
+      assert poll(%{state | registered: restarted}, @token).status == 401
+      assert Registered.bus_digests(restarted)["new-mac"] == [raw.(bus_new)]
+      refute_received {:hand_off, _}
+
       # Without a handoff the old ones end at previous_until.
-      other = :"registered-#{System.unique_integer([:positive])}"
-      Agent.update(agent, fn _ -> overlap.("2026-12-02T12:00:00Z") end)
-
-      start_supervised!(
-        {Registered,
-         name: other,
-         read: facts_read(agent),
-         ttl: 3_600_000,
-         wall: fn -> Agent.get(wall, & &1) end,
-         endpoint: nil},
-        id: other
-      )
-
-      :ok = Registered.refresh(other)
+      Agent.update(agent, fn _ -> overlap.("2026-12-02T12:00:00Z", nil) end)
+      other = registered.()
       state = %{state | registered: other}
       poll(state, @token)
       assert_received {:poll, {"new-mac", "ada"}}
@@ -403,8 +429,8 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
       assert poll(state, @token).status == 401
       assert Registered.bus_digests(other)["new-mac"] == [raw.(bus_new)]
 
-      # A malformed or absent previous_until is no overlap.
-      Agent.update(agent, fn _ -> overlap.("tomorrow") end)
+      # A malformed previous_until is no overlap.
+      Agent.update(agent, fn _ -> overlap.("tomorrow", nil) end)
       Agent.update(wall, fn _ -> ms("2026-12-01T12:00:00Z") end)
       :ok = Registered.refresh(other)
       assert poll(state, @token).status == 401

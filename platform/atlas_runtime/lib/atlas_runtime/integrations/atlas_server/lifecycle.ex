@@ -37,6 +37,7 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
   use GenServer
 
   alias AtlasRuntime.Settings
+  alias AtlasRuntime.Sources.Credential
   alias AtlasRuntime.Talk
   import AtlasRuntime.Execution.Identity
   import Bitwise
@@ -178,10 +179,7 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
   end
 
   @doc "The Runtime's credential root, which every worker profile denies (~/.config/atlas-runtime)."
-  def credential_root do
-    Application.get_env(:atlas_runtime, :credential_root) ||
-      Path.join(System.user_home!(), ".config/atlas-runtime")
-  end
+  def credential_root, do: Credential.root()
 
   defp inside?(path, root), do: String.starts_with?(path, Path.expand(root) <> "/")
 

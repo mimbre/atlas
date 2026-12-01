@@ -52,7 +52,7 @@ defmodule Model.FlowWritersTest do
              "senders" => %{
                "task" => [@dispatch, @delivery],
                "task_attempt" => [@delivery],
-               "machinery" => [@delivery],
+               "machinery" => [@delivery, "flow/registered"],
                "runtime_upgrade" => [@delivery]
              }
            }

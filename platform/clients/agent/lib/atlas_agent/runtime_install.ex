@@ -33,11 +33,15 @@ defmodule AtlasAgent.RuntimeInstall do
   refused, unless `--new-credential` gives it new ones and prints the command with them.
   The ones they replace stay admitted (`previous_credential_sha256`,
   `previous_bus_credential_sha256`, until `previous_until`, 24 h on) until the Runtime
-  uses the new one, so the running Runtime renews, uploads and reports what it holds with
-  them, and is restarted on the new ones when convenient: no drain is needed, and its
-  work is never cut off. `--revoke-old` turns the old ones away at once instead (within
-  10 s), for a credential that leaked: what the running Runtime holds then cannot be
-  renewed or reported until it restarts on the new ones.
+  uses the new one (the handoff, recorded in Facts by Flow as `handed_off_sha256`), so the
+  running Runtime renews, uploads and reports what it holds with them, and is restarted on
+  the new ones when convenient within those 24 h: no drain is needed. A Runtime still
+  running on the old ones after `previous_until` is cut off as by `--revoke-old`, with what
+  it holds then. While an overlap is pending, another `--new-credential` (a second
+  rotation, or the recovery from a lost answer) replaces only the new ones and keeps the
+  old ones and their deadline, which the running Runtime still uses. `--revoke-old` turns
+  the old ones away at once instead (within 10 s), for a credential that leaked: what the
+  running Runtime holds then cannot be renewed or reported until it restarts on the new ones.
 
   It first reads whether the machinery exists. Control or Facts not answering stops it
   with nothing written. A plain install never replaces a stored credential: it makes the
@@ -60,6 +64,8 @@ defmodule AtlasAgent.RuntimeInstall do
   # How long the replaced credentials stay admitted at most, without a handoff.
   @overlap_hours 24
   @digests ~w(credential_sha256 bus_credential_sha256)
+  @overlap ~w(previous_credential_sha256 previous_bus_credential_sha256 previous_until
+              handed_off_sha256)
 
   @usage """
   atlas runtime install --machine <name> --workers <w1,w2> --for <you> --build <build>
@@ -253,8 +259,12 @@ defmodule AtlasAgent.RuntimeInstall do
     end
   end
 
-  # New credentials over exactly the ones read: those become the previous ones, admitted
-  # until the Runtime uses the new ones or the overlap ends; with `revoke`, none.
+  # New credentials over exactly the ones read (all of them: Facts refuses the write when
+  # any changed meanwhile). The previous ones are those the running Runtime still uses:
+  # while an overlap is pending (no handoff yet, before previous_until), the replaced ones
+  # it already had, kept with their deadline, so a second rotation or a recovery from a lost
+  # answer never cuts the running Runtime off; otherwise the current ones, for 24 h. With
+  # `revoke`, none.
   defp renew(options, client, api, register, cause, clock) do
     case api.change_form(client, options.machine) do
       {:ok, form} -> renew(options, client, api, register, cause, clock, form)
@@ -267,26 +277,41 @@ defmodule AtlasAgent.RuntimeInstall do
     shown =
       for input <- form["inputs"] || [], into: %{}, do: {input["name"], input["value"] || ""}
 
-    current = Map.new(@digests, &{&1, shown[&1] || ""})
+    read = Map.new(@digests ++ @overlap, &{&1, shown[&1] || ""})
+    now = clock.()
 
     previous =
-      if options.revoke or current["credential_sha256"] == "",
-        do: %{
-          "previous_credential_sha256" => "",
-          "previous_bus_credential_sha256" => "",
-          "previous_until" => ""
-        },
-        else: %{
-          "previous_credential_sha256" => current["credential_sha256"],
-          "previous_bus_credential_sha256" => current["bus_credential_sha256"],
-          "previous_until" =>
-            clock.()
-            |> DateTime.add(@overlap_hours * 3600)
-            |> DateTime.truncate(:second)
-            |> DateTime.to_iso8601()
-        }
+      cond do
+        options.revoke or read["credential_sha256"] == "" ->
+          Map.new(@overlap -- ["handed_off_sha256"], &{&1, ""})
 
-    client |> api.set(options.machine, Map.merge(register, previous), cause, current) |> sent()
+        pending?(read, now) ->
+          %{}
+
+        true ->
+          %{
+            "previous_credential_sha256" => read["credential_sha256"],
+            "previous_bus_credential_sha256" => read["bus_credential_sha256"],
+            "previous_until" =>
+              now
+              |> DateTime.add(@overlap_hours * 3600)
+              |> DateTime.truncate(:second)
+              |> DateTime.to_iso8601()
+          }
+      end
+
+    client |> api.set(options.machine, Map.merge(register, previous), cause, read) |> sent()
+  end
+
+  # An overlap whose Runtime has not used its current credentials yet, before its deadline.
+  defp pending?(read, now) do
+    with true <- read["previous_credential_sha256"] != "",
+         true <- read["handed_off_sha256"] != read["credential_sha256"],
+         {:ok, until, _} <- DateTime.from_iso8601(read["previous_until"]) do
+      DateTime.compare(now, until) == :lt
+    else
+      _ -> false
+    end
   end
 
   # A write was sent: no answer leaves it open whether it was stored.
@@ -332,11 +357,12 @@ defmodule AtlasAgent.RuntimeInstall do
 
   defp next(key, %{"renew" => true}) do
     """
-    The old credentials stay admitted until the Runtime uses the new ones, at most
-    #{@overlap_hours} h (previous_until): the running Runtime renews, uploads and reports what
-    it holds meanwhile. On that Mac, run the command above with the build it runs (only the
-    newest command: an older one holds credentials no longer admitted), then restart the
-    Runtime within that time, whenever suits:
+    The old credentials stay admitted until the Runtime uses the new ones, at most until
+    previous_until (24 h after the first of these rotations): the running Runtime renews,
+    uploads and reports what it holds meanwhile. Still running on the old ones after that,
+    it is cut off, with what it holds then. On that Mac, run the command above with the
+    build it runs (only the newest command: an older one holds credentials no longer
+    admitted), then restart the Runtime before then, whenever suits:
 
       atlas-runtime service stop
       launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime

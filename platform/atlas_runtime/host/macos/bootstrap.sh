@@ -8,8 +8,9 @@
 #
 # Secrets come only from the environment, never from an argument (`ps` shows none):
 #   ATLAS_WORK_SOURCE_TOKEN                     the credential the work source admits this
-#                                               Runtime with; stored as
-#                                               RUNTIME_HOME/sources/SOURCE/token (0600)
+#                                               Runtime with; stored as ~/.config/atlas-
+#                                               runtime/sources/SOURCE/token (0600), the
+#                                               credential root every worker profile denies
 #   ATLAS_BUS_TOKEN                             the token the core's Bus link admits this
 #                                               machine with (registered through Control);
 #                                               stored as ~/.config/atlas-runtime/bus.token
@@ -145,19 +146,21 @@ if [[ -n $INFISICAL ]]; then
   keychain atlas-infisical-client-secret INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET
 fi
 
-# The Runtime home and its source credential.
+# The Runtime home, and its source credential in the credential root (~/.config/atlas-
+# runtime), which every worker profile of every Runtime home denies by path, also before
+# it exists: the Runtime reads it there, as the home machine.json registers.
 if [[ ! -d $H ]] && act "create the Runtime home $H"; then mkdir -p -m 700 $H; fi
 TOKEN_FILE=sources/$SOURCE/token
 if [[ -n ${ATLAS_WORK_SOURCE_TOKEN:-} ]]; then
   [[ $ATLAS_WORK_SOURCE_TOKEN =~ '^[A-Za-z0-9._~+/=-]+$' ]] || die "ATLAS_WORK_SOURCE_TOKEN holds characters a token does not"
-  if [[ ! -f $H/$TOKEN_FILE || $(<$H/$TOKEN_FILE) != $ATLAS_WORK_SOURCE_TOKEN ]] && act "write $H/$TOKEN_FILE"; then
-    mkdir -p -m 700 $H/sources/$SOURCE
-    (umask 077; print -rn -- $ATLAS_WORK_SOURCE_TOKEN > $H/$TOKEN_FILE.tmp); mv $H/$TOKEN_FILE.tmp $H/$TOKEN_FILE
+  if [[ ! -f $C/$TOKEN_FILE || $(<$C/$TOKEN_FILE) != $ATLAS_WORK_SOURCE_TOKEN ]] && act "write $C/$TOKEN_FILE"; then
+    mkdir -p -m 700 $C $C/sources $C/sources/$SOURCE
+    (umask 077; print -rn -- $ATLAS_WORK_SOURCE_TOKEN > $C/$TOKEN_FILE.tmp); mv $C/$TOKEN_FILE.tmp $C/$TOKEN_FILE
     # A running Runtime keeps the credential it started with: a new one needs a restart.
     NEW_CREDENTIAL=1
   fi
-elif [[ ! -f $H/$TOKEN_FILE ]]; then
-  [[ -n $DRY ]] && note "would need ATLAS_WORK_SOURCE_TOKEN: no $H/$TOKEN_FILE yet" || die "set ATLAS_WORK_SOURCE_TOKEN (no $H/$TOKEN_FILE yet)"
+elif [[ ! -f $C/$TOKEN_FILE && ! -f $H/$TOKEN_FILE ]]; then
+  [[ -n $DRY ]] && note "would need ATLAS_WORK_SOURCE_TOKEN: no $C/$TOKEN_FILE yet" || die "set ATLAS_WORK_SOURCE_TOKEN (no $C/$TOKEN_FILE yet)"
 fi
 # The Bus token registered through Control, kept as the source credential is; without one
 # (nor kept from an earlier install), the core secret's, which start.sh takes from Infisical.

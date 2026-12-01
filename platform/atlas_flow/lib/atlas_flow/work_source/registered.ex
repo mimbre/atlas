@@ -45,11 +45,14 @@ defmodule AtlasFlow.WorkSource.Registered do
   Code and the Bus, so the running Runtime renews, uploads and reports what it holds, until
   the handoff: the first request the work source admits with the new credential (the
   restarted Runtime polls with it), after which only the new one is; or until
-  `previous_until` (wall clock, `wall:` option) passes. The handoff is kept in this table:
-  after a core restart the previous ones are admitted again until the next request with the
-  new one, never past `previous_until`.
+  `previous_until` (wall clock, `wall:` option) passes. The handoff is durable: before that
+  first request is admitted, this process records the new digest as the machinery's
+  `handed_off_sha256` (Flow's own field) in Facts, so a core restart never admits the
+  previous ones again; while that write fails, the request is refused (401, as a poll
+  that fails) and the Runtime asks again. Option `hand_off` replaces the write (tests).
   """
   use GenServer
+  require Logger
 
   alias AtlasFlow.Talk
   alias AtlasFlow.WorkSource.Credentials
@@ -60,6 +63,7 @@ defmodule AtlasFlow.WorkSource.Registered do
   @previous "previous_credential_sha256"
   @previous_bus "previous_bus_credential_sha256"
   @until "previous_until"
+  @handed_off "handed_off_sha256"
   @holder "runs_for"
   @ttl 10_000
   @max_age 30_000
@@ -84,6 +88,7 @@ defmodule AtlasFlow.WorkSource.Registered do
     end
 
     state = %{
+      hand_off: Keyword.get(opts, :hand_off, &write_hand_off/2),
       table: table,
       read: Keyword.get(opts, :read, &Talk.read/2),
       ttl: Keyword.get(opts, :ttl, @ttl),
@@ -110,6 +115,42 @@ defmodule AtlasFlow.WorkSource.Registered do
 
   @impl true
   def handle_call(:refresh, _from, state), do: {:reply, :ok, read_now(state)}
+
+  # One writer of handoffs: a second request with the new credential finds it recorded.
+  def handle_call({:hand_off, runtime, sha}, _from, state) do
+    cond do
+      handed_off?(state.table, runtime) ->
+        {:reply, :ok, state}
+
+      state.hand_off.(runtime, sha) == :ok ->
+        :ets.insert(state.table, {{:handed_off, runtime}, sha})
+        {:reply, :ok, state}
+
+      true ->
+        {:reply, {:error, :unavailable}, state}
+    end
+  end
+
+  # `handed_off_sha256` on the machinery, by Flow, through this process's Bus endpoint.
+  defp write_hand_off(runtime, sha) do
+    content = %{
+      "op" => "change",
+      "key" => runtime,
+      "values" => %{@handed_off => sha},
+      "version" => nil,
+      "by" => "flow",
+      "cause" => "the Runtime used its new credential: the previous ones are no longer admitted"
+    }
+
+    case Talk.put(@kind, content) do
+      {:stored, _position} ->
+        :ok
+
+      other ->
+        Logger.warning("flow registered: handoff of #{runtime} not recorded: #{inspect(other)}")
+        :error
+    end
+  end
 
   defp refreshed(state) do
     Process.send_after(self(), :refresh, state.ttl)
@@ -167,16 +208,17 @@ defmodule AtlasFlow.WorkSource.Registered do
 
   @doc """
   The client a registered bearer token stands for (`Credentials.lookup/2`): its current
-  credential, which completes a pending handoff, or, during an overlap, the one it replaced.
+  credential, which completes a pending handoff (recorded in Facts first: `{:error,
+  :unavailable}` while it cannot be), or, during an overlap, the one it replaced.
   """
-  @spec lookup(atom(), term()) :: {:ok, Credentials.client()} | :unauthenticated
+  @spec lookup(atom(), term()) ::
+          {:ok, Credentials.client()} | :unauthenticated | {:error, :unavailable}
   def lookup(name \\ __MODULE__, token) do
     credentials = credentials(name)
 
     case Credentials.lookup(credentials, token) do
       {:ok, {runtime, _holder}} = found ->
-        handed_off(name, runtime, credentials[runtime].token_sha256)
-        found
+        with :ok <- hand_off(name, runtime, credentials[runtime].token_sha256), do: found
 
       :unauthenticated ->
         name |> previous_credentials(credentials) |> Credentials.lookup(token)
@@ -191,12 +233,13 @@ defmodule AtlasFlow.WorkSource.Registered do
         do: {runtime, %{entry | token_sha256: sha}}
   end
 
-  # The handoff: once the new credential is used, the one it replaced no longer is.
-  defp handed_off(name, runtime, sha) do
-    if overlap(name, runtime) != %{}, do: :ets.insert(name, {{:handed_off, runtime}, sha})
-    :ok
-  rescue
-    ArgumentError -> :ok
+  # The handoff: once the new credential is used, the one it replaced no longer is, durably.
+  defp hand_off(name, runtime, sha) do
+    if overlap(name, runtime) == %{},
+      do: :ok,
+      else: GenServer.call(name, {:hand_off, runtime, sha}, 15_000)
+  catch
+    :exit, _ -> {:error, :unavailable}
   end
 
   # The previous credentials of `runtime` still admitted: before `previous_until` and
@@ -206,7 +249,7 @@ defmodule AtlasFlow.WorkSource.Registered do
          %{until: until} = previous <- fresh(name, :previous)[runtime],
          true <- wall.() < until,
          false <- handed_off?(name, runtime) do
-      Map.delete(previous, :until)
+      Map.drop(previous, [:until, :handed_off])
     else
       _ -> %{}
     end
@@ -214,11 +257,13 @@ defmodule AtlasFlow.WorkSource.Registered do
     ArgumentError -> %{}
   end
 
+  # Handed off to its current credential: as recorded in Facts, or by this process.
   defp handed_off?(name, runtime) do
     current = (fresh(name, :credentials)[runtime] || %{})[:token_sha256]
 
     current != nil and
-      :ets.lookup(name, {:handed_off, runtime}) == [{{:handed_off, runtime}, current}]
+      (fresh(name, :previous)[runtime][:handed_off] == current or
+         :ets.lookup(name, {:handed_off, runtime}) == [{{:handed_off, runtime}, current}])
   end
 
   defp raw(shas), do: Enum.map(shas, &Base.decode16!(&1, case: :lower))
@@ -275,7 +320,11 @@ defmodule AtlasFlow.WorkSource.Registered do
         previous = digests_of(values),
         previous != %{},
         into: %{},
-        do: {key, Map.put(previous, :until, DateTime.to_unix(until, :millisecond))}
+        do:
+          {key,
+           previous
+           |> Map.put(:until, DateTime.to_unix(until, :millisecond))
+           |> Map.put(:handed_off, values[@handed_off])}
   end
 
   defp digests_of(values) do

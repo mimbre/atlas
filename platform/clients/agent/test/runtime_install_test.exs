@@ -35,16 +35,28 @@ defmodule AtlasAgent.RuntimeInstallTest do
       answer(client, :put, {:ok, values["name"]})
     end
 
-    def change_form(%{existing: existing}, key) do
-      stored = existing[key] || ""
+    @fields ~w(credential_sha256 bus_credential_sha256 previous_credential_sha256
+               previous_bus_credential_sha256 previous_until handed_off_sha256)
 
-      {:ok,
-       %{
-         "inputs" => [
-           %{"name" => "credential_sha256", "value" => stored},
-           %{"name" => "bus_credential_sha256", "value" => stored <> "-bus"}
-         ]
-       }}
+    # The machinery's fields: a string `s` stands for digests `s` and `s-bus`, no overlap.
+    def stored(client, key) do
+      blank = Map.new(@fields, &{&1, ""})
+
+      case client[:stored_meanwhile] || client.existing[key] || "" do
+        "" ->
+          blank
+
+        digest when is_binary(digest) ->
+          %{blank | "credential_sha256" => digest, "bus_credential_sha256" => digest <> "-bus"}
+
+        %{} = fields ->
+          Map.merge(blank, fields)
+      end
+    end
+
+    def change_form(client, key) do
+      fields = stored(Map.delete(client, :stored_meanwhile), key)
+      {:ok, %{"inputs" => for({name, value} <- fields, do: %{"name" => name, "value" => value})}}
     end
 
     def set(client, key, values, cause), do: set(client, key, values, cause, %{})
@@ -52,12 +64,7 @@ defmodule AtlasAgent.RuntimeInstallTest do
     # The form shows what a concurrent writer stored meanwhile (`stored_meanwhile`).
     def set(%{test: test} = client, key, values, _cause, expect) do
       send(test, {:set, key, values, expect})
-      stored = client[:stored_meanwhile] || client.existing[key] || ""
-
-      shown =
-        if stored == "",
-          do: %{"credential_sha256" => "", "bus_credential_sha256" => ""},
-          else: %{"credential_sha256" => stored, "bus_credential_sha256" => stored <> "-bus"}
+      shown = stored(client, key)
 
       if Enum.all?(expect, fn {name, value} -> shown[name] == value end),
         do: answer(client, :set, {:ok, key}),
@@ -257,7 +264,16 @@ defmodule AtlasAgent.RuntimeInstallTest do
     refute_received {:put, _, _, _}
     # Over exactly the digests it read, which become the previous ones.
     assert_received {:set, "new-mac", values, expect}
-    assert expect == %{"credential_sha256" => "old", "bus_credential_sha256" => "old-bus"}
+    # Over exactly the fields it read, the overlap's included (compare and set).
+    assert expect == %{
+             "credential_sha256" => "old",
+             "bus_credential_sha256" => "old-bus",
+             "previous_credential_sha256" => "",
+             "previous_bus_credential_sha256" => "",
+             "previous_until" => "",
+             "handed_off_sha256" => ""
+           }
+
     assert values["previous_credential_sha256"] == "old"
     assert values["previous_bus_credential_sha256"] == "old-bus"
     assert values["previous_until"] == "2026-12-02T12:00:00Z"
@@ -277,6 +293,56 @@ defmodule AtlasAgent.RuntimeInstallTest do
     assert text =~ "launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime"
     assert text =~ "runtime_incarnation"
     refute text =~ "drain"
+  end
+
+  test "a second rotation before the handoff keeps the credentials the Runtime still uses" do
+    # A in use, rotated to B (overlap A/B, until noon tomorrow), B never used.
+    pending = %{
+      "credential_sha256" => "b",
+      "bus_credential_sha256" => "b-bus",
+      "previous_credential_sha256" => "a",
+      "previous_bus_credential_sha256" => "a-bus",
+      "previous_until" => "2026-12-02T12:00:00Z",
+      "handed_off_sha256" => ""
+    }
+
+    # Rotated again (or recovered from a lost answer about B): B is replaced, A stays the
+    # previous one with its deadline, and the write is compare-and-set on all of it.
+    assert {:runtime_install, _} =
+             install(options(["--new-credential"]), client(%{"new-mac" => pending}))
+
+    assert_received {:set, "new-mac", values, ^pending}
+    refute Map.has_key?(values, "previous_credential_sha256")
+    refute Map.has_key?(values, "previous_until")
+    refute values["credential_sha256"] in ["a", "b"]
+
+    # Once the Runtime used B (the handoff), or after the deadline, B becomes the previous one.
+    for done <- [
+          %{pending | "handed_off_sha256" => "b"},
+          %{pending | "previous_until" => "2026-12-01T11:00:00Z"}
+        ] do
+      assert {:runtime_install, _} =
+               install(options(["--new-credential"]), client(%{"new-mac" => done}))
+
+      assert_received {:set, "new-mac", values, ^done}
+      assert values["previous_credential_sha256"] == "b"
+      assert values["previous_bus_credential_sha256"] == "b-bus"
+      assert values["previous_until"] == "2026-12-02T12:00:00Z"
+    end
+
+    # Another rotation, or Flow's handoff, between the read and the write: refused, nothing written.
+    for meanwhile <- [
+          %{pending | "credential_sha256" => "c"},
+          %{pending | "handed_off_sha256" => "b"}
+        ] do
+      assert {:refused, [why]} =
+               install(
+                 options(["--new-credential"]),
+                 client(%{"new-mac" => pending}, :ok, %{stored_meanwhile: meanwhile})
+               )
+
+      assert why =~ "changed meanwhile"
+    end
   end
 
   test "--revoke-old turns the old credentials away at once, and says what that costs" do

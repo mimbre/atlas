@@ -100,6 +100,13 @@ defmodule Model.Machinery do
         "Until when the previous credentials are admitted at most (ISO 8601, UTC). Empty: none"
     )
 
+    field(:handed_off_sha256, :string,
+      description:
+        "The credential_sha256 its Runtime has used: from then on the previous credentials " <>
+          "are refused, also after a restart of the core",
+      set_by: [:flow]
+    )
+
     field(:configuration, :string,
       description:
         "The Runtime's configuration, its whole policy.json as JSON: version (raise it on " <>
