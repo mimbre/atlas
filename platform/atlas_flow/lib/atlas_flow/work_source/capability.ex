@@ -19,8 +19,7 @@ defmodule AtlasFlow.WorkSource.Capability do
 
   A lease granted without one (an older Runtime, or a lease granted before this) has no
   `lease_proof`: it keeps the bearer token's rights alone, as before, and never proves
-  anything (`proves?/2` is false for it): a new credential's poll never covers it for a
-  handoff (`covers?/4`), so the replaced credential stays admitted while it is live.
+  anything (`proves?/2` is false for it).
   """
 
   @doc "A new capability: 32 random bytes, base64url."
@@ -57,20 +56,4 @@ defmodule AtlasFlow.WorkSource.Capability do
   @spec admits?(String.t() | nil, term()) :: boolean()
   def admits?(nil, _token), do: true
   def admits?(digest, token), do: proves?(digest, token)
-
-  @doc """
-  Whether a poll of `runtime_id` with `credential` holds every lease that only another
-  credential could settle (the handoff to a new credential, IS-Atlas-116/148): every lease
-  of `leases` (`%{lease_id => %{runtime, state, credential, proof}}`, Dispatch's) of that
-  Runtime that is not expired and was not granted to `credential` has a capability and is in
-  `proven`, the lease ids whose capability that poll presented. A lease without one is never
-  covered.
-  """
-  @spec covers?(map(), String.t(), String.t() | nil, [String.t()]) :: boolean()
-  def covers?(leases, runtime_id, credential, proven) do
-    Enum.all?(leases, fn {id, l} ->
-      l.runtime != runtime_id or l.state == :expired or l.credential == credential or
-        (is_binary(l.proof) and id in proven)
-    end)
-  end
 end

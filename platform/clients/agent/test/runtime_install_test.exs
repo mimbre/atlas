@@ -12,7 +12,6 @@ defmodule AtlasAgent.RuntimeInstallTest do
            --source https://flow.example.ts.net:7596)
   @tailnet ~w(--bus-host atlas-prod.example.ts.net --bus-port 7594)
   @args @base ++ @tailnet
-  @now ~U[2026-12-01 12:00:00Z]
 
   defmodule Api do
     @moduledoc """
@@ -37,9 +36,9 @@ defmodule AtlasAgent.RuntimeInstallTest do
     end
 
     @fields ~w(credential_sha256 bus_credential_sha256 previous_credential_sha256
-               previous_bus_credential_sha256 previous_until handed_off_sha256)
+               previous_bus_credential_sha256)
 
-    # The machinery's fields: a string `s` stands for digests `s` and `s-bus`, no overlap.
+    # The machinery's fields: a string `s` stands for digests `s` and `s-bus`, no old ones.
     def stored(client, key) do
       blank = Map.new(@fields, &{&1, ""})
 
@@ -55,22 +54,18 @@ defmodule AtlasAgent.RuntimeInstallTest do
       end
     end
 
-    # The change form as Control shows it: the supervisor's fields to fill in and Flow's
-    # handoff read-only (the machinery's guards), but those an older Control does not show
-    # (`not_shown`).
+    # The change form as Control shows it: the supervisor's fields to fill in (the
+    # machinery's guards), but those an older Control does not show (`not_shown`).
     def change_form(client, key) do
       fields = stored(Map.delete(client, :stored_meanwhile), key)
 
       inputs =
         for {name, value} <- fields,
             name not in (client[:not_shown] || []),
-            do: %{"name" => name, "kind" => kind(name), "value" => value}
+            do: %{"name" => name, "kind" => "text", "value" => value}
 
       {:ok, %{"inputs" => [%{"name" => "_key", "kind" => "readonly", "value" => key} | inputs]}}
     end
-
-    defp kind("handed_off_sha256"), do: "readonly"
-    defp kind(_name), do: "text"
 
     def set(client, key, values, cause), do: set(client, key, values, cause, %{})
 
@@ -110,7 +105,7 @@ defmodule AtlasAgent.RuntimeInstallTest do
   defp client(existing \\ %{}, answer \\ :ok, more \\ %{}),
     do: Map.merge(%{env: "prod", test: self(), existing: Map.new(existing), answer: answer}, more)
 
-  defp install(options, client), do: RuntimeInstall.run(options, client, Api, fn -> @now end)
+  defp install(options, client), do: RuntimeInstall.run(options, client, Api)
 
   defp token(made), do: made["tokens"]["work_source"]
 
@@ -176,6 +171,30 @@ defmodule AtlasAgent.RuntimeInstallTest do
 
       assert {:error, "--revoke-old goes only with --new-credential"} =
                RuntimeInstall.options(@args ++ ["--revoke-old"])
+
+      assert {:error, "--replace-new goes only with --new-credential"} =
+               RuntimeInstall.options(@args ++ ["--replace-new"])
+
+      assert {:error, "--replace-new and --revoke-old do not go together"} =
+               RuntimeInstall.options(@args ++ ~w(--new-credential --replace-new --revoke-old))
+
+      assert {:ok, %{renew: true, replace: true, revoke: false}} =
+               RuntimeInstall.options(@args ++ ~w(--new-credential --replace-new))
+
+      # --retire-old takes the machine only.
+      assert {:ok, %{machine: "new-mac", retire: true}} =
+               RuntimeInstall.options(~w(--machine new-mac --retire-old))
+
+      for extra <- [~w(--new-credential), ~w(--revoke-old), ~w(--replace-new)] do
+        assert {:error, "--retire-old goes alone, with --machine only"} =
+                 RuntimeInstall.options(~w(--machine new-mac --retire-old) ++ extra)
+      end
+
+      assert {:error, "--retire-old takes only --machine, not --workers" <> _} =
+               RuntimeInstall.options(~w(--machine new-mac --workers dev1 --retire-old))
+
+      assert {:error, "runtime install needs --machine" <> _} =
+               RuntimeInstall.options(~w(--retire-old))
 
       assert {:error, "unknown option --credential" <> _} =
                RuntimeInstall.options(@args ++ ["--credential", "x"])
@@ -263,7 +282,7 @@ defmodule AtlasAgent.RuntimeInstallTest do
     assert why == "this attempt did not register its credentials on new-mac for ada"
   end
 
-  test "new credentials keep the replaced ones admitted for what the Runtime holds, till it uses them" do
+  test "new credentials keep the replaced ones admitted until they are retired" do
     assert {:refused, [why]} = install(options(), client(%{"new-mac" => "old"}))
     assert why =~ "--new-credential"
     refute_received {:put, _, _, _}
@@ -273,21 +292,23 @@ defmodule AtlasAgent.RuntimeInstallTest do
              install(options(["--new-credential"]), client(%{"new-mac" => "old"}))
 
     refute_received {:put, _, _, _}
-    # Over exactly the digests it read, which become the previous ones.
+    # Over exactly the four digests it read (compare and set); the current ones become the
+    # previous ones, with no deadline.
     assert_received {:set, "new-mac", values, expect}
-    # Over exactly the fields it read, the overlap's included (compare and set).
+
     assert expect == %{
              "credential_sha256" => "old",
              "bus_credential_sha256" => "old-bus",
              "previous_credential_sha256" => "",
-             "previous_bus_credential_sha256" => "",
-             "previous_until" => "",
-             "handed_off_sha256" => ""
+             "previous_bus_credential_sha256" => ""
            }
+
+    assert Map.delete(values, "runs_for") |> Map.keys() |> Enum.sort() ==
+             ~w(bus_credential_sha256 credential_sha256 previous_bus_credential_sha256
+                previous_credential_sha256)
 
     assert values["previous_credential_sha256"] == "old"
     assert values["previous_bus_credential_sha256"] == "old-bus"
-    assert values["previous_until"] == "2026-12-02T12:00:00Z"
     assert RuntimeInstall.sha256(token(made)) == values["credential_sha256"]
 
     # Changed meanwhile by another rotation: refused, nothing written over it.
@@ -299,105 +320,160 @@ defmodule AtlasAgent.RuntimeInstallTest do
 
     text = RuntimeInstall.text(made)
     assert text =~ "given new credentials"
-    assert text =~ "stay admitted for what the running Runtime holds"
-    assert text =~ "restart the Runtime soon"
-    assert text =~ "no turn of the machine is still running"
-    assert text =~ "no running turn of the machine remain; until then --revoke-old is the cutoff"
+    assert text =~ "The old credentials stay valid, next to the new ones, until you retire them"
+    assert text =~ "nothing ends them on its own"
     assert text =~ "atlas-runtime service stop"
     assert text =~ "launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime"
-    assert text =~ "runtime_incarnation"
+    assert text =~ "`atlas get new-mac` shows the new runtime_incarnation"
+    assert text =~ "no work held from\n   before the restart"
+    assert text =~ "atlas runtime install --machine new-mac --retire-old"
+    refute text =~ "previous_until"
     refute text =~ "drain"
   end
 
-  test "a second rotation before the handoff keeps the credentials the Runtime still uses" do
-    # A in use, rotated to B (overlap A/B, until noon tomorrow), B never used.
-    pending = %{
-      "credential_sha256" => "b",
-      "bus_credential_sha256" => "b-bus",
-      "previous_credential_sha256" => "a",
-      "previous_bus_credential_sha256" => "a-bus",
-      "previous_until" => "2026-12-02T12:00:00Z",
-      "handed_off_sha256" => ""
-    }
+  # A in use, rotated to B: A kept as the previous one, until retired.
+  @rotated %{
+    "credential_sha256" => "b",
+    "bus_credential_sha256" => "b-bus",
+    "previous_credential_sha256" => "a",
+    "previous_bus_credential_sha256" => "a-bus"
+  }
 
-    # Rotated again (or recovered from a lost answer about B), also past its deadline, since
-    # A stays admitted while it holds a live lease: B is replaced, A stays the previous one
-    # with its deadline, and the write is compare-and-set on all of it.
-    for still <- [pending, %{pending | "previous_until" => "2026-12-01T11:00:00Z"}] do
-      assert {:runtime_install, _} =
-               install(options(["--new-credential"]), client(%{"new-mac" => still}))
+  test "while old credentials are kept a new rotation is refused; --replace-new keeps them" do
+    for kept <- [@rotated, %{@rotated | "previous_credential_sha256" => ""}] do
+      assert {:refused, [why]} =
+               install(options(["--new-credential"]), client(%{"new-mac" => kept}))
 
-      assert_received {:set, "new-mac", values, ^still}
-      refute Map.has_key?(values, "previous_credential_sha256")
-      refute Map.has_key?(values, "previous_until")
-      refute values["credential_sha256"] in ["a", "b"]
+      assert why ==
+               "new-mac: the old credentials are not retired: once the Runtime runs on the " <>
+                 "new ones, `atlas runtime install --machine new-mac --retire-old`; if the new " <>
+                 "ones were never installed (an answer lost), `--new-credential --replace-new`"
+
+      refute_received {:set, _, _, _}
     end
 
-    # Once the Runtime used B (the handoff), B becomes the previous one.
-    done = %{pending | "handed_off_sha256" => "b"}
+    # B never installed (an answer lost): only B is replaced; A stays the previous one, and
+    # the write is compare-and-set on all four.
+    assert {:runtime_install, made} =
+             install(
+               options(~w(--new-credential --replace-new)),
+               client(%{"new-mac" => @rotated})
+             )
 
-    assert {:runtime_install, _} =
-             install(options(["--new-credential"]), client(%{"new-mac" => done}))
+    assert_received {:set, "new-mac", values, @rotated}
+    refute Map.has_key?(values, "previous_credential_sha256")
+    refute Map.has_key?(values, "previous_bus_credential_sha256")
+    refute values["credential_sha256"] in ["a", "b"]
+    assert RuntimeInstall.text(made) =~ "(never installed) are no longer admitted"
+    assert RuntimeInstall.text(made) =~ "--retire-old"
 
-    assert_received {:set, "new-mac", values, ^done}
-    assert values["previous_credential_sha256"] == "b"
-    assert values["previous_bus_credential_sha256"] == "b-bus"
-    assert values["previous_until"] == "2026-12-02T12:00:00Z"
+    # Without old ones kept, --replace-new would turn away what the Runtime runs on.
+    assert {:refused, [why]} =
+             install(options(~w(--new-credential --replace-new)), client(%{"new-mac" => "a"}))
 
-    # Another rotation, or Flow's handoff, between the read and the write: refused, nothing written.
-    for meanwhile <- [
-          %{pending | "credential_sha256" => "c"},
-          %{pending | "handed_off_sha256" => "b"}
-        ] do
+    assert why =~ "keeps no old credentials"
+    refute_received {:set, _, _, _}
+
+    # Retired or rotated between the read and the write: refused, nothing written.
+    for meanwhile <- [%{@rotated | "previous_credential_sha256" => ""}, "c"] do
       assert {:refused, [why]} =
                install(
-                 options(["--new-credential"]),
-                 client(%{"new-mac" => pending}, :ok, %{stored_meanwhile: meanwhile})
+                 options(~w(--new-credential --replace-new)),
+                 client(%{"new-mac" => @rotated}, :ok, %{stored_meanwhile: meanwhile})
                )
 
       assert why =~ "changed meanwhile"
     end
   end
 
-  test "a change form without the handoff (an older Control): never read as none, nothing written" do
-    used = %{
-      "credential_sha256" => "b",
-      "bus_credential_sha256" => "b-bus",
-      "previous_credential_sha256" => "a",
-      "previous_bus_credential_sha256" => "a-bus",
-      "previous_until" => "2026-12-02T12:00:00Z",
-      "handed_off_sha256" => "b"
-    }
+  defp retire(client),
+    do:
+      with_as(nil, fn -> RuntimeInstall.options(~w(--machine new-mac --retire-old)) end)
+      |> elem(1)
+      |> RuntimeInstall.run(client, Api)
 
+  test "--retire-old clears the old credentials over exactly what it read, and says so" do
+    assert {:runtime_install, made} = retire(client(%{"new-mac" => @rotated}))
+
+    assert_received {:set, "new-mac", values, @rotated}
+
+    assert values == %{
+             "previous_credential_sha256" => "",
+             "previous_bus_credential_sha256" => ""
+           }
+
+    assert made == %{"machinery" => "new-mac", "retired" => true}
+    text = RuntimeInstall.text(made)
+    assert text =~ "The old credentials of new-mac are retired"
+    assert text =~ "refuse\nthem from now on"
+
+    # A rotation or retirement between the read and the write: refused, nothing written.
+    for meanwhile <- [%{@rotated | "credential_sha256" => "c"}, "b"] do
+      assert {:refused, [why]} =
+               retire(client(%{"new-mac" => @rotated}, :ok, %{stored_meanwhile: meanwhile}))
+
+      assert why =~ "changed meanwhile"
+      assert_received {:set, "new-mac", _, @rotated}
+    end
+
+    # None kept, or no such machinery: refused, nothing written.
+    assert {:refused, [why]} = retire(client(%{"new-mac" => "b"}))
+    assert why == "new-mac keeps no old credentials: there are none to retire"
+    assert {:refused, [why]} = retire(client())
+    assert why =~ "new-mac is not there"
+    refute_received {:set, _, _, _}
+
+    # A form that does not show them all, or no answer: nothing written.
     assert {:error, why} =
-             install(
-               options(["--new-credential"]),
-               client(%{"new-mac" => used}, :ok, %{not_shown: ["handed_off_sha256"]})
+             retire(
+               client(%{"new-mac" => @rotated}, :ok, %{
+                 not_shown: ["previous_bus_credential_sha256"]
+               })
              )
 
     assert why =~ "nothing written"
-    assert why =~ "handed_off_sha256"
+
+    assert {:error, "cannot read new-mac, nothing written" <> _} =
+             retire(client(%{"new-mac" => :unavailable}))
+
+    refute_received {:set, _, _, _}
+
+    # The answer lost after the write: ambiguous, said so.
+    assert {:error, why} = retire(client(%{"new-mac" => @rotated}, :lost))
+    assert why =~ "may or may not be retired"
+    assert why =~ "run --retire-old again"
+  end
+
+  test "a change form without the old digests (an older Control): never read as none, nothing written" do
+    assert {:error, why} =
+             install(
+               options(["--new-credential"]),
+               client(%{"new-mac" => @rotated}, :ok, %{
+                 not_shown: ["previous_credential_sha256"]
+               })
+             )
+
+    assert why =~ "nothing written"
+    assert why =~ "previous_credential_sha256"
     refute_received {:set, _, _, _}
   end
 
   test "--revoke-old turns the old credentials away at once, and says what that costs" do
-    assert {:runtime_install, made} =
-             install(options(~w(--new-credential --revoke-old)), client(%{"new-mac" => "old"}))
+    for existing <- ["old", @rotated] do
+      assert {:runtime_install, made} =
+               install(
+                 options(~w(--new-credential --revoke-old)),
+                 client(%{"new-mac" => existing})
+               )
 
-    assert_received {:set, "new-mac", values, %{"credential_sha256" => "old"}}
+      assert_received {:set, "new-mac", values, %{"credential_sha256" => _}}
 
-    assert Map.take(
-             values,
-             ~w(previous_credential_sha256 previous_bus_credential_sha256 previous_until)
-           ) ==
-             %{
-               "previous_credential_sha256" => "",
-               "previous_bus_credential_sha256" => "",
-               "previous_until" => ""
-             }
+      assert Map.take(values, ~w(previous_credential_sha256 previous_bus_credential_sha256)) ==
+               %{"previous_credential_sha256" => "", "previous_bus_credential_sha256" => ""}
 
-    assert RuntimeInstall.text(made) =~ "refused from now on"
-    assert RuntimeInstall.text(made) =~ "cannot be"
+      assert RuntimeInstall.text(made) =~ "refused from now on"
+      assert RuntimeInstall.text(made) =~ "cannot be"
+    end
   end
 
   test "Control or Facts not answering the read: nothing written, and it says so" do
@@ -420,6 +496,7 @@ defmodule AtlasAgent.RuntimeInstallTest do
       assert why =~ "was lost"
       assert why =~ "may or may not have been registered, and these are not shown again"
       assert why =~ "--new-credential"
+      assert why =~ "--replace-new when it shows old ones kept"
       refute why =~ ~r/[A-Za-z0-9_-]{43}/
     end
 

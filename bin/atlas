@@ -38,10 +38,13 @@
 #                      migration gave a fact Flow expects nothing of; never one set by hand or Flow
 #   atlas runtime install --machine <name> --workers <w1,w2> --for <you> --build <build>
 #                      --source <URL> [--git <URL>] --bus-host <host> --bus-port <port>
-#                      [--new-credential [--revoke-old]]   as yourself (no ATLAS_AS): make your
-#                      machinery with the sha256 of new work source and Bus credentials, and
-#                      print the command that installs its Runtime on a Mac, which holds no
-#                      token, then the two tokens to paste at its prompts (IS-Atlas-116)
+#                      [--new-credential [--replace-new | --revoke-old]]   as yourself (no
+#                      ATLAS_AS): make your machinery with the sha256 of new work source and Bus
+#                      credentials, and print the command that installs its Runtime on a Mac,
+#                      which holds no token, then the two tokens to paste at its prompts
+#                      (IS-Atlas-116). New credentials keep the old ones admitted until
+#   atlas runtime install --machine <name> --retire-old   retires them (once the Runtime runs
+#                      on the new ones); --revoke-old turns them away at once
 #
 # Everything else is another command:
 #   atlas-ops          operating an environment: its processes, logs, tunnel, data moves, and

@@ -22,6 +22,8 @@ defmodule AtlasAgent.CLI do
       atlas runtime install --machine <name> ...          as yourself: make your machinery, and
                                                            print the command that installs its
                                                            Runtime on a Mac (AtlasAgent.RuntimeInstall)
+      atlas runtime install --machine <name> --retire-old  retire its old credentials, once
+                                                           its Runtime runs on the new ones
 
   Every command takes --json: it then prints one JSON value on stdout, the item, the
   list, or `{"refused": [reasons]}` / `{"error": text}`; `actions` the actions and `do` the

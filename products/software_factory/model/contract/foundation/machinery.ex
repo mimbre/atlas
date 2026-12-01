@@ -42,12 +42,13 @@ defmodule Model.Machinery do
   the link within the Bus's recheck (`AtlasBus.Link.Server`).
 
   A new credential (`atlas runtime install --new-credential`) keeps the ones it replaces
-  admitted (`previous_credential_sha256`, `previous_bus_credential_sha256`, at most until
-  `previous_until`) until the Runtime uses the new one, which Flow records
-  (`handed_off_sha256`). The six are guards: Control's change form shows them (the
-  handoff read-only) and Facts stores a change from it only while all six are as the form
-  showed them, so a rotation decided on what it read is never stored over a handoff or
-  another rotation made meanwhile, and a replaced credential is never admitted again.
+  admitted (`previous_credential_sha256`, `previous_bus_credential_sha256`) until their
+  supervisor retires them (`--retire-old`, once the Runtime runs on the new ones) or
+  revokes them (`--revoke-old`): nothing ends them by time or use. The four digests are
+  guards: Control's change form shows them and Facts stores a change from it only while all
+  four are as the form showed them, so a rotation or retirement decided on what it read is
+  never stored over another made meanwhile, and a replaced credential is never admitted
+  again.
 
   Its Runtime's configuration (IS-Atlas-27): a person sets `configuration` through
   Control (the Console or `atlas set`), the whole `policy.json` of the Runtime; Flow's
@@ -94,9 +95,8 @@ defmodule Model.Machinery do
 
     field(:previous_credential_sha256, :string,
       description:
-        "After a new credential: the sha256 of the one it replaced, still admitted until a " <>
-          "poll with the new one holds every live lease it may hold, or previous_until has " <>
-          "passed with none left, so the Runtime on it settles its work. Empty: none",
+        "After a new credential: the sha256 of the one it replaced, still admitted until its " <>
+          "supervisor retires it (atlas runtime install --retire-old) or revokes it. Empty: none",
       guard: true
     )
 
@@ -104,21 +104,6 @@ defmodule Model.Machinery do
       description:
         "After a new credential: the sha256 of the Bus token it replaced, admitted as long as " <>
           "previous_credential_sha256. Empty: none",
-      guard: true
-    )
-
-    field(:previous_until, :string,
-      description:
-        "From when the previous credentials are refused once no live lease may be theirs " <>
-          "(ISO 8601, UTC). Empty: none",
-      guard: true
-    )
-
-    field(:handed_off_sha256, :string,
-      description:
-        "The credential_sha256 of the Runtime's poll that held every live lease the previous " <>
-          "credentials may hold: from then on they are refused, also after a restart of the core",
-      set_by: [:flow],
       guard: true
     )
 
@@ -195,8 +180,7 @@ defmodule Model.Machinery do
         :credential_sha256,
         :bus_credential_sha256,
         :previous_credential_sha256,
-        :previous_bus_credential_sha256,
-        :previous_until
+        :previous_bus_credential_sha256
       ],
       fields_error:
         "only the supervisor runs_for names sets credential_sha256 and bus_credential_sha256, as themselves (atlas runtime install)",

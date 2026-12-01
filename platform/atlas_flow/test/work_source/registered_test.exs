@@ -14,8 +14,6 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
   @token "token-of-the-new-mac"
   @sha Credentials.token_sha256(@token)
 
-  defp ms(iso), do: iso |> DateTime.from_iso8601() |> elem(1) |> DateTime.to_unix(:millisecond)
-
   defp machinery(key, values, links),
     do: %{"key" => key, "values" => values, "links" => links, "version" => 1}
 
@@ -27,29 +25,15 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
     name
   end
 
-  # A read that answers what the test's process dictionary-free agent holds.
-  # Facts' machineries as `agent` holds them; its turns as `turns` does (none without it).
-  defp facts_read(agent, turns \\ nil) do
-    fn
-      "machinery", %{"linked" => %{}, "plain" => true} ->
-        case Agent.get(agent, & &1) do
-          :down -> %{"error" => "unavailable"}
-          facts -> %{"facts" => facts}
-        end
-
-      "turn", %{"linked" => %{}, "plain" => true} ->
-        case turns && Agent.get(turns, & &1) do
-          :down -> %{"error" => "unavailable"}
-          facts -> %{"facts" => facts || []}
-        end
+  # Facts' machineries as `agent` holds them (`:down`: Facts does not answer).
+  defp facts_read(agent) do
+    fn "machinery", %{"linked" => %{}, "plain" => true} ->
+      case Agent.get(agent, & &1) do
+        :down -> %{"error" => "unavailable"}
+        facts -> %{"facts" => facts}
+      end
     end
   end
-
-  defp turn(machine, state, lease_until),
-    do: %{
-      "key" => "TU-#{machine}-1",
-      "values" => %{"machine" => machine, "state" => state, "lease_until" => lease_until}
-    }
 
   test "a machinery with a credential digest and one supervisor is a credential" do
     facts = [
@@ -337,57 +321,42 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
       assert poll(%{state | registered: nil}, @token).status == 401
     end
 
-    test "a new credential overlaps the old one until the recorded handoff, or past previous_until while no live lease and no old link may be the old one's" do
+    test "a new credential overlaps the old one for as long as the previous digests are set" do
       new = "token-of-the-restarted-mac"
       bus_old = Credentials.token_sha256("bus-old")
       bus_new = Credentials.token_sha256("bus-new")
       new_sha = Credentials.token_sha256(new)
-      until = "2026-12-02T12:00:00Z"
 
-      # Facts as the test keeps it: the machinery, and Flow's handoff written into it.
-      overlap = fn until, handed_off ->
+      rotated = fn previous ->
         [
           machinery(
             "new-mac",
-            %{
-              "credential_sha256" => new_sha,
-              "bus_credential_sha256" => bus_new,
-              "previous_credential_sha256" => @sha,
-              "previous_bus_credential_sha256" => bus_old,
-              "previous_until" => until,
-              "handed_off_sha256" => handed_off
-            },
+            Map.merge(
+              %{"credential_sha256" => new_sha, "bus_credential_sha256" => bus_new},
+              previous
+            ),
             %{"runs_for" => ["ada"]}
           )
         ]
       end
 
-      {:ok, agent} = Agent.start_link(fn -> overlap.(until, nil) end)
-      {:ok, wall} = Agent.start_link(fn -> ms("2026-12-01T12:00:00Z") end)
-      # The credentials Dispatch's live leases of new-mac were granted with.
-      {:ok, held} = Agent.start_link(fn -> [@sha] end)
-      # What the Bus says of new-mac's link admitted by the replaced Bus credential: gone
-      # (true), there or within its reconnect grace (false), or no answer (it raises).
-      {:ok, gone} = Agent.start_link(fn -> true end)
-      # Facts' turns: a Runtime still running on the old credentials, its native turns.
-      {:ok, turns} = Agent.start_link(fn -> [] end)
+      previous = %{
+        "previous_credential_sha256" => @sha,
+        "previous_bus_credential_sha256" => bus_old
+      }
+
+      {:ok, agent} = Agent.start_link(fn -> rotated.(previous) end)
+      # Freshness is the only time Registered knows: the clock moved past any day leaves
+      # the overlap as it is, once a read is fresh again.
+      {:ok, clock} = Agent.start_link(fn -> 0 end)
       name = :"registered-#{System.unique_integer([:positive])}"
 
       start_supervised!(
         {Registered,
          name: name,
-         read: facts_read(agent, turns),
+         read: facts_read(agent),
          ttl: 3_600_000,
-         wall: fn -> Agent.get(wall, & &1) end,
-         held: fn "new-mac" -> Agent.get(held, & &1) end,
-         presence: fn "new-mac", [digest] ->
-           true = digest == Base.decode16!(bus_old, case: :lower)
-
-           case Agent.get(gone, & &1) do
-             :raise -> raise "no answer"
-             answer -> answer
-           end
-         end,
+         clock: fn -> Agent.get(clock, & &1) end,
          endpoint: nil}
       )
 
@@ -395,88 +364,42 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
       router = Router.init(source: Source, source_opts: [test: self()])
       state = %{credentials: %{}, registered: name, router: router}
       raw = &Base.decode16!(&1, case: :lower)
-      both = &Enum.sort([raw.(&1), raw.(&2)])
 
-      # Both admitted, for Flow, Code and the Bus; a request with either hands nothing off.
-      for token <- [@token, new, @token] do
-        poll(state, token)
-        assert_received {:poll, {"new-mac", "ada"}}
+      # Both admitted, for Flow, Code and the Bus.
+      admitted = fn ->
+        for token <- [@token, new] do
+          poll(state, token)
+          assert_received {:poll, {"new-mac", "ada"}}
+        end
+
+        assert Registered.runtime_digests(name)["new-mac"] == [raw.(new_sha), raw.(@sha)]
+        assert Registered.bus_digests(name)["new-mac"] == [raw.(bus_new), raw.(bus_old)]
       end
 
-      assert Enum.sort(Registered.runtime_digests(name)["new-mac"]) == both.(new_sha, @sha)
-      assert Enum.sort(Registered.bus_digests(name)["new-mac"]) == both.(bus_new, bus_old)
-      assert Registered.standing(name, "new-mac", new_sha) == :handing_off
-      assert Registered.standing(name, "new-mac", @sha) == :previous
-      assert Registered.standing(name, "new-mac", Credentials.token_sha256("x")) == :refused
-      assert Registered.standing(name, "new-mac", nil) == :current
-      # Only to the current credential.
-      assert Registered.hand_off(name, "new-mac", @sha) == {:error, :not_current}
-
-      # Past previous_until: admitted while a live lease may be the old one's (granted to it,
-      # read at Dispatch's boot, or Dispatch cannot tell), and not once none may.
-      Agent.update(wall, fn _ -> ms(until) end)
-
-      for granted_with <- [[@sha], [new_sha, nil], :unknown] do
-        Agent.update(held, fn _ -> granted_with end)
-        poll(state, @token)
-        assert_received {:poll, {"new-mac", "ada"}}
-      end
-
-      # No such lease, the new credential never used: while the replaced Bus credential's
-      # link is there or was within its grace (a Runtime still running on the old ones, its
-      # native turns reported over it), or the Bus cannot tell, they stay admitted.
-      Agent.update(held, fn _ -> [new_sha] end)
-
-      for answer <- [false, :raise] do
-        Agent.update(gone, fn _ -> answer end)
-        poll(state, @token)
-        assert_received {:poll, {"new-mac", "ada"}}
-        assert Enum.sort(Registered.runtime_digests(name)["new-mac"]) == both.(new_sha, @sha)
-        assert Enum.sort(Registered.bus_digests(name)["new-mac"]) == both.(bus_new, bus_old)
-      end
-
-      # Nor while Facts holds an unsettled turn of new-mac's (running, its lease not run out),
-      # or cannot tell: its Runtime may still report it, even with its link gone a while.
-      Agent.update(gone, fn _ -> true end)
-
-      for facts <- [[turn("new-mac", "running", "2026-12-02T12:05:00Z")], :down] do
-        Agent.update(turns, fn _ -> facts end)
-        :ok = Registered.refresh(name)
-        poll(state, @token)
-        assert_received {:poll, {"new-mac", "ada"}}
-        assert Enum.sort(Registered.bus_digests(name)["new-mac"]) == both.(bus_new, bus_old)
-        assert Registered.hand_off(name, "new-mac", new_sha) == {:error, :turns}
-      end
-
-      # Even one whose lease ran out (its Runtime cut off, the turn not reported ended).
-      Agent.update(turns, fn _ -> [turn("new-mac", "running", "2026-12-02T11:00:00Z")] end)
+      admitted.()
+      Agent.update(clock, &(&1 + 400 * 86_400_000))
       :ok = Registered.refresh(name)
-      poll(state, @token)
-      assert_received {:poll, {"new-mac", "ada"}}
+      admitted.()
 
-      # Ended, or another machine's: settled for new-mac.
-      Agent.update(turns, fn _ ->
-        [turn("new-mac", "ended", nil), turn("old-mac", "running", "2026-12-02T12:05:00Z")]
-      end)
+      # Either previous digest alone: that one only.
+      Agent.update(agent, fn _ -> rotated.(Map.delete(previous, "previous_credential_sha256")) end)
 
+      :ok = Registered.refresh(name)
+      assert poll(state, @token).status == 401
+      assert Registered.bus_digests(name)["new-mac"] == [raw.(bus_new), raw.(bus_old)]
+
+      # Retired (cleared): refused from the next read.
+      Agent.update(agent, fn _ -> rotated.(%{}) end)
       :ok = Registered.refresh(name)
       assert poll(state, @token).status == 401
       assert Registered.runtime_digests(name)["new-mac"] == [raw.(new_sha)]
       assert Registered.bus_digests(name)["new-mac"] == [raw.(bus_new)]
-      assert Registered.standing(name, "new-mac", new_sha) == :current
-      assert Registered.standing(name, "new-mac", @sha) == :refused
-
-      # The handoff Facts holds ends it before previous_until, live leases or not.
-      Agent.update(wall, fn _ -> ms("2026-12-01T12:00:00Z") end)
-      Agent.update(held, fn _ -> [@sha] end)
-      Agent.update(agent, fn _ -> overlap.(until, new_sha) end)
-      :ok = Registered.refresh(name)
-      assert poll(state, @token).status == 401
-      assert Registered.bus_digests(name)["new-mac"] == [raw.(bus_new)]
       refute_received {:poll, _}
+      poll(state, new)
+      assert_received {:poll, {"new-mac", "ada"}}
 
-      # A malformed previous_until is no overlap.
-      Agent.update(agent, fn _ -> overlap.("tomorrow", nil) end)
+      # A malformed previous digest is none.
+      Agent.update(agent, fn _ -> rotated.(%{"previous_credential_sha256" => "AB"}) end)
       :ok = Registered.refresh(name)
       assert poll(state, @token).status == 401
     end

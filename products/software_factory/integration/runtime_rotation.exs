@@ -1,8 +1,8 @@
-# `atlas runtime install --new-credential` on the real path (IS-Atlas-116): the command's
-# own code (platform/clients/agent, loaded here from its source) through a Control session
-# over its Gateway, Facts on its in-memory rela, the product's model (Model.AtlasEyra). Flow's
-# handoff is the write `flow/registered` makes (`AtlasFlow.WorkSource.Registered`), sent
-# from that endpoint. No time passes but the command's clock.
+# `atlas runtime install --new-credential` and `--retire-old` on the real path
+# (IS-Atlas-116): the command's own code (platform/clients/agent, loaded here from its
+# source) through a Control session over its Gateway, Facts on its in-memory rela, the
+# product's model (Model.AtlasEyra). What is admitted is what Flow's registered credentials
+# (`AtlasFlow.WorkSource.Registered`) read from Facts over the Bus.
 # From products/software_factory/: MIX_ENV=test mix run integration/runtime_rotation.exs
 ExUnit.start(seed: 0)
 
@@ -39,8 +39,8 @@ defmodule RuntimeRotationTest do
   use ExUnit.Case, async: false
 
   alias AtlasAgent.RuntimeInstall
-  alias AtlasBus.Envelope
   alias AtlasFacts.FakeRela
+  alias AtlasFlow.WorkSource.Registered
 
   @moduletag :tmp_dir
   # No Flow runs here, so Control never hears it settled: it shows the stored page at once.
@@ -48,9 +48,6 @@ defmodule RuntimeRotationTest do
   @model Model.AtlasEyra
   @machine "new-mac"
   @holder "ada"
-  @t0 ~U[2026-12-01 12:00:00Z]
-  # How long a message may take to arrive: a bound for delivery, never a wait under test.
-  @arrives 5_000
 
   setup %{tmp_dir: dir} do
     Application.put_env(:atlas_bus, :store, "rotation-#{System.unique_integer([:positive])}")
@@ -87,7 +84,11 @@ defmodule RuntimeRotationTest do
            --source https://flow.example.ts.net:7596 --bus-host core.example.ts.net --bus-port 7594)
       )
 
-    %{rela: rela, client: client, options: options}
+    # Flow's registered credentials, read from this Facts over the Bus (`flow/registered`);
+    # no core secret. Refreshed by the test only.
+    start_supervised!({Registered, ttl: 3_600_000, exclude: []})
+
+    %{rela: rela, client: client, settings: settings, options: options}
   end
 
   # The machinery's fields as rela holds them.
@@ -96,90 +97,115 @@ defmodule RuntimeRotationTest do
     values
   end
 
-  defp install(c, at, extra \\ []) do
-    options = %{c.options | renew: "--new-credential" in extra}
-    RuntimeInstall.run(options, c.client, RuntimeRotation.Api, fn -> at end)
+  # `atlas runtime install` with `extra` switches: its answer, as the command gives it.
+  defp install(c, extra \\ []) do
+    switches = %{
+      renew: "--new-credential" in extra,
+      replace: "--replace-new" in extra,
+      revoke: "--revoke-old" in extra
+    }
+
+    RuntimeInstall.run(Map.merge(c.options, switches), c.client, RuntimeRotation.Api)
   end
 
-  # Flow's handoff of the current credential, as `flow/registered` writes it.
-  defp hand_off(sha) do
-    Task.async(fn ->
-      :ok = AtlasBus.attach("flow/registered")
-      envelope = Envelope.new("fact", "machinery")
-
-      :ok =
-        AtlasBus.send(envelope, %{
-          "op" => "change",
-          "key" => @machine,
-          "values" => %{"handed_off_sha256" => sha},
-          "version" => nil,
-          "by" => "flow",
-          "cause" => "the Runtime used its new credential"
-        })
-
-      id = envelope.id
-      assert_receive {:atlas_bus, %Envelope{id: ^id, class: "stored"}, _}, @arrives
-    end)
-    |> Task.await(@arrives)
+  defp retire(c) do
+    {:ok, options} = RuntimeInstall.options(~w(--machine #{@machine} --retire-old))
+    RuntimeInstall.run(options, c.client, RuntimeRotation.Api)
   end
 
-  defp at(hours), do: DateTime.add(@t0, hours * 3600)
-  defp iso(at), do: at |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+  defp token(made), do: made["tokens"]["work_source"]
+  defp bus_raw(made), do: :crypto.hash(:sha256, made["tokens"]["bus"])
 
-  # A installed, then rotated to B at t0: `{a, b}`, their digests.
+  # Who Flow, Code and the Bus admit, as Flow's registered credentials read Facts now.
+  defp admitted(made) do
+    :ok = Registered.refresh()
+
+    Registered.lookup(token(made)) == {:ok, {@machine, @holder}} and
+      :crypto.hash(:sha256, token(made)) in Registered.runtime_digests()[@machine] and
+      bus_raw(made) in Registered.bus_digests()[@machine]
+  end
+
+  defp refused(made) do
+    :ok = Registered.refresh()
+
+    Registered.lookup(token(made)) == :unauthenticated and
+      :crypto.hash(:sha256, token(made)) not in Registered.runtime_digests()[@machine] and
+      bus_raw(made) not in Registered.bus_digests()[@machine]
+  end
+
+  # A installed, then rotated to B: both admitted, A kept as the previous one, no deadline.
   defp a_to_b(c) do
-    assert {:runtime_install, _} = install(c, @t0)
-    a = stored(c)["credential_sha256"]
-    assert {:runtime_install, _} = install(c, @t0, ["--new-credential"])
-    b = stored(c)["credential_sha256"]
-    assert stored(c)["previous_credential_sha256"] == a
-    assert stored(c)["previous_until"] == iso(at(24))
+    assert {:runtime_install, a} = install(c)
+    assert {:runtime_install, b} = install(c, ["--new-credential"])
+    values = stored(c)
+    assert values["previous_credential_sha256"] == RuntimeInstall.sha256(token(a))
+    assert values["previous_bus_credential_sha256"] == RuntimeInstall.sha256(a["tokens"]["bus"])
+    refute Map.has_key?(values, "previous_until")
+    assert admitted(a) and admitted(b)
     {a, b}
   end
 
-  test "B used, then rotated to C: B is the previous one, A is admitted nowhere", c do
-    {a, b} = a_to_b(c)
-    hand_off(b)
-
-    assert {:runtime_install, _} = install(c, at(1), ["--new-credential"])
-    after_c = stored(c)
-
-    # Named, so a failure says which credential it found.
-    named = %{a => "A", b => "B"}
-    assert named[after_c["previous_credential_sha256"]] == "B"
-    assert after_c["previous_until"] == iso(at(25))
-    refute after_c["credential_sha256"] in [a, b]
-    refute a in Map.values(after_c)
-  end
-
-  test "rotated again before the handoff: A stays the previous one, with its deadline", c do
+  test "rotated: A and B admitted until A is retired, over exactly what was read", c do
     {a, b} = a_to_b(c)
 
-    assert {:runtime_install, _} = install(c, at(1), ["--new-credential"])
-    after_c = stored(c)
-
-    assert after_c["previous_credential_sha256"] == a
-    assert after_c["previous_until"] == iso(at(24))
-    refute after_c["credential_sha256"] in [a, b]
-  end
-
-  test "the handoff between the command's read and its write: refused, nothing written", c do
-    {_a, b} = a_to_b(c)
-    Process.put(:after_read, fn -> hand_off(b) end)
+    # A second rotation while A is kept: refused, nothing written.
     before = stored(c)
+    assert {:refused, [why]} = install(c, ["--new-credential"])
+    assert why =~ "the old credentials are not retired"
+    assert stored(c) == before
 
-    assert {:refused, [why]} = install(c, at(1), ["--new-credential"])
+    assert {:runtime_install, %{"retired" => true}} = retire(c)
+    assert stored(c)["previous_credential_sha256"] in [nil, ""]
+    assert stored(c)["previous_bus_credential_sha256"] in [nil, ""]
+    assert refused(a) and admitted(b)
+
+    # Nothing left to retire; a new rotation goes again.
+    assert {:refused, [why]} = retire(c)
+    assert why =~ "keeps no old credentials"
+    assert {:runtime_install, next} = install(c, ["--new-credential"])
+    assert admitted(b) and admitted(next) and refused(a)
+  end
+
+  test "--replace-new replaces only the new credentials: A stays the previous one", c do
+    {a, b} = a_to_b(c)
+
+    assert {:runtime_install, c2} = install(c, ["--new-credential", "--replace-new"])
+    assert stored(c)["previous_credential_sha256"] == RuntimeInstall.sha256(token(a))
+    assert admitted(a) and admitted(c2) and refused(b)
+  end
+
+  test "a change between the command's read and its write: refused, nothing written", c do
+    {a, b} = a_to_b(c)
+
+    # Replaced meanwhile (another --replace-new): this one, read before it, is refused; the
+    # other one stands, A still kept.
+    Process.put(:after_read, fn ->
+      assert {:runtime_install, _} = install(c, ~w(--new-credential --replace-new))
+    end)
+
+    assert {:refused, [why]} = install(c, ~w(--new-credential --replace-new))
     assert why =~ "changed meanwhile"
-    assert stored(c) == Map.put(before, "handed_off_sha256", b)
+    assert admitted(a) and refused(b)
+    replaced = stored(c)
+
+    # Retired meanwhile: the retirement read before it is refused, nothing more written.
+    Process.put(:after_read, fn -> assert {:runtime_install, _} = retire(c) end)
+    assert {:refused, [why]} = retire(c)
+    assert why =~ "changed meanwhile"
+    assert stored(c)["credential_sha256"] == replaced["credential_sha256"]
+    assert refused(a)
   end
 
-  test "the handoff between Control's form and the write it sends: Facts refuses it", c do
-    {_a, b} = a_to_b(c)
+  test "a retirement between Control's form and the write it sends: Facts refuses it", c do
+    {_a, _b} = a_to_b(c)
     {:ok, form} = AtlasAgent.change_form(c.client, @machine)
-    hand_off(b)
+    # From another session: this one keeps the form it read.
+    {:ok, other} = AtlasAgent.Client.connect("test", c.settings, "tui")
+    on_exit(fn -> AtlasAgent.Client.close(other) end)
+    assert {:runtime_install, _} = retire(%{c | client: other})
     before = stored(c)
 
-    # What the pending rotation would send: new digests only, A kept as the previous one.
+    # What a pending rotation would send: new digests only, A kept as the previous one.
     assert {:refused, _} =
              AtlasAgent.Client.submit(
                c.client,

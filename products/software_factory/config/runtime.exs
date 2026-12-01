@@ -43,11 +43,6 @@ if config_env() != :test do
 
     config :atlas_bus,
       link: link |> Map.merge(%{"mode" => "server", "tokens" => tokens}) |> Map.merge(registered)
-
-    # Flow hands a rotated Runtime off to its new credential only once the link server has
-    # had no link of it with the replaced Bus token for longer than a link reconnects
-    # (AtlasFlow.WorkSource.Registered); without a Bus link there is none to wait for.
-    config :atlas_flow, bus_link_presence: {AtlasBus.Link.Server, :gone?}
   end
 
   # What Facts stores by is the model's (config :atlas, model:), compiled in; rela must

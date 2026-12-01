@@ -10,7 +10,7 @@ defmodule AtlasRuntime.Sources.Capabilities do
   A capability proves to the source that this Runtime received the lease's offer, not just
   that it holds the Runtime's bearer token: the puller presents it with the lease's
   renewals, reports and Git result push. It is kept on disk so a restarted Runtime still
-  presents it (its handoff to a new credential counts only leases proven so).
+  presents it, also when it restarted on a new credential.
 
   One file per lease, named by the sha256 of the lease id (a lease id is the source's), mode
   `0600` in a `0700` folder, written whole (a partial file renamed into place). A file that

@@ -24,8 +24,7 @@ defmodule AtlasFlow.WorkSource do
   The router answers it 503, which a Runtime takes as unreachable and sends again.
 
   `opts`: `dispatch`, `delivery` and `bases` (their servers; the defaults are the named
-  processes), and for `poll` the `credential` its client was admitted with
-  (`AtlasFlow.Dispatch.poll/4`).
+  processes).
   """
 
   alias AtlasFlow.{Bases, Delivery, Dispatch}
@@ -47,9 +46,7 @@ defmodule AtlasFlow.WorkSource do
     configuration = Delivery.configuration(client, input, delivery)
     upgrade = Delivery.upgrade(client, input, delivery)
 
-    dispatch = Keyword.get(opts, :dispatch, Dispatch)
-
-    case Dispatch.poll(client, input, dispatch, Keyword.get(opts, :credential)) do
+    case Dispatch.poll(client, input, Keyword.get(opts, :dispatch, Dispatch)) do
       {:polled, polled} ->
         polled =
           case configuration do

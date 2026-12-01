@@ -80,7 +80,7 @@ defmodule AtlasBus.LinkRegisteredTest do
     assert refused?(port, "new-mac", "")
   end
 
-  test "during an overlap the replaced token still links, until the handoff ends it", %{
+  test "during an overlap the replaced token still links, until its retirement ends it", %{
     port: port,
     digests: digests
   } do
@@ -90,7 +90,8 @@ defmodule AtlasBus.LinkRegisteredTest do
     t = connect(port, "new-mac", "the-next-token")
     assert recv(t)["op"] == "welcome"
 
-    # The handoff: only the new one is registered now; the old link is revoked, the new stays.
+    # Retired (`--retire-old`): only the new one is registered now; at the next recheck the
+    # old link is revoked, the new one stays.
     Agent.update(digests, fn _ -> %{"new-mac" => [sha("the-next-token")]} end)
     assert recv(s) == %{"op" => "refused", "reason" => "revoked"}
     attach(t, "runtime@new-mac")

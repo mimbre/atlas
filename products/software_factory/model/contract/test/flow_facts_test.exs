@@ -95,7 +95,7 @@ defmodule Model.FlowFactsTest do
     # IS-Atlas-116: the digest of its credential, and the build and incarnation it polls from.
     assert Enum.sort(Map.keys(entities["machinery"]["properties"])) ==
              ~w(applied_version bus_credential_sha256 configuration credential_sha256
-               handed_off_sha256 name previous_bus_credential_sha256 previous_credential_sha256 previous_until
+               name previous_bus_credential_sha256 previous_credential_sha256
                refused_reason refused_version runtime_build runtime_incarnation)
   end
 
@@ -215,8 +215,7 @@ defmodule Model.FlowFactsTest do
       "credential_sha256" => "",
       "bus_credential_sha256" => "",
       "previous_credential_sha256" => "",
-      "previous_bus_credential_sha256" => "",
-      "previous_until" => ""
+      "previous_bus_credential_sha256" => ""
     }
 
     assert own.(held, %{}, %{"runs_for" => []}) == cleared
@@ -253,8 +252,7 @@ defmodule Model.FlowFactsTest do
       {"machinery", "credential_sha256"},
       {"machinery", "bus_credential_sha256"},
       {"machinery", "previous_credential_sha256"},
-      {"machinery", "previous_bus_credential_sha256"},
-      {"machinery", "previous_until"}
+      {"machinery", "previous_bus_credential_sha256"}
     ]
 
     for {kind, name} <- by_hand,

@@ -482,9 +482,9 @@ jobs:
       # A submit through Control waits until Flow settled past it (docs/design/page-freshness.md
       # §2.2), on Facts, Flow and a Control session over the Bus; ExUnit exits non-zero on a failure.
       - run: mix run integration/settle_submit.exs
-      # `atlas runtime install --new-credential` (the agent client's own code) through a
-      # Control session and Facts on the product's model: a rotation decides on the handoff
-      # Control shows, and is never stored over one made meanwhile (IS-Atlas-116).
+      # `atlas runtime install --new-credential` and `--retire-old` (the agent client's own
+      # code) through a Control session and Facts on the product's model: the old credentials
+      # stay admitted until retired, and no change is stored over one made meanwhile (IS-Atlas-116).
       - run: mix run integration/runtime_rotation.exs
 
   tui:

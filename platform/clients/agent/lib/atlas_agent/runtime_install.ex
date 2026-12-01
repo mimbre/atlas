@@ -6,7 +6,8 @@ defmodule AtlasAgent.RuntimeInstall do
       atlas runtime install --machine <name> --workers <w1,w2> --for <you> \\
         --build <released build> --source <work source URL> [--git <Code Git URL>] \\
         --bus-host <host> --bus-port <port> \\
-        [--releases <URL>] [--new-credential [--revoke-old]] [--env test|prod]
+        [--releases <URL>] [--new-credential [--replace-new | --revoke-old]] [--env test|prod]
+      atlas runtime install --machine <name> --retire-old [--env test|prod]
 
   It runs as the user at this Control client (Control's `tui_user`), never as an agent
   (`ATLAS_AS` set is refused): it makes the machinery `<name>` through Control, links that
@@ -33,37 +34,35 @@ defmodule AtlasAgent.RuntimeInstall do
   The credentials are shown once. For a machinery that is there already the command is
   refused, unless `--new-credential` gives it new ones and prints the command and them.
   The ones they replace stay admitted (`previous_credential_sha256`,
-  `previous_bus_credential_sha256`) for what the running Runtime holds, which it renews,
-  uploads and reports with them while it is given no new work, until the handoff: its
-  first poll with the new ones that holds every live lease the old ones may hold (the
-  Runtime restarted on them, with its records), once the old process's Bus link has been
-  gone for its reconnect grace and no turn of the machine is still running, which Flow
-  records in Facts as `handed_off_sha256`. So restart it on the new ones soon: no drain is
-  needed. Past `previous_until` (24 h on) the old ones end only once no live lease they
-  may hold, no old Bus link (or one within its grace) and no running turn of the machine
-  remain; until then `--revoke-old` is the cutoff. While an overlap is pending (no handoff
-  yet, whatever `previous_until` says), another `--new-credential` (a second rotation, or
-  the recovery from a lost answer) replaces only the new ones and keeps the old ones and
-  their deadline, which the running Runtime still uses. `--revoke-old` turns the old ones
-  away at once instead (within 10 s, the Bus link within 15 s), live leases or not, for a
-  credential that leaked: what the running Runtime holds then cannot be renewed or
-  reported until it restarts on the new ones.
+  `previous_bus_credential_sha256`), by Flow, Code and the Bus, next to the new ones, until
+  their supervisor retires them: nothing ends them by time or use. So the running Runtime
+  renews, uploads and reports what it holds with them until it restarts on the new ones.
+  Once it runs on the new ones (`atlas get <machine>` shows the runtime_incarnation that
+  `atlas-runtime service status` shows, and that status shows no work held from before the
+  restart), `--retire-old` clears them (it takes only `--machine`, and is refused when
+  there are none). While old ones are kept, another `--new-credential` is refused: they are
+  not retired yet. If the new ones were never installed (an answer lost),
+  `--new-credential --replace-new` replaces only the current ones and keeps the old ones,
+  which the running Runtime still uses. `--revoke-old` turns the old ones away at once
+  instead (within 10 s, the Bus link within 15 s), live leases or not, for a credential that
+  leaked: what the running Runtime holds then cannot be renewed or reported until it
+  restarts on the new ones.
 
   It first reads whether the machinery exists. Control or Facts not answering stops it
   with nothing written. A plain install never replaces a stored credential: it makes the
   machinery, then registers the digests only while the change form still shows none
   (Control sends what the form read, and Facts refuses the write when the digests changed
-  meanwhile). `--new-credential` decides on the digests, the overlap and the handoff as
-  the change form shows them (the handoff read-only: Flow sets it) and writes over exactly
-  those: Control sends what its form read of all of them, so Facts refuses the write when
-  any changed meanwhile, a handoff too. A change form that does not show them all (an
-  older Control) stops it with nothing written.
+  meanwhile). `--new-credential` and `--retire-old` decide on the four digests (current and
+  previous) as the change form shows them and write over exactly those: Control sends what
+  its form read of all of them, so Facts refuses the write when any changed meanwhile. A
+  change form that does not show them all (an older Control) stops it with nothing written.
 
   Nothing is kept on disk. When an answer is lost after a write was sent, the command says
   so: the credentials it made may or may not be registered and are not shown again. Look
-  with `atlas get <machine>`, and give it new ones with `--new-credential`; that is the way
-  to recover. Two `--new-credential` runs that overlap: the one whose form is older is
-  refused ("changed meanwhile"); one after another, the last one wins.
+  with `atlas get <machine>`, and give it new ones with `--new-credential` (with
+  `--replace-new` when it shows old ones kept); that is the way to recover. Two runs that
+  overlap: the one whose form is older is refused ("changed meanwhile"); one after
+  another, the second is decided on what the first stored.
   """
 
   @releases "https://github.com/mimbre/atlas/releases/download"
@@ -71,49 +70,85 @@ defmodule AtlasAgent.RuntimeInstall do
   @worker ~r/\A[A-Za-z0-9._-]{1,64}\z/
   @build ~r/\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z/
   @holder ~r/\A[A-Za-z0-9._-]{1,64}\z/
-  # After this many hours (`previous_until`) the replaced credentials end without a
-  # handoff, once no live lease, old Bus link or running turn of the machine remains.
-  @overlap_hours 24
   @digests ~w(credential_sha256 bus_credential_sha256)
-  @overlap ~w(previous_credential_sha256 previous_bus_credential_sha256 previous_until
-              handed_off_sha256)
+  @previous ~w(previous_credential_sha256 previous_bus_credential_sha256)
+  # The machinery's guards: a rotation or retirement is decided on all four as read.
+  @guards @digests ++ @previous
 
   @usage """
   atlas runtime install --machine <name> --workers <w1,w2> --for <you> --build <build>
                         --source <work source https URL> [--git <Code Git https URL>]
                         --bus-host <the core's tailnet name> --bus-port <port>
-                        [--releases <URL>] [--new-credential [--revoke-old]]
+                        [--releases <URL>] [--new-credential [--replace-new | --revoke-old]]
+  atlas runtime install --machine <name> --retire-old
 
   --new-credential gives an installed Runtime new credentials; the old ones stay admitted
-  for what the running Runtime holds until it polls with the new ones (restart it soon;
-  after #{@overlap_hours} h they end once no live lease, old Bus link or running turn
-  remains). --revoke-old turns them away at once instead (a leaked credential).
+  until you retire them: restart the Runtime on the new ones, then --retire-old. It is
+  refused while old ones are kept; --replace-new replaces only the new ones (never
+  installed: an answer lost) and keeps the old ones. --revoke-old turns the old ones away
+  at once instead (a leaked credential).
   """
 
   @known ~w(machine workers for build source git bus-host bus-port releases)
+  @name_text "a lower-case name of at most 24 letters, digits or -, e.g. mac-mini"
 
   def usage, do: @usage
 
   @doc "The options of `atlas runtime install ARGS`: `{:ok, options}` or `{:error, why}`."
   def options(args) do
-    {renew?, args} = {"--new-credential" in args, List.delete(args, "--new-credential")}
-    {revoke?, args} = {"--revoke-old" in args, List.delete(args, "--revoke-old")}
+    {switches, args} = switches(args)
 
     with :ok <- as_supervisor(),
-         :ok <-
-           if(revoke? and not renew?,
-             do: {:error, "--revoke-old goes only with --new-credential"},
-             else: :ok
-           ),
-         {:ok, flags} <- flags(args, %{}),
+         :ok <- combination(switches) do
+      if switches.retire, do: retire_options(args), else: install_options(args, switches)
+    end
+  end
+
+  @switches [
+    renew: "--new-credential",
+    revoke: "--revoke-old",
+    replace: "--replace-new",
+    retire: "--retire-old"
+  ]
+
+  defp switches(args) do
+    Enum.reduce(@switches, {%{}, args}, fn {name, switch}, {switches, args} ->
+      {Map.put(switches, name, switch in args), List.delete(args, switch)}
+    end)
+  end
+
+  defp combination(%{retire: true} = s) when s.renew or s.revoke or s.replace,
+    do: {:error, "--retire-old goes alone, with --machine only"}
+
+  defp combination(%{revoke: true, renew: false}),
+    do: {:error, "--revoke-old goes only with --new-credential"}
+
+  defp combination(%{replace: true, renew: false}),
+    do: {:error, "--replace-new goes only with --new-credential"}
+
+  defp combination(%{replace: true, revoke: true}),
+    do: {:error, "--replace-new and --revoke-old do not go together"}
+
+  defp combination(_switches), do: :ok
+
+  defp retire_options(args) do
+    with {:ok, flags} <- flags(args, %{}),
+         [] <- Map.keys(flags) -- ["machine"],
+         {:ok, machine} <- want(flags, "machine", &Regex.match?(@name, &1), @name_text) do
+      {:ok, %{machine: machine, retire: true}}
+    else
+      unknown when is_list(unknown) ->
+        {:error, "--retire-old takes only --machine, not --#{hd(unknown)}\n" <> @usage}
+
+      error ->
+        error
+    end
+  end
+
+  defp install_options(args, switches) do
+    with {:ok, flags} <- flags(args, %{}),
          [] <- Map.keys(flags) -- @known,
-         {:ok, machine} <-
-           want(
-             flags,
-             "machine",
-             &Regex.match?(@name, &1),
-             "a lower-case name of at most 24 letters, digits or -, e.g. mac-mini"
-           ),
+         {:ok, machine} <- want(flags, "machine", &Regex.match?(@name, &1), @name_text),
          {:ok, workers} <-
            want(
              flags,
@@ -144,8 +179,9 @@ defmodule AtlasAgent.RuntimeInstall do
          git: git,
          bus: bus,
          releases: releases,
-         renew: renew?,
-         revoke: revoke?
+         renew: switches.renew,
+         revoke: switches.revoke,
+         replace: switches.replace
        }}
     else
       unknown when is_list(unknown) ->
@@ -204,16 +240,28 @@ defmodule AtlasAgent.RuntimeInstall do
 
   @doc """
   Makes (or, with `renew`, gives new credentials to) the machinery through `client`, then
-  `{:runtime_install, %{"machinery", "for", "command", "tokens", "renew"}}` (`tokens`: the
-  work source's `"work_source"` and the Bus link's `"bus"`, which the command asks for); a
-  refusal as Control gave it, or `{:error, why}`, which says whether anything may have been
-  written. The machinery is made with its name only; then the link to its supervisor and
-  the digests (`AtlasAgent.set/5`: the link first, then the fields; a new link clears old
-  digests in Facts), on a plain install only over empty digests; a renewal over exactly the
-  digests it read, which it keeps as the previous ones until `now` plus the overlap
-  (`clock`, for tests), or clears with `revoke`.
+  `{:runtime_install, %{"machinery", "for", "command", "tokens", "renew", "revoke",
+  "replace"}}` (`tokens`: the work source's `"work_source"` and the Bus link's `"bus"`,
+  which the command asks for); with `retire`, clears its previous digests, then
+  `{:runtime_install, %{"machinery", "retired" => true}}`. A refusal as Control gave it, or
+  `{:error, why}`, which says whether anything may have been written. The machinery is made
+  with its name only; then the link to its supervisor and the digests (`AtlasAgent.set/5`:
+  the link first, then the fields; a new link clears old digests in Facts), on a plain
+  install only over empty digests; a renewal or retirement over exactly the four digests it
+  read. A renewal keeps the current ones as the previous ones (refused while previous ones
+  are kept); with `replace` it keeps the previous ones, with `revoke` it clears them.
   """
-  def run(options, client, api \\ AtlasAgent, clock \\ &DateTime.utc_now/0) do
+  def run(options, client, api \\ AtlasAgent)
+
+  def run(%{retire: true, machine: machine}, client, api) do
+    case api.exists(client, "machinery", machine) do
+      :there -> retire(machine, client, api)
+      :missing -> {:refused, ["#{machine} is not there: it keeps no old credentials to retire"]}
+      {:error, why} -> {:error, "cannot read #{machine}, nothing written: #{why}"}
+    end
+  end
+
+  def run(options, client, api) do
     credential = credential()
     bus = credential()
 
@@ -237,7 +285,7 @@ defmodule AtlasAgent.RuntimeInstall do
           end
 
         :there when options.renew ->
-          renew(options, client, api, register, cause, clock)
+          renew(options, client, api, register, cause)
 
         :there ->
           {:refused,
@@ -259,79 +307,116 @@ defmodule AtlasAgent.RuntimeInstall do
            "command" => command(options, client.env),
            "tokens" => %{"work_source" => credential, "bus" => bus},
            "renew" => options.renew,
-           "revoke" => options.revoke
+           "revoke" => options.revoke,
+           "replace" => options.replace
          }}
 
       {:lost, why} ->
         {:error,
          "the answer about #{options.machine} was lost (#{why}): its credentials may or may " <>
            "not have been registered, and these are not shown again. Look with `atlas get " <>
-           "#{options.machine}`, and give it new ones with --new-credential"}
+           "#{options.machine}`, and give it new ones with --new-credential (with " <>
+           "--replace-new when it shows old ones kept, previous_credential_sha256)"}
 
       other ->
         other
     end
   end
 
-  # New credentials over exactly the ones read (all of them, the handoff too: Control's
-  # change form shows the six, and Facts refuses the write when any changed meanwhile). The
-  # previous ones are those the running Runtime still uses: while an overlap is pending (no
-  # handoff yet, whatever previous_until says), the replaced ones it already had, kept with
-  # their deadline, so a second rotation or a recovery from a lost answer never cuts the
-  # running Runtime off; otherwise the current ones, until 24 h on. With `revoke`, none.
-  defp renew(options, client, api, register, cause, clock) do
-    case api.change_form(client, options.machine) do
-      {:ok, form} -> renew(options, client, api, register, cause, clock, form)
-      {:error, why} -> {:error, "cannot read #{options.machine}, nothing written: #{why}"}
-      other -> other
+  # The previous digests cleared, over exactly the four digests read.
+  defp retire(machine, client, api) do
+    with {:ok, read} <- guards(machine, client, api),
+         :ok <- kept(machine, read) do
+      cause = "atlas runtime install --retire-old: #{machine}"
+
+      case client |> api.set(machine, cleared(), cause, read) |> sent() do
+        {:ok, key} ->
+          {:runtime_install, %{"machinery" => key, "retired" => true}}
+
+        {:lost, why} ->
+          {:error,
+           "the answer about #{machine} was lost (#{why}): its old credentials may or may " <>
+             "not be retired. Look with `atlas get #{machine}`, and while it still shows " <>
+             "previous_credential_sha256, run --retire-old again"}
+
+        other ->
+          other
+      end
     end
   end
 
-  defp renew(options, client, api, register, cause, clock, form) do
-    shown =
-      for input <- form["inputs"] || [], into: %{}, do: {input["name"], input["value"] || ""}
+  defp kept(machine, read) do
+    if kept?(read),
+      do: :ok,
+      else: {:refused, ["#{machine} keeps no old credentials: there are none to retire"]}
+  end
 
-    # A field the form does not show is not known to be empty: never decided on.
-    case (@digests ++ @overlap) -- Map.keys(shown) do
-      [] ->
-        read = Map.take(shown, @digests ++ @overlap)
-        values = Map.merge(register, previous(read, options.revoke, clock.()))
-        client |> api.set(options.machine, values, cause, read) |> sent()
+  defp kept?(read), do: Enum.any?(@previous, &(read[&1] != ""))
 
-      missing ->
-        {:error,
-         "cannot read #{options.machine}, nothing written: its change form does not show " <>
-           "#{Enum.join(missing, ", ")} (Control is older than this command)"}
+  defp cleared, do: Map.new(@previous, &{&1, ""})
+
+  # New credentials over exactly the four digests read (Control's change form shows them,
+  # and Facts refuses the write when any changed meanwhile).
+  defp renew(options, client, api, register, cause) do
+    with {:ok, read} <- guards(options.machine, client, api),
+         {:ok, previous} <- previous(read, options) do
+      values = Map.merge(register, previous)
+      client |> api.set(options.machine, values, cause, read) |> sent()
     end
   end
 
-  defp previous(read, revoke?, now) do
+  # The four digests as the change form shows them. A field it does not show is not known
+  # to be empty: never decided on.
+  defp guards(machine, client, api) do
+    case api.change_form(client, machine) do
+      {:ok, form} ->
+        shown =
+          for input <- form["inputs"] || [],
+              into: %{},
+              do: {input["name"], input["value"] || ""}
+
+        case @guards -- Map.keys(shown) do
+          [] ->
+            {:ok, Map.take(shown, @guards)}
+
+          missing ->
+            {:error,
+             "cannot read #{machine}, nothing written: its change form does not show " <>
+               "#{Enum.join(missing, ", ")} (Control is older than this command)"}
+        end
+
+      {:error, why} ->
+        {:error, "cannot read #{machine}, nothing written: #{why}"}
+
+      other ->
+        other
+    end
+  end
+
+  # The previous digests a renewal writes: the current ones, which the running Runtime
+  # uses; none with `revoke` or without current ones. While previous ones are kept they are
+  # not retired yet: refused, unless `replace` (the current ones never installed) keeps them.
+  defp previous(read, options) do
     cond do
-      revoke? or read["credential_sha256"] == "" ->
-        Map.new(@overlap -- ["handed_off_sha256"], &{&1, ""})
-
-      pending?(read) ->
-        %{}
-
-      true ->
-        %{
-          "previous_credential_sha256" => read["credential_sha256"],
-          "previous_bus_credential_sha256" => read["bus_credential_sha256"],
-          "previous_until" =>
-            now
-            |> DateTime.add(@overlap_hours * 3600)
-            |> DateTime.truncate(:second)
-            |> DateTime.to_iso8601()
-        }
+      options.revoke -> {:ok, cleared()}
+      options.replace and kept?(read) -> {:ok, %{}}
+      options.replace -> {:refused, [no_old(options.machine)]}
+      kept?(read) -> {:refused, [not_retired(options.machine)]}
+      read["credential_sha256"] == "" -> {:ok, cleared()}
+      true -> {:ok, Map.new(@digests, &{"previous_" <> &1, read[&1]})}
     end
   end
 
-  # An overlap whose Runtime has not used its current credentials yet: its old ones stay
-  # admitted past `previous_until` while it holds a live lease, so the deadline does not end it.
-  defp pending?(read),
+  defp not_retired(machine),
     do:
-      read["previous_credential_sha256"] != "" and
-        read["handed_off_sha256"] != read["credential_sha256"]
+      "#{machine}: the old credentials are not retired: once the Runtime runs on the new " <>
+        "ones, `atlas runtime install --machine #{machine} --retire-old`; if the new ones " <>
+        "were never installed (an answer lost), `--new-credential --replace-new`"
+
+  defp no_old(machine),
+    do:
+      "#{machine} keeps no old credentials: --replace-new would turn away the ones its " <>
+        "Runtime runs on. Give it new ones with --new-credential alone"
 
   # A write was sent: no answer leaves it open whether it was stored.
   defp sent({:error, why}), do: {:lost, why}
@@ -345,6 +430,14 @@ defmodule AtlasAgent.RuntimeInstall do
   defp made(answer, _key, _holder), do: answer
 
   @doc "What `atlas runtime install` prints."
+  def text(%{"machinery" => key, "retired" => true}) do
+    """
+    The old credentials of #{key} are retired: Flow, Code's Git endpoint and the Bus refuse
+    them from now on (within 10 s, a Bus link they admitted within 15 s). Only its current
+    credentials are admitted.
+    """
+  end
+
   def text(
         %{"machinery" => key, "for" => holder, "command" => command, "tokens" => tokens} = made
       ) do
@@ -381,22 +474,25 @@ defmodule AtlasAgent.RuntimeInstall do
     """
   end
 
-  defp next(key, %{"renew" => true}) do
+  defp next(key, %{"renew" => true} = made) do
     """
-    The old credentials stay admitted for what the running Runtime holds, which it renews,
-    uploads and reports meanwhile; it is given no new work. On that Mac, run the command
-    above with the build it runs, pasting these tokens at its prompts (only the newest
-    tokens: older ones are no longer admitted), then restart the Runtime soon:
+    #{replaced(made)}The old credentials stay valid, next to the new ones, until you retire them (or revoke
+    them): nothing ends them on its own. Meanwhile the running Runtime renews, uploads and
+    reports what it holds with them.
 
-      atlas-runtime service stop
-      launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime
+    1. On that Mac, run the command above with the build it runs, pasting these tokens at
+       its prompts.
+    2. Restart the Runtime on the new credentials:
 
-    Its first poll with the new credentials ends the overlap once the old process's Bus
-    link has been gone for its reconnect grace and no turn of the machine is still running;
-    `atlas get #{key}` then shows the runtime_incarnation that `atlas-runtime service
-    status` shows. Past previous_until (24 h after the first of these rotations) the old
-    ones end only once no live lease they may hold, no old Bus link (or one within its
-    grace) and no running turn of the machine remain; until then --revoke-old is the cutoff.
+         atlas-runtime service stop
+         launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime
+
+    3. Confirm that `atlas get #{key}` shows the new runtime_incarnation, the one
+       `atlas-runtime service status` shows, and that this status shows no work held from
+       before the restart.
+    4. Then retire the old credentials:
+
+         atlas runtime install --machine #{key} --retire-old
     """
   end
 
@@ -409,6 +505,15 @@ defmodule AtlasAgent.RuntimeInstall do
       atlas set #{key} configuration=@policy.json
     """
   end
+
+  defp replaced(%{"replace" => true}),
+    do: """
+    The new credentials it had before (never installed) are no longer admitted; the old
+    ones it kept are unchanged.
+
+    """
+
+  defp replaced(_made), do: ""
 
   defp flags(["--" <> name, value | rest], flags) when name != "",
     do: flags(rest, Map.put(flags, name, value))
