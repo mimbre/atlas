@@ -65,7 +65,7 @@ The operations contract (`platform/atlas_runtime/boundary/contract/lib/operation
 | `service status` | `GET /v1/runtime` | the runtime info: `mode` (`open`, `paused`, `draining`, `stopping`), `incarnation` (new on every boot), `runtime_build`, `policy_version`, `slots` (`name`, `busy`); `{"service":"stopped"}` when nothing answers on `backend.sock` |
 | `service pause` / `resume` / `drain` | `POST /v1/control/pause` / `resume` / `drain` | 200 the runtime info, also when already in that mode |
 | `service stop [--force]` | `POST /v1/control/stop`, body `{"force": false}` (`true` with `--force`) | 202 the runtime info (`mode: stopping`), also on a repeat; the CLI then waits until `backend.sock` is gone and adds `"service": "stopped"` |
-| `service start` | — | starts the Runtime unless `backend.sock` answers; waits until `GET /v1/runtime` does |
+| `service start` | — | starts the Runtime unless `backend.sock` answers, with an open-file limit of 8192 (at most the hard limit; launchd and a macOS shell give 256); waits until `GET /v1/runtime` does |
 | `preferences` | `GET /v1/policy` | the policy view: `version`, `changed_by`, `changed_at`, `buffer_size`, `independence`, and per profile its `permissions`, `cost_classes`, `limits` and `options` (`provider`, `harness`, `model`, `availability`) |
 | `preferences --reenable HARNESS` | `POST /v1/harnesses/HARNESS/clear-quota-mark` | 200 `cleared` (also for a harness without a mark); 404 for an unknown harness |
 | `service update --build BUILD` | `GET /v1/runtime`, `POST /v1/control/pause`/`resume`/`stop`, then the release | installs the released build BUILD and restarts the Runtime on it; refuses while a slot is busy or another update holds the lock (see [Upgrading through Atlas](#upgrading-through-atlas)) |
