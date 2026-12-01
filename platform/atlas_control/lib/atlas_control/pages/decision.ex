@@ -3,6 +3,7 @@ defmodule AtlasControl.Pages.Decision do
 
   require AtlasControl.Blocks, as: Blocks
 
+  alias AtlasControl.Pages.ItemDetails
   alias AtlasControl.Pages.Kinds
   alias AtlasControl.Pages.Todo
   alias AtlasControl.Pages.Values
@@ -32,7 +33,7 @@ defmodule AtlasControl.Pages.Decision do
         else: [{"item", item}]
 
     details = other ++ groups ++ technical ++ lists
-    {head ++ others ++ details, AtlasControl.Pages.details_part(details) ++ sections}
+    {head ++ others ++ details, ItemDetails.details_part(details) ++ sections}
   end
 
   # The model names the groups; full stored records remain available through Facts.
@@ -67,7 +68,7 @@ defmodule AtlasControl.Pages.Decision do
         grouped_item = put_in(item, ["props", "fields"], fields)
 
         grouped =
-          AtlasControl.Pages.page_detail_blocks(m, k, %{"details" => groups}, grouped_item)
+          ItemDetails.page_detail_blocks(m, k, %{"details" => groups}, grouped_item)
 
         remaining =
           case List.keyfind(grouped, "item", 0) do
