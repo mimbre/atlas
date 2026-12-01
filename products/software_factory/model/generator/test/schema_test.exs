@@ -24,6 +24,20 @@ defmodule RelaDSL.SchemaTest do
     decide: @decide
   ]
 
+  test "refuses missing and non-gate modules with their source location" do
+    for {gates, message} <- [
+          {"String", "String defines no gates"},
+          {"RelaDSL.MissingGatesForTest", "the gates module RelaDSL.MissingGatesForTest is"}
+        ] do
+      source = "defmodule RelaDSL.BadGatesFixture do\n  use RelaDSL.Schema, gates: #{gates}\nend"
+
+      error = assert_raise CompileError, fn -> Code.compile_string(source, "bad_gates.ex") end
+      assert error.file == "bad_gates.ex"
+      assert error.line == 1
+      assert error.description =~ message
+    end
+  end
+
   describe "a definition compiles to plain data" do
     test "the subflow header, in the order written" do
       assert [flow] = Example.__flows__()

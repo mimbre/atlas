@@ -702,10 +702,18 @@ defmodule RelaDSL.Schema do
           {:module, m} when is_atom(m) ->
             if function_exported?(m, :__gates__, 0),
               do: m.__gates__(),
-              else: refuse!([{line, "#{inspect(m)} defines no gates"}], file)
+              else:
+                raise(CompileError,
+                  file: file,
+                  line: line,
+                  description: "#{inspect(m)} defines no gates"
+                )
 
           {:error, reason} ->
-            refuse!([{line, "the gates module #{inspect(gates_module)} is #{reason}"}], file)
+            raise CompileError,
+              file: file,
+              line: line,
+              description: "the gates module #{inspect(gates_module)} is #{reason}"
         end
     end
   end

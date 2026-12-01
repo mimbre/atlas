@@ -555,14 +555,14 @@ defmodule AtlasRuntimeBackend.Generator.Targets.Openapi do
       end
 
     roots
-    |> reach(ctx, MapSet.new())
+    |> reach(ctx, MapSet.new([]))
     |> Map.new(fn name -> {text(name), object(ctx.models[name].fields)} end)
   end
 
   defp reach([], _ctx, seen), do: seen
 
   defp reach([name | rest], ctx, seen) do
-    if name in seen do
+    if MapSet.member?(seen, name) do
       reach(rest, ctx, seen)
     else
       inner = for f <- ctx.models[name].fields, model <- refs(f.type), do: model

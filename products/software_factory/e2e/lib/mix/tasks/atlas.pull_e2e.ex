@@ -17,6 +17,7 @@ defmodule Mix.Tasks.Atlas.PullE2e do
   alias AtlasE2E.Pull.{Bench, Run}
 
   @impl true
+  @spec run([String.t()]) :: no_return()
   def run(args) do
     {opts, filters, invalid} =
       OptionParser.parse(args,
@@ -35,7 +36,7 @@ defmodule Mix.Tasks.Atlas.PullE2e do
         System.halt(0)
 
       run = opts[:reap] ->
-        reap(run, Keyword.get(opts, :fast, false))
+        System.halt(reap(run, Keyword.get(opts, :fast, false)))
 
       run = opts[:run] ->
         Mix.Task.run("app.start")
@@ -48,27 +49,27 @@ defmodule Mix.Tasks.Atlas.PullE2e do
   defp reap(run, fast) do
     run = Path.expand(run)
 
-    unless File.dir?(run) do
+    if File.dir?(run) do
+      result = Bench.reap(run, fast: fast)
+
+      # The test BEAM did not get to its own end (a signal, the watchdog, a crash): what is
+      # worth reading is kept, then the run folder goes.
+      Bench.keep(
+        run,
+        Run.artifacts(run),
+        "reaped",
+        "reaped by the wrapper (#{if fast, do: "fast", else: "graceful"})\n"
+      )
+
+      File.rm_rf!(run)
+
+      case result do
+        {:ok, _} -> 0
+        {:error, _} -> 5
+      end
+    else
       IO.puts("pull-e2e reap: #{run} is gone; nothing to reap")
-      System.halt(0)
-    end
-
-    result = Bench.reap(run, fast: fast)
-
-    # The test BEAM did not get to its own end (a signal, the watchdog, a crash): what is
-    # worth reading is kept, then the run folder goes.
-    Bench.keep(
-      run,
-      Run.artifacts(run),
-      "reaped",
-      "reaped by the wrapper (#{if fast, do: "fast", else: "graceful"})\n"
-    )
-
-    File.rm_rf!(run)
-
-    case result do
-      {:ok, _} -> System.halt(0)
-      {:error, _} -> System.halt(5)
+      0
     end
   end
 end

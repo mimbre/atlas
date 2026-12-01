@@ -270,12 +270,15 @@ defmodule AtlasRuntimeModel.Generator.Schema do
   # primitive.
   defp names(entries) do
     Enum.reduce(entries, MapSet.new(), fn entry, seen ->
-      fail = &__fail__(entry.file, entry.line, &1)
-      unless snake?(entry.name), do: fail.("#{inspect(entry.name)} is not a snake_case atom")
-      if entry.name in seen, do: fail.("#{inspect(entry.name)} is defined twice")
+      fail = &CompileError.exception(file: entry.file, line: entry.line, description: &1)
+
+      unless snake?(entry.name),
+        do: raise(fail.("#{inspect(entry.name)} is not a snake_case atom"))
+
+      if entry.name in seen, do: raise(fail.("#{inspect(entry.name)} is defined twice"))
 
       if entry.name in @primitives,
-        do: fail.("#{inspect(entry.name)} clashes with a primitive type")
+        do: raise(fail.("#{inspect(entry.name)} clashes with a primitive type"))
 
       MapSet.put(seen, entry.name)
     end)
@@ -287,39 +290,39 @@ defmodule AtlasRuntimeModel.Generator.Schema do
   end
 
   defp enum!(%{name: name, opts: opts, file: file, line: line}) do
-    fail = &__fail__(file, line, &1)
+    fail = &CompileError.exception(file: file, line: line, description: &1)
 
     unless Keyword.keyword?(opts) and Keyword.keys(opts) == [:values],
-      do: fail.("type #{inspect(name)}: the only option is values: [atoms]")
+      do: raise(fail.("type #{inspect(name)}: the only option is values: [atoms]"))
 
     values!(opts[:values], "type #{inspect(name)}", fail)
   end
 
   defp values!(values, at, fail) do
     unless is_list(values) and values != [] and Enum.all?(values, &snake?/1),
-      do: fail.("#{at}: values are a nonempty list of snake_case atoms")
+      do: raise(fail.("#{at}: values are a nonempty list of snake_case atoms"))
 
-    if Enum.uniq(values) != values, do: fail.("#{at}: a value is listed twice")
+    if Enum.uniq(values) != values, do: raise(fail.("#{at}: a value is listed twice"))
 
     if Enum.any?(values, &(&1 in [nil, true, false])),
-      do: fail.("#{at}: nil, true and false are no enum values")
+      do: raise(fail.("#{at}: nil, true and false are no enum values"))
 
     values
   end
 
   defp fields!(entry, kinds) do
     Enum.reduce(entry.fields, MapSet.new(), fn field, names ->
-      fail = &__fail__(field.file, field.line, &1)
+      fail = &CompileError.exception(file: field.file, line: field.line, description: &1)
       at = "#{entry.name}.#{field.name}"
 
       unless snake?(field.name),
-        do: fail.("field #{inspect(field.name)} is not a snake_case atom")
+        do: raise(fail.("field #{inspect(field.name)} is not a snake_case atom"))
 
       if field.name in names,
-        do: fail.("#{inspect(entry.name)} has field #{inspect(field.name)} twice")
+        do: raise(fail.("#{inspect(entry.name)} has field #{inspect(field.name)} twice"))
 
       if entry.type == :record and field.name == :format_version,
-        do: fail.("#{at}: format_version is reserved for the persistence form")
+        do: raise(fail.("#{at}: format_version is reserved for the persistence form"))
 
       check_type!(field.type, kinds, at, fail)
       MapSet.put(names, field.name)
@@ -338,11 +341,11 @@ defmodule AtlasRuntimeModel.Generator.Schema do
 
   defp check_type!({:one_of, models}, kinds, at, fail) do
     unless is_list(models) and length(models) >= 2 and Enum.uniq(models) == models,
-      do: fail.("#{at}: a one_of names two or more distinct models")
+      do: raise(fail.("#{at}: a one_of names two or more distinct models"))
 
     for model <- models,
         model not in kinds.models,
-        do: fail.("#{at}: one_of variant #{inspect(model)} is no model")
+        do: raise(fail.("#{at}: one_of variant #{inspect(model)} is no model"))
 
     :ok
   end
@@ -353,35 +356,41 @@ defmodule AtlasRuntimeModel.Generator.Schema do
         :ok
 
       type in kinds.records ->
-        fail.("#{at} holds record #{inspect(type)}; a record is stored on its own")
+        raise fail.("#{at} holds record #{inspect(type)}; a record is stored on its own")
 
       true ->
-        fail.("#{at} has unknown type #{inspect(type)}")
+        raise fail.("#{at} has unknown type #{inspect(type)}")
     end
   end
 
   defp persistence!(%{name: name, opts: opts, fields: fields, file: file, line: line}) do
-    fail = &__fail__(file, line, "record #{inspect(name)}: " <> &1)
+    fail =
+      &CompileError.exception(
+        file: file,
+        line: line,
+        description: "record #{inspect(name)}: " <> &1
+      )
+
     persist = Keyword.keyword?(opts) && Keyword.keys(opts) == [:persist] && opts[:persist]
 
     unless Keyword.keyword?(persist || nil) and Keyword.keys(persist) -- @persist_keys == [],
-      do: fail.("needs persist: [form:, path:, format_version:]")
+      do: raise(fail.("needs persist: [form:, path:, format_version:]"))
 
-    unless persist[:form] == :json_file, do: fail.("form: :json_file is the only form")
+    unless persist[:form] == :json_file, do: raise(fail.("form: :json_file is the only form"))
     path = persist[:path]
 
     unless is_binary(path) and path != "" and not String.starts_with?(path, "/") and
              ".." not in Path.split(path),
-           do: fail.("path: a relative path inside the system's home")
+           do: raise(fail.("path: a relative path inside the system's home"))
 
     version = persist[:format_version]
 
     unless is_integer(version) and version > 0,
-      do: fail.("format_version: a positive integer")
+      do: raise(fail.("format_version: a positive integer"))
 
     for param <- params(path),
         not Enum.any?(fields, &(&1.name == param and &1.type == :string and &1.required)),
-        do: fail.("path #{path}: {#{param}} is no required string field")
+        do: raise(fail.("path #{path}: {#{param}} is no required string field"))
 
     %{form: :json_file, path: path, format_version: version}
   end

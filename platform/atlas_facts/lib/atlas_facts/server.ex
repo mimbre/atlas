@@ -189,14 +189,10 @@ defmodule AtlasFacts.Server do
   @impl true
   def handle_info(message, state) do
     published(state, fn ->
-      case handle(message, state) do
-        {:noreply, state} ->
-          {:noreply,
-           if(inbox_change?(message), do: reconcile_inbox(state, "transition"), else: state)}
+      {:noreply, state} = handle(message, state)
 
-        result ->
-          result
-      end
+      {:noreply,
+       if(inbox_change?(message), do: reconcile_inbox(state, "transition"), else: state)}
     end)
   end
 
@@ -2077,9 +2073,15 @@ defmodule AtlasFacts.Server do
         end
 
       case result do
-        :made -> {:cont, {:ok, [{kind, part} | made]}}
-        :stored -> {:cont, {:ok, made}}
-        other -> unmake_parts(state, made) && {:halt, other}
+        :made ->
+          {:cont, {:ok, [{kind, part} | made]}}
+
+        :stored ->
+          {:cont, {:ok, made}}
+
+        other ->
+          unmake_parts(state, made)
+          {:halt, other}
       end
     end)
   end
