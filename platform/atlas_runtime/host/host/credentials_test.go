@@ -378,6 +378,54 @@ func TestMigrationRefusesAnUnreadableWorkRecordWhenTheRuntimeIdChanges(t *testin
 	}
 }
 
+// TestMigrationComparesTheRuntimeIdWithTheInstallsTarget: the install writes its own machine into
+// machine.json and server.json after the migration, so the id after is the target's (when the
+// credentials are registered then), not the old server.json's. A legacy capability-less holding
+// refuses a change of it, and only a change: the cases that keep the id go on.
+func TestMigrationComparesTheRuntimeIdWithTheInstallsTarget(t *testing.T) {
+	cases := []struct {
+		name, host, target, machineFields string
+		noServer, registered, refused     bool
+	}{
+		{name: "mini to new-mac, registered", host: "mini.local", target: "new-mac", registered: true, refused: true},
+		{name: "no server.json: the host name to new-mac", host: "mac-mini.local", target: "new-mac", noServer: true, registered: true, refused: true},
+		{name: "no server.json: the host name kept as the target", host: "mac-mini.local", target: "mac-mini", noServer: true, registered: true},
+		{name: "mini kept as the target", host: "mini.local", target: "mini", registered: true},
+		{name: "no target: server.json's mini", host: "mini.local", registered: true},
+		{name: "not registered: the host name before and after", host: "mac-mini.local", target: "new-mac"},
+		{name: "marked and registered: server.json's mini kept", host: "mac-mini.local", target: "mini", registered: true,
+			machineFields: `, "credentials": "root", "bus": {"registered": true}`},
+		{name: "marked and registered: mini to new-mac", host: "mac-mini.local", target: "new-mac", registered: true, refused: true,
+			machineFields: `, "credentials": "root", "bus": {"registered": true}`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			user, root, home := legacyMac(t, c.machineFields)
+			legacy := filepath.Join(home, "work", "w-legacy.json")
+			writeSentinels(t, map[string]string{legacy: legacyRunningRecord})
+			if c.noServer {
+				if err := os.Remove(filepath.Join(home, "server.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			quietMac(t, nil, "NEW-CORE-BUS")
+			hostName = func() (string, error) { return c.host, nil }
+			before := snapshotTree(t, root, home)
+			_, err := MigrateCredentials(Migration{User: user, Source: "flow", SourceToken: "NEW-SOURCE", BusToken: "NEW-BUS",
+				Machine: c.target, Registered: c.registered, DryRun: true})
+			switch {
+			case c.refused && (err == nil || !strings.Contains(err.Error(), legacy)):
+				t.Errorf("not refused naming the legacy holding: %v", err)
+			case !c.refused && err != nil:
+				t.Errorf("refused though the runtime id stays: %v", err)
+			}
+			if after := snapshotTree(t, root, home); !mapsEqual(before, after) {
+				t.Errorf("changed files")
+			}
+		})
+	}
+}
+
 // TestMigrationWithARegisteredBusTokenWritesItIntoTheRoot: a Bus token registered through Control
 // (bus.registered) found in the home under any name server.json gives it is exposed: the new one given
 // to the run goes into the root, the old file leaves the home.

@@ -284,12 +284,14 @@ elif act "install the released build $B"; then
 fi
 
 # The migration of a Mac installed before, by the build just installed: it refuses, changing
-# nothing, while anything of a Runtime runs or its launch agent is loaded, or while a
-# credential in the home has no new one; else the new ones go into the root, the home's are
-# removed and machine.json is marked. What it cannot do, revoke the replaced ones where they
-# are admitted, it names. The new tokens go into its environment only.
+# nothing, while anything of a Runtime runs or its launch agent is loaded, while a credential
+# in the home has no new one, or while the Runtime may still hold a lease and the runtime id it
+# polls as changes with this install (to $MACHINE, written below, when registered); else the new
+# ones go into the root, the home's are removed and machine.json is marked. What it cannot do,
+# revoke the replaced ones where they are admitted, it names. The new tokens go into its
+# environment only.
 if [[ -n $LEGACY ]] && act "migrate the Runtime's credentials from $H into $C"; then
-  out=$(ATLAS_WORK_SOURCE_TOKEN=${ATLAS_WORK_SOURCE_TOKEN:-} ATLAS_BUS_TOKEN=${ATLAS_BUS_TOKEN:-} $BIN credentials migrate --runtime-home $H --source $SOURCE ${REGISTERED:+--registered}) || die "the credentials were not migrated (see above)"
+  out=$(ATLAS_WORK_SOURCE_TOKEN=${ATLAS_WORK_SOURCE_TOKEN:-} ATLAS_BUS_TOKEN=${ATLAS_BUS_TOKEN:-} $BIN credentials migrate --runtime-home $H --source $SOURCE --machine $MACHINE ${REGISTERED:+--registered}) || die "the credentials were not migrated (see above)"
   for k in removed revoke; do
     for i in {0..19}; do
       r=$(print -r -- $out | /usr/bin/plutil -extract $k.$i raw -o - - 2>/dev/null) || break

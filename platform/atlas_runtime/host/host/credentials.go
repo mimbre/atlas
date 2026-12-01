@@ -49,13 +49,14 @@ const LaunchAgent = "com.mimbre.atlas-runtime"
 
 // Migration is one credential migration: the user home whose credential root it migrates to, the
 // Runtime home ("" for machine.json's runtime_home, else the default home), the new credentials,
-// as the install command gives them (never as arguments), and whether the install registers the
+// as the install command gives them (never as arguments), whether the install registers the
 // credentials through Control (bootstrap given a registered Bus token marks machine.json's
-// bus.registered after it), so that the Runtime then polls as its machine.
+// bus.registered after it), so that the Runtime then polls as its machine, and that machine: the
+// one the install writes into machine.json and server.json after it ("" for server.json's now).
 type Migration struct {
 	User, Home          string
 	Source, SourceToken string
-	BusToken            string
+	BusToken, Machine   string
 	Registered, DryRun  bool
 }
 
@@ -102,7 +103,7 @@ func MigrateCredentials(migration Migration) (map[string]any, error) {
 	if marked && len(exposed) == 0 && len(leases) == 0 && migration.SourceToken == "" && migration.BusToken == "" {
 		return map[string]any{"credentials": "root", "runtime_home": home, "migrated": false}, nil
 	}
-	if err = unsettledUnderNewIdentity(home, machine, migration.Registered); err != nil {
+	if err = unsettledUnderNewIdentity(home, machine, migration); err != nil {
 		return nil, err
 	}
 	if err = validNewTokens(migration); err != nil {
@@ -114,7 +115,7 @@ func MigrateCredentials(migration Migration) (map[string]any, error) {
 	}
 	defer release()
 	// Again with nothing of a Runtime running: a lease taken between the check above and the quiesce.
-	if err = unsettledUnderNewIdentity(home, machine, migration.Registered); err != nil {
+	if err = unsettledUnderNewIdentity(home, machine, migration); err != nil {
 		return nil, err
 	}
 	leases, _ = filepath.Glob(filepath.Join(home, "sources", "*", "leases"))
@@ -598,14 +599,17 @@ func movedPaths(moves []capabilityMove) []string {
 const reportWindow = time.Hour
 
 // unsettledUnderNewIdentity refuses while the home's puller may still hold a lease and the migration
-// changes the runtime id it polls as (pollingAs): Flow fences a lease for any other runtime id than
-// the one it was granted to, so the result would be lost. A lease the puller holds is one whose
-// capability it keeps (Capabilities, removed once the lease is no longer live) or, with or without
-// a capability (a lease granted before work_source 0.7.0 has none), one the Work store still holds
-// unsettled (workHoldings). A settled one may not be reported yet: the store keeps no mark of the
-// report, so a work source's record written within reportWindow is refused too. The operator
-// resumes the Runtime until they are reported (or waits), then migrates.
-func unsettledUnderNewIdentity(home string, machine map[string]json.RawMessage, registered bool) error {
+// changes the runtime id it polls as: Flow fences a lease for any other runtime id than the one it
+// was granted to, so the result would be lost. The id before is the one the Runtime polls as now
+// (pollingAs: server.json's machine on a marked, registered Mac, else the host name); the id after
+// is the one it polls as once the install is done: the target machine (migration.Machine, else
+// server.json's) when the credentials are registered then, else the host name. A lease the puller
+// holds is one whose capability it keeps (Capabilities, removed once the lease is no longer live)
+// or, with or without a capability (a lease granted before work_source 0.7.0 has none), one the
+// Work store still holds unsettled (workHoldings). A settled one may not be reported yet: the
+// store keeps no mark of the report, so a work source's record written within reportWindow is
+// refused too. The operator resumes the Runtime until they are reported (or waits), then migrates.
+func unsettledUnderNewIdentity(home string, machine map[string]json.RawMessage, migration Migration) error {
 	server, err := readMachine(filepath.Join(home, "server.json"))
 	if err != nil {
 		return err
@@ -615,9 +619,17 @@ func unsettledUnderNewIdentity(home string, machine map[string]json.RawMessage, 
 		return err
 	}
 	host, _, _ = strings.Cut(host, ".")
+	var current string
+	if json.Unmarshal(server["machine"], &current) != nil {
+		current = ""
+	}
 	marked := string(machine["credentials"]) == `"root"`
-	before := pollingAs(server, host, marked && registeredBus(machine))
-	after := pollingAs(server, host, registered || registeredBus(machine))
+	before := pollingAs(current, host, marked && registeredBus(machine))
+	target := migration.Machine
+	if target == "" {
+		target = current
+	}
+	after := pollingAs(target, host, migration.Registered || registeredBus(machine))
 	if before == after {
 		return nil
 	}
@@ -638,12 +650,11 @@ func unsettledUnderNewIdentity(home string, machine map[string]json.RawMessage, 
 	return nil
 }
 
-// pollingAs is the runtime id the Runtime polls as (service.exs): server.json's machine on a Mac
-// whose credentials are in the root and registered through Control (bus.registered), otherwise the
-// host name (:inet.gethostname, the name up to its first dot).
-func pollingAs(server map[string]json.RawMessage, host string, registered bool) string {
-	var machine string
-	if registered && json.Unmarshal(server["machine"], &machine) == nil && machine != "" {
+// pollingAs is the runtime id the Runtime polls as (service.exs): its machine on a Mac whose
+// credentials are in the root and registered through Control (bus.registered), otherwise the host
+// name (:inet.gethostname, the name up to its first dot); also the host name without a machine.
+func pollingAs(machine, host string, registered bool) string {
+	if registered && machine != "" {
 		return machine
 	}
 	return host
