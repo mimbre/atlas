@@ -64,8 +64,8 @@ defmodule AtlasFlow.WorkSource.Registered do
   sha256]`, true once no such link is or was; default `config :atlas_flow,
   :bus_link_presence`, `AtlasBus.Link.Server.gone?/2` where the core has a Bus link). That
   process may report over its link what no lease shows (its native turns): nor, then, while
-  Facts holds a turn of the machine's that is `running` and whose `lease_until` has not
-  passed, read when the handoff is asked (and for `previous_until` on each read, only while
+  Facts holds a turn of the machine's that is still `running` (also one whose lease ran out
+  while its Runtime was cut off: that proves nothing settled), read when the handoff is asked (and for `previous_until` on each read, only while
   an overlap is pending), or Facts cannot tell. A link gone a while proves nothing alone: a
   partitioned process may still report its turn. Without a replaced Bus credential, or
   without a Bus link server (`presence` nil), there is no link to wait for; while
@@ -128,7 +128,6 @@ defmodule AtlasFlow.WorkSource.Registered do
       read: Keyword.get(opts, :read, &Talk.read/2),
       ttl: Keyword.get(opts, :ttl, @ttl),
       clock: clock,
-      wall: wall,
       presence: presence,
       exclude: Keyword.get_lazy(opts, :exclude, &secret_ids/0)
     }
@@ -255,39 +254,25 @@ defmodule AtlasFlow.WorkSource.Registered do
         do: machine
   end
 
-  # `%{known: true, machines: [machine]}`: those of `machines` with an unsettled turn in
-  # Facts (`running`, its lease not yet run out: its Runtime may still report it, over the
-  # Bus link of the credentials it runs on); `%{}` (unknown) when Facts does not answer.
+  # `%{known: true, machines: [machine]}`: those of `machines` with a turn in Facts that is
+  # still `running` (its Runtime may still report it, over the Bus link of the credentials
+  # it runs on; a turn whose lease ran out while its Runtime was cut off is not settled
+  # either); `%{}` (unknown) when Facts does not answer.
   defp busy(_state, []), do: %{known: true, machines: []}
 
   defp busy(state, machines) do
     case fetch(state.read, @turn) do
-      {:ok, turns} ->
-        wall = state.wall.()
-        %{known: true, machines: Enum.filter(machines, &unsettled?(turns, &1, wall))}
-
-      :unavailable ->
-        %{}
+      {:ok, turns} -> %{known: true, machines: Enum.filter(machines, &running?(turns, &1))}
+      :unavailable -> %{}
     end
   end
 
-  defp unsettled?(turns, machine, wall) do
+  defp running?(turns, machine) do
     Enum.any?(turns, fn turn ->
       values = turn["values"] || %{}
-
-      values["machine"] == machine and values["state"] == "running" and
-        not lapsed?(values["lease_until"], wall)
+      values["machine"] == machine and values["state"] == "running"
     end)
   end
-
-  defp lapsed?(until, wall) when is_binary(until) do
-    case DateTime.from_iso8601(until) do
-      {:ok, at, _} -> DateTime.to_unix(at, :millisecond) <= wall
-      _ -> false
-    end
-  end
-
-  defp lapsed?(_no_lease_until, _wall), do: false
 
   # An unsettled turn of `runtime`'s, as last read; also while that is unknown or stale.
   defp busy?(name, runtime) do

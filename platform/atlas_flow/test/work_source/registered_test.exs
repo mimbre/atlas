@@ -448,13 +448,15 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
         assert Registered.hand_off(name, "new-mac", new_sha) == {:error, :turns}
       end
 
-      # Ended, lapsed, or another machine's: settled for new-mac.
+      # Even one whose lease ran out (its Runtime cut off, the turn not reported ended).
+      Agent.update(turns, fn _ -> [turn("new-mac", "running", "2026-12-02T11:00:00Z")] end)
+      :ok = Registered.refresh(name)
+      poll(state, @token)
+      assert_received {:poll, {"new-mac", "ada"}}
+
+      # Ended, or another machine's: settled for new-mac.
       Agent.update(turns, fn _ ->
-        [
-          turn("new-mac", "ended", nil),
-          turn("new-mac", "running", "2026-12-02T11:00:00Z"),
-          turn("old-mac", "running", "2026-12-02T12:05:00Z")
-        ]
+        [turn("new-mac", "ended", nil), turn("old-mac", "running", "2026-12-02T12:05:00Z")]
       end)
 
       :ok = Registered.refresh(name)
