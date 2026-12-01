@@ -1,7 +1,8 @@
 #!/bin/zsh
 # Installs, or brings up to date, this Mac's Runtime launch agents from this checkout:
 #   ~/.config/atlas-runtime/{start,secret,fly-proxy,code}.sh copies of the scripts next to this one
-#   ~/Library/LaunchAgents/com.mimbre.atlas-runtime.plist    runs start.sh at login
+#   ~/Library/LaunchAgents/com.mimbre.atlas-runtime.plist    runs start.sh at login, and a
+#                                                            minute after each failed run
 #   ~/Library/LaunchAgents/com.mimbre.atlas-fly-proxy.plist  keeps fly-proxy.sh running (only
 #                                                            with "fly_proxy" in machine.json)
 #   ~/Library/LaunchAgents/com.mimbre.atlas-code.plist       keeps code.sh running: the Code
@@ -154,9 +155,18 @@ unload() {
 if [[ -z $DRY ]]; then mkdir -p -m 700 $C; mkdir -p $LA $LOGS; fi
 place $SRC/secret.sh $C/secret.sh 700
 place $SRC/start.sh $C/start.sh 700
+# start.sh exits 0 once the service started; a failure (no Bus token yet after a reboot) is
+# tried again a minute later, never sooner, and never after a success.
 agent $RUNTIME start.sh '
 	<key>AbandonProcessGroup</key>
-	<true/>' -start > $T/runtime.plist
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>60</integer>' -start > $T/runtime.plist
 place $T/runtime.plist $LA/$RUNTIME.plist 644 $RUNTIME
 if has fly_proxy; then
   place $SRC/fly-proxy.sh $C/fly-proxy.sh 700
