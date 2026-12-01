@@ -1,6 +1,8 @@
 defmodule Model.DecisionOptionsTest do
   use ExUnit.Case, async: true
   alias RelaDSL.DecisionOptions, as: Options
+
+  alias AtlasControl.Pages.AnswerPage
   @text File.read!(Path.expand("../../../e2e/fixtures/decision-options.json", __DIR__))
   @legacy File.read!(Path.expand("../../generator/test/legacy_d0105.json", __DIR__))
   @rule Model.AtlasEyra.__rela__(:description).extension["entities"]["decision"][
@@ -1294,23 +1296,23 @@ defmodule Model.DecisionOptionsTest do
     # Anyone but the viewer.
     assert Enum.map(person["choices"], & &1["value"]) == ~w(bob melle)
 
-    answer = AtlasControl.Pages.declared_answer(m, "decision", "l", answers, form)
-    d = AtlasControl.Pages.delegation(m, "decision", answer, answers, form)
+    answer = AnswerPage.declared_answer(m, "decision", "l", answers, form)
+    d = AnswerPage.delegation(m, "decision", answer, answers, form)
 
     # To the proposer: the answer's own change, delegated by the decider.
-    assert {:answer, "l"} = AtlasControl.Pages.delegate_submit(d, %{"to" => "proposer"})
+    assert {:answer, "l"} = AnswerPage.delegate_submit(d, %{"to" => "proposer"})
 
     assert {:write, %{"self" => "delegated_by", "values" => %{"left_to_proposer" => true}}} =
              Model.AtlasEyra.answer(
                "decision",
                "l",
-               AtlasControl.Pages.answer_item(m, "decision", answers),
+               AnswerPage.answer_item(m, "decision", answers),
                %{key: "ada", kind: "person"}
              )
 
     # To someone else: the page's own hand-over of its assignment to them.
     assert {:link, "assignment", "AS-D-private", "assigned_to", "bob"} =
-             AtlasControl.Pages.delegate_submit(d, %{"to" => "other", "whom" => "bob"})
+             AnswerPage.delegate_submit(d, %{"to" => "other", "whom" => "bob"})
 
     # Nothing without a choice the form offered.
     for raw <- [
@@ -1320,7 +1322,7 @@ defmodule Model.DecisionOptionsTest do
           %{"to" => "other", "whom" => "ada"},
           %{"to" => "other", "whom" => "zoe"}
         ] do
-      assert {:error, _} = AtlasControl.Pages.delegate_submit(d, raw)
+      assert {:error, _} = AnswerPage.delegate_submit(d, raw)
     end
 
     # Proposed by an agent (no person linked), the proposer's choice names nobody.

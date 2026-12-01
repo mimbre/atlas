@@ -1093,7 +1093,10 @@ defmodule AtlasControl.Session do
   defp submit({:answer, kind, key, "_restart-" <> run} = route, _raw, state) do
     answers = page_answers(route, state.model)
 
-    case Pages.restart_offer(state.model, kind, answers, %{by: state.by, by_kind: state.by_kind}) do
+    case Pages.AnswerPage.restart_offer(state.model, kind, answers, %{
+           by: state.by,
+           by_kind: state.by_kind
+         }) do
       %{run: ^run, inputs: inputs} ->
         content = %{
           "op" => "restart",
@@ -1109,15 +1112,17 @@ defmodule AtlasControl.Session do
 
   defp submit({:answer, kind, key, name} = route, raw, state) do
     answers = page_answers(route, state.model)
-    item = Pages.answer_item(state.model, kind, answers)
-    viewer = Pages.answer_viewer(state.model, viewer(state))
+    item = Pages.AnswerPage.answer_item(state.model, kind, answers)
+    viewer = Pages.AnswerPage.answer_viewer(state.model, viewer(state))
     state = %{state | route: route, form: Map.put(state.form, :values, raw)}
 
-    case Pages.items_problem(state.model, kind, answers) do
+    case Pages.AnswerPage.items_problem(state.model, kind, answers) do
       nil ->
-        case Pages.declared_answer(state.model, kind, name, answers, viewer(state)) do
+        case Pages.AnswerPage.declared_answer(state.model, kind, name, answers, viewer(state)) do
           %{hand_over: true, choices: %{}} = answer ->
-            delegation = Pages.delegation(state.model, kind, answer, answers, viewer(state))
+            delegation =
+              Pages.AnswerPage.delegation(state.model, kind, answer, answers, viewer(state))
+
             delegate(delegation, route, kind, key, item, viewer, raw, state)
 
           _ ->
@@ -1286,11 +1291,11 @@ defmodule AtlasControl.Session do
     end
   end
 
-  # Delegate (D-0106), as its form chose (`Pages.delegate_submit/2`): to the proposer, the
+  # Delegate (D-0106), as its form chose (`Pages.AnswerPage.delegate_submit/2`): to the proposer, the
   # answer's own change; to someone else, the page's own hand-over of the work to them,
   # as Hand to… gives it. Nothing is sent without a choice the form offered.
   defp delegate(d, route, kind, key, item, viewer, raw, state) do
-    case Pages.delegate_submit(d, raw) do
+    case Pages.AnswerPage.delegate_submit(d, raw) do
       {:answer, name} ->
         answer(route, kind, key, name, item, viewer, raw, state)
 
@@ -2003,7 +2008,7 @@ defmodule AtlasControl.Session do
   # or scheduled for them (D-0100). The page is read again when an alert may come or go
   # (`AtlasControl.HealthPage.until/2`), a reconcile reading it then.
   defp with_alerts(state, route, page, answers, set) do
-    decider = Pages.decider(state.model)
+    decider = Pages.AnswerPage.decider(state.model)
 
     if start_route?(route) and is_binary(decider) and state.by == decider do
       now = DateTime.utc_now()

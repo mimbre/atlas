@@ -522,7 +522,7 @@ defmodule AtlasControl.Pages.Decision do
             [answer.(decline, "Decline", "decline", nil, nil)]
         end
 
-    # `0` answers the recommended option again (`AtlasControl.Pages.answer_actions/4`); its option shows it.
+    # `0` answers the recommended option again (`AnswerPage.answer_actions/4`); its option shows it.
     rest = Enum.reject(others, &(&1["key"] in ["0" | taken]))
 
     answers =

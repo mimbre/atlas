@@ -276,7 +276,7 @@ defmodule AtlasControl.Pages.Panel do
     Blocks.box(title: box["title"], text: Values.dash(text), tone: box["tone"])
   end
 
-  # The answers, as the page's actions of the same keys (`AtlasControl.Pages.answer_actions/3`) give them.
+  # The answers, as the page's actions of the same keys (`AnswerPage.answer_actions/3`) give them.
   defp panel_answers(kind, key, todo) do
     answers =
       Enum.filter(todo.answers, &(&1.change or is_binary(&1.set) or is_binary(&1.remove)))
