@@ -10,6 +10,8 @@ defmodule Model.SceneProducerTest do
   is not the decider, an assisting agent, and a form or write that sets it itself.
   """
   use ExUnit.Case, async: false
+
+  alias AtlasControl.Pages.Forms
   @moduletag :capture_log
 
   alias AtlasFlow.FakeFacts
@@ -149,21 +151,21 @@ defmodule Model.SceneProducerTest do
     viewer = %{by: "adrienne", by_kind: "person", assists: nil}
     raw = %{"title" => "Newcomers"}
 
-    assert AtlasControl.Pages.put_in_by(catalog(), "scene", raw, viewer) ==
+    assert Forms.put_in_by(catalog(), "scene", raw, viewer) ==
              {:ok, %{"produced_by" => ["adrienne"]}, nil}
   end
 
   test "Control's create by an assisting agent links its person, on their behalf" do
     viewer = %{by: @assistant, by_kind: "agent", assists: "melle"}
 
-    assert AtlasControl.Pages.put_in_by(catalog(), "scene", %{"title" => "x"}, viewer) ==
+    assert Forms.put_in_by(catalog(), "scene", %{"title" => "x"}, viewer) ==
              {:ok, %{"produced_by" => ["melle"]}, {@assistant, "melle"}}
   end
 
   test "Control refuses a create by a client that is no person and assists nobody" do
     agent = %{by: "agent", by_kind: nil, assists: nil}
 
-    assert {:refuse, [why]} = AtlasControl.Pages.put_in_by(catalog(), "scene", %{}, agent)
+    assert {:refuse, [why]} = Forms.put_in_by(catalog(), "scene", %{}, agent)
     assert why =~ "agent is no person and assists nobody"
     assert why =~ "no producer (produced_by)"
   end
@@ -177,7 +179,7 @@ defmodule Model.SceneProducerTest do
         ],
         kind <- ~w(scene use_case),
         raw <- [%{"title" => "x", "produced_by" => "adrienne"}, %{"produced_by" => ""}] do
-      assert {:refuse, [why]} = AtlasControl.Pages.put_in_by(m, kind, raw, viewer)
+      assert {:refuse, [why]} = Forms.put_in_by(m, kind, raw, viewer)
       assert why =~ "produced_by"
     end
   end

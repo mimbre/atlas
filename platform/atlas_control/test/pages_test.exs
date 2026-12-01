@@ -776,7 +776,7 @@ defmodule AtlasControl.PagesTest do
     assert %{"value" => "", "required" => false, "choices" => [%{"value" => ""} | _]} =
              Enum.find(form["inputs"], &(&1["name"] == "of_widget"))
 
-    assert Pages.parent_values(@d, "part", part) == %{"of_widget" => "W-2"}
+    assert Pages.Forms.parent_values(@d, "part", part) == %{"of_widget" => "W-2"}
   end
 
   test "text of several lines keeps its line breaks, on the page and in a change form" do
@@ -791,7 +791,7 @@ defmodule AtlasControl.PagesTest do
     assert %{"kind" => "multiline", "value" => ^notes} =
              Enum.find(form["inputs"], &(&1["name"] == "notes"))
 
-    assert Pages.values_for(Pages.Kinds.kind_view(@d, "widget"), %{"notes" => notes}) == %{
+    assert Pages.Forms.values_for(Pages.Kinds.kind_view(@d, "widget"), %{"notes" => notes}) == %{
              "notes" => notes
            }
   end
@@ -875,18 +875,22 @@ defmodule AtlasControl.PagesTest do
 
   test "the next free key, and the values of a new fact" do
     spec = Pages.Kinds.kind_view(@d, "widget")
-    assert Pages.next_key(spec, []) == {"W-01", 1}
-    assert Pages.next_key(spec, ["W-01", "W-07", "W-x", "Z-99"]) == {"W-08", 8}
-    assert Pages.next_key(spec, ["W-01"], 4) == {"W-05", 5}
+    assert Pages.Forms.next_key(spec, []) == {"W-01", 1}
+    assert Pages.Forms.next_key(spec, ["W-01", "W-07", "W-x", "Z-99"]) == {"W-08", 8}
+    assert Pages.Forms.next_key(spec, ["W-01"], 4) == {"W-05", 5}
 
     # A ledger whose lower numbers are kept for facts added later starts at its first.
     ledger = Pages.Kinds.kind_view(shop(Logged), "log")
 
-    assert Pages.next_key(ledger, []) == {"L-0024", 24}
-    assert Pages.next_key(ledger, ["L-0003", "L-0023"]) == {"L-0024", 24}
-    assert Pages.next_key(ledger, ["L-0003", "L-0030"]) == {"L-0031", 31}
+    assert Pages.Forms.next_key(ledger, []) == {"L-0024", 24}
+    assert Pages.Forms.next_key(ledger, ["L-0003", "L-0023"]) == {"L-0024", 24}
+    assert Pages.Forms.next_key(ledger, ["L-0003", "L-0030"]) == {"L-0031", 31}
 
-    assert Pages.create_values(@d, "widget", %{"title" => "One", "notes" => "", "shade" => "dark"}) ==
+    assert Pages.Forms.create_values(@d, "widget", %{
+             "title" => "One",
+             "notes" => "",
+             "shade" => "dark"
+           }) ==
              %{"title" => "One", "notes" => "", "shade" => "light", "done" => false}
   end
 
@@ -975,7 +979,7 @@ defmodule AtlasControl.PagesTest do
   test "form text becomes the described types" do
     spec = Pages.Kinds.kind_view(@d, "widget")
 
-    assert Pages.values_for(spec, %{
+    assert Pages.Forms.values_for(spec, %{
              "_key" => "W-1",
              "title" => "x",
              "done" => "true",
@@ -1092,16 +1096,16 @@ defmodule AtlasControl.PagesTest do
     assert list["actions"] == []
 
     # A form's time is UTC, with or without the T and seconds; an offset is turned to UTC.
-    assert Pages.values_for(spec, %{"due" => "2026-11-04 17:00"}) == %{
+    assert Pages.Forms.values_for(spec, %{"due" => "2026-11-04 17:00"}) == %{
              "due" => "2026-11-04T17:00:00Z"
            }
 
-    assert Pages.values_for(spec, %{"due" => "2026-11-04T18:00:00+01:00"}) == %{
+    assert Pages.Forms.values_for(spec, %{"due" => "2026-11-04T18:00:00+01:00"}) == %{
              "due" => "2026-11-04T17:00:00Z"
            }
 
-    assert Pages.values_for(spec, %{"due" => "tomorrow"}) == %{"due" => "tomorrow"}
-    assert Pages.values_for(spec, %{"due" => ""}) == %{"due" => ""}
+    assert Pages.Forms.values_for(spec, %{"due" => "tomorrow"}) == %{"due" => "tomorrow"}
+    assert Pages.Forms.values_for(spec, %{"due" => ""}) == %{"due" => ""}
   end
 
   test "a fact Facts says is to be reviewed: the page says why, a list says it first" do

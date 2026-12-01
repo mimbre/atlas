@@ -994,7 +994,7 @@ defmodule AtlasControl.Session do
     # The field the id was made from is shown, never changed.
     k = Pages.Kinds.kind_view(state.model, kind)
     {parents, fields} = Map.split(raw, Pages.Kinds.parent_relations(state.model, kind))
-    values = Pages.values_for(k, Map.drop(fields, List.wrap(k && k.id.from)))
+    values = Pages.Forms.values_for(k, Map.drop(fields, List.wrap(k && k.id.from)))
     state = %{state | route: route, form: Map.put(state.form, :values, raw)}
     was = state.form[:parents] || %{}
 
@@ -1084,7 +1084,7 @@ defmodule AtlasControl.Session do
     with_fields = if change, do: change.with, else: []
 
     values =
-      Pages.values_for(Pages.Kinds.kind_view(state.model, kind), Map.take(raw, with_fields))
+      Pages.Forms.values_for(Pages.Kinds.kind_view(state.model, kind), Map.take(raw, with_fields))
 
     content = %{link(key, relation, keys) | "values" => values}
     put_fact(state, kind, content, {:item, kind, key})
@@ -1408,7 +1408,7 @@ defmodule AtlasControl.Session do
   defp create(route, kind, raw, links, state) do
     k = Pages.Kinds.kind_view(state.model, kind)
 
-    case Pages.put_in_by(state.model, kind, raw, viewer(state)) do
+    case Pages.Forms.put_in_by(state.model, kind, raw, viewer(state)) do
       {:refuse, reasons} ->
         not_sent(%{state | route: route, form: %{values: raw}}, route, reasons)
 
@@ -1450,7 +1450,7 @@ defmodule AtlasControl.Session do
         _ -> []
       end
 
-    {key, number} = Pages.next_key(k, keys)
+    {key, number} = Pages.Forms.next_key(k, keys)
     content = new_fact(state, kind, key, raw, links)
     state = %{state | route: route, form: %{values: raw}}
     put_fact(state, kind, content, {:item, kind, key}, %{number: number, tries: 1, skipped: []})
@@ -1511,7 +1511,7 @@ defmodule AtlasControl.Session do
     content = %{
       "op" => "create",
       "key" => key,
-      "values" => Pages.create_values(state.model, kind, raw),
+      "values" => Pages.Forms.create_values(state.model, kind, raw),
       "version" => nil
     }
 
@@ -1522,7 +1522,7 @@ defmodule AtlasControl.Session do
     kind = pending.envelope.kind
 
     {key, number} =
-      Pages.next_key(Pages.Kinds.kind_view(state.model, kind), [], pending.retry.number)
+      Pages.Forms.next_key(Pages.Kinds.kind_view(state.model, kind), [], pending.retry.number)
 
     content = %{pending.content | "key" => key}
     skipped = pending.retry.skipped ++ [pending.content["key"]]
@@ -1779,7 +1779,7 @@ defmodule AtlasControl.Session do
     form =
       case {route, answers} do
         {{:edit, kind, _}, [%{"fact" => %{"version" => version} = fact} | _]} ->
-          parents = Pages.parent_values(state.model, kind, fact)
+          parents = Pages.Forms.parent_values(state.model, kind, fact)
 
           Map.merge(state.form, %{
             version: version,
