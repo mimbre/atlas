@@ -84,11 +84,12 @@ jobs:
           else
             echo "deploy=false" >> "$GITHUB_OUTPUT"
           fi
-          # The Runtime release: its packing, its CLI and launch scripts, the umbrella's releases.
+          # The Runtime release: its packing, its CLI and launch scripts, the umbrella's releases,
+          # and the OTP release.sh pins (.tool-versions).
           if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] \
             || ! git cat-file -e "$BASE^{commit}" 2>/dev/null \
             || git diff --name-only "$BASE" HEAD \
-              | grep -qE '^(platform/atlas_runtime/host/|products/software_factory/mix\.(exs|lock)$|\.github/workflows/ci\.yml$)'; then
+              | grep -qE '^(platform/atlas_runtime/host/|products/software_factory/mix\.(exs|lock)$|\.tool-versions$|\.github/workflows/ci\.yml$)'; then
             echo "runtime_release=true" >> "$GITHUB_OUTPUT"
           else
             echo "runtime_release=false" >> "$GITHUB_OUTPUT"
