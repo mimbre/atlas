@@ -45,7 +45,7 @@ defmodule AtlasRuntime.Sources.PullerTest do
     }
 
   setup context do
-    bench = start!(sources(Map.get(context, :max_slots, 2)))
+    bench = start!(Map.merge(sources(Map.get(context, :max_slots, 2)), context[:policy] || %{}))
     source = Source.start(name: @name)
     Source.use(source)
     {:ok, clock} = Agent.start_link(fn -> {0, 0} end)
@@ -280,6 +280,100 @@ defmodule AtlasRuntime.Sources.PullerTest do
     assert length(work.attempts) == 1
     assert [S.Accepted] = states(ctx.source, "task-1")
     assert length(Work.holdings(@name)) == 1
+  end
+
+  test "after a restart, a lease whose ended was recorded, or that was lost, is not taken over; one whose ended was not is reported",
+       ctx do
+    add(ctx, "task-1", "write a.txt alpha")
+    add(ctx, "task-2", "write b.txt beta")
+    puller = puller!(ctx, id: :first)
+    assert :polled = Puller.poll_now(puller)
+    [done, lost] = for key <- ["task-1", "task-2"], do: Source.current(ctx.source, key)
+    settled = &(&1.state == :completed and hd(&1.attempts).quiescent)
+    for %{work_id: id} <- Work.holdings(@name), do: await_work(id, settled, @client)
+
+    # task-1 ends recorded; the source answers task-2's started lease_lost.
+    FakeSourceTarget.hook(ctx.target, :report, fn call, input ->
+      if input.lease_id == lost, do: :lease_lost, else: call.()
+    end)
+
+    assert :ok = Puller.check_now(puller)
+    assert %{^done => %{phase: :done}, ^lost => %{phase: :lost}} = Puller.leases(puller)
+
+    # task-3 runs, but the source cannot be reached for its ended.
+    add(ctx, "task-3", "write c.txt gamma")
+    assert :polled = Puller.poll_now(puller)
+    open = Source.current(ctx.source, "task-3")
+    %{work_id: open_work} = Enum.find(Work.holdings(@name), &(&1.lease_id == open))
+    await_work(open_work, settled, @client)
+    FakeSourceTarget.hook(ctx.target, :upload, fn _call, _report -> {:error, :unreachable} end)
+    assert :ok = Puller.check_now(puller)
+    assert %{^open => %{phase: :started}} = Puller.leases(puller)
+
+    # The Runtime restarts: every record is still held, only task-3 is taken over.
+    stop_supervised!(:first)
+    stop_work()
+    start_work!(ctx.bench)
+    assert length(Work.holdings(@name)) == 3
+    FakeSourceTarget.hook(ctx.target, :report, nil)
+    FakeSourceTarget.hook(ctx.target, :upload, nil)
+    before = length(FakeSourceTarget.calls(ctx.target, :report))
+
+    puller = puller!(ctx)
+    assert [^open] = Map.keys(Puller.leases(puller))
+    assert :polled = Puller.poll_now(puller)
+
+    assert %{holdings: [%{lease_id: ^open}]} =
+             List.last(FakeSourceTarget.calls(ctx.target, :poll))
+
+    assert :ok = Puller.check_now(puller)
+
+    assert [S.Accepted, S.Started, S.Ended] = states(ctx.source, "task-3")
+    after_restart = Enum.drop(FakeSourceTarget.calls(ctx.target, :report), before)
+    assert Enum.uniq(for(%{lease_id: id} <- after_restart, do: id)) == [open]
+    assert phase(puller) == [:done]
+  end
+
+  @tag max_slots: 3, policy: %{"slots" => ["s1", "s2", "s3"]}
+  test "at most max_jobs lease tasks run at once; a waiting lease takes its step as one ends",
+       ctx do
+    for key <- ["task-1", "task-2", "task-3"], do: add(ctx, key, "write a.txt alpha")
+    puller = puller!(ctx, max_jobs: 2)
+    assert :polled = Puller.poll_now(puller)
+    settled = &(&1.state == :completed and hd(&1.attempts).quiescent)
+    holdings = Work.holdings(@name)
+    assert length(holdings) == 3
+    for %{work_id: id} <- holdings, do: await_work(id, settled, @client)
+
+    # Each started report holds its task until the test lets it go.
+    test = self()
+
+    FakeSourceTarget.hook(ctx.target, :report, fn call, input ->
+      if input.report.state == :started do
+        send(test, {:started, self()})
+        receive do: (:go -> :ok)
+      end
+
+      call.()
+    end)
+
+    checking = Task.async(fn -> Puller.check_now(puller) end)
+    assert_receive {:started, first}
+    assert_receive {:started, second}
+    # Read after the check: two tasks, the third lease waits.
+    assert length(Puller.jobs(puller)) == 2
+
+    send(first, :go)
+    assert_receive {:started, third}
+    assert length(Puller.jobs(puller)) <= 2
+    for task <- [second, third], do: send(task, :go)
+
+    assert :ok = Task.await(checking, :infinity)
+
+    for key <- ["task-1", "task-2", "task-3"],
+        do: assert([S.Accepted, S.Started, S.Ended] = states(ctx.source, key))
+
+    assert phase(puller) == [:done, :done, :done]
   end
 
   test "the source's cancel runs the cancel stages, and the cancelled end is reported", ctx do

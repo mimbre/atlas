@@ -101,6 +101,11 @@ defmodule AtlasRuntime.Sources.Puller do
   `accepted` that is not `recorded` within the accept deadline (30 s, §5.3 item 1) is given
   up: the attempt is cancelled and never starts.
 
+  **Bounded tasks.** At most `max_jobs` (8) lease tasks run at once, each a connection to
+  the source: a lease whose report, upload or import would start another waits for one to
+  end, then takes its step (or at the next check). An `accepted` never waits (its accept
+  deadline); nor does the import a recorded accept starts, which the slots bound already.
+
   **Self-fencing (§5.3 item 2, F2).** Every `check_interval_ms` (5 s) each live lease whose
   age (`LeaseClock`: the larger of the monotonic and the wall-clock time since its last
   renewal, so a sleep counts) has reached `lease_ttl` gets the cancel stages
@@ -112,17 +117,21 @@ defmodule AtlasRuntime.Sources.Puller do
 
   **Restart (P3).** The puller takes over the holdings the records name, each reported
   again from its attempt as above (an interrupted attempt is ended); the source decides on
-  a fresh attempt. A restart never renews a lease: each one keeps its **last real
-  renewal**, which the puller hands to the core (`Work.renewed/3`) whenever it changes and
-  reads back at its start (`Work.renewals/1`), with `lease_ttl`. So a puller that crashed
-  and restarted fences on the same schedule as before. A lease whose renewal the core does
-  not know (the core started since) is fenced conservatively: it is `unrenewed` until a
-  poll renews it, and it is fenced when a poll fails before that, or when none renewed it
-  within the accept deadline of the puller's start. A held lease whose accept the source
-  had recorded (kept with its renewal, Main's #330 round 3) is restored as accepted and
-  importing: renewed and fenced as before, and never given up for the accept deadline, how
-  long ago its poll was. It waits for the source to deliver it again, then imports it (or
-  starts it at once when its import had already set the base).
+  a fresh attempt. A lease it was done with for good is not taken over: once the source
+  recorded its `ended`, or answered it lost, it is marked in the Runtime home
+  (`AtlasRuntime.Sources.Finished`), and nothing of it is reported again, also after a
+  restart. A lease finished before that mark existed is taken over once more, within the
+  task bound, and marked by its answer. A restart never renews a lease: each one keeps its
+  **last real renewal**, which the puller hands to the core (`Work.renewed/3`) whenever it
+  changes and reads back at its start (`Work.renewals/1`), with `lease_ttl`. So a puller
+  that crashed and restarted fences on the same schedule as before. A lease whose renewal
+  the core does not know (the core started since) is fenced conservatively: it is
+  `unrenewed` until a poll renews it, and it is fenced when a poll fails before that, or
+  when none renewed it within the accept deadline of the puller's start. A held lease
+  whose accept the source had recorded (kept with its renewal, Main's #330 round 3) is
+  restored as accepted and importing: renewed and fenced as before, and never given up for
+  the accept deadline, how long ago its poll was. It waits for the source to deliver it
+  again, then imports it (or starts it at once when its import had already set the base).
 
   **Expired work never starts (round 3).** Before an attempt is released (its accept
   recorded, its import done) the lease's age is checked as the fence checks it: a lease due
@@ -145,21 +154,21 @@ defmodule AtlasRuntime.Sources.Puller do
   `LeaseClock.check_interval_ms/0`) or `:manual` (only `check_now/1`); `polling:` `:auto`
   (default) or `:manual` (only `poll_now/1`); `retry_ms:` the wait after a failed poll
   (5 s); `min_poll_ms:` the least time between two polls without news (1 s);
-  `accept_deadline_ms:` (30 s); `runtime_id:` (default the machine's name); `upload:` options
-  for `Upload.run/5`; `import:` options for `Import.base/5` (`max_base_bytes`,
-  `max_base_entries`, `timeout_ms`); `import_timeout_ms:` (default and most: the grace
-  bound, `lease_ttl` + 2 min less two check intervals); `report_timeout_ms:` (35 s);
-  `upload_timeout_ms:` (10 min); `register:` a name to register the puller under (the local
-  source's puller, which that source nudges when work is added: a `:poll` message polls at
-  once).
+  `accept_deadline_ms:` (30 s); `max_jobs:` (8); `runtime_id:` (default the machine's
+  name); `upload:` options for `Upload.run/5`; `import:` options for `Import.base/5`
+  (`max_base_bytes`, `max_base_entries`, `timeout_ms`); `import_timeout_ms:` (default and
+  most: the grace bound, `lease_ttl` + 2 min less two check intervals);
+  `report_timeout_ms:` (35 s); `upload_timeout_ms:` (10 min); `register:` a name to
+  register the puller under (the local source's puller, which that source nudges when work
+  is added: a `:poll` message polls at once).
   """
   use GenServer
   require Logger
 
   alias AtlasRuntime.Boundary.Work, as: B
   alias AtlasRuntime.{Configuration, Policy, Provenance, Upgrade, Work}
-  alias AtlasRuntime.Sources.{Capabilities, Credential, Import, LeaseClock, LeaseShape, Rights}
-  alias AtlasRuntime.Sources.{Store, Upload}
+  alias AtlasRuntime.Sources.{Capabilities, Credential, Finished, Import, LeaseClock}
+  alias AtlasRuntime.Sources.{LeaseShape, Rights, Store, Upload}
   alias AtlasRuntime.Work.Queue
 
   @accept_deadline_ms 30_000
@@ -167,6 +176,7 @@ defmodule AtlasRuntime.Sources.Puller do
   @grace_ms 120_000
   @report_timeout_ms 35_000
   @upload_timeout_ms 600_000
+  @max_jobs 8
   @active [:accepting, :importing, :released, :started]
 
   ## API
@@ -223,6 +233,7 @@ defmodule AtlasRuntime.Sources.Puller do
           retry_ms: Keyword.get(opts, :retry_ms, 5_000),
           min_poll_ms: Keyword.get(opts, :min_poll_ms, 1_000),
           accept_deadline_ms: Keyword.get(opts, :accept_deadline_ms, @accept_deadline_ms),
+          max_jobs: Keyword.get(opts, :max_jobs, @max_jobs),
           runtime_id: Keyword.get_lazy(opts, :runtime_id, fn -> Provenance.context().machine end),
           upload: Keyword.get(opts, :upload, []),
           import: Keyword.get(opts, :import, []),
@@ -241,6 +252,8 @@ defmodule AtlasRuntime.Sources.Puller do
           # ctx}; at most one per lease.
           tasks: tasks,
           jobs: %{},
+          # A lease waited for a free task (`bounded/2`): the next ended task takes the steps.
+          deferred: false,
           # The callers of poll_now/check_now waiting for the tasks of their group:
           # group => {reply, [from]}; `group` is the one new tasks join now.
           groups: %{},
@@ -293,10 +306,15 @@ defmodule AtlasRuntime.Sources.Puller do
   # Each takes its capability (`work_source` 0.7.0) back from where the puller kept it
   # (`Capabilities`), so it is presented as before the restart; none for a lease granted
   # without one.
+  #
+  # A lease marked finished (`Finished`: its `ended` recorded, or lost) is not taken over:
+  # nothing of it is reported again.
   defp adopt(name, stamps, boot) do
     home = runtime_home()
+    holdings = Work.holdings(name)
+    finished = finished(home, name, holdings)
 
-    for h <- Work.holdings(name), into: %{} do
+    for h <- holdings, not MapSet.member?(finished, h.lease_id), into: %{} do
       kept = Map.get(stamps, h.lease_id, %{stamp: :unrenewed, received: boot})
 
       phase =
@@ -321,6 +339,16 @@ defmodule AtlasRuntime.Sources.Puller do
 
       {h.lease_id, lease}
     end
+  end
+
+  # The leases of `holdings` marked finished; the marks of leases no record names any more
+  # (pruned) are removed.
+  defp finished(nil, _name, _holdings), do: MapSet.new()
+
+  defp finished(home, name, holdings) do
+    ids = Enum.map(holdings, & &1.lease_id)
+    :ok = Finished.keep(home, name, ids)
+    Finished.among(home, name, ids)
   end
 
   # Hands the last real renewal of every live lease to the core when it changed (P3).
@@ -453,17 +481,34 @@ defmodule AtlasRuntime.Sources.Puller do
 
   defp busy?(state, id), do: Enum.any?(state.jobs, fn {_ref, job} -> job.lease_id == id end)
 
+  # Starts a lease's task with `start`, unless `max_jobs` tasks run already: then the lease
+  # waits for one to end (`refill/1`), or for the next check. Each task is a connection to
+  # the source, so a restart that takes over many leases reports them a few at a time.
+  defp bounded(state, start) do
+    if map_size(state.jobs) < state.max_jobs,
+      do: start.(state),
+      else: %{state | deferred: true}
+  end
+
   # A task ended (`{:done, answer}`) or did not (`{:exit, reason}`, `:timeout` when its
-  # deadline passed): what it led to joins its own group.
+  # deadline passed): what it led to joins its own group, as do the steps of the leases
+  # that waited for a free task.
   defp finish_job(state, ref, outcome) do
     {job, jobs} = Map.pop(state.jobs, ref)
     outer = state.group
 
     %{state | jobs: jobs, group: job.group}
     |> job_done(job, outcome)
+    |> refill()
     |> Map.put(:group, outer)
     |> settle()
   end
+
+  defp refill(%{deferred: true} = state) do
+    if map_size(state.jobs) < state.max_jobs, do: steps(state), else: state
+  end
+
+  defp refill(state), do: state
 
   # Every task whose deadline has passed on the puller's clock is killed.
   defp expire_jobs(state) do
@@ -1035,16 +1080,19 @@ defmodule AtlasRuntime.Sources.Puller do
 
   # The fence and the task deadlines first: neither waits on anything a task does.
   defp check(state) do
-    state = state |> fence() |> expire_jobs()
+    state |> fence() |> expire_jobs() |> steps() |> forget_capabilities()
+  end
+
+  # Each lease's next step, from what its record shows now.
+  defp steps(state) do
     holdings = Map.new(Work.holdings(state.name), &{&1.lease_id, &1})
 
-    state =
-      state.leases
-      |> Map.keys()
-      |> Enum.sort()
-      |> Enum.reduce(state, fn id, state -> step(state, id, holdings[id]) end)
-
-    forget_capabilities(state)
+    state.leases
+    |> Map.keys()
+    |> Enum.sort()
+    |> Enum.reduce(%{state | deferred: false}, fn id, state ->
+      step(state, id, holdings[id])
+    end)
   end
 
   # The capabilities of leases the puller no longer holds live are removed from disk.
@@ -1145,7 +1193,7 @@ defmodule AtlasRuntime.Sources.Puller do
 
       # Adopted at a restart: imported once delivered again, or given up at the deadline.
       lease.phase == :importing and is_map_key(lease, :lease) ->
-        start_import(state, id)
+        bounded(state, &start_import(&1, id))
 
       lease.phase == :importing and is_map_key(lease, :waiting) ->
         if LeaseClock.age(lease.waiting, state.clock) >= import_timeout(state),
@@ -1160,10 +1208,11 @@ defmodule AtlasRuntime.Sources.Puller do
         send_accepted(state, id)
 
       lease.phase == :released and holding.ran ->
-        send_started(state, id)
+        bounded(state, &send_started(&1, id))
 
       holding.state in Queue.terminal() and holding.quiescent ->
-        upload(state, id, if(lease.phase == :started, do: 3, else: 2), holding.ran)
+        revision = if lease.phase == :started, do: 3, else: 2
+        bounded(state, &upload(&1, id, revision, holding.ran))
 
       true ->
         state
@@ -1282,13 +1331,13 @@ defmodule AtlasRuntime.Sources.Puller do
         state
 
       {_, {:ok, _}} ->
-        put_in(state.leases[id].phase, :done)
+        finish(state, id, :done)
 
       {_, {:stopped, :lease_lost}} ->
-        put_in(state.leases[id].phase, :lost)
+        finish(state, id, :lost)
 
       {_, {:stopped, _reason}} ->
-        put_in(state.leases[id].phase, :done)
+        finish(state, id, :done)
 
       {_, {:error, reason}} ->
         Logger.warning(
@@ -1309,12 +1358,26 @@ defmodule AtlasRuntime.Sources.Puller do
         )
 
         cancel_attempt(state, work_id)
-        state = put_in(state.leases[id].phase, :lost)
+        state = finish(state, id, :lost)
         drop_jobs(state, id)
 
       _ ->
         state
     end
+  end
+
+  # The lease is done with for good (its `ended` recorded, or lost): marked, so a restart
+  # does not take it over and report it again (`Finished`). A mark that cannot be written
+  # costs one more report after a restart, which the source answers as before.
+  defp finish(state, id, phase) do
+    with home when is_binary(home) <- runtime_home(),
+         {:error, why} <- Finished.put(home, state.name, id) do
+      Logger.warning(
+        "work source #{state.name}: lease #{id}: not marked finished: #{inspect(short(why))}"
+      )
+    end
+
+    put_in(state.leases[id].phase, phase)
   end
 
   # Straight to the executor (round-2 rule (2)): never through the CLI facade, whose
