@@ -40,21 +40,24 @@ defmodule Atlas.MixProject do
         ],
         # Code alone, for a process supervisor: `bin/atlas_code eval "AtlasCode.Server.run()"`
         # starts it like `mix atlas_code.server` without Mix's startup (platform/atlas_runtime/host/README.md).
-        # No runtime.exs: it belongs to the core, as for the mix task. With its ERTS: CI builds
-        # it on the Mac runner into the Runtime release (host/release.sh), so the Mac's Code
-        # launch agent needs no Erlang of its own (IS-Atlas-116, #837).
+        # No runtime.exs: it belongs to the core, as for the mix task. With the Mac's ERTS:
+        # host/release.sh builds it (on CI's Ubuntu runner) into the Runtime release with the
+        # ERTS it names in ATLAS_RUNTIME_ERTS, so the Mac's Code launch agent needs no Erlang of
+        # its own (IS-Atlas-116, #837). Unset, this machine's ERTS.
         atlas_code: [
           applications: [atlas_code: :permanent],
           runtime_config_path: false,
+          include_erts: System.get_env("ATLAS_RUNTIME_ERTS") || true,
           include_executables_for: [:unix]
         ],
-        # The Runtime service, with its ERTS, for the Runtime release (host/release.sh, #837):
+        # The Runtime service, with the Mac's ERTS as atlas_code, for the Runtime release (host/release.sh, #837):
         # `bin/atlas_runtime_service eval` runs host/service.exs, which starts the Runtime, so
         # a Mac runs it without Mix, a compile or an Erlang of its own. Its applications are
         # only loaded here; the service starts them. No runtime.exs: it is the core's.
         atlas_runtime_service: [
           applications: [atlas_runtime: :load, atlas_bus: :load, model: :load],
           runtime_config_path: false,
+          include_erts: System.get_env("ATLAS_RUNTIME_ERTS") || true,
           include_executables_for: [:unix]
         ]
       ]
