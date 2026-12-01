@@ -23,20 +23,33 @@ defmodule AtlasFlow.Dispatch do
   2. the lease is created on the task fact by a fenced change (`was` the previous
      `lease_id`): `lease_id`, `runtime`, `done_for` the holder, `granted_at`, `expires_at`
      (as granted), `attempt` n + 1, `lease_state` offered, and the lease's input (`input`,
-     `base_id`, `base_snapshot`);
+     `base_id`, `base_snapshot`), whose `result_ref` is that lease's own
+     (`Translate.attempt/2`, `refs/atlas/attempts/<task>/<n>-<random>`), as in the offered
+     work; and, for a poll that takes capabilities (its `Lease-Capabilities` header,
+     `capabilities`), the lease's capability's digest (`lease_proof`,
+     `AtlasFlow.WorkSource.Capability`), the capability itself only in the answer;
   3. the supervision is read again after the write: if it changed, the lease is written
      `lost` (`lease_end_cause` supervision) and not offered;
-  4. the lease is in the poll's answer.
+  4. the lease is in the poll's answer, with its `capability` when it has one.
 
   A task whose last lease was lost goes, like any other, only to the Runtimes of the
   supervisor of the moment: the same holder's other Runtimes, as long as the supervisor
   did not change (decision 2).
 
   **Renewals and expiry (§3.2 "Expiry fence").** `poll` renews, in memory only, the
-  holdings that are this Runtime's live leases; every other holding is `lease_lost`. A
+  holdings that are this Runtime's live leases and present the lease's capability when it
+  has one (a holding's `capability`); every other holding is `lease_lost`. A
   poll reads nothing but what its grants need: it renews, grants from the ready set
   Dispatch holds, and answers within `poll_max`, however slow Facts is (IS-Atlas-110). It
   starts no grant once half of `poll_max` has passed; the next poll takes the rest.
+
+  **Grants go to a current credential only (IS-Atlas-116).** A poll with a registered
+  credential carries its sha256 (`credential_sha256`, set by the router, never by the
+  request); each time Dispatch would grant to it, at the poll and when work comes for a poll
+  it holds open, it asks `registered` (`AtlasFlow.WorkSource.Registered.current?/3`)
+  whether that is still the Runtime's current credential. A replaced (not yet retired) or
+  revoked one, or no clear answer, is granted nothing and not held open; it still renews and
+  reports what it holds. A core-secret credential is always current.
 
   The sweep runs on its own timer (every 5 s) and on `sweep/1`, never on a poll, in
   `AtlasFlow.Dispatch.Sweep`: a process of Dispatch's own that does the sweep's reads (up
@@ -82,7 +95,9 @@ defmodule AtlasFlow.Dispatch do
 
   Options of `start_link/1`: `name` (default `AtlasFlow.Dispatch`), `model` (default the
   configured one), `clock`, `delivery` (the server fences are cast to, default
-  `AtlasFlow.Delivery`), `health` (the table each poll is noted in, `AtlasFlow.Health`), and the timing (`config :atlas_flow, :work_source`):
+  `AtlasFlow.Delivery`), `health` (the table each poll is noted in, `AtlasFlow.Health`),
+  `capability` (how a lease's capability is made from its id; default `Capability.new/0`,
+  random), and the timing (`config :atlas_flow, :work_source`):
   `lease_ttl` (900 s), `grace` (120 s), `accept_deadline` (30 s), `poll_max` (25 s),
   `poll_wait` (ms a poll with nothing to answer is held, default `poll_max`), `sweep_ms`
   (5 000) and `resync_ms` (60 000); nil for either means no timer (a test sweeps itself).
@@ -94,7 +109,7 @@ defmodule AtlasFlow.Dispatch do
   alias AtlasFlow.Dispatch.Sweep
   alias AtlasFlow.Runs.{Clock, Store}
   alias AtlasFlow.{Supervision, Talk}
-  alias AtlasFlow.WorkSource.{Leases, Translate}
+  alias AtlasFlow.WorkSource.{Capability, Leases, Translate}
 
   @endpoint "flow/dispatch"
   @live ~w(offered accepted started ended cancel_requested)
@@ -193,6 +208,8 @@ defmodule AtlasFlow.Dispatch do
       parked: %{},
       polls: %{},
       health: Keyword.get(opts, :health, AtlasFlow.Health),
+      registered: Keyword.get(opts, :registered, AtlasFlow.WorkSource.Registered),
+      capability: Keyword.get(opts, :capability, fn _lease_id -> Capability.new() end),
       booted: false,
       sweeper: sweeper,
       sweep: nil,
@@ -214,32 +231,8 @@ defmodule AtlasFlow.Dispatch do
   def handle_call({:poll, {runtime_id, holder} = client, input}, from, state)
       when is_binary(runtime_id) and is_binary(holder) do
     case poll_input(input, runtime_id) do
-      {:ok, offer, holdings} ->
-        # No sweep here (IS-Atlas-110): it runs on its own, in `Sweep`.
-        budget = budget(state)
-        state = put_in(state.polls[runtime_id], now(state))
-        # Each Runtime's last poll and what it said of the Runtime, for Control's health
-        # and machines pages; never waits.
-        AtlasFlow.Health.polled(
-          runtime_id,
-          state.polls[runtime_id],
-          about(input, state),
-          state.health
-        )
-
-        state = late_accepts(state, runtime_id, holdings, budget)
-        {renewed, lost, state} = renew(state, runtime_id, holdings)
-        cancel = for id <- renewed, state.leases[id].cancel, do: id
-        {leases, state} = grant_offer(state, client, offer, budget)
-        note_queue(state)
-
-        answer = %{leases: leases, cancel: cancel, lease_lost: lost, timing: timing(state)}
-
-        if leases == [] and cancel == [] and state.wait > 0 and offer != %{} do
-          {:noreply, park(state, runtime_id, from, client, offer, answer)}
-        else
-          {:reply, {:polled, answer}, state}
-        end
+      {:ok, offer, holdings, capable} ->
+        answer_poll(state, from, {client, capable}, input, offer, holdings)
 
       :error ->
         {:reply, {:rejected, :invalid}, state}
@@ -349,6 +342,43 @@ defmodule AtlasFlow.Dispatch do
 
   ## Polls
 
+  # No sweep here (IS-Atlas-110): it runs on its own, in `Sweep`. `grantee` is the poll's
+  # `{client, capable}` (`capable`: it takes capabilities); `holdings` its
+  # `{lease_id, capability}`s.
+  defp answer_poll(state, from, grantee, input, offer, holdings) do
+    {{runtime_id, _holder}, _capable} = grantee
+    budget = budget(state)
+    state = put_in(state.polls[runtime_id], now(state))
+    # Each Runtime's last poll and what it said of the Runtime, for Control's health and
+    # machines pages; never waits.
+    AtlasFlow.Health.polled(
+      runtime_id,
+      state.polls[runtime_id],
+      about(input, state),
+      state.health
+    )
+
+    state = late_accepts(state, runtime_id, Enum.map(holdings, &elem(&1, 0)), budget)
+    {renewed, lost, state} = renew(state, runtime_id, holdings)
+    cancel = for id <- renewed, state.leases[id].cancel, do: id
+    # A replaced (not yet retired) or revoked registered credential settles what it holds and
+    # is granted nothing, nor held open for work.
+    credential = input["credential_sha256"]
+    offer = if current?(state, runtime_id, credential), do: offer, else: %{}
+    {leases, state} = grant_offer(state, grantee, offer, budget, credential)
+    note_queue(state)
+
+    answer = %{leases: leases, cancel: cancel, lease_lost: lost, timing: timing(state)}
+
+    if leases == [] and cancel == [] and state.wait > 0 and offer != %{} do
+      {:noreply, park(state, runtime_id, from, {grantee, credential}, offer, answer)}
+    else
+      {:reply, {:polled, answer}, state}
+    end
+  end
+
+  # The offer, the holdings as `{lease_id, capability}` (nil when a holding presents none) and
+  # whether the poll takes capabilities (its `Lease-Capabilities` header, `capabilities`).
   defp poll_input(input, runtime_id) do
     input = Translate.normal(input)
 
@@ -358,7 +388,8 @@ defmodule AtlasFlow.Dispatch do
          true <- Enum.all?(offer, fn {p, n} -> is_binary(p) and is_integer(n) and n >= 0 end),
          holdings when is_list(holdings) <- input["holdings"],
          true <- Enum.all?(holdings, &is_binary((&1 || %{})["lease_id"])) do
-      {:ok, offer, Enum.map(holdings, & &1["lease_id"])}
+      held = Enum.map(holdings, &{&1["lease_id"], &1["capability"]})
+      {:ok, offer, held, input["capabilities"] in [true, "true"]}
     else
       _ -> :error
     end
@@ -408,27 +439,33 @@ defmodule AtlasFlow.Dispatch do
     state
   end
 
-  # Holdings this Runtime holds a live lease of are renewed; every other is lost to it, once
-  # Dispatch has read the leases (before that, an unknown holding is neither).
+  # Holdings (`{lease_id, capability}`) this Runtime holds a live lease of, with its
+  # capability when it has one, are renewed; every other is lost to it, once Dispatch has
+  # read the leases (before that, an unknown holding is neither).
   defp renew(state, runtime_id, holdings) do
     expires = DateTime.add(now(state), state.ttl, :second)
 
     {renewed, lost, leases} =
-      Enum.reduce(holdings, {[], [], state.leases}, fn id, {ok, lost, leases} ->
-        case leases[id] do
-          %{runtime: ^runtime_id, state: s} = lease when s != :expired ->
-            {[id | ok], lost, Map.put(leases, id, %{lease | expires_at: expires})}
-
-          nil when not state.booted ->
-            {ok, lost, leases}
-
-          _ ->
-            {ok, [id | lost], leases}
+      Enum.reduce(holdings, {[], [], state.leases}, fn {id, capability}, {ok, lost, leases} ->
+        case renewal(state, leases[id], runtime_id, capability) do
+          :renewed -> {[id | ok], lost, put_in(leases[id].expires_at, expires)}
+          :unknown -> {ok, lost, leases}
+          :lost -> {ok, [id | lost], leases}
         end
       end)
 
     {Enum.reverse(renewed), Enum.reverse(lost), %{state | leases: leases}}
   end
+
+  # A holding of `lease` (nil: none Dispatch knows) presenting `capability`.
+  defp renewal(state, nil, _runtime_id, _capability),
+    do: if(state.booted, do: :lost, else: :unknown)
+
+  defp renewal(_state, %{runtime: runtime_id, state: s} = lease, runtime_id, capability)
+       when s != :expired,
+       do: if(Capability.admits?(lease.proof, capability), do: :renewed, else: :lost)
+
+  defp renewal(_state, _lease, _runtime_id, _capability), do: :lost
 
   # This Runtime's own holdings still offered past the accept deadline are fenced here, as
   # the sweep would (`lost`, `late_accept`), so the poll answers them lost and grants their
@@ -473,8 +510,9 @@ defmodule AtlasFlow.Dispatch do
     end
   end
 
-  # One open poll per Runtime: a newer one answers the one held before it, empty.
-  defp park(state, runtime_id, from, client, offer, answer) do
+  # One open poll per Runtime: a newer one answers the one held before it, empty. `grantee`
+  # is `{client, capable}`.
+  defp park(state, runtime_id, from, grantee, offer, answer) do
     state =
       case state.parked[runtime_id] do
         %{from: earlier} = parked ->
@@ -487,7 +525,17 @@ defmodule AtlasFlow.Dispatch do
 
     ref = make_ref()
     Clock.schedule(state.clock, self(), {:poll_max, runtime_id, ref}, state.wait)
-    entry = %{from: from, client: client, offer: offer, answer: answer, ref: ref}
+    {grantee, credential} = grantee
+
+    entry = %{
+      from: from,
+      grantee: grantee,
+      credential: credential,
+      offer: offer,
+      answer: answer,
+      ref: ref
+    }
+
     put_in(state.parked[runtime_id], entry)
   end
 
@@ -497,7 +545,10 @@ defmodule AtlasFlow.Dispatch do
 
     state =
       Enum.reduce(state.parked, state, fn {runtime_id, parked}, state ->
-        case grant_offer(state, parked.client, parked.offer, budget) do
+        # Checked again now: the credential may have been replaced or revoked since the poll.
+        offer = if current?(state, runtime_id, parked.credential), do: parked.offer, else: %{}
+
+        case grant_offer(state, parked.grantee, offer, budget, parked.credential) do
           {[], state} ->
             state
 
@@ -518,30 +569,74 @@ defmodule AtlasFlow.Dispatch do
   # offers every profile its total), never their sum. Tasks are granted oldest first among
   # the profiles that still have a slot, until the poll's slots are taken.
   # Each grant reads and writes Facts; none is started once `budget` (monotonic ms) passed.
-  defp grant_offer(state, client, offer, budget) do
-    slots = offer |> Map.values() |> Enum.max(fn -> 0 end)
-    grant_slots(state, client, offer, slots, [], budget)
+  # Whether a poll's registered credential (`sha`, nil for the core secret's) is its Runtime's
+  # current one now; anything but a clear yes grants nothing.
+  defp current?(_state, _runtime_id, nil), do: true
+
+  defp current?(state, runtime_id, sha) do
+    state.registered.current?(runtime_id, sha) == true
+  rescue
+    _ -> false
+  catch
+    _, _ -> false
   end
 
-  defp grant_slots(state, _client, _offer, 0, leases, _budget), do: {leases, state}
+  # `grantee` is `{client, capable}`: each lease has a capability when the poll takes them.
+  # `credential`: the poll's registered credential (nil for the core secret's), checked again
+  # after each lease is written and once more before the batch is disclosed: one replaced or
+  # revoked meanwhile gets every lease of the batch ended `lost` (none disclosed).
+  defp grant_offer(state, grantee, offer, budget, credential) do
+    slots = offer |> Map.values() |> Enum.max(fn -> 0 end)
+    {{runtime_id, _holder}, _capable} = grantee
+    {leases, state} = grant_slots(state, {grantee, credential}, offer, slots, [], budget)
+    disclose(state, runtime_id, credential, leases)
+  end
 
-  defp grant_slots(state, client, offer, slots, leases, budget) do
+  defp disclose(state, _runtime_id, _credential, []), do: {[], state}
+
+  defp disclose(state, runtime_id, credential, leases) do
+    if current?(state, runtime_id, credential),
+      do: {leases, state},
+      else: {[], undisclosed(state, leases)}
+  end
+
+  defp grant_slots(state, _grantee, _offer, 0, leases, _budget), do: {leases, state}
+
+  defp grant_slots(state, {grantee, credential} = poll, offer, slots, leases, budget) do
     open = for {profile, free} <- offer, free > 0, into: MapSet.new(), do: profile
+    {{runtime_id, _holder}, _capable} = grantee
 
-    case grant_one(state, client, open, budget) do
+    case grant_one(state, grantee, open, budget) do
       {nil, state} ->
         {leases, state}
 
       {{profile, lease}, state} ->
-        offer = Map.update!(offer, profile, &(&1 - 1))
-        grant_slots(state, client, offer, slots - 1, leases ++ [lease], budget)
+        if current?(state, runtime_id, credential) do
+          offer = Map.update!(offer, profile, &(&1 - 1))
+          grant_slots(state, poll, offer, slots - 1, leases ++ [lease], budget)
+        else
+          {[], undisclosed(state, leases ++ [lease])}
+        end
     end
+  end
+
+  # Leases written for a credential no longer current: ended `lost`, never disclosed. One
+  # Facts does not take that now the accept deadline ends (the sweep).
+  defp undisclosed(state, leases) do
+    Enum.reduce(leases, state, fn %{lease_id: id}, state ->
+      task_key = state.leases[id].task_key
+
+      case end_lease(state, task_key, id, ["offered"], "lost", "credential_replaced") do
+        :ended -> drop(state, id)
+        _ -> state
+      end
+    end)
   end
 
   # Half of poll_max: what a poll may spend on its grants, so it answers within poll_max.
   defp budget(state), do: System.monotonic_time(:millisecond) + div(state.poll_max * 1000, 2)
 
-  defp grant_one(state, client, profiles, budget) do
+  defp grant_one(state, grantee, profiles, budget) do
     # A task Dispatch holds a lease of is not read again for a grant (IS-Atlas-110: on a
     # slow Facts each read takes up to 6 s). An expired lease holds its task until it is
     # lost; a live one until another writer changed its task fact (a hint: it may have
@@ -565,7 +660,7 @@ defmodule AtlasFlow.Dispatch do
         {:halt, {nil, state}}
       else
         with {:free, state} <- refresh(state, entry.key),
-             {:ok, wire, state} <- grant(state, entry, client) do
+             {:ok, wire, state} <- grant(state, entry, grantee) do
           {:halt, {{entry.intent["work"]["profile"], wire}, state}}
         else
           {:held, state} -> {:cont, {nil, state}}
@@ -603,10 +698,10 @@ defmodule AtlasFlow.Dispatch do
     end
   end
 
-  defp grant(state, %{subject: {kind, key}} = entry, {runtime_id, holder}) do
+  defp grant(state, %{subject: {kind, key}} = entry, {{runtime_id, holder}, capable}) do
     with {:supervised, ^holder, _run} <- Supervision.of(state.runner, kind, key),
-         {:granted, lease_id, values} <-
-           Leases.update(entry.key, &lease(&1, entry, runtime_id, holder, state)),
+         {:granted, lease_id, values, capability} <-
+           Leases.update(entry.key, &lease(&1, entry, {runtime_id, holder, capable}, state)),
          :ok <- still_supervised(state, entry, holder, lease_id) do
       lease = %{
         lease_id: lease_id,
@@ -618,14 +713,17 @@ defmodule AtlasFlow.Dispatch do
         expires_at: DateTime.add(now(state), state.ttl, :second),
         state: :offered,
         cancel: false,
-        restart: false
+        restart: false,
+        proof: values["lease_proof"]
       }
 
       wire = %{
         lease_id: lease_id,
         expires_at: values["expires_at"],
-        work: Translate.offered_work(entry.intent)
+        work: Translate.offered_work(Translate.attempt(entry.intent, lease_id))
       }
+
+      wire = if capability, do: Map.put(wire, :capability, capability), else: wire
 
       superseded = for {id, l} <- state.leases, l.task_key == entry.key, do: id
       leases = state.leases |> Map.drop(superseded) |> Map.put(lease_id, lease)
@@ -636,10 +734,13 @@ defmodule AtlasFlow.Dispatch do
   end
 
   # The lease, as a fenced change of the task fact; nil when the task is not to be leased.
-  defp lease(fact, entry, runtime_id, holder, state) do
+  # For a poll that takes capabilities (`capable`), its capability, whose digest the fact
+  # keeps (`lease_proof`); any lease clears the one of the attempt before.
+  defp lease(fact, entry, {runtime_id, holder, capable}, state) do
     if grantable?(fact, entry.intent) do
       attempt = (Leases.value(fact, "attempt") || 0) + 1
       lease_id = Leases.new_id(entry.key, attempt)
+      capability = if capable, do: state.capability.(lease_id)
       now = now(state)
 
       values = %{
@@ -650,12 +751,15 @@ defmodule AtlasFlow.Dispatch do
         "attempt" => attempt,
         "lease_state" => "offered",
         "lease_end_cause" => nil,
-        "input" => Translate.lease_input(entry.intent),
+        "input" => Translate.lease_input(Translate.attempt(entry.intent, lease_id)),
+        # Delivery names this lease's result ref at its `ended`; none before.
+        "result_ref" => nil,
         "base_id" => entry.intent["work"]["input"]["base"]["base_id"],
-        "base_snapshot" => entry.intent["base_snapshot"]
+        "base_snapshot" => entry.intent["base_snapshot"],
+        "lease_proof" => capability && Capability.digest(capability)
       }
 
-      {:write, values, %{@done_for => [holder]}, {:granted, lease_id, values}}
+      {:write, values, %{@done_for => [holder]}, {:granted, lease_id, values, capability}}
     else
       {:reply, :skip}
     end
@@ -857,7 +961,8 @@ defmodule AtlasFlow.Dispatch do
                _ -> :live
              end,
            cancel: lease_state == "cancel_requested",
-           restart: lease_state in ~w(offered accepted started)
+           restart: lease_state in ~w(offered accepted started),
+           proof: Leases.value(fact, "lease_proof")
          }}
       end
 

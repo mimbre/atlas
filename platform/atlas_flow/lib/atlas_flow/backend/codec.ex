@@ -111,7 +111,7 @@ defmodule AtlasFlow.Backend.Codec do
 
   defp lease(lease) do
     lease = Translate.normal(lease)
-    Map.take(lease, ~w(lease_id expires_at work))
+    Map.take(lease, ~w(lease_id expires_at work capability))
   end
 
   defp recorded(recorded) do

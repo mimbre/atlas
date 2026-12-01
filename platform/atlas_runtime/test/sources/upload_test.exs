@@ -157,6 +157,37 @@ defmodule AtlasRuntime.Sources.UploadTest do
       System.cmd("git", ["rev-parse", "refs/atlas/results/TK-1^", ref <> "^"], cd: url)
 
     assert [same, same] = String.split(parent)
+
+    # Dated by its attempt (IS-Atlas-116): a repeat makes the same commit, so Code, which
+    # lets a result ref be created once only, is sent nothing new.
+    rev = fn -> System.cmd("git", ["rev-parse", "refs/atlas/results/TK-1"], cd: url) end
+    {pushed, 0} = rev.()
+
+    {dates, 0} =
+      System.cmd("git", ["show", "-s", "--format=%at %ct", String.trim(pushed)], cd: url)
+
+    ended = DateTime.to_unix(hd(work.attempts).timestamps.ended_at)
+    assert String.split(dates) == [to_string(ended), to_string(ended)]
+
+    assert {:ok, %{uploaded: []}} =
+             Upload.run(@source_client, {FakeSource, fake}, @lease, work.work_id, git: git)
+
+    assert rev.() == {pushed, 0}
+
+    # Without the lease's capability its ended names no commit; with it, the one pushed.
+    assert Enum.all?(
+             FakeSource.reports(fake),
+             &(&1.result_commit == nil and &1.capability == nil)
+           )
+
+    assert {:ok, %{uploaded: []}} =
+             Upload.run(@source_client, {FakeSource, fake}, @lease, work.work_id,
+               git: git,
+               capability: "cap-1"
+             )
+
+    assert %{capability: "cap-1", result_commit: commit} = List.last(FakeSource.reports(fake))
+    assert commit == String.trim(pushed)
   end
 
   test "no Runtime home path in the report sent, whatever the caller's rights",

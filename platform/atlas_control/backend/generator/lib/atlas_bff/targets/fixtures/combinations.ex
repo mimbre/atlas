@@ -1,4 +1,4 @@
-defmodule AtlasBFF.Targets.FixtureCombinations do
+defmodule AtlasBFF.Targets.Fixtures.Combinations do
   @moduledoc """
   Lazy Cartesian combinations of the schema's field presence and finite representative
   values, including independently varied nested models and collection members. Lists and
@@ -6,7 +6,7 @@ defmodule AtlasBFF.Targets.FixtureCombinations do
   be requested again at a larger depth. No semantic domains are inferred from strings.
   """
 
-  alias AtlasBFF.Targets.FixtureVariants
+  alias AtlasBFF.Targets.Fixtures.Variants, as: FixtureVariants
 
   @doc """
   Stream block, markup, or model specimens from a schema. `max_depth` bounds nested model
@@ -43,16 +43,21 @@ defmodule AtlasBFF.Targets.FixtureCombinations do
 
   defp objects(fields, models, depth) do
     Enum.reduce(Enum.reverse(fields), [%{}], fn field, prior ->
-      Stream.flat_map(prior, fn object ->
-        values = values(field, models, depth)
-        choices = if field.required, do: values, else: Stream.concat([[:absent], values])
-
-        Stream.map(choices, fn
-          :absent -> object
-          value -> Map.put(object, to_string(field.name), value)
-        end)
-      end)
+      Stream.flat_map(prior, &object_choices(&1, field, models, depth))
     end)
+  end
+
+  defp object_choices(object, field, models, depth) do
+    choices(field, models, depth)
+    |> Stream.map(fn
+      :absent -> object
+      value -> Map.put(object, to_string(field.name), value)
+    end)
+  end
+
+  defp choices(field, models, depth) do
+    values = values(field, models, depth)
+    if field.required, do: values, else: Stream.concat([[:absent], values])
   end
 
   defp values(%{type: {:list, inner}} = field, models, depth) do

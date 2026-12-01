@@ -230,6 +230,19 @@ defmodule Model.OpenForYouTest do
 
     assert [{:pick_up, "issue", "IS-Atlas-01", _}] =
              actions(render({:item, "issue", "IS-Atlas-01"}, m))
+
+    # Clearing Order makes a proposed issue independent of the numbered work.
+    put("issue", %{
+      "op" => "change",
+      "key" => "IS-Atlas-02",
+      "values" => %{"order" => ""},
+      "by" => "ada"
+    })
+
+    assert open.() == [path.("IS-Atlas-01"), path.("IS-Atlas-02"), path.("IS-Atlas-03")]
+
+    assert [{:pick_up, "issue", "IS-Atlas-02", _}] =
+             actions(render({:item, "issue", "IS-Atlas-02"}, m))
   end
 
   # Until `done?` holds, read again on each hint of `kind` (a write Facts stored); never

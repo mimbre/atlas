@@ -304,7 +304,7 @@ defmodule AtlasBus.LinkTest do
     :ok = AtlasBus.attach(name)
     socket = connect(port)
     assert recv(socket)["op"] == "welcome"
-    state = %{socket: socket, settings: %{"machine" => "laptop"}}
+    state = %{socket: {:gen_tcp, socket}, settings: %{"machine" => "laptop"}}
 
     request = %{
       Envelope.new("request", "runtime.output")
@@ -538,7 +538,9 @@ defmodule AtlasBus.LinkTest do
       names: %{}
     }
 
-    assert {:noreply, %{socket: socket} = connected} = Link.Client.handle_info(:connect, state)
+    assert {:noreply, %{socket: {:gen_tcp, socket}} = connected} =
+             Link.Client.handle_info(:connect, state)
+
     read = %{Envelope.new("read", "parcel") | sender: name}
     assert {:noreply, ^connected} = Link.Client.handle_cast({:send, read, %{}}, connected)
 

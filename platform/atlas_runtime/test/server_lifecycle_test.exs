@@ -279,8 +279,42 @@ defmodule AtlasRuntime.ServerLifecycleTest do
              "host" => "127.0.0.1",
              "port" => 4100,
              "machine" => "box",
-             "token" => "secret-link-token"
+             "token" => "secret-link-token",
+             "tls" => false
            }
+
+    # Off this machine only over TLS, verified by the system's CAs or a PEM file in the home.
+    remote = %{good | "host" => "atlas-prod.example.ts.net"}
+    write.(remote)
+    assert_raise RuntimeError, ~r/goes elsewhere only over TLS/, fn -> Lifecycle.load!(dir) end
+    write.(Map.put(remote, "tls", true))
+    config = Lifecycle.load!(dir)
+    assert %{"tls" => true, "host" => "atlas-prod.example.ts.net"} = Lifecycle.link(config)
+    refute Map.has_key?(Lifecycle.link(config), "cacerts")
+
+    %{cacerts: [der | _]} =
+      Map.new(:public_key.pkix_test_data(%{root: [], peer: []}) |> Keyword.take([:cacerts]))
+
+    File.write!(
+      Path.join(dir, "ca.pem"),
+      :public_key.pem_encode([{:Certificate, der, :not_encrypted}])
+    )
+
+    File.write!(Path.join(dir, "not.pem"), "no certificate here")
+    write.(Map.merge(remote, %{"tls" => true, "ca_file" => "ca.pem"}))
+    assert %{"cacerts" => [^der]} = Lifecycle.link(Lifecycle.load!(dir))
+
+    for {change, why} <- [
+          {%{"tls" => true, "ca_file" => "../ca.pem"},
+           "ca_file must name a file in the Runtime home"},
+          {%{"tls" => true, "ca_file" => "not.pem"}, "ca_file holds no certificate"},
+          {%{"tls" => "yes"}, "tls must be true or false"},
+          {%{"host" => "127.0.0.1", "ca_file" => "ca.pem"}, "ca_file goes only with tls"}
+        ] do
+      write.(Map.merge(remote, change))
+      error = assert_raise RuntimeError, fn -> Lifecycle.load!(dir) end
+      assert error.message =~ why
+    end
 
     write.(%{good | "token_file" => token})
     assert Lifecycle.load!(dir).token == "secret-link-token"
@@ -290,12 +324,16 @@ defmodule AtlasRuntime.ServerLifecycleTest do
     File.chmod!(outside, 0o600)
     on_exit(fn -> File.rm(outside) end)
     File.ln_s!(outside, Path.join(dir, "linked.token"))
+    File.mkdir_p!(Path.join(dir, "notes"))
+    File.cp!(token, Path.join(dir, "notes/anything.txt"))
+    File.chmod!(Path.join(dir, "notes/anything.txt"), 0o600)
 
+    # The home keeps only server.token (a Mac installed before), no other file of it.
     for {change, why} <- [
           {%{"token_file" => outside}, "inside the Runtime home"},
           {%{"token_file" => "../x"}, "inside the Runtime home"},
-          {%{"token_file" => "linked.token"}, "no symbolic link"},
-          {%{"token_file" => "missing.token"}, "cannot read token_file"},
+          {%{"token_file" => "linked.token"}, "as server.token"},
+          {%{"token_file" => "notes/anything.txt"}, "as server.token"},
           {%{"machine" => "this machine"}, "machine must be an explicit name"},
           {%{"workers" => []}, "workers must be"},
           {%{"workers" => ["alpha", "alpha"]}, "workers must be"},
@@ -308,6 +346,43 @@ defmodule AtlasRuntime.ServerLifecycleTest do
       assert error.message =~ why
       refute error.message =~ "secret-link-token"
     end
+
+    write.(good)
+    File.rm!(token)
+    File.ln_s!(outside, token)
+    assert_raise RuntimeError, ~r/no symbolic link/, fn -> Lifecycle.load!(dir) end
+    File.rm!(token)
+    assert_raise RuntimeError, ~r/cannot read token_file/, fn -> Lifecycle.load!(dir) end
+    File.write!(token, "secret-link-token\n")
+    File.chmod!(token, 0o600)
+
+    # Or in the credential root every worker profile denies, by its absolute path.
+    root = Path.join(System.tmp_dir!(), "asl-root-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(root)
+    on_exit(fn -> File.rm_rf(root) end)
+    File.chmod!(root, 0o700)
+    Application.put_env(:atlas_runtime, :credential_root, root)
+    on_exit(fn -> Application.delete_env(:atlas_runtime, :credential_root) end)
+    rooted = Path.join(root, "bus.token")
+    File.write!(rooted, "rooted-link-token")
+    File.chmod!(rooted, 0o600)
+    write.(%{good | "token_file" => rooted})
+    assert Lifecycle.load!(dir).token == "rooted-link-token"
+    File.ln_s!(outside, Path.join(root, "linked.token"))
+
+    for {file, why} <- [
+          {Path.join(root, "linked.token"), "no symbolic link"},
+          {Path.join(root, "../outside.token"), "as server.token, or inside #{root}"},
+          {outside, "as server.token, or inside #{root}"}
+        ] do
+      write.(%{good | "token_file" => file})
+      error = assert_raise RuntimeError, fn -> Lifecycle.load!(dir) end
+      assert error.message =~ why
+    end
+
+    File.chmod!(rooted, 0o644)
+    write.(%{good | "token_file" => rooted})
+    assert_raise RuntimeError, ~r/readable by its owner only/, fn -> Lifecycle.load!(dir) end
 
     File.chmod!(token, 0o640)
     write.(good)

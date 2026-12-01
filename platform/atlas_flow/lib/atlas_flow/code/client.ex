@@ -5,7 +5,7 @@ defmodule AtlasFlow.Code.Client do
   **Bases** (`AtlasFlow.Bases`; decision D41: a Runtime never talks to Code): resolve a
   reference of a repository to a revision, snapshot that revision, read the snapshot's
   manifest and stream one of its blobs. That is all Flow asks: a result goes to Code over
-  Git (`refs/atlas/results/<task>`), and Code publishes it as an effect Flow sends over the
+  Git (its lease's result ref), and Code publishes it as an effect Flow sends over the
   Bus, never as a change Flow uploads.
 
   A client is `{module, context}`; `module` implements this behaviour and gets `context`

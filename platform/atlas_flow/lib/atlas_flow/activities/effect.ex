@@ -18,9 +18,10 @@ defmodule AtlasFlow.Activities.Effect do
 
   A publication (`publish`) hands the run's latest task result to the service: its spec's
   `input` names the repository and base (`%{"repository", "base"}`, as a task's does), and
-  the frozen request's `input` adds `result`, the ref its result commit was pushed to
-  (`AtlasFlow.WorkSource.Translate.result_ref/1`), of its latest task that is no review
-  (`Translate.latest_result/1`). Flow names the result by that ref only, never by a commit.
+  the frozen request's `input` adds `result`, the ref its result commit was pushed to, of
+  its latest task that is no review (`Translate.latest_result_ref/1`: the ref its task fact
+  named when that lease's `ended` was recorded, that attempt's own). Flow names the result
+  by that ref only, never by a commit.
   When a review ran, `review` adds the latest review's task, verdict and findings, as the
   run keeps them; when the result is a fix's, `fix` adds its task and answer. It has no
   target, and is not ready while the run has no task. A spec's `input` may also name a
@@ -46,6 +47,7 @@ defmodule AtlasFlow.Activities.Effect do
   it is frozen, only the service's answer does.
   """
   alias AtlasBus.{Digest, SubjectFingerprint}
+  alias AtlasFlow.WorkSource.Translate
 
   @operations ~w(create update integrate publish)
   @endpoint "flow/effects"
@@ -173,7 +175,7 @@ defmodule AtlasFlow.Activities.Effect do
 
   # The run's latest result, which a publication hands over.
   defp latest_task(run),
-    do: AtlasFlow.WorkSource.Translate.latest_result(get_in(run, ["pending", "tasks"]) || [])
+    do: Translate.latest_result(get_in(run, ["pending", "tasks"]) || [])
 
   defp onto(spec), do: spec["input"]["onto"]
 
@@ -183,7 +185,7 @@ defmodule AtlasFlow.Activities.Effect do
     latest = Enum.find(tasks, &(&1["key"] == key)) || %{}
 
     review =
-      with %{} = t <- AtlasFlow.WorkSource.Translate.latest_review(tasks),
+      with %{} = t <- Translate.latest_review(tasks),
            do: Map.take(t, ["verdict", "findings"]) |> Map.put("task", t["key"])
 
     fix =
@@ -192,7 +194,7 @@ defmodule AtlasFlow.Activities.Effect do
 
     spec["input"]
     |> Map.take(["repository", "base"])
-    |> Map.put("result", AtlasFlow.WorkSource.Translate.result_ref(key))
+    |> Map.put("result", Translate.latest_result_ref(tasks))
     |> then(&if(review, do: Map.put(&1, "review", review), else: &1))
     |> then(&if(fix, do: Map.put(&1, "fix", fix), else: &1))
     |> then(&if(onto(spec), do: Map.put(&1, "pull", values[onto(spec)]), else: &1))

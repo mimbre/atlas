@@ -523,11 +523,10 @@ defmodule AtlasRuntime.Test.FakeSourceTarget do
         InBeamTarget.get_blob(ref, lease_id, sha256)
       end)
 
+  # Recorded as `:upload` (Upload's report, before the target maps it onto the contract).
   @impl AtlasRuntime.Sources.Upload
-  def report(ref, report) do
-    FakeWorkSource.use(ref.source)
-    InBeamTarget.report(ref, report)
-  end
+  def report(ref, report),
+    do: hooked(ref, :upload, report, fn -> InBeamTarget.report(ref, report) end)
 
   defp hooked(%{source: source, hooks: hooks}, call, input, real) do
     FakeWorkSource.use(source)

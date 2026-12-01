@@ -15,7 +15,7 @@ defmodule AtlasFlow.WorkSource do
   `poll` goes to `AtlasFlow.Dispatch`, the only granter; `report` to `AtlasFlow.Delivery`.
   `get_blob` streams, in the caller's process, a blob of the lease's base that Delivery
   scoped, from Code through `AtlasFlow.Bases`. A result never comes back as blobs: it
-  travels over Git (`refs/atlas/results/<task>`), so there is no `put_blob` (IS-Atlas-100).
+  travels over Git (its lease's result ref), so there is no `put_blob` (IS-Atlas-100).
 
   `get_blob` has no `lease_lost`: a fenced lease, another Runtime's lease and a name the
   lease's input does not name all answer `not_found` (rev 4, R1).

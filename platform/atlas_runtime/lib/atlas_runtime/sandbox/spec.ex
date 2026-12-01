@@ -38,8 +38,15 @@ defmodule AtlasRuntime.Sandbox.Spec do
   # The private temp in spec paths (render.TemporaryToken): decided before the helper creates it.
   @temporary "$TEMPORARY"
 
+  # The Runtime install's configuration directory and the default Runtime home, relative to the
+  # user home (credentialRoot, defaultRuntimeHome, codex.go), and the install's machine.json, whose
+  # runtime_home is the registered home (registeredRuntimeHome).
+  @credential_root ".config/atlas-runtime"
+  @default_home ".local/state/atlas-runtime"
+  @machine @credential_root <> "/machine.json"
+
   # The user's known credential and control locations, relative to the user home
-  # (credentialPaths, codex.go:283-284).
+  # (credentialPaths, codex.go).
   @credential_paths [
     ".codex",
     ".config/gh",
@@ -52,7 +59,8 @@ defmodule AtlasRuntime.Sandbox.Spec do
     ".netrc",
     ".claude",
     ".claude.json",
-    ".local/state/atlas-runtime",
+    @default_home,
+    @credential_root,
     ".gitconfig",
     ".erlang.cookie"
   ]
@@ -131,7 +139,8 @@ defmodule AtlasRuntime.Sandbox.Spec do
           profile == "materialized-folder" and is_binary(root) and home != "",
           do: [%{"home" => home, "root" => root}],
           else: []
-        )
+        ),
+      "machine" => @machine
     }
   end
 
@@ -272,8 +281,9 @@ defmodule AtlasRuntime.Sandbox.Spec do
       else: spec
   end
 
-  # sandboxArguments (codex.go:89-106): the mode's built-in, the Runtime home and the Code
-  # token denied, no network; a workspace below the home keeps the mode's access to it.
+  # sandboxArguments (codex.go:89-106): the mode's built-in, the Runtime home, the Code token
+  # and the credential entries denied, no network; a workspace below the home keeps the mode's
+  # access to it.
   defp plain_codex(request, home, facts) do
     {base, name, access} =
       if request["sandbox"] == "workspace-write",
@@ -282,12 +292,14 @@ defmodule AtlasRuntime.Sandbox.Spec do
 
     workspace = resolved!(facts, text(request["workspace"]))
     denied = runtime_entries(home, workspace, facts)
+    denied = denied ++ credential_entries(home, [workspace], facts)
     denied = if within?(home, workspace), do: [[workspace, access] | denied], else: denied
     {codex(name, base, denied, network_none(), false, ""), workspace, []}
   end
 
   # repositoryArguments (codex.go:63-83): write the repository and its .git, read .agents,
-  # .codex and .aws, deny the Runtime home and the Code token (repositoryRuntimeEntries).
+  # .codex and .aws, deny the Runtime home and the Code token (repositoryRuntimeEntries) and
+  # the credential entries.
   defp repository_codex(scope, home, facts) do
     root =
       case scope["root"] do
@@ -303,7 +315,9 @@ defmodule AtlasRuntime.Sandbox.Spec do
       [clean(Path.join(root, ".aws")), "read"]
     ]
 
-    denied = repository_runtime_entries(home, root, facts)
+    denied =
+      repository_runtime_entries(home, root, facts) ++ credential_entries(home, [root], facts)
+
     names = if within?(home, root), do: HomeLayout.managed_denied(), else: []
 
     codex =
@@ -621,19 +635,59 @@ defmodule AtlasRuntime.Sandbox.Spec do
 
   defp code_json_refusal, do: "Runtime code.json must name an absolute token_file"
 
-  # deniedEntries (codex.go:491-512): the token entries, the credential paths plus extra
-  # (relative to user) and CODEX_HOME, resolved.
+  # deniedEntries (codex.go): the token entries, the credential paths plus extra (relative to
+  # user), CODEX_HOME and the registered Runtime home, resolved.
   defp denied_entries(home, _user, extra, writable, facts) do
     token = token_entries(home, writable, facts)
     credentials = Enum.map(@credential_paths, &user_name!(facts, "credential", &1))
     extras = Enum.map(extra, &user_name!(facts, "setup", &1))
-    token ++ Enum.map(credentials ++ extras ++ codex_home(facts), &[&1, "none"])
+    registered = List.wrap(registered_home(facts))
+    token ++ Enum.map(credentials ++ extras ++ codex_home(facts) ++ registered, &[&1, "none"])
   end
 
   defp codex_home(facts) do
     case facts["env_paths"]["CODEX_HOME"] do
       nil -> []
       fact -> [resolution!(fact)]
+    end
+  end
+
+  # registeredRuntimeHome (codex.go): the runtime_home the install registers in its machine.json,
+  # resolved, or nil without that file; decided on machine.json as written.
+  defp registered_home(facts) do
+    case facts["machine"] do
+      nil -> raise ArgumentError, "the launch facts do not report the install's machine.json"
+      "absent" -> nil
+      %{"read_error" => error} -> refuse(error)
+      %{"error" => error} when error != "decode" -> refuse(error)
+      %{"home" => resolved} -> resolution!(resolved)
+      _ -> refuse("Runtime install machine.json must name an absolute runtime_home")
+    end
+  end
+
+  # runtimeCredentialEntries (codex.go): the credential root, the default Runtime home and the
+  # registered home, except one that is home; one that contains a project path refuses.
+  defp credential_entries(home, projects, facts) do
+    registered = List.wrap(registered_home(facts))
+
+    paths =
+      [
+        user_name!(facts, "credential", @credential_root),
+        user_name!(facts, "credential", @default_home)
+      ] ++ registered
+
+    Enum.reduce(paths, [], &credential_entry(&1, &2, home, projects))
+  end
+
+  defp credential_entry(path, denied, home, projects) do
+    if path == home or [path, "none"] in denied do
+      denied
+    else
+      for project <- projects,
+          within?(path, project),
+          do: refuse("Protected path #{path} contains #{project}")
+
+      denied ++ [[path, "none"]]
     end
   end
 
@@ -738,7 +792,7 @@ defmodule AtlasRuntime.Sandbox.Spec do
     })
   end
 
-  # claudeRepositorySettings (claude.go:258-294).
+  # claudeRepositorySettings (claude.go): the runtime entries and the credential entries.
   defp claude_repository_settings(scope, temporary, home, facts) do
     root =
       case scope["root"] do
@@ -749,12 +803,12 @@ defmodule AtlasRuntime.Sandbox.Spec do
     roots = claude_temporary_roots(root, temporary, "Claude dedicated repositories", facts)
     own = for name <- @claude_repository_denies, do: join(root, name)
 
+    denied =
+      runtime_entries(home, root, facts) ++ credential_entries(home, [root, temporary], facts)
+
     {deny, deny_read, allow_read, rules} =
-      Enum.reduce(runtime_entries(home, root, facts), {roots ++ own, [], [], []}, fn [path, _],
-                                                                                     {deny,
-                                                                                      deny_read,
-                                                                                      allow_read,
-                                                                                      rules} ->
+      Enum.reduce(denied, {roots ++ own, [], [], []}, fn [path, _],
+                                                         {deny, deny_read, allow_read, rules} ->
         deny_read = deny_read ++ [path]
 
         case Enum.filter([root, temporary], &within?(path, &1)) do
@@ -822,7 +876,8 @@ defmodule AtlasRuntime.Sandbox.Spec do
 
     credentials =
       [configuration] ++
-        Enum.map(@credential_paths, &user_name!(facts, "credential", &1)) ++ codex_home(facts)
+        Enum.map(@credential_paths, &user_name!(facts, "credential", &1)) ++
+        codex_home(facts) ++ List.wrap(registered_home(facts))
 
     protected =
       Enum.reduce(credentials, protected, fn path, protected ->
@@ -914,13 +969,17 @@ defmodule AtlasRuntime.Sandbox.Spec do
     roots
   end
 
-  # claudeReadOnlySettings (claude.go:487-505): Read rules for the denied entries that do not
-  # contain the workspace; no sandbox (the turn has no Bash).
+  # claudeReadOnlySettings (claude.go): Read rules for the denied entries (the runtime entries
+  # and the credential entries) that do not contain the workspace; no sandbox (the turn has no
+  # Bash).
   defp claude_read_only_settings(workspace, home, facts) do
     workspace = resolved!(facts, workspace)
 
+    denied =
+      runtime_entries(home, workspace, facts) ++ credential_entries(home, [workspace], facts)
+
     rules =
-      for [path, _] <- runtime_entries(home, workspace, facts),
+      for [path, _] <- denied,
           not within?(path, workspace),
           do: "Read(/" <> path <> ")"
 
