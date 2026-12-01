@@ -265,6 +265,72 @@ func TestMigrationRefusesAHeldLeaseWhenTheRuntimeIdChanges(t *testing.T) {
 	}
 }
 
+// Work records as AtlasRuntime.Work.Store writes them (WorkRecord.encode, then JSON.encode!),
+// produced once by the model's writer: a lease of the flow source granted without a capability
+// (before work_source 0.7.0) whose attempt runs, and one whose attempt ended and is quiescent.
+const (
+	legacyRunningRecord = `{"attempts":[{"attempt":1,"quiescent":false,"state":"running","timestamps":{"received_at":"2026-11-30T10:00:00Z","running_at":"2026-11-30T10:00:00Z"}}],"client":"source:flow","client_key":"lease-legacy","format_version":1,"idempotency_key":"lease-legacy","request":{"cost_class":"standard","instructions":"Do the thing.","profile":"deep_coding","title":"Fix it","workspace":{"branch":"b","kind":"repository","url":"https://example.test/r.git"}},"revision":3,"sequence":7,"work_id":"w-legacy"}`
+	settledRecord       = `{"attempts":[{"attempt":1,"quiescent":true,"state":"completed","timestamps":{"ended_at":"2026-11-30T10:00:00Z","received_at":"2026-11-30T10:00:00Z","running_at":"2026-11-30T10:00:00Z"}}],"client":"source:flow","client_key":"lease-done","format_version":1,"idempotency_key":"lease-done","request":{"cost_class":"standard","instructions":"Do the thing.","profile":"deep_coding","title":"Fix it","workspace":{"branch":"b","kind":"repository","url":"https://example.test/r.git"}},"revision":3,"sequence":7,"work_id":"w-done"}`
+)
+
+// TestMigrationRefusesAnUnsettledLegacyHoldingWhenTheRuntimeIdChanges: a lease granted without a
+// capability is held only in the Work store; while its work has an unsettled attempt the
+// migration refuses an identity change naming it, changing nothing (a dry run too), and goes on
+// once it settled. A settled holding, a local source's work, a temporary write and the index are none.
+func TestMigrationRefusesAnUnsettledLegacyHoldingWhenTheRuntimeIdChanges(t *testing.T) {
+	user, root, home := legacyMac(t, `, "infisical": {}`)
+	legacy := filepath.Join(home, "work", "w-legacy.json")
+	local := strings.NewReplacer(`"source:flow"`, `"source:local"`, "w-legacy", "w-local").Replace(legacyRunningRecord)
+	writeSentinels(t, map[string]string{
+		legacy: legacyRunningRecord,
+		filepath.Join(home, "work", "w-done.json"):    settledRecord,
+		filepath.Join(home, "work", "w-local.json"):   local,
+		filepath.Join(home, "work", "w-new.json.tmp"): "{",
+		filepath.Join(home, "work", "index.json"):     `{"format_version":1,"records":[]}`,
+	})
+	quietMac(t, nil, "NEW-CORE-BUS")
+	hostName = func() (string, error) { return "mac-mini.local", nil }
+	before := snapshotTree(t, root, home)
+	migration := Migration{User: user, Source: "flow", SourceToken: "NEW-SOURCE"}
+	_, err := MigrateCredentials(migration)
+	if err == nil || !strings.Contains(err.Error(), legacy+" (lease lease-legacy of source:flow)") || !strings.Contains(err.Error(), "1 lease(s)") {
+		t.Fatalf("not refused naming only the unsettled holding: %v", err)
+	}
+	if after := snapshotTree(t, root, home); !mapsEqual(before, after) {
+		t.Errorf("a refusal changed files")
+	}
+	if _, err = MigrateCredentials(Migration{User: user, DryRun: true}); err == nil || !strings.Contains(err.Error(), legacy) {
+		t.Errorf("a dry run before the rotation does not name the holding: %v", err)
+	}
+
+	hostName = func() (string, error) { return "mini.local", nil }
+	if _, err = MigrateCredentials(Migration{User: user, Source: "flow", SourceToken: "NEW-SOURCE", DryRun: true}); err != nil {
+		t.Errorf("refused without an identity change: %v", err)
+	}
+	hostName = func() (string, error) { return "mac-mini.local", nil }
+
+	writeSentinels(t, map[string]string{legacy: strings.ReplaceAll(settledRecord, "w-done", "w-legacy")})
+	if _, err = MigrateCredentials(migration); err != nil {
+		t.Fatalf("refused once the holding settled: %v", err)
+	}
+	if machine := readJSON(t, filepath.Join(root, "machine.json")); machine["credentials"] != "root" {
+		t.Errorf("not marked: %v", machine)
+	}
+}
+
+// TestMigrationRefusesAnUnreadableWorkRecordWhenTheRuntimeIdChanges: a record the guard cannot read
+// (as Store.load would refuse it) could hold a lease, so the migration refuses, naming it.
+func TestMigrationRefusesAnUnreadableWorkRecordWhenTheRuntimeIdChanges(t *testing.T) {
+	user, _, home := legacyMac(t, `, "infisical": {}`)
+	broken := filepath.Join(home, "work", "w-x.json")
+	writeSentinels(t, map[string]string{broken: strings.Replace(legacyRunningRecord, `"format_version":1`, `"format_version":2`, 1)})
+	quietMac(t, nil, "NEW-CORE-BUS")
+	hostName = func() (string, error) { return "mac-mini.local", nil }
+	if _, err := MigrateCredentials(Migration{User: user, DryRun: true}); err == nil || !strings.Contains(err.Error(), broken) {
+		t.Fatalf("not refused naming the unreadable record: %v", err)
+	}
+}
+
 // TestMigrationWithARegisteredBusTokenWritesItIntoTheRoot: a Bus token registered through Control
 // (bus.registered) found in the home under any name server.json gives it is exposed: the new one given
 // to the run goes into the root, the old file leaves the home.

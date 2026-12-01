@@ -594,7 +594,9 @@ func movedPaths(moves []capabilityMove) []string {
 // name up to its first dot), marked as server.json's machine (service.exs), and Flow fences a
 // lease for any other runtime id than the one it was granted to, so the result would be lost. A
 // lease the puller holds is one whose capability it keeps (Capabilities, removed once the lease
-// is no longer live); the operator resumes the Runtime until they are gone, then migrates.
+// is no longer live) or, with or without a capability (a lease granted before work_source 0.7.0
+// has none), one the Work store still holds unsettled (workHoldings); the operator resumes the
+// Runtime until they are gone, then migrates.
 func unsettledUnderNewIdentity(home string) error {
 	server, err := readMachine(filepath.Join(home, "server.json"))
 	if err != nil {
@@ -613,11 +615,85 @@ func unsettledUnderNewIdentity(home string) error {
 	}
 	held, _ := filepath.Glob(filepath.Join(home, "sources", "*", "leases", "*"))
 	held = slices.DeleteFunc(held, func(path string) bool { return strings.HasPrefix(filepath.Base(path), leasePartial) })
-	if len(held) == 0 {
+	works, err := workHoldings(home)
+	if err != nil {
+		return err
+	}
+	if held = append(held, works...); len(held) == 0 {
 		return nil
 	}
-	return fmt.Errorf("the Runtime still holds %d lease(s) (%s) and polls as %q, after the migration as %q, for which Flow fences them: start it again on its current credentials (service start, then service drain) until they are reported and these files are gone, then stop it and migrate",
+	return fmt.Errorf("the Runtime still holds %d lease(s) (%s) and polls as %q, after the migration as %q, for which Flow fences them: start it again on its current credentials (service start, then service drain) until they are reported (no capability file left, every attempt of these works ended), then stop it and migrate",
 		len(held), strings.Join(held, ", "), host, machine)
+}
+
+// workRecord is what the guard reads of a work record (work/<work_id>.json, AtlasRuntime.Work.Store,
+// the model's work_record at format_version 1): its owning client, its client key (a work source's
+// lease id) and the state of each attempt.
+type workRecord struct {
+	FormatVersion int     `json:"format_version"`
+	WorkID        string  `json:"work_id"`
+	Client        string  `json:"client"`
+	ClientKey     *string `json:"client_key"`
+	Attempts      []struct {
+		State     string `json:"state"`
+		Quiescent bool   `json:"quiescent"`
+	} `json:"attempts"`
+}
+
+// settledAttempt is Queue.settled?: terminal and quiescent.
+func settledAttempt(state string, quiescent bool) bool {
+	switch state {
+	case "completed", "failed", "crashed", "interrupted", "cancelled", "returned":
+		return quiescent
+	}
+	return false
+}
+
+// workHoldings are the leases a work source other than local (the CLI's, polled under no runtime
+// id) still holds in the Work store under home, as Work.holdings names them and the puller adopts
+// them at its restart: a record whose client is "source:<name>" and whose client key is the lease
+// id, here only those with an attempt not yet settled. Each is named by its record and lease. A
+// record it cannot read is refused: the Runtime refuses to load it too (Store.load).
+func workHoldings(home string) ([]string, error) {
+	paths, err := filepath.Glob(filepath.Join(home, "work", "*.json"))
+	if err != nil {
+		return nil, err
+	}
+	held := []string{}
+	for _, path := range paths {
+		if filepath.Base(path) == "index.json" {
+			continue
+		}
+		holding, err := unsettledHolding(path)
+		if err != nil {
+			return nil, err
+		}
+		if holding != "" {
+			held = append(held, holding)
+		}
+	}
+	return held, nil
+}
+
+// unsettledHolding names the lease the work record at path holds unsettled, or "" for none.
+func unsettledHolding(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	var record workRecord
+	if err = json.Unmarshal(data, &record); err != nil || record.FormatVersion != 1 {
+		return "", fmt.Errorf("work record %s is unreadable (format_version 1 expected): fix it before migrating", path)
+	}
+	if !strings.HasPrefix(record.Client, "source:") || record.Client == "source:local" || record.ClientKey == nil || *record.ClientKey == "" {
+		return "", nil
+	}
+	for _, attempt := range record.Attempts {
+		if !settledAttempt(attempt.State, attempt.Quiescent) {
+			return fmt.Sprintf("%s (lease %s of %s)", path, *record.ClientKey, record.Client), nil
+		}
+	}
+	return "", nil
 }
 
 // listedProcess is one process of the ps listing.
