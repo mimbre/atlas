@@ -173,6 +173,21 @@ defmodule AtlasRuntime.Sources.UploadTest do
              Upload.run(@source_client, {FakeSource, fake}, @lease, work.work_id, git: git)
 
     assert rev.() == {pushed, 0}
+
+    # Without the lease's capability its ended names no commit; with it, the one pushed.
+    assert Enum.all?(
+             FakeSource.reports(fake),
+             &(&1.result_commit == nil and &1.capability == nil)
+           )
+
+    assert {:ok, %{uploaded: []}} =
+             Upload.run(@source_client, {FakeSource, fake}, @lease, work.work_id,
+               git: git,
+               capability: "cap-1"
+             )
+
+    assert %{capability: "cap-1", result_commit: commit} = List.last(FakeSource.reports(fake))
+    assert commit == String.trim(pushed)
   end
 
   test "no Runtime home path in the report sent, whatever the caller's rights",

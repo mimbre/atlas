@@ -73,7 +73,7 @@ defmodule AtlasFlow.WorkSource.HandoffTest do
     })
   end
 
-  defp request(ctx, token, method, path, body \\ nil) do
+  defp request(ctx, token, method, path, body \\ nil, headers \\ []) do
     conn = Plug.Test.conn(method, path, body && JSON.encode!(body))
 
     conn =
@@ -81,22 +81,29 @@ defmodule AtlasFlow.WorkSource.HandoffTest do
         do: Plug.Conn.put_req_header(conn, "content-type", "application/json"),
         else: conn
 
-    conn
+    headers
+    |> Enum.reduce(conn, fn {name, value}, conn -> Plug.Conn.put_req_header(conn, name, value) end)
     |> Plug.Conn.put_req_header("authorization", "Bearer " <> token)
     |> Listener.call(ctx.state)
   end
 
-  # `{status, body}` of a poll with `token`.
+  # `{status, body}` of a poll with `token`, by a Runtime that takes lease capabilities.
   defp poll(ctx, token, holdings, offer \\ %{}) do
-    conn = request(ctx, token, :post, "/v1/poll", L.poll_input(@runtime, holdings, offer))
+    body = L.poll_input(@runtime, holdings, offer)
+    conn = request(ctx, token, :post, "/v1/poll", body, [{"lease-capabilities", "true"}])
     {conn.status, if(conn.status == 200, do: JSON.decode!(conn.resp_body))}
   end
 
+  # A report presenting the lease's capability (`L.capability/1`, as Dispatch granted it).
   defp report(ctx, token, lease, revision, report) do
-    request(ctx, token, :post, "/v1/leases/#{lease}/reports", %{
-      revision: revision,
-      report: report
-    }).status
+    request(
+      ctx,
+      token,
+      :post,
+      "/v1/leases/#{lease}/reports",
+      %{revision: revision, report: report},
+      [{"lease-capability", L.capability(lease)}]
+    ).status
   end
 
   # Task `bin`'s lease, granted to A's poll before the rotation and accepted.
@@ -151,6 +158,17 @@ defmodule AtlasFlow.WorkSource.HandoffTest do
       assert_old_admitted(ctx, [first, second])
       assert FakeFacts.get("machinery", @runtime)["values"]["handed_off_sha256"] == nil
     end
+  end
+
+  test "B claiming A's lease ids read from Facts, without their capabilities, hands nothing off",
+       ctx do
+    first = held_by_a(ctx, "B-1")
+    rotate(ctx)
+    # Any linked Runtime reads the lease id in the task fact.
+    assert FakeFacts.get("task", "TK-B-1-1")["values"]["lease_id"] == first
+    assert {200, _} = poll(ctx, @new, [%{lease_id: first, state: :running}])
+    assert_old_admitted(ctx, [first])
+    assert FakeFacts.get("machinery", @runtime)["values"]["handed_off_sha256"] == nil
   end
 
   test "A's held leases settle with A; a B poll holding every live lease hands off, durably",

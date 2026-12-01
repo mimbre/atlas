@@ -299,7 +299,12 @@ defmodule AtlasFlow.Activities.ProposalTest do
 
     start_supervised!(
       Supervisor.child_spec(
-        {Delivery, model: Bench, actors: @actors, clock: clock, engine: self()},
+        {Delivery,
+         model: Bench,
+         actors: @actors,
+         clock: clock,
+         engine: self(),
+         settle: FakeCode.settler(code)},
         id: Delivery
       )
     )

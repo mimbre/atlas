@@ -38,12 +38,18 @@ defmodule AtlasRuntime.Sources.Upload do
   @typedoc "The source as the upload calls it: a module implementing this behaviour and its ref."
   @type source :: {module(), term()}
 
-  @typedoc "The report this upload sends: `state` is always `:ended`."
+  @typedoc """
+  The report this upload sends: `state` is always `:ended`. `capability` is the lease's
+  (`work_source` 0.7.0), and `result_commit` the commit pushed as its result, sent only with
+  a capability (a source that grants none reads neither); both nil otherwise.
+  """
   @type report :: %{
           lease_id: String.t(),
           revision: non_neg_integer(),
           state: :ended,
-          result: %{result: map() | nil, provenance: map() | nil}
+          result: %{result: map() | nil, provenance: map() | nil},
+          capability: String.t() | nil,
+          result_commit: String.t() | nil
         }
 
   @callback report(ref :: term(), report()) ::
@@ -75,8 +81,8 @@ defmodule AtlasRuntime.Sources.Upload do
     with {:ok, work} <- read_work(reader, work_id),
          {:ok, attempt} <- ended_attempt(work, Keyword.get(options, :attempt)),
          {:ok, redact} <- redaction(client, work_id, options),
-         :ok <- push(work_id, attempt, options[:git]),
-         report = report(lease_id, work, attempt, redact),
+         {:ok, commit} <- push(work_id, attempt, options[:git]),
+         report = report(lease_id, work, attempt, redact, options[:capability], commit),
          {:recorded, missing} <- call(source, :report, report) do
       recorded(lease_id, missing)
     else
@@ -92,7 +98,9 @@ defmodule AtlasRuntime.Sources.Upload do
   # nothing: its result is its answer. The commit is dated by its attempt, so a repeat makes
   # the same commit, which Code already holds: Code lets a result ref be created once only
   # (IS-Atlas-116), so the repeat pushes nothing.
-  defp push(_work_id, _attempt, nil), do: :ok
+  # The commit pushed is answered (`{:ok, commit}`; nil without a push): the `ended` of a lease
+  # with a capability names it, and the source settles that very commit.
+  defp push(_work_id, _attempt, nil), do: {:ok, nil}
 
   defp push(work_id, attempt, git) do
     index = Path.join(git.dir, "index-" <> work_id)
@@ -139,7 +147,7 @@ defmodule AtlasRuntime.Sources.Upload do
         )
 
       git_cmd.(["push", "--quiet", git.url, "+#{commit}:#{git.ref}"])
-      :ok
+      {:ok, commit}
     after
       File.rm(index)
       File.rm(index <> ".paths")
@@ -169,7 +177,7 @@ defmodule AtlasRuntime.Sources.Upload do
     end
   end
 
-  defp report(lease_id, work, attempt, redact) do
+  defp report(lease_id, work, attempt, redact, capability, commit) do
     %{
       lease_id: lease_id,
       revision: work.revision,
@@ -177,7 +185,9 @@ defmodule AtlasRuntime.Sources.Upload do
       result: %{
         result: attempt.result |> plain() |> redact_answer(redact),
         provenance: plain(attempt.provenance)
-      }
+      },
+      capability: capability,
+      result_commit: if(capability, do: commit)
     }
   end
 

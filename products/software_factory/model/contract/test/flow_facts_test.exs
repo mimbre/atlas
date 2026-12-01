@@ -44,6 +44,7 @@ defmodule Model.FlowFactsTest do
     "lease_end_cause" => "string",
     "lease_revision" => "integer",
     "lease_report" => "string",
+    "lease_proof" => "string",
     "result_ref" => "string"
   }
   @attempt_lease %{"lease_id" => "string"}

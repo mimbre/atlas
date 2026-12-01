@@ -118,12 +118,13 @@ defmodule AtlasFlow.WorkSource.Translate do
   @doc """
   The intent as lease `lease_id` offers it (IS-Atlas-116): a writable task's `result_ref` is
   that lease's own, `lease_ref/1`, never another lease's and never the legacy
-  `refs/atlas/results/<key>`. Code lets only the Runtime that holds that very lease live
-  create it, once (Code's Git endpoint), and the task fact names the ref of the lease whose
-  `ended` Delivery recorded (`result_ref`), which every later task and publication reads
-  (`latest_result_ref/1`). So a push of an expired, lost or earlier lease of the task, by
-  any Runtime, lands on that lease's own ref, which nothing reads; and no other process of
-  the same Runtime names a later lease's ref before that lease is offered to it.
+  `refs/atlas/results/<key>`. Code lets only the Runtime that holds that very lease live,
+  with its capability when it was granted one (`AtlasFlow.WorkSource.Capability`), create
+  it, once (Code's Git endpoint); at that lease's `ended` Delivery settles its commit in a
+  ref no Runtime writes (`settled_ref/1`), which the task fact names (`result_ref`) and
+  every later task and publication reads (`latest_result_ref/1`). So a push of an expired,
+  lost or earlier lease of the task, by any Runtime, lands on that lease's own ref, which
+  nothing reads, and no push applied after the `ended` changes what was settled.
   """
   def attempt(intent, lease_id) when is_binary(lease_id) do
     if is_binary(get_in(intent, ["work", "input", "result_ref"])),
@@ -133,9 +134,9 @@ defmodule AtlasFlow.WorkSource.Translate do
 
   @doc """
   The result ref of lease `lease_id` (`Leases.new_id/2`, `<key>~<n>~<random>`):
-  `refs/atlas/attempts/<key>/<n>-<random>`. Its random part is the lease's own: no Runtime
-  process learns it before the lease is offered to it, so none names a lease's ref before
-  that lease's Runtime creates it.
+  `refs/atlas/attempts/<key>/<n>-<random>`. Not a secret: the task fact names the lease and
+  its input, and every Runtime on the Bus may read it. What guards it is Code's Git
+  endpoint: only the lease's holder, with its capability, writes it.
   """
   def lease_ref(lease_id) do
     [key, n, random] = String.split(lease_id, "~")
@@ -143,9 +144,20 @@ defmodule AtlasFlow.WorkSource.Translate do
   end
 
   @doc """
-  The task whose result `ref` names: `{:ok, key}` for a lease's own
+  The settled result of lease `lease_id`: `refs/atlas/settled/<key>/<n>-<random>`, the
+  commit its result ref held when Delivery recorded its `ended`, pinned there by Code
+  (`AtlasFlow.Delivery`). Code's Git endpoint lets no Runtime write it (`result_task/1` does
+  not name it), and it is created once.
+  """
+  def settled_ref(lease_id) do
+    [key, n, random] = String.split(lease_id, "~")
+    "refs/atlas/settled/#{key}/#{n}-#{random}"
+  end
+
+  @doc """
+  The task whose result `ref` a Runtime may push: `{:ok, key}` for a lease's own
   (`refs/atlas/attempts/<key>/<n>-<random>`, `lease_ref/1`) or the legacy
-  `refs/atlas/results/<key>`, `:error` for any other ref.
+  `refs/atlas/results/<key>`, `:error` for any other ref (a settled one among them).
   """
   def result_task(ref) when is_binary(ref) do
     case Regex.run(
@@ -177,9 +189,10 @@ defmodule AtlasFlow.WorkSource.Translate do
 
   @doc """
   The ref of a subject run's latest result (`latest_result/1`): the one its task fact named
-  when its `ended` was recorded (`result_ref` in its run's result), that attempt's own; a
-  result the run took before results were named so, `refs/atlas/results/<key>`. Nil while
-  it has none.
+  when its `ended` was recorded (`result_ref` in its run's result): the settled one
+  (`settled_ref/1`), or that attempt's own for an `ended` recorded before results were
+  settled; a result the run took before results were named so, `refs/atlas/results/<key>`.
+  Nil while it has none.
   """
   def latest_result_ref(tasks) do
     with key when is_binary(key) <- latest_result(tasks) do

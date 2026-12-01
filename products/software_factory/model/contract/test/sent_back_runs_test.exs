@@ -67,7 +67,12 @@ defmodule Model.SentBackRunsTest do
     )
 
     start_supervised!(
-      {Delivery, model: Model.AtlasEyra, actors: @actors, clock: clock, engine: self()}
+      {Delivery,
+       model: Model.AtlasEyra,
+       actors: @actors,
+       clock: clock,
+       engine: self(),
+       settle: FakeCode.settler(code)}
     )
 
     %{runner: runner, clock: clock, code: code}

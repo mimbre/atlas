@@ -32,8 +32,12 @@ defmodule AtlasRuntimeBackend.WorkSource do
   # gone (boundary 0.5.0, IS-Atlas-100); a 0.3.0 Runtime calls it only for blobs a source
   # names as missing, and a 0.4.0 source names none. The poll body may also carry upgrade
   # (boundary 0.5.0, IS-Atlas-26), sent only while a source ordered an upgrade, so a 0.3.0
-  # source never receives it.
-  version "0.4.0"
+  # source never receives it. 0.5.0: lease capabilities (boundary 0.7.0, IS-Atlas-116): the
+  # poll's `capabilities` and the report's `capability` go in request headers
+  # (`Lease-Capabilities`, `Lease-Capability`), which a 0.4.0 source ignores (a body field
+  # it does not know refuses the request); a holding's goes in the poll body, sent only for
+  # a lease such a source granted.
+  version "0.5.0"
   boundary AtlasRuntimeBoundary.WorkSource
 
   expose [:poll, :report, :get_blob]
@@ -46,9 +50,17 @@ defmodule AtlasRuntimeBackend.WorkSource do
     ## Resources
 
     # A long-poll: the source answers early with a lease or a cancel, else at poll_max.
-    resource :post, "/v1/poll", capability: :poll, body: :input
+    resource :post, "/v1/poll",
+      capability: :poll,
+      body: :input,
+      header: ["Lease-Capabilities": :capabilities]
+
     # The lease is in the path; the body is the revision and the report.
-    resource :post, "/v1/leases/:lease_id/reports", capability: :report, body: :input
+    resource :post, "/v1/leases/:lease_id/reports",
+      capability: :report,
+      body: :input,
+      header: ["Lease-Capability": :capability]
+
     resource :get, "/v1/leases/:lease_id/blobs/:sha256", capability: :get_blob
 
     ## Status codes: every error body is application/problem+json with a type; a success

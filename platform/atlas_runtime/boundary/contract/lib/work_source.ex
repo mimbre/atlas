@@ -37,6 +37,15 @@ defmodule AtlasRuntimeBoundary.WorkSource do
   `result_ref`, and pushes nothing; its result is its answer. A read-only work (a review)
   asks for one so it can read the change with Git and run the checks.
 
+  Capabilities (0.7.0, IS-Atlas-116): a lease may carry a `capability`, a secret of its
+  own the source sends only in the answer to the poll that was granted it, to a Runtime whose
+  poll says it takes them (`capabilities`). The Runtime keeps it with its credential and
+  presents it with that lease's renewals (`holding.capability`), reports
+  (`report_input.capability`) and Git result push; a source then takes none of those
+  without it, so a process that holds the Runtime's credential but not the lease's offer
+  (a stale one) acts on no such lease, and a poll proves which leases it holds. A lease
+  without one keeps the credential's rights alone, as before.
+
   The request offered has no `slot`, `folder`, `resume_from` or `repository`: those are
   for the local source only, which adds them through the Runtime CLI, not through this
   contract. No path on the Runtime's machine crosses it.
@@ -56,7 +65,11 @@ defmodule AtlasRuntimeBoundary.WorkSource do
   # may report the upgrade's progress (both optional, so 0.4.0 peers are not affected).
   # 0.6.0: a work's input may ask for a Git checkout without a result push (checkout,
   # IS-Atlas-19); optional, so a 0.5.0 Runtime reads such a lease as a plain base.
-  version("0.6.0")
+  # 0.7.0: lease capabilities (IS-Atlas-116): a poll may say it takes them, a lease may carry
+  # one, and a holding and a report may present it. All optional: a source grants one only
+  # to a poll that says so, and an older source never reads them (the backend carries the
+  # poll's and the report's in request headers).
+  version("0.7.0")
 
   # The Runtime's own enumerations (as in the work contract, which this one does not name).
   @attempt_states [
@@ -102,6 +115,9 @@ defmodule AtlasRuntimeBoundary.WorkSource do
     # The upgrade this source ordered (IS-Atlas-26), while there is one: the Runtime's mode,
     # its busy slots and what its update command did. Absent when there is none.
     field(:upgrade, :upgrade_report)
+    # Whether the Runtime takes lease capabilities (0.7.0): a source grants a lease with one
+    # only to a poll that says so.
+    field(:capabilities, :boolean)
   end
 
   # id: the order's. mode and busy: the Runtime's mode and the slots that run a turn now.
@@ -140,6 +156,9 @@ defmodule AtlasRuntimeBoundary.WorkSource do
     field(:state, {:enum, @attempt_states}, required: true)
     # The last harness event or output byte.
     field(:last_progress_at, :datetime)
+    # The lease's capability, when it was granted one: a source renews such a lease only
+    # with it, and counts the holding as proven.
+    field(:capability, :string)
   end
 
   # The answer comes early when there is a lease or a cancel, else at poll_max.
@@ -172,6 +191,9 @@ defmodule AtlasRuntimeBoundary.WorkSource do
     field(:lease_id, :string, required: true)
     field(:expires_at, :datetime, required: true)
     field(:work, :offered_work, required: true)
+    # The lease's own secret (0.7.0), only for a poll that took capabilities: presented with
+    # its renewals, reports and Git result push. Never logged, never in the work.
+    field(:capability, :string)
   end
 
   ## Work as offered (§5.1): the work request without slot, folder, resume_from or
@@ -239,6 +261,8 @@ defmodule AtlasRuntimeBoundary.WorkSource do
   defmodel :report_input do
     field(:lease_id, :string, required: true)
     field(:revision, :integer, required: true, range: 1..2_147_483_647)
+    # The lease's capability, when it was granted one (0.7.0).
+    field(:capability, :string)
 
     field(:report, {:one_of, [:accepted, :refused, :started, :ended], tag: :state},
       required: true
@@ -279,6 +303,10 @@ defmodule AtlasRuntimeBoundary.WorkSource do
     # One record per turn.
     field(:provenance, {:list, :provenance}, required: true)
     field(:change_set, :change_set)
+    # The commit the Runtime pushed to the lease's result_ref (0.7.0), sent with the lease's
+    # capability only: the source settles that commit, and refuses an ended whose commit its
+    # result ref does not hold.
+    field(:result_commit, :string)
   end
 
   defmodel :result do

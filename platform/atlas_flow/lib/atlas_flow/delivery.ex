@@ -5,8 +5,10 @@ defmodule AtlasFlow.Delivery do
   (Flow plan decision 11); it never grants, renews or expires a lease.
 
   **Fence (§3.2).** A report is answered `lease_lost` when the task fact's
-  `lease_id` is not the request's, its `runtime` is not the caller's, or its `lease_state`
-  is `expired` or `lost` (Dispatch's sweep writes those). Delivery never reads when a lease
+  `lease_id` is not the request's, its `runtime` is not the caller's, its `lease_state`
+  is `expired` or `lost` (Dispatch's sweep writes those), or the lease was granted with a
+  capability and the report does not present it (`Leases.held?/4`,
+  `AtlasFlow.WorkSource.Capability`). Delivery never reads when a lease
   expires: every write it makes is a fenced change carrying `lease_state` (§2.3), so a
   sweep write in between refuses it, and Delivery reads again and answers `lease_lost`.
 
@@ -27,16 +29,34 @@ defmodule AtlasFlow.Delivery do
 
   **Results (§3.4).** A result travels over Git only (IS-Atlas-100): a writable task's
   Runtime pushed its result commit to the lease's `result_ref` in Code before it reports
-  `ended`, so the `ended` is recorded in one write, the task naming that ref
-  (`result_ref`), and never asks for a blob (`missing` is always empty). A change set an
-  older Runtime still reports is not read. A read-only task brings back its answer only.
+  `ended`, so the `ended` is recorded in one write, never asks for a blob (`missing` is
+  always empty). A change set an older Runtime still reports is not read. A read-only task
+  brings back its answer only.
 
-  **Result writer (IS-Atlas-116).** Code's Git endpoint asks `result_write/4` before every
-  push (`leases` of Code's `git` settings): a Runtime writes only the result ref of a lease
-  it holds live, read from the task fact then (`Leases.result_write/4`); so no other
-  Runtime, no ended, expired or lost lease, and no other ref. A lease's own ref
-  (`Translate.lease_ref/1`) is created once; only the legacy `refs/atlas/results/<task>` of
-  a lease granted before leases had refs of their own may still be moved by it.
+  **Settled result (PR #580 review).** Before that write, `settle` (`{module, function}`
+  or a function of four, `settle.(base_id, ref, settled, commit)`: Code's) pins the lease's
+  result into `Translate.settled_ref/1` of the lease, a ref no Runtime writes, created once
+  (a second settle answers the first pin): the commit the `ended` names (`result_commit`,
+  which a Runtime sends with a lease's capability), only when the lease's `result_ref`
+  holds it (else the `ended` is rejected `invalid` and nothing is written); without one,
+  whatever that ref holds then. The task names the settled ref (`result_ref`), so every
+  later task, review and publication reads the commit as it stood at the `ended`. A push
+  the Git endpoint allowed while the lease was live but applied after (a legacy
+  `refs/atlas/results/<task>` is moved, not created once) changes nothing that is read. For
+  a lease without a capability (no `result_commit`), a move of a legacy ref applied before
+  the settle is what is settled: the bearer token's rights, as before. A ref that holds
+  nothing then is named all the same and stays empty. Code not answering is
+  `:unavailable` (the Runtime sends the report again); a writable result without `settle`
+  configured too.
+
+  **Result writer (IS-Atlas-116).** Code's Git endpoint asks `result_write/5` before every
+  push (`leases` of Code's `git` settings), with the push's `Lease-Capability` header: a
+  Runtime writes only the result ref of a lease it holds live, with that lease's capability
+  when it was granted one, read from the task fact then (`Leases.result_write/5`); so no
+  other Runtime or process, no ended, expired or lost lease, and no other ref. A lease's
+  own ref (`Translate.lease_ref/1`) is created once; only the legacy
+  `refs/atlas/results/<task>` of a lease granted before leases had refs of their own may
+  still be moved by it.
 
   **Fenced attempts (F10).** Dispatch fences a lease (`expired`, `lost`) on the task fact
   and notifies Delivery with a cast (`lease_fenced/4`), never a call, so a busy Delivery
@@ -54,7 +74,8 @@ defmodule AtlasFlow.Delivery do
   writes a run).
 
   Options of `start_link/1`: `name`, `model`, `clock`, `accept_deadline` (30 s), `engine`
-  (default `AtlasFlow.Engine`) and `bases` (its server).
+  (default `AtlasFlow.Engine`), `bases` (its server) and `settle` (default the work
+  source's `settle` setting).
   """
   use GenServer
 
@@ -115,25 +136,29 @@ defmodule AtlasFlow.Delivery do
     do: GenServer.call(server, {:scope, client, lease_id, sha256}, :infinity)
 
   @doc """
-  How the Runtime `runtime_id` may now write `ref` on the base `base_id` in Code's Git
-  endpoint: `ref` names a task's result (`Translate.result_task/1`), and the Runtime holds
-  the live lease on that task fact whose input names `ref`, on that base
-  (`Leases.result_write/4`): `:create` for the lease's own ref, `:update` for a legacy one.
+  How the Runtime `runtime_id`, presenting `capability` (its push's `Lease-Capability`, or
+  nil), may now write `ref` on the base `base_id` in Code's Git endpoint: `ref` names a
+  task's result (`Translate.result_task/1`), and the Runtime holds the live lease on that
+  task fact whose input names `ref`, on that base, with its capability when it has one
+  (`Leases.result_write/5`): `:create` for the lease's own ref, `:update` for a legacy one.
   Nil otherwise, and when Facts or Delivery does not answer within 10 s.
   """
-  def result_write(runtime_id, base_id, ref, server \\ __MODULE__)
+  def result_write(runtime_id, base_id, ref, capability, server \\ __MODULE__)
 
-  def result_write(runtime_id, base_id, ref, server)
+  def result_write(runtime_id, base_id, ref, capability, server)
       when is_binary(runtime_id) and is_binary(base_id) do
     case Translate.result_task(ref) do
-      {:ok, task} -> GenServer.call(server, {:result, runtime_id, base_id, task, ref}, 10_000)
-      :error -> nil
+      {:ok, task} ->
+        GenServer.call(server, {:result, runtime_id, base_id, task, ref, capability}, 10_000)
+
+      :error ->
+        nil
     end
   catch
     :exit, _ -> nil
   end
 
-  def result_write(_runtime_id, _base_id, _ref, _server), do: nil
+  def result_write(_runtime_id, _base_id, _ref, _capability, _server), do: nil
 
   ## Server
 
@@ -155,7 +180,8 @@ defmodule AtlasFlow.Delivery do
        clock: opts[:clock],
        deadline: Keyword.get(opts, :accept_deadline, Keyword.get(conf, :accept_deadline, 30)),
        engine: Keyword.get(opts, :engine, AtlasFlow.Engine),
-       bases: Keyword.get(opts, :bases, Bases)
+       bases: Keyword.get(opts, :bases, Bases),
+       settle: Keyword.get(opts, :settle, conf[:settle])
      }}
   end
 
@@ -174,9 +200,15 @@ defmodule AtlasFlow.Delivery do
   @impl true
   def handle_call({:report, {runtime_id, _holder}, input}, _from, state) do
     reply =
-      with {:ok, lease_id, revision, report} <- report_input(input),
+      with {:ok, lease_id, revision, report, capability} <- report_input(input),
            {:ok, task_key, attempt} <- lease(lease_id) do
-        lease = %{id: lease_id, task_key: task_key, attempt: attempt, runtime: runtime_id}
+        lease = %{
+          id: lease_id,
+          task_key: task_key,
+          attempt: attempt,
+          runtime: runtime_id,
+          capability: capability
+        }
 
         case Leases.update(task_key, &decide(&1, lease, revision, report, state)) do
           {:error, _} -> :unavailable
@@ -200,10 +232,10 @@ defmodule AtlasFlow.Delivery do
     {:reply, scope(state, runtime_id, lease_id, sha), state}
   end
 
-  def handle_call({:result, runtime_id, base_id, task_key, ref}, _from, state) do
+  def handle_call({:result, runtime_id, base_id, task_key, ref, capability}, _from, state) do
     mode =
       case Leases.read(task_key) do
-        {:ok, fact} -> Leases.result_write(fact, runtime_id, base_id, ref)
+        {:ok, fact} -> Leases.result_write(fact, runtime_id, base_id, ref, capability)
         {:error, _} -> nil
       end
 
@@ -212,13 +244,14 @@ defmodule AtlasFlow.Delivery do
 
   ## Reports
 
+  # The report, and the capability its request presented (`Lease-Capability`), or nil.
   defp report_input(input) do
     input = Translate.normal(input)
 
     with %{"lease_id" => lease_id, "revision" => revision, "report" => report} <- input,
          true <- is_binary(lease_id) and is_integer(revision) and revision in 1..2_147_483_647,
          state when state != nil <- Translate.state(report) do
-      {:ok, lease_id, revision, report}
+      {:ok, lease_id, revision, report, input["capability"]}
     else
       _ -> {:rejected, :invalid}
     end
@@ -232,26 +265,28 @@ defmodule AtlasFlow.Delivery do
   end
 
   defp decide(fact, lease, revision, report, state) do
-    if Leases.fenced?(fact, lease.id, lease.runtime) do
-      {:reply, :lease_lost}
-    else
-      held = Leases.value(fact, "lease_state")
-      last = if held == "offered", do: 0, else: Leases.value(fact, "lease_revision") || 0
-      digest = Translate.digest(report)
-      next = Translate.state(report)
+    if Leases.held?(fact, lease.id, lease.runtime, lease.capability),
+      do: decide_held(fact, lease, revision, report, state),
+      else: {:reply, :lease_lost}
+  end
 
-      cond do
-        # The same report again: recorded again, nothing more.
-        revision == last and last > 0 and digest == Leases.value(fact, "lease_report") ->
-          {:reply, {:recorded, %{missing: []}}}
+  defp decide_held(fact, lease, revision, report, state) do
+    held = Leases.value(fact, "lease_state")
+    last = if held == "offered", do: 0, else: Leases.value(fact, "lease_revision") || 0
+    digest = Translate.digest(report)
+    next = Translate.state(report)
 
-        revision == last + 1 and follows?(previous(fact, held, last), next) ->
-          record(fact, lease, report, next, state)
-          |> fenced(%{"lease_revision" => revision, "lease_report" => digest})
+    cond do
+      # The same report again: recorded again, nothing more.
+      revision == last and last > 0 and digest == Leases.value(fact, "lease_report") ->
+        {:reply, {:recorded, %{missing: []}}}
 
-        true ->
-          {:reply, {:rejected, :conflict}}
-      end
+      revision == last + 1 and follows?(previous(fact, held, last), next) ->
+        record(fact, lease, report, next, state)
+        |> fenced(%{"lease_revision" => revision, "lease_report" => digest})
+
+      true ->
+        {:reply, {:rejected, :conflict}}
     end
   end
 
@@ -334,23 +369,69 @@ defmodule AtlasFlow.Delivery do
     end
   end
 
-  # A writable task's result went to Code over Git (`input.result_ref`): the task names its
-  # ref. A read-only task's has none.
+  # A writable task's result went to Code over Git (`input.result_ref`): settled first, the
+  # task names the settled ref. A read-only task's has none.
   defp ended_with_result(fact, lease, report, result, state) do
-    values =
-      Map.merge(result, %{
-        "lease_state" => "done",
-        "lease_end_cause" => nil,
-        "result_ref" => Translate.input_result_ref(Leases.value(fact, "input"))
-      })
+    case settle(state, fact, lease, report["result_commit"]) do
+      {:ok, ref} ->
+        values =
+          Map.merge(result, %{
+            "lease_state" => "done",
+            "lease_end_cause" => nil,
+            "result_ref" => ref
+          })
 
-    {:write, values, %{},
-     fn ->
-       attempt_record(lease, report, state)
-       reconcile(state, lease.task_key)
-       {:recorded, %{missing: []}}
-     end}
+        {:write, values, %{},
+         fn ->
+           attempt_record(lease, report, state)
+           reconcile(state, lease.task_key)
+           {:recorded, %{missing: []}}
+         end}
+
+      :mismatch ->
+        {:reply, {:rejected, :invalid}}
+
+      :unavailable ->
+        {:reply, :unavailable}
+    end
   end
+
+  # The lease's result pinned by Code into its settled ref, which no Runtime writes: `{:ok,
+  # settled ref}` (also when its result ref holds nothing: then it stays empty), `{:ok, nil}`
+  # for a read-only task, `:unavailable` when Code did not answer or none is configured.
+  # With the commit the report names (`result_commit`, a capability lease's), that commit is
+  # pinned, and only when the result ref holds it (`:mismatch` otherwise: the `ended` is
+  # refused, nothing is written); without one, whatever the ref holds now.
+  defp settle(state, fact, lease, commit) do
+    case Translate.input_result_ref(Leases.value(fact, "input")) do
+      nil ->
+        {:ok, nil}
+
+      ref ->
+        settled = Translate.settled_ref(lease.id)
+
+        case pin(state.settle, [Leases.value(fact, "base_id"), ref, settled, commit]) do
+          {:ok, _commit} ->
+            {:ok, settled}
+
+          :none when is_nil(commit) ->
+            Logger.warning("flow delivery: #{lease.id} ended with nothing at its result ref")
+            {:ok, settled}
+
+          answer when answer in [:none, :mismatch] ->
+            Logger.warning("flow delivery: #{lease.id} ended naming a commit its ref lacks")
+            :mismatch
+
+          other ->
+            Logger.warning("flow delivery could not settle #{lease.id}: #{inspect(other)}")
+            :unavailable
+        end
+    end
+  end
+
+  defp pin({module, function}, args), do: apply(module, function, args)
+  defp pin(fun, args) when is_function(fun, 4), do: apply(fun, args)
+  defp pin(nil, _args), do: :not_configured
 
   defp late?(fact, state) do
     case DateTime.from_iso8601(Leases.value(fact, "granted_at") || "") do

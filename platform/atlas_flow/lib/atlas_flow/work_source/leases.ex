@@ -23,14 +23,19 @@ defmodule AtlasFlow.WorkSource.Leases do
   `lost`.
 
   **Result writer (IS-Atlas-116).** Only a Runtime that holds a task's live lease writes the
-  result ref its input names, and how (`result_write/4`), for Code's Git endpoint.
+  result ref its input names, and how (`result_write/5`), for Code's Git endpoint.
+
+  **Capability.** A lease Dispatch granted with a capability (`AtlasFlow.WorkSource.Capability`)
+  keeps its digest in `lease_proof`: its reports and result writes count only with it
+  (`held?/4`, `result_write/5`). One granted without (an older Runtime's, or before
+  capabilities) has none, and the bearer token alone holds it, as before.
 
   Every function here talks to Facts from the calling process, which must be attached to
   the Bus.
   """
 
   alias AtlasFlow.Talk
-  alias AtlasFlow.WorkSource.Translate
+  alias AtlasFlow.WorkSource.{Capability, Translate}
 
   @task "task"
   @attempt "task_attempt"
@@ -106,29 +111,44 @@ defmodule AtlasFlow.WorkSource.Leases do
   end
 
   @doc """
-  How the Runtime `runtime_id` may now write `ref` on the base `base_id`, for Code's Git
-  endpoint: only when it holds the live lease on `fact` whose input names `ref` as its
-  result, on that base: the fact's `runtime` is it, its `lease_state` one the Runtime pushes
-  its result in (`accepted`, `started`, `cancel_requested`: never `offered`, `done`,
-  `expired` or `lost`), its `base_id` is `base_id` and its input's `result_ref` is `ref`.
-  Then:
+  Whether the Runtime `runtime_id` holds lease `lease_id` on `fact` with `capability` (the
+  one its request presented, or nil): the lease is not fenced for it (`fenced?/3`) and, when
+  Dispatch granted it with a capability (`lease_proof`), `capability` is that one.
+  """
+  @spec held?(map() | nil, String.t(), String.t(), String.t() | nil) :: boolean()
+  def held?(fact, lease_id, runtime_id, capability) do
+    not fenced?(fact, lease_id, runtime_id) and
+      Capability.admits?(value(fact, "lease_proof"), capability)
+  end
+
+  @doc """
+  How the Runtime `runtime_id`, presenting `capability` (or nil), may now write `ref` on the
+  base `base_id`, for Code's Git endpoint: only when it holds the live lease on `fact` whose
+  input names `ref` as its result, on that base: the fact's `runtime` is it, its
+  `lease_state` one the Runtime pushes its result in (`accepted`, `started`,
+  `cancel_requested`: never `offered`, `done`, `expired` or `lost`), its `base_id` is
+  `base_id`, its input's `result_ref` is `ref`, and `capability` is the lease's when it was
+  granted with one (`lease_proof`). Then:
 
   - `:create` for that lease's own ref (`Translate.lease_ref/1` of the fact's `lease_id`):
     it is created once, and holds that commit (Code takes it again only re-dated);
   - `:update` for the legacy `refs/atlas/results/<key>` (`Translate.result_ref/1`), which
     only a lease Dispatch granted before leases had refs of their own names: as before
     then, it may be created or moved while that lease is live, never deleted. No lease
-    granted since names it, so these end with the leases that hold them.
+    granted since names it, so these end with the leases that hold them. What its `ended`
+    recorded is settled then (`AtlasFlow.Delivery`), so a move applied later is never read.
 
   `nil` otherwise.
   """
-  @spec result_write(map() | nil, String.t(), String.t(), String.t()) :: :create | :update | nil
-  def result_write(nil, _runtime_id, _base_id, _ref), do: nil
+  @spec result_write(map() | nil, String.t(), String.t(), String.t(), String.t() | nil) ::
+          :create | :update | nil
+  def result_write(nil, _runtime_id, _base_id, _ref, _capability), do: nil
 
-  def result_write(fact, runtime_id, base_id, ref) do
+  def result_write(fact, runtime_id, base_id, ref, capability) do
     if value(fact, "runtime") == runtime_id and value(fact, "lease_state") in @writing_states and
          value(fact, "base_id") == base_id and
-         Translate.input_result_ref(value(fact, "input")) == ref,
+         Translate.input_result_ref(value(fact, "input")) == ref and
+         Capability.admits?(value(fact, "lease_proof"), capability),
        do: write_mode(value(fact, "lease_id"), ref)
   end
 

@@ -68,7 +68,12 @@ defmodule Model.IssueRunsTest do
     )
 
     start_supervised!(
-      {Delivery, model: Model.AtlasEyra, actors: @actors, clock: clock, engine: self()}
+      {Delivery,
+       model: Model.AtlasEyra,
+       actors: @actors,
+       clock: clock,
+       engine: self(),
+       settle: FakeCode.settler(code)}
     )
 
     # Flow's effect inbox: the publication's request goes out through it (no Code answers).
@@ -582,30 +587,34 @@ defmodule Model.IssueRunsTest do
     later = Translate.lease_ref(second)
     assert work.input.result_ref == later
     refute later in [earlier, "refs/atlas/results/" <> @author]
-    finish(lease: leased, answer: "Done.")
     FakeCode.put(c.code, @repository, later, "rev_good", %{"README.md" => "# Atlas\n\nGood.\n"})
+    finish(lease: leased, answer: "Done.")
+    # Settled at its ended: what every later reader reads.
+    settled = Translate.settled_ref(second)
 
     # The first attempt's push lands after all: on its own ref, which nothing reads.
     FakeCode.put(c.code, @repository, earlier, "rev_late", %{
       "README.md" => "# Atlas\n\nLate.\n"
     })
 
-    assert [%{"key" => @author, "attempt" => 2, "result_ref" => ^later}] =
+    assert [%{"key" => @author, "attempt" => 2, "result_ref" => ^settled}] =
              until(c, "reviewing")["pending"]["tasks"]
 
     reviewing = intent(c)
-    {:ok, base} = Bases.cached(@repository, later)
+    {:ok, base} = Bases.cached(@repository, settled)
     assert reviewing["pending"]["task"]["work"]["input"]["base"]["base_id"] == base.base_id
+    assert FakeCode.resolve_reference(c.code, @repository, settled) == {:ok, "rev_good"}
 
     finish(answer: verdict("approved", [], []))
     publishing = until(c, "publishing")
-    assert publishing["pending"]["effect"]["request"]["input"]["result"] == later
+    assert publishing["pending"]["effect"]["request"]["input"]["result"] == settled
   end
 
   # IS-Atlas-116, its migration: a lease Dispatch granted before leases had refs of their
   # own names the task's one ref, `refs/atlas/results/<task>`, which an earlier attempt may
   # have pushed before it was lost. Live across the deploy, it still moves that ref (Code's
-  # Git endpoint asks Delivery, which answers `:update` for it alone), and its ended names it.
+  # Git endpoint asks Delivery, which answers `:update` for it alone); its ended settles what
+  # the ref holds then, and a move applied after (PR #580 review) is never read.
   test "an author's attempt 2 leased before the deploy pushes over attempt 1's push to the task's one ref; its result is reviewed and published",
        c do
     started(c)
@@ -627,9 +636,9 @@ defmodule Model.IssueRunsTest do
 
     report = &WorkSource.report(@mini, %{lease_id: second, revision: &1, report: &2})
     assert {:recorded, _} = report.(1, %{state: :accepted})
-    assert Delivery.result_write("mac-mini", base_id, legacy) == :update
-    assert Delivery.result_write("mac-mini", base_id, Translate.lease_ref(second)) == nil
-    assert Delivery.result_write("laptop", base_id, legacy) == nil
+    assert Delivery.result_write("mac-mini", base_id, legacy, nil) == :update
+    assert Delivery.result_write("mac-mini", base_id, Translate.lease_ref(second), nil) == nil
+    assert Delivery.result_write("laptop", base_id, legacy, nil) == nil
 
     # Its push moves the ref attempt 1 pushed; then it ends.
     FakeCode.put(c.code, @repository, legacy, "rev_second", %{
@@ -638,19 +647,24 @@ defmodule Model.IssueRunsTest do
 
     assert {:recorded, _} = report.(2, %{state: :started})
     assert {:recorded, _} = report.(3, L.ended(nil, answer: "Done."))
-    assert Delivery.result_write("mac-mini", base_id, legacy) == nil
+    assert Delivery.result_write("mac-mini", base_id, legacy, nil) == nil
+    settled = Translate.settled_ref(second)
 
-    assert [%{"key" => @author, "attempt" => 2, "result_ref" => ^legacy}] =
+    # A move it allowed while live, applied only now: the legacy ref moves, the settled
+    # result does not.
+    FakeCode.put(c.code, @repository, legacy, "rev_late", %{"README.md" => "# Atlas\n\nLate.\n"})
+
+    assert [%{"key" => @author, "attempt" => 2, "result_ref" => ^settled}] =
              until(c, "reviewing")["pending"]["tasks"]
 
     reviewing = intent(c)
-    {:ok, base} = Bases.cached(@repository, legacy)
+    {:ok, base} = Bases.cached(@repository, settled)
     assert reviewing["pending"]["task"]["work"]["input"]["base"]["base_id"] == base.base_id
-    assert FakeCode.resolve_reference(c.code, @repository, legacy) == {:ok, "rev_second"}
+    assert FakeCode.resolve_reference(c.code, @repository, settled) == {:ok, "rev_second"}
 
     finish(answer: verdict("approved", [], []))
     publishing = until(c, "publishing")
-    assert publishing["pending"]["effect"]["request"]["input"]["result"] == legacy
+    assert publishing["pending"]["effect"]["request"]["input"]["result"] == settled
   end
 
   test "a Flow restart between two silences neither resets nor doubles the count", c do
@@ -1127,10 +1141,13 @@ defmodule Model.IssueRunsTest do
     })
   end
 
-  # The result ref task `task`'s lease names (IS-Atlas-116: each lease its own), as its
-  # task fact keeps it: where its Runtime pushes, and what its ended names.
-  defp ref(task),
-    do: Translate.input_result_ref(FakeFacts.get("task", task)["values"]["input"])
+  # Where task `task`'s result is read: once its ended was recorded, the settled ref its task
+  # fact names (Code pins there what its Runtime pushed; on FakeCode a test puts it there);
+  # before, its lease's own ref (IS-Atlas-116), where its Runtime pushes.
+  defp ref(task) do
+    values = FakeFacts.get("task", task)["values"]
+    values["result_ref"] || Translate.input_result_ref(values["input"])
+  end
 
   # Its author done, its review ended without a result: with its supervisor, who is told.
   defp review_failed(c) do
@@ -1241,7 +1258,12 @@ defmodule Model.IssueRunsTest do
     )
 
     start_supervised!(
-      {Delivery, model: Model.AtlasEyra, actors: @actors, clock: c.clock, engine: self()}
+      {Delivery,
+       model: Model.AtlasEyra,
+       actors: @actors,
+       clock: c.clock,
+       engine: self(),
+       settle: FakeCode.settler(c.code)}
     )
 
     :ok

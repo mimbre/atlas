@@ -204,7 +204,12 @@ defmodule AtlasFlow.Activities.TaskTest do
     do:
       start_supervised!(
         Supervisor.child_spec(
-          {Delivery, model: Bench, actors: @actors, clock: c.clock, engine: engine},
+          {Delivery,
+           model: Bench,
+           actors: @actors,
+           clock: c.clock,
+           engine: engine,
+           settle: FakeCode.settler(c.code)},
           id: Delivery
         )
       )

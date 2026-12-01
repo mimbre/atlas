@@ -18,27 +18,39 @@ defmodule AtlasCode.GitTest do
   defmodule Leases do
     @moduledoc """
     The live leases a test granted, as Flow's `leases` answers: {runtime, base, ref} and how
-    it may write it. A lease granted `ending` ends right after it was asked about: the push
-    it allowed still runs.
+    it may write it, with the capability the push must present when granted with one. A
+    lease granted `ending` ends right after it was asked about: the push it allowed still
+    runs.
     """
     use Agent
 
     def start_link(_), do: Agent.start_link(fn -> %{} end, name: __MODULE__)
     def grant(lease, mode \\ :create), do: Agent.update(__MODULE__, &Map.put(&1, lease, mode))
+
+    def grant_capable(lease, capability),
+      do: Agent.update(__MODULE__, &Map.put(&1, lease, {:create, capability}))
+
     def revoke(lease), do: Agent.update(__MODULE__, &Map.delete(&1, lease))
 
     def ending(lease, mode \\ :create),
       do: Agent.update(__MODULE__, &Map.put(&1, {:ending, lease}, mode))
 
-    def write(runtime, base_id, ref) do
+    def write(runtime, base_id, ref, capability) do
       lease = {runtime, base_id, ref}
 
-      Agent.get_and_update(__MODULE__, fn leases ->
-        case Map.pop(leases, {:ending, lease}) do
-          {nil, leases} -> {leases[lease], leases}
-          {mode, leases} -> {mode, leases}
-        end
-      end)
+      granted =
+        Agent.get_and_update(__MODULE__, fn leases ->
+          case Map.pop(leases, {:ending, lease}) do
+            {nil, leases} -> {leases[lease], leases}
+            {mode, leases} -> {mode, leases}
+          end
+        end)
+
+      case granted do
+        {mode, ^capability} -> mode
+        {_mode, _other} -> nil
+        mode -> mode
+      end
     end
   end
 
@@ -354,6 +366,63 @@ defmodule AtlasCode.GitTest do
 
     assert {:ok, %{"commit" => ^retried}} =
              AtlasCode.Service.result(AtlasCode.settings(), "github.com/test/app", legacy)
+  end
+
+  test "a lease with a capability is written only with it; its settled result stays what it was (PR #580 review)",
+       %{url: url, dir: dir} do
+    base_id = "code-" <> snapshot()
+    base = "refs/atlas/bases/" <> base_id
+    url = "#{url}/bases/#{base_id}"
+    cache = fetched(dir, url, base_id, @token)
+    {:ok, code} = AtlasCode.Service.base_repository(AtlasCode.settings(), base_id)
+    mine = result_commit(cache, dir, base, "mine\n")
+    poison = result_commit(cache, dir, base, "poisoned\n")
+    settled = &String.replace(&1, ~r"\Arefs/atlas/(attempts|results)/", "refs/atlas/settled/")
+    result = &AtlasCode.Service.result(AtlasCode.settings(), "github.com/test/app", &1)
+
+    # The Runtime's bearer token alone (a stale process's) writes nothing of such a lease.
+    ref = lease_ref("TK-5")
+    Leases.grant_capable({"mini", base_id, ref}, "cap-of-5")
+
+    for capability <- [nil, "not-it"] do
+      assert {out, status} = push(cache, url, "#{poison}:#{ref}", @token, capability)
+      assert status != 0
+      assert out =~ "atlas: #{ref}: not the result of a live lease this Runtime holds"
+    end
+
+    assert {_, 0} = push(cache, url, "#{mine}:#{ref}", @token, "cap-of-5")
+
+    # Its ended names its commit: settled only when the ref holds it, then never moved.
+    assert AtlasCode.Git.settle(base_id, ref, settled.(ref), poison) == :mismatch
+    assert tip(code, settled.(ref)) == nil
+    assert AtlasCode.Git.settle(base_id, ref, settled.(ref), mine) == {:ok, mine}
+    assert AtlasCode.Git.settle(base_id, ref, settled.(ref), nil) == {:ok, mine}
+    assert AtlasCode.Git.settle(base_id, ref, settled.(ref), poison) == :mismatch
+    assert {:ok, %{"commit" => ^mine}} = result.(settled.(ref))
+
+    # No push writes a settled ref, whatever Flow answers for it.
+    Leases.grant({"mini", base_id, settled.(ref)})
+    assert {out, status} = push(cache, url, "+#{poison}:#{settled.(ref)}", @token)
+    assert status != 0 and out =~ "not the result of a live lease"
+    assert tip(code, settled.(ref)) == mine
+
+    # A legacy ref moved after its ended was settled (a push allowed while the lease was
+    # live, applied late) changes nothing that is read.
+    legacy = "refs/atlas/results/TK-6"
+    Leases.grant({"mini", base_id, legacy}, :update)
+    assert {_, 0} = push(cache, url, "#{mine}:#{legacy}", @token)
+    pin = "refs/atlas/settled/TK-6/1-" <> String.duplicate("a", 22)
+    assert AtlasCode.Git.settle(base_id, legacy, pin, nil) == {:ok, mine}
+    assert {_, 0} = push(cache, url, "+#{poison}:#{legacy}", @token)
+    assert tip(code, legacy) == poison
+    assert AtlasCode.Git.settle(base_id, legacy, pin, nil) == {:ok, mine}
+    assert {:ok, %{"commit" => ^mine}} = result.(pin)
+
+    # Nothing pushed: nothing to pin; not a result ref or settled name: refused.
+    none = lease_ref("TK-9")
+    assert AtlasCode.Git.settle(base_id, none, settled.(none), nil) == :none
+    assert AtlasCode.Git.settle(base_id, "refs/heads/develop", settled.(ref), nil) == :error
+    assert AtlasCode.Git.settle(base_id, ref, "refs/heads/pinned", nil) == :error
   end
 
   test "a Runtime pushes a result commit on the base under the ref Flow named", %{
@@ -731,9 +800,9 @@ defmodule AtlasCode.GitTest do
     cache |> git_in(["commit-tree", tree, "-p", base, "-m", readme], "") |> String.trim()
   end
 
-  defp push(cache, url, refspecs, token) do
+  defp push(cache, url, refspecs, token, capability \\ nil) do
     args = ["--git-dir", cache, "push", "-q", url | List.wrap(refspecs)]
-    System.cmd("git", args, env: header(token), stderr_to_stdout: true)
+    System.cmd("git", args, env: header(token, capability), stderr_to_stdout: true)
   end
 
   defp git_in(git_dir, args, input, env \\ []) do
@@ -748,13 +817,16 @@ defmodule AtlasCode.GitTest do
     output
   end
 
-  defp header(token),
-    do: [
-      {"GIT_TERMINAL_PROMPT", "0"},
-      {"GIT_CONFIG_COUNT", "1"},
-      {"GIT_CONFIG_KEY_0", "http.extraHeader"},
-      {"GIT_CONFIG_VALUE_0", "Authorization: Bearer " <> token}
-    ]
+  defp header(token, capability \\ nil) do
+    headers =
+      ["Authorization: Bearer " <> token] ++
+        if(capability, do: ["Lease-Capability: " <> capability], else: [])
+
+    [{"GIT_TERMINAL_PROMPT", "0"}, {"GIT_CONFIG_COUNT", "#{length(headers)}"}] ++
+      for {value, n} <- Enum.with_index(headers),
+          pair <- [{"GIT_CONFIG_KEY_#{n}", "http.extraHeader"}, {"GIT_CONFIG_VALUE_#{n}", value}],
+          do: pair
+  end
 
   # The hex of a snapshot of the repository's `reference` (develop, at `app`).
   defp snapshot(reference \\ "develop") do

@@ -24,31 +24,35 @@ defmodule AtlasCode.Git do
   other ref; it never deletes a ref, nor writes once its lease ended, expired or was lost.
   Once the push's request is read whole, and before Git runs it (`git-receive-pack`), Code
   asks `"leases" => {module, function}` about each ref the push's commands name,
-  `function.(runtime_id, base_id, ref)`, from the lease as it is then. It answers how:
+  `function.(runtime_id, base_id, ref, capability)`, from the lease as it is then;
+  `capability` is the push's `Lease-Capability` header (nil without one): a lease Flow
+  granted with a capability is written only with it, so the Runtime's bearer token alone
+  (a stale process's, say) writes no such lease's result. It answers how:
 
-  - `:create`: the lease's own ref, which names the lease's random part, so no other
-    process predicts it. It is created once and holds that commit: a later push may only
-    put the same commit there again, re-dated (an older Runtime's repeated upload commits
-    its result again at another time: the same tree, parents, author, committer and
+  - `:create`: the lease's own ref. It is created once and holds that commit: a later push
+    may only put the same commit there again, re-dated (an older Runtime's repeated upload
+    commits its result again at another time: the same tree, parents, author, committer and
     message, other dates), never another result;
   - `:update`: a legacy ref (`refs/atlas/results/<task>`) of a lease Flow granted before
     leases had refs of their own: created or moved while that lease is live, as then. No
     lease granted since names one, so these end with those leases.
 
-  Anything else answers no write. Git's `pre-receive` hook (`core.hooksPath`, `<Code
-  home>/git-hooks`, written before each run) then refuses the whole push when any command
-  writes a ref not so answered, or one answered `:create` that exists already with another
-  result, or deletes one. So what Git applies is checked, not what Code read of the
-  request; and Git applies a command only while the ref still holds what the pushing client
-  read, so a slow push never overwrites a later one.
+  Anything else answers no write, and a settled ref (`refs/atlas/settled/…`) is never asked
+  about. Git's `pre-receive` hook (`core.hooksPath`, `<Code home>/git-hooks`, written before
+  each run) then refuses the whole push when any command writes a ref not so answered, or
+  one answered `:create` that exists already with another result, or deletes one. So what
+  Git applies is checked, not what Code read of the request; and Git applies a command only
+  while the ref still holds what the pushing client read, so a slow push never overwrites a
+  later one.
 
   That answer is taken before Git runs: a lease can end while a push it allowed runs, and
   Facts says a lease expired only once Flow's sweep wrote it. Neither lets anything else be
-  read as the task's result: every lease has its own ref, which only a push allowed for that
-  lease creates; and what a later task or a publication reads is the ref Flow recorded at
-  the `ended` of the lease that has the task's result (fenced by its lease, as every report
-  is), never a ref another lease or Runtime could create. Without `leases` nothing is
-  written.
+  read as the task's result: when Flow records a lease's `ended` it first has Code pin the
+  commit the lease's result ref holds then (`settle/3`) into
+  `refs/atlas/settled/<task>/<n>-<random>`, created once, which no push writes; the task
+  names that ref, and every later task and publication reads it. A push applied after
+  (a legacy ref moved by one allowed while the lease was live, say) changes no settled ref.
+  Without `leases` nothing is written.
 
   **Reads.** A fetch is bound to no lease: an admitted Runtime reads every base it names and
   every ref of that base's repository copy, other tasks' results too. A read changes
@@ -131,7 +135,15 @@ defmodule AtlasCode.Git do
     end
   end
 
-  # The Runtime the bearer token names: the secret's, else one registered Runtime's.
+  @doc """
+  Flow's settlement of a lease's result (the work source's `settle` setting): in
+  base `base_id`'s repository, `expected` (the commit the lease's `ended` names), or without
+  one the commit `ref` holds now, pinned into `settled`
+  (`AtlasCode.Service.settle_result/5` on the registered Code).
+  """
+  def settle(base_id, ref, settled, expected),
+    do: Service.settle_result(AtlasCode.settings(), base_id, ref, settled, expected)
+
   defp runtime(conn, %{secret: secret, registered: registered}) do
     case get_req_header(conn, "authorization") do
       ["Bearer " <> token] ->
@@ -178,8 +190,12 @@ defmodule AtlasCode.Git do
   defp serve(%{path_info: ["bases", base_id | rest]} = conn, runtime, leases) do
     settings = AtlasCode.settings()
     {:ok, dir} = Service.base_repository(settings, base_id)
+    capability = conn |> get_req_header("lease-capability") |> List.first()
     {body, conn} = body(conn, [])
-    {create, update} = writable(conn, rest, body, &write(leases, runtime, base_id, &1))
+
+    {create, update} =
+      writable(conn, rest, body, &write(leases, runtime, base_id, &1, capability))
+
     input = Path.join(System.tmp_dir!(), "atlas-git-#{System.unique_integer([:positive])}")
     File.write!(input, body)
 
@@ -255,14 +271,17 @@ defmodule AtlasCode.Git do
     end
   end
 
-  defp write({module, function}, runtime, base_id, ref)
+  # A settled ref is Code's own (`settle/3`): never a Runtime's, whatever `leases` answers.
+  defp write(_leases, _runtime, _base_id, "refs/atlas/settled/" <> _, _capability), do: nil
+
+  defp write({module, function}, runtime, base_id, ref, capability)
        when is_atom(module) and is_atom(function) do
-    apply(module, function, [runtime, base_id, ref])
+    apply(module, function, [runtime, base_id, ref, capability])
   catch
     _, _ -> nil
   end
 
-  defp write(_none, _runtime, _base_id, _ref), do: nil
+  defp write(_none, _runtime, _base_id, _ref, _capability), do: nil
 
   # Code's pre-receive hook, in `<home>/git-hooks`: written and made executable, then put in
   # place whole, before each run of Git, so a push never runs without it or with half of it.

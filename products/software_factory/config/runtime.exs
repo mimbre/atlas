@@ -205,17 +205,22 @@ if config_env() != :test do
         # which names the Runtime. A Runtime installed through Control is admitted by the
         # credential registered on its machinery fact too (AtlasFlow.WorkSource.Registered,
         # IS-Atlas-116). A push writes only the result ref of a lease that Runtime holds live,
-        # and how (created once, or a legacy one moved), as Flow's Delivery reads it then.
-        if port = code["git_port"],
-          do:
-            config(:atlas_code,
-              git: %{
-                "port" => port,
-                "credentials_env" => source["credentials_env"],
-                "registered" => {AtlasFlow.WorkSource.Registered, :runtime_digests},
-                "leases" => {AtlasFlow.Delivery, :result_write}
-              }
-            )
+        # with that lease's capability when it was granted one, and how (created once, or a
+        # legacy one moved), as Flow's Delivery reads it then. At the lease's `ended`, Delivery
+        # has Code pin that ref's commit into a settled ref no Runtime writes (`settle`), which
+        # is what every later task and publication reads.
+        if port = code["git_port"] do
+          config(:atlas_code,
+            git: %{
+              "port" => port,
+              "credentials_env" => source["credentials_env"],
+              "registered" => {AtlasFlow.WorkSource.Registered, :runtime_digests},
+              "leases" => {AtlasFlow.Delivery, :result_write}
+            }
+          )
+
+          config(:atlas_flow, :work_source, settle: {AtlasCode.Git, :settle})
+        end
       end
     end
   end
