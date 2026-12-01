@@ -67,6 +67,7 @@ defmodule AtlasControl.Pages do
   require AtlasControl.Blocks, as: Blocks
 
   alias AtlasControl.Pages.Frame
+  alias AtlasControl.Pages.Kinds
   alias AtlasControl.Pages.Values
 
   # Every action is one of the CRUD operations: its verb and its key, the same on every
@@ -194,29 +195,29 @@ defmodule AtlasControl.Pages do
   (`open_for_you_rule/1`, `supervised_rule/1`), as its tab does (`AtlasControl.Shell`).
   """
   def resolve({:new, kind, {"_parent", parent}}, m) do
-    case parent_relations(m, kind) do
+    case Kinds.parent_relations(m, kind) do
       [relation] -> {:new, kind, {relation, parent}}
       _ -> :unknown
     end
   end
 
   def resolve({page, "_", key}, m) when page in [:item, :more, :edit, :delete] do
-    case kind_of_key(m, key) do
+    case Kinds.kind_of_key(m, key) do
       nil -> :unknown
       kind -> {page, kind, key}
     end
   end
 
   def resolve({page, "_", key, relation}, m) when page in [:links, :set, :remove] do
-    case kind_of_key(m, key) do
+    case Kinds.kind_of_key(m, key) do
       nil -> :unknown
       kind -> resolve({page, kind, key, relation}, m)
     end
   end
 
-  # An association its component holds is set there (`link_holder/4`).
+  # An association its component holds is set there (`Kinds.link_holder/4`).
   def resolve({page, kind, key, relation}, m) when page in [:links, :set, :remove] do
-    {holder, holder_key} = link_holder(m, kind, key, relation)
+    {holder, holder_key} = Kinds.link_holder(m, kind, key, relation)
     {page, holder, holder_key, relation}
   end
 
@@ -228,89 +229,6 @@ defmodule AtlasControl.Pages do
     do: if(List.keymember?(groups(m, screen), key, 0), do: route, else: :unknown)
 
   def resolve(route, _m), do: route
-
-  @doc """
-  The kinds whose ids have no prefix (made from a name, say). A key no prefix claims is of
-  one of them; when there are several, Control asks Facts which one has it.
-  """
-  def unprefixed_kinds(m), do: for(k <- kinds(m), k.id.prefixes == [], do: k.name)
-
-  @doc "The kind whose id prefix `key` has (the longest wins), or nil (`resolve/2`)."
-  def kind_of_key(m, key) do
-    matches =
-      for k <- kinds(m),
-          prefix <- k.id.prefixes,
-          String.starts_with?(key, prefix),
-          do: {String.length(prefix), k.name}
-
-    case matches |> Enum.uniq() |> Enum.sort(:desc) do
-      [{longest, kind} | rest] ->
-        if Enum.any?(rest, fn {length, other} -> length == longest and other != kind end),
-          do: nil,
-          else: kind
-
-      # A key no prefix claims belongs to the one kind without a prefix, if there is one.
-      [] ->
-        case unprefixed_kinds(m) do
-          [kind] -> kind
-          _ -> nil
-        end
-    end
-  end
-
-  # The model's kinds, sorted by name; one kind, or nil; one relation, or nil.
-  defp kinds(m), do: m.kinds |> Map.values() |> Enum.sort_by(& &1.name)
-  @doc false
-  def kind(m, kind), do: is_binary(kind) && Map.get(m.kinds, kind)
-  @doc false
-  def rel(m, relation), do: is_binary(relation) && Map.get(m.relations, relation)
-  defp relations(m), do: m.relations |> Map.values() |> Enum.sort_by(& &1.name)
-
-  @doc "Whether the model has `kind`."
-  def kind?(m, kind), do: is_map(kind(m, kind))
-
-  @doc """
-  The icon the model names for `kind`, a semantic name (`scales`, `checklist`) a client draws
-  as it likes; nil when the model names none, or has no such kind. One kind has one icon
-  everywhere: on its rows, on its page's header and on its tab or group.
-  """
-  def kind_icon(m, kind) do
-    case kind(m, kind) do
-      %{} = k -> Map.get(k, :icon)
-      _ -> nil
-    end
-  end
-
-  @doc """
-  The relations by which a fact of `kind` belongs to a parent: those that start at the
-  kind and the model marks as `parent` (at most one), sorted. A change form offers each,
-  to move the fact. An association is never one.
-  """
-  def parent_relations(m, kind) do
-    case kind(m, kind) do
-      %{} = k -> for r <- k.relations, r.parent, do: r.name
-      _ -> []
-    end
-  end
-
-  @doc "The associations that start at `kind`: its other relations."
-  def associations(m, kind) do
-    case kind(m, kind) do
-      %{} = k -> for r <- k.relations, not r.parent, do: r
-      _ -> []
-    end
-  end
-
-  @doc """
-  Whether a client that is `by` may set `relation`: an association, unless the model
-  says only a migration or a connector sets it (`set_by`), and `by` is not that.
-  """
-  def settable_relation?(m, relation, by \\ nil) do
-    case rel(m, relation) do
-      %{} = r -> not r.parent and (r.set_by == nil or by in r.set_by)
-      _ -> false
-    end
-  end
 
   @doc """
   The route a submit endpoint of the contract (`defendpoint`, call :submit) acts on, from
@@ -477,19 +395,6 @@ defmodule AtlasControl.Pages do
 
   defp elem_match?(route, pages), do: is_tuple(route) and elem(route, 0) in pages
 
-  @doc """
-  The relations whose facts point at `kind`, from one kind each: `[{relation, from kind,
-  relation}]`. A fact's page lists those facts; under a parent relation it can add one.
-  """
-  def child_relations(m, kind) do
-    # A relation from several kinds (what is assigned to someone, say) is one list per kind.
-    for r <- relations(m), kind in r.to, from <- r.from, do: {r.name, from, r}
-  end
-
-  # The id of a related list on a page; one per kind for a relation from several.
-  defp list_id(relation, from, %{from: [_, _ | _]}), do: "list:#{relation}:#{from}"
-  defp list_id(relation, _from, _r), do: "list:" <> relation
-
   @doc "The reads a route needs: `[{kind, content}]`."
   def reads(:block_gallery, _m), do: []
   def reads({:block_gallery_sample, _, _}, _m), do: []
@@ -497,7 +402,7 @@ defmodule AtlasControl.Pages do
   def reads({:machine_page, _, _}, _m), do: []
 
   def reads(:home, m) do
-    case top_kinds(m) do
+    case Kinds.top_kinds(m) do
       [kind] -> reads({:list, kind}, m)
       _ -> []
     end
@@ -508,7 +413,7 @@ defmodule AtlasControl.Pages do
   # nested linked reads would fetch the same full Assignment list again for every owner.
   def reads({:assigned, by}, m) do
     relation = assigned_rule(m).relation
-    froms = (rel(m, relation) || %{from: []}).from
+    froms = (Kinds.rel(m, relation) || %{from: []}).from
 
     for(from <- froms, do: {from, presented(m, from, %{"linked" => %{relation => by}})}) ++
       for {_component, owner} <- owner_kinds(m, froms), do: {owner, %{}}
@@ -546,7 +451,7 @@ defmodule AtlasControl.Pages do
   # client, for everyone.
   def reads({:list, kind}, m) when is_binary(kind) do
     if open_work?(m, kind) do
-      froms = (rel(m, assigned_rule(m).relation) || %{from: []}).from
+      froms = (Kinds.rel(m, assigned_rule(m).relation) || %{from: []}).from
 
       for(from <- froms, do: {from, presented(m, from, %{})}) ++
         for {_component, owner} <- owner_kinds(m, froms), do: {owner, %{}}
@@ -564,14 +469,14 @@ defmodule AtlasControl.Pages do
 
   def reads({:item, kind, key}, m) do
     children =
-      for {relation, from, _} <- child_relations(m, kind),
+      for {relation, from, _} <- Kinds.child_relations(m, kind),
           do: {from, %{"linked" => %{relation => key}}}
 
-    causes = for {from, _name, _label} <- cause_fields(m), do: {from, %{}}
+    causes = for {from, _name, _label} <- Kinds.cause_fields(m), do: {from, %{}}
 
     parts =
-      for {_relation, part_kind, component} <- components(m, kind),
-          do: {part_kind, presented(m, part_kind, %{"key" => part_key(component, key)})}
+      for {_relation, part_kind, component} <- Kinds.components(m, kind),
+          do: {part_kind, presented(m, part_kind, %{"key" => Kinds.part_key(component, key)})}
 
     [{kind, presented(m, kind, %{"key" => key})} | children] ++
       causes ++ parts ++ candidate_reads(m, kind)
@@ -582,7 +487,9 @@ defmodule AtlasControl.Pages do
 
   # A change form also lists where the fact can move: every fact of each parent kind.
   def reads({:edit, kind, key}, m) do
-    parents = for relation <- parent_relations(m, kind), do: {parent_of(m, relation), %{}}
+    parents =
+      for relation <- Kinds.parent_relations(m, kind), do: {Kinds.parent_of(m, relation), %{}}
+
     [{kind, %{"key" => key}} | parents]
   end
 
@@ -592,7 +499,7 @@ defmodule AtlasControl.Pages do
   # An answer reads too whom its decider may delegate it to (a Delegate's other one),
   # last.
   def reads({:answer, kind, key, _}, m),
-    do: reads({:item, kind, key}, m) ++ for(to <- delegate_kinds(m, kind), do: {to, %{}})
+    do: reads({:item, kind, key}, m) ++ for(to <- Kinds.delegate_kinds(m, kind), do: {to, %{}})
 
   def reads({:set, kind, key, _relation}, m), do: reads({:item, kind, key}, m)
   # Removing reads as the page does too: an owner's answer may remove what is not set.
@@ -600,7 +507,7 @@ defmodule AtlasControl.Pages do
 
   # The fact, and the facts it may point at: of each kind the relation points at.
   def reads({:links, kind, key, relation}, m) do
-    tos = (rel(m, relation) || %{to: []}).to
+    tos = (Kinds.rel(m, relation) || %{to: []}).to
     [{kind, %{"key" => key}} | for(to <- tos, do: {to, %{}})]
   end
 
@@ -609,7 +516,7 @@ defmodule AtlasControl.Pages do
 
   # A read of a kind whose work is presented asks Facts for each fact's presentation.
   defp presented(m, kind, read) do
-    case kind(m, kind) do
+    case Kinds.kind(m, kind) do
       %{presented: true} -> Map.put(read, "presentation", true)
       _ -> read
     end
@@ -623,7 +530,7 @@ defmodule AtlasControl.Pages do
   span subjects the work is written on a component of.
   """
   def read_roles(:home, m) do
-    case top_kinds(m) do
+    case Kinds.top_kinds(m) do
       [kind] -> read_roles({:list, kind}, m)
       _ -> []
     end
@@ -656,7 +563,7 @@ defmodule AtlasControl.Pages do
 
   # How many reads of the owners of the Assignments a page of them ends with.
   defp owner_reads(m) do
-    froms = (rel(m, assigned_rule(m).relation) || %{from: []}).from
+    froms = (Kinds.rel(m, assigned_rule(m).relation) || %{from: []}).from
     length(owner_kinds(m, froms))
   end
 
@@ -667,94 +574,15 @@ defmodule AtlasControl.Pages do
     do:
       [
         {kind, presented(m, kind, %{})}
-        | for(c <- counts(m, kind), do: {c.from, %{"linked" => %{}, "plain" => true}})
+        | for(c <- Kinds.counts(m, kind), do: {c.from, %{"linked" => %{}, "plain" => true}})
       ] ++ status_reads(m, kind)
 
   # The components of a fact of `kind` whose work Facts presents, every fact of each,
   # plainly, with that presentation: where a list row of the kind stands (`Values.status/4`).
   defp status_reads(m, kind) do
-    for {_relation, part_kind, _component} <- presented_components(m, kind),
+    for {_relation, part_kind, _component} <- Kinds.presented_components(m, kind),
         do: {part_kind, %{"linked" => %{}, "plain" => true, "presentation" => true}}
   end
-
-  # The component relations of `kind` (as `components/2`) whose kind's work Facts presents.
-  defp presented_components(m, kind) do
-    for {_relation, part_kind, _component} = c <- components(m, kind),
-        match?(%{presented: true}, kind(m, part_kind)),
-        do: c
-  end
-
-  # What a list row of `kind` counts: `[%{relation, from, text}]`, one per kind the
-  # relation starts at.
-  @doc false
-  def counts(m, kind) do
-    case kind(m, kind) do
-      %{} = k -> k.counts
-      _ -> []
-    end
-  end
-
-  @doc """
-  The component relations that start at `kind`: the one fact each points at is made and
-  deleted with the fact (its Assignment), and the fact's page shows its fields and
-  associations as the fact's own. `[{relation, kind, component}]`.
-  """
-  def components(m, kind) do
-    case kind(m, kind) do
-      %{} = k ->
-        for r <- k.relations,
-            %{"key" => _} = component <- [r.component],
-            [to] <- [r.to],
-            do: {r.name, to, component}
-
-      _ ->
-        []
-    end
-  end
-
-  # The kinds whose facts a fact of `kind` is made and deleted with, as their component.
-  defp made_with(m, kind) do
-    for r <- relations(m),
-        is_map(r.component),
-        r.to == [kind],
-        from <- r.from,
-        uniq: true,
-        do: from
-  end
-
-  @doc "The key of the component a fact with `key` has, as `component` makes it."
-  def part_key(%{"key" => template}, key), do: String.replace(template, "{key}", key)
-
-  @doc """
-  Where an association of `kind` is set: on the fact itself, or, when it starts at the kind
-  of one of its components and not at `kind`, on that component: `{kind, key}`.
-  """
-  def link_holder(m, kind, key, relation) do
-    from = (rel(m, relation) || %{from: []}).from
-
-    found =
-      if kind in from,
-        do: nil,
-        else:
-          Enum.find_value(components(m, kind), fn {_rel, part_kind, component} ->
-            if part_kind in from, do: {part_kind, part_key(component, key)}
-          end)
-
-    found || {kind, key}
-  end
-
-  @doc """
-  The fields that name the fact that caused them (`cause`: the title of the list):
-  `[{kind, field, title}]`. An item page lists the facts whose such field holds its key.
-  """
-  def cause_fields(m) do
-    for k <- kinds(m),
-        f <- Enum.sort_by(k.fields, & &1.name),
-        f.cause != nil,
-        do: {k.name, f.name, f.cause}
-  end
-
-  def top_kinds(m), do: for(k <- kinds(m), k.top, do: k.name)
 
   @doc """
   The start page of what is assigned to the client (the model's `start_page().assigned`),
@@ -771,7 +599,7 @@ defmodule AtlasControl.Pages do
   def assigned_start?(m, by_kind) do
     case assigned_rule(m) do
       nil -> false
-      rule -> by_kind in (rel(m, rule.relation) || %{to: []}).to
+      rule -> by_kind in (Kinds.rel(m, rule.relation) || %{to: []}).to
     end
   end
 
@@ -786,7 +614,7 @@ defmodule AtlasControl.Pages do
   """
   def assigned_facts(m, answers, marked \\ []) do
     relation = assigned_rule(m).relation
-    froms = (rel(m, relation) || %{from: []}).from
+    froms = (Kinds.rel(m, relation) || %{from: []}).from
     owners = owner_kinds(m, froms)
     {linked, owned} = Enum.split(answers, length(froms))
     whose = by_component(owners, owned)
@@ -818,7 +646,7 @@ defmodule AtlasControl.Pages do
   # The component relations that point at one of `kinds`, with each kind they start at:
   # `[{relation, owner kind}]`.
   defp owner_kinds(m, kinds) do
-    for r <- relations(m),
+    for r <- Kinds.relations(m),
         is_map(r.component),
         [to] <- [r.to],
         to in kinds,
@@ -866,7 +694,7 @@ defmodule AtlasControl.Pages do
 
   @doc "Whether the list of `kind` is Open work: a kind the start's relation starts at."
   def open_work?(m, kind) do
-    open_rule(m) != nil and kind in (rel(m, assigned_rule(m).relation) || %{from: []}).from
+    open_rule(m) != nil and kind in (Kinds.rel(m, assigned_rule(m).relation) || %{from: []}).from
   end
 
   @doc """
@@ -937,7 +765,7 @@ defmodule AtlasControl.Pages do
   defp deadline(m, written) do
     Enum.find_value(written, fn {kind_name, fact} ->
       instant(get_in(fact, ["presentation", "deadline"])) ||
-        case kind_name && kind(m, kind_name) do
+        case kind_name && Kinds.kind(m, kind_name) do
           %{late: %{after: name}} -> instant(get_in(fact, ["values", name]))
           _ -> nil
         end
@@ -987,7 +815,7 @@ defmodule AtlasControl.Pages do
   # sentence of what is expected), whether it is blocked, and its deadline (late first);
   # where it stands for the viewer `by`, since when (`Values.status/4`).
   defp calm_row(m, relation, {from, fact, link}, by, owner? \\ false) do
-    link_k = kind(m, link_kind(m, relation))
+    link_k = Kinds.kind(m, link_kind(m, relation))
 
     detail =
       [
@@ -1008,9 +836,9 @@ defmodule AtlasControl.Pages do
 
     Blocks.row(
       id: fact["key"],
-      label: Values.label(kind(m, from), fact),
+      label: Values.label(Kinds.kind(m, from), fact),
       kind: Values.singular(m, from),
-      icon: kind_icon(m, from),
+      icon: Kinds.kind_icon(m, from),
       detail: detail,
       to: path({:item, from, fact["key"]}),
       tone: tone,
@@ -1030,7 +858,7 @@ defmodule AtlasControl.Pages do
 
   # The kind the start's relation starts at (the Assignment), when it is one.
   defp link_kind(m, relation) do
-    case rel(m, relation) do
+    case Kinds.rel(m, relation) do
       %{from: [kind]} -> kind
       _ -> nil
     end
@@ -1048,7 +876,7 @@ defmodule AtlasControl.Pages do
 
         list =
           Blocks.list(
-            title: rule.title || kind(m, kind).plural,
+            title: rule.title || Kinds.kind(m, kind).plural,
             rows: for(item <- items, do: calm_row(m, relation, item, by, true)),
             empty: rule.empty,
             actions: []
@@ -1108,7 +936,7 @@ defmodule AtlasControl.Pages do
               key: a.key,
               to: path({:list, a.kind}),
               help:
-                "Open the list of #{String.downcase((kind(m, a.kind) || %{plural: a.label}).plural)}"
+                "Open the list of #{String.downcase((Kinds.kind(m, a.kind) || %{plural: a.label}).plural)}"
             )
     )
   end
@@ -1155,7 +983,7 @@ defmodule AtlasControl.Pages do
         []
 
       rule ->
-        froms = (rel(m, rule.relation) || %{from: []}).from
+        froms = (Kinds.rel(m, rule.relation) || %{from: []}).from
 
         kinds =
           case for({_component, owner} <- owner_kinds(m, froms), uniq: true, do: owner) do
@@ -1163,13 +991,14 @@ defmodule AtlasControl.Pages do
             owners -> owners
           end
 
-        for k <- kinds, do: {k, (kind(m, k) || unknown_kind(k)).plural}
+        for k <- kinds, do: {k, (Kinds.kind(m, k) || Kinds.unknown_kind(k)).plural}
     end
   end
 
   def groups(m, screen) when screen in [:open_for_you, :supervised_by_you] do
     if screen_rule(m, screen),
-      do: for(s <- spans(m), kind?(m, s.subject), do: {{s.subflow, s.span}, span_title(m, s)}),
+      do:
+        for(s <- spans(m), Kinds.kind?(m, s.subject), do: {{s.subflow, s.span}, span_title(m, s)}),
       else: []
   end
 
@@ -1185,7 +1014,7 @@ defmodule AtlasControl.Pages do
 
   # The span subjects the model has, each once, in the spans' order.
   defp span_kinds(m),
-    do: for(s <- spans(m), kind?(m, s.subject), uniq: true, do: s.subject)
+    do: for(s <- spans(m), Kinds.kind?(m, s.subject), uniq: true, do: s.subject)
 
   # The kind the work in span `s` is written on, which Facts presents it on: the span's
   # `written_on`, or the subject itself.
@@ -1196,7 +1025,7 @@ defmodule AtlasControl.Pages do
   # kind itself, once, to join the work to (`span_work/3`). Every read of the spans and
   # every split of their answers is made from this, so the two cannot drift.
   defp span_reads(m) do
-    spans = for s <- spans(m), kind?(m, s.subject), kind?(m, written_on(s)), do: s
+    spans = for s <- spans(m), Kinds.kind?(m, s.subject), Kinds.kind?(m, written_on(s)), do: s
 
     {for(s <- spans, uniq: true, do: {written_on(s), presented(m, written_on(s), %{})}),
      for(s <- spans, written_on(s) != s.subject, uniq: true, do: {s.subject, %{}})}
@@ -1212,7 +1041,7 @@ defmodule AtlasControl.Pages do
     written = Map.new(Enum.zip(Enum.map(rows, &elem(&1, 0)), rows_answers))
     subjects = Map.new(Enum.zip(Enum.map(lookups, &elem(&1, 0)), lookup_answers))
 
-    for s <- spans(m), kind?(m, s.subject) do
+    for s <- spans(m), Kinds.kind?(m, s.subject) do
       on = written_on(s)
       facts = (written[on] || %{})["facts"] || []
 
@@ -1260,7 +1089,7 @@ defmodule AtlasControl.Pages do
   @doc "The kinds a supervisor is a fact of: those the supervision relation points at."
   def supervisor_kinds(m) do
     case supervision(m) do
-      %{relation: relation} -> (rel(m, relation) || %{to: []}).to
+      %{relation: relation} -> (Kinds.rel(m, relation) || %{to: []}).to
       _ -> []
     end
   end
@@ -1303,7 +1132,7 @@ defmodule AtlasControl.Pages do
   defp work_reads(m, by) do
     case supervised_rule(m) do
       %{work: %{kind: kind, for: for_}} when is_binary(by) ->
-        if kind?(m, kind), do: [{kind, %{"linked" => %{for_ => by}}}], else: []
+        if Kinds.kind?(m, kind), do: [{kind, %{"linked" => %{for_ => by}}}], else: []
 
       _ ->
         []
@@ -1316,8 +1145,8 @@ defmodule AtlasControl.Pages do
     for s <- spans(m),
         s.subject == kind,
         w <- s[:with_subjects] || [],
-        kind?(m, w),
-        r <- relations(m),
+        Kinds.kind?(m, w),
+        r <- Kinds.relations(m),
         w in r.from and kind in r.to,
         uniq: true,
         do: {w, %{"linked" => %{r.name => key}}}
@@ -1566,7 +1395,7 @@ defmodule AtlasControl.Pages do
   relations from one kind bring (a task's attempts).
   """
   def under(m, kind, answer) do
-    for r <- relations(m),
+    for r <- Kinds.relations(m),
         r.parent,
         kind in r.to,
         [from] <- [r.from],
@@ -1610,7 +1439,7 @@ defmodule AtlasControl.Pages do
   # Whom to hand over to: one choice of the candidates other than the client.
   defp choice_input(m, others, form) do
     kinds = supervisor_kinds(m)
-    candidate_k = (length(kinds) == 1 && kind(m, hd(kinds))) || nil
+    candidate_k = (length(kinds) == 1 && Kinds.kind(m, hd(kinds))) || nil
 
     Blocks.input(
       name: "hand_to",
@@ -1683,7 +1512,7 @@ defmodule AtlasControl.Pages do
   defp supervisor_pair(m, kind, p) do
     with keys when keys != [] <- supervisor(p),
          true <- kind in span_kinds(m),
-         %{} = r <- rel(m, supervision(m).relation) do
+         %{} = r <- Kinds.rel(m, supervision(m).relation) do
       origin = p["supervisor_origin"]
 
       [
@@ -1800,7 +1629,8 @@ defmodule AtlasControl.Pages do
     label = s.label || s.span
 
     if Enum.count(spans(m), &((&1.label || &1.span) == label)) > 1,
-      do: "#{label} #{String.downcase((kind(m, s.subject) || unknown_kind(s.subject)).plural)}",
+      do:
+        "#{label} #{String.downcase((Kinds.kind(m, s.subject) || Kinds.unknown_kind(s.subject)).plural)}",
       else: label
   end
 
@@ -1874,7 +1704,7 @@ defmodule AtlasControl.Pages do
       case doing do
         {work_kind, t} ->
           Enum.join(
-            [Values.singular(m, work_kind), Values.detail(kind(m, work_kind), t)] -- [nil],
+            [Values.singular(m, work_kind), Values.detail(Kinds.kind(m, work_kind), t)] -- [nil],
             " · "
           )
 
@@ -1903,9 +1733,9 @@ defmodule AtlasControl.Pages do
 
     Blocks.row(
       id: fact["key"],
-      label: Values.label(kind(m, kind), fact),
+      label: Values.label(Kinds.kind(m, kind), fact),
       kind: Values.singular(m, kind),
-      icon: kind_icon(m, kind),
+      icon: Kinds.kind_icon(m, kind),
       detail: detail,
       to: path({:item, kind, fact["key"]}),
       tone: tone,
@@ -1948,7 +1778,7 @@ defmodule AtlasControl.Pages do
     do: render({:hand_over, kind, key, run, form[:by]}, m, answers, form)
 
   def render(:home, m, answers, form) do
-    case top_kinds(m) do
+    case Kinds.top_kinds(m) do
       [kind] -> %{render({:list, kind}, m, answers, form) | back: nil}
       kinds -> home(m, kinds)
     end
@@ -1958,17 +1788,18 @@ defmodule AtlasControl.Pages do
   # as an agent (`atlas help`): one item per kind, from the model alone.
   def render(:kinds, m, [], _form) do
     items =
-      for k <- kinds(m) do
+      for k <- Kinds.kinds(m) do
         kind = k.name
         ask = m.module.form(kind, :create).ask
 
-        parents = for relation <- parent_relations(m, kind), do: parent_of(m, relation)
+        parents =
+          for relation <- Kinds.parent_relations(m, kind), do: Kinds.parent_of(m, relation)
 
         children =
-          for {_relation, from, r} <- child_relations(m, kind), r.parent, do: from
+          for {_relation, from, r} <- Kinds.child_relations(m, kind), r.parent, do: from
 
         associations =
-          for r <- associations(m, kind) do
+          for r <- Kinds.associations(m, kind) do
             limit = if r.one, do: ", at most one", else: ""
 
             how =
@@ -1989,13 +1820,14 @@ defmodule AtlasControl.Pages do
         # A parent relation is a field a change sets too: it moves the fact.
         fields =
           for(f <- k.fields, do: "#{f.name}: #{field_text(f, f.name in ask)}") ++
-            for relation <- parent_relations(m, kind),
-                do: "#{relation}: the key of a #{parent_of(m, relation)}; a change moves it there"
+            for relation <- Kinds.parent_relations(m, kind),
+                do:
+                  "#{relation}: the key of a #{Kinds.parent_of(m, relation)}; a change moves it there"
 
         {"kind:#{kind}",
          Blocks.item(
            title: "#{k.label} (#{kind})",
-           # A component (`components/2`): Facts makes and deletes it with its fact.
+           # A component (`Kinds.components/2`): Facts makes and deletes it with its fact.
            # A kind only a layer writes (nothing by hand: a turn, Runtime's) is no tool.
            fields:
              [
@@ -2022,7 +1854,7 @@ defmodule AtlasControl.Pages do
                  do: [Blocks.pair(label: "Agent record", value: k.agent)],
                  else: []
                ) ++
-               case made_with(m, kind) do
+               case Kinds.made_with(m, kind) do
                  [] -> []
                  froms -> [Blocks.pair(label: "Made with", value: Enum.join(froms, ", "))]
                end ++
@@ -2051,7 +1883,7 @@ defmodule AtlasControl.Pages do
     do: Frame.unavailable(failed, "/")
 
   def render(route, m, answers, form) do
-    case kind(m, kind_of(route)) do
+    case Kinds.kind(m, kind_of(route)) do
       %{} = k -> page(route, k.name, k, m, answers, form)
       _ -> Frame.missing("Nothing here", "This page does not exist (any more).", "/")
     end
@@ -2060,7 +1892,7 @@ defmodule AtlasControl.Pages do
   defp home(m, kinds) do
     rows =
       for kind <- kinds do
-        k = kind(m, kind)
+        k = Kinds.kind(m, kind)
         Blocks.row(label: k.plural, detail: Values.first_line(k.about), to: path({:list, kind}))
       end
 
@@ -2095,7 +1927,7 @@ defmodule AtlasControl.Pages do
 
       %{"fact" => fact} ->
         back = path(owner(m, kind, answer) || up(m, kind, fact))
-        relations = child_relations(m, kind)
+        relations = Kinds.child_relations(m, kind)
         parts = item_parts(m, kind, child_answers)
         work = work_presentation(m, kind, fact, parts)
         todo = m.module.todo(kind, fact, parts_by_kind(parts), viewer(form))
@@ -2105,7 +1937,7 @@ defmodule AtlasControl.Pages do
           readable_item_actions(m, kind, fact, parts, form, todo, [answer | child_answers], next)
 
         {child_answers, rest} = Enum.split(child_answers, length(relations))
-        {cause_answers, _part_answers} = Enum.split(rest, length(cause_fields(m)))
+        {cause_answers, _part_answers} = Enum.split(rest, length(Kinds.cause_fields(m)))
 
         target_map = related_targets([answer | child_answers] ++ rest)
 
@@ -2170,7 +2002,7 @@ defmodule AtlasControl.Pages do
             judged = deciding and r.parent and r.set_by == nil
 
             {judged,
-             {list_id(relation, from, r),
+             {Kinds.list_id(relation, from, r),
               child_list(m, {relation, from, r}, child_answer, judged, form[:by])}}
           end)
           |> Enum.split_with(&elem(&1, 0))
@@ -2185,7 +2017,7 @@ defmodule AtlasControl.Pages do
         # that names): its details say for whom it is.
         component = fn "parent:" <> name ->
           deciding and
-            Enum.all?(rel(m, name).to, fn to -> Enum.any?(parts, &(elem(&1, 0) == to)) end)
+            Enum.all?(Kinds.rel(m, name).to, fn to -> Enum.any?(parts, &(elem(&1, 0) == to)) end)
         end
 
         parents = parent_lists(m, kind, fact, target_map, form[:by])
@@ -2232,7 +2064,7 @@ defmodule AtlasControl.Pages do
 
             state =
               for name <- List.wrap(spec["state"]),
-                  f = field(k, name),
+                  f = Kinds.field(k, name),
                   f != nil,
                   value = fact["values"][name],
                   value not in [nil, ""],
@@ -2253,7 +2085,7 @@ defmodule AtlasControl.Pages do
               related
               |> Enum.map(fn {{relation, from, r} = rel, child_answer} ->
                 {title, list} = child_list(m, rel, child_answer, false, form[:by])
-                id = list_id(relation, from, r)
+                id = Kinds.list_id(relation, from, r)
                 rows = list["props"]["rows"]
 
                 list =
@@ -2298,7 +2130,7 @@ defmodule AtlasControl.Pages do
                 eyebrow: String.upcase(k.label),
                 key: key,
                 title: Values.label(k, fact),
-                icon: kind_icon(m, kind),
+                icon: Kinds.kind_icon(m, kind),
                 detail: if(state == [], do: nil, else: Enum.join(state, " · ")),
                 since: since
               )
@@ -2338,12 +2170,15 @@ defmodule AtlasControl.Pages do
                   do: [],
                   else: [
                     {"intro",
-                     Blocks.text(text: text, syntax: Map.get(field(k, intro) || %{}, :syntax))}
+                     Blocks.text(
+                       text: text,
+                       syntax: Map.get(Kinds.field(k, intro) || %{}, :syntax)
+                     )}
                   ]
                 ) ++
                 for(
                   name <- List.wrap(spec["sections"]),
-                  f = field(k, name),
+                  f = Kinds.field(k, name),
                   f != nil,
                   value = fact["values"][name],
                   value not in [nil, ""],
@@ -2380,7 +2215,7 @@ defmodule AtlasControl.Pages do
 
             head =
               todo_blocks(todo, key, Values.label(k, fact), next)
-              |> Frame.iconed(kind_icon(m, kind))
+              |> Frame.iconed(Kinds.kind_icon(m, kind))
 
             item =
               item
@@ -2446,7 +2281,7 @@ defmodule AtlasControl.Pages do
             detail_markup = details_part(detail_content) ++ sections
 
             content =
-              Frame.iconed(head, kind_icon(m, kind)) ++
+              Frame.iconed(head, Kinds.kind_icon(m, kind)) ++
                 others_block(more) ++
                 for({id, {_title, list}} <- judged, do: {id, list}) ++
                 detail_content
@@ -2458,7 +2293,7 @@ defmodule AtlasControl.Pages do
             Frame.page("#{k.label} #{key}", back, content, markup)
 
           true ->
-            head = decision_read_blocks(k, fact, key) |> Frame.iconed(kind_icon(m, kind))
+            head = decision_read_blocks(k, fact, key) |> Frame.iconed(Kinds.kind_icon(m, kind))
 
             {content, markup} =
               read_item_page(m, k, fact, item, head, others_block(more), lists, sections)
@@ -2510,7 +2345,7 @@ defmodule AtlasControl.Pages do
   # Set or remove the links of one association; the change becomes a fact with its note.
   defp page({:links, kind, key, relation}, kind, k, m, [answer | targets], form) do
     back = path({:item, kind, key})
-    r = rel(m, relation) || missing_relation(relation)
+    r = Kinds.rel(m, relation) || Kinds.missing_relation(relation)
     name = r.label
     change = change_action(m, relation)
 
@@ -2641,7 +2476,7 @@ defmodule AtlasControl.Pages do
   # may not (as the page shows it: another client), or it is linked already.
   defp page({:set, kind, key, relation} = route, kind, k, m, answers, form) do
     back = path({:item, kind, key})
-    r = rel(m, relation) || missing_relation(relation)
+    r = Kinds.rel(m, relation) || Kinds.missing_relation(relation)
     label = (r.set && r.set.label) || String.capitalize(r.label)
     title = "#{label} #{key}"
 
@@ -2680,7 +2515,7 @@ defmodule AtlasControl.Pages do
   # Remove the link (Reopen); a note says why, and is kept with the fact that removes it.
   defp page({:remove, kind, key, relation} = route, kind, _k, m, [answer | rest], form) do
     back = path({:item, kind, key})
-    r = rel(m, relation) || missing_relation(relation)
+    r = Kinds.rel(m, relation) || Kinds.missing_relation(relation)
     # The owner's answer that removes it (reject): also when it is not set (IS-Atlas-56).
     as_answer =
       case answer do
@@ -2833,9 +2668,9 @@ defmodule AtlasControl.Pages do
         )
 
       %{"fact" => fact} = answer ->
-        # A component goes with its fact (`components/2`), never alone.
+        # A component goes with its fact (`Kinds.components/2`), never alone.
         owners =
-          for r <- relations(m),
+          for r <- Kinds.relations(m),
               is_map(r.component),
               kind in r.to,
               owner <- get_in(answer, ["incoming", r.name]) || [],
@@ -2847,7 +2682,7 @@ defmodule AtlasControl.Pages do
             else: {:part_of, owners}
 
         parts =
-          for {relation, part_kind, _} <- components(m, kind),
+          for {relation, part_kind, _} <- Kinds.components(m, kind),
               part <- get_in(fact, ["links", relation]) || [],
               do: "#{Values.singular(m, part_kind)} #{part}"
 
@@ -2949,7 +2784,7 @@ defmodule AtlasControl.Pages do
             to = choice_input(m, others(m, kind, answers, form[:by]), form)
             stopping = stopping_tasks(m, route, answers)
             work = supervised_rule(m)[:work]
-            work_k = work && (kind(m, work.kind) || unknown_kind(work.kind))
+            work_k = work && (Kinds.kind(m, work.kind) || Kinds.unknown_kind(work.kind))
 
             stops =
               if work_k,
@@ -3003,8 +2838,8 @@ defmodule AtlasControl.Pages do
     values = form[:values] || %{}
     words = d.answer.choices
     other? = d.handing != nil and d.delegates != []
-    kinds = delegate_kinds(m, elem(route, 1))
-    whom_k = (length(kinds) == 1 && kind(m, hd(kinds))) || nil
+    kinds = Kinds.delegate_kinds(m, elem(route, 1))
+    whom_k = (length(kinds) == 1 && Kinds.kind(m, hd(kinds))) || nil
 
     to =
       Blocks.input(
@@ -3054,9 +2889,9 @@ defmodule AtlasControl.Pages do
 
   @doc "Why answers cannot be given when a page's configured items could not be read."
   def items_problem(m, kind, [_fact | answers]) do
-    with %{page: %{"items" => %{"relation" => name}}} <- kind(m, kind),
+    with %{page: %{"items" => %{"relation" => name}}} <- Kinds.kind(m, kind),
          i when is_integer(i) <-
-           Enum.find_index(child_relations(m, kind), &(elem(&1, 0) == name)),
+           Enum.find_index(Kinds.child_relations(m, kind), &(elem(&1, 0) == name)),
          answer <- Enum.at(answers, i),
          false <- match?(%{"facts" => facts} when is_list(facts), answer) do
       "The items could not be read. Try again before answering."
@@ -3080,9 +2915,9 @@ defmodule AtlasControl.Pages do
   end
 
   defp items_read_errors(m, kind, [_fact | answers]) do
-    with %{page: %{"items" => %{"relation" => name}}} <- kind(m, kind),
+    with %{page: %{"items" => %{"relation" => name}}} <- Kinds.kind(m, kind),
          i when is_integer(i) <-
-           Enum.find_index(child_relations(m, kind), &(elem(&1, 0) == name)),
+           Enum.find_index(Kinds.child_relations(m, kind), &(elem(&1, 0) == name)),
          %{"error" => error} when is_binary(error) <- Enum.at(answers, i) do
       [error]
     else
@@ -3094,10 +2929,10 @@ defmodule AtlasControl.Pages do
 
   defp list_page(kind, k, m, [answer | rest], form) do
     # The only top kind's list is the start page; there is nothing to go back to.
-    start? = top_kinds(m) == [kind]
+    start? = Kinds.top_kinds(m) == [kind]
     # With a start page of assignments, the plan is one key away from it, and back.
     first? = start? and not assigned_start?(m, form[:by_kind])
-    {count_answers, status_answers} = Enum.split(rest, length(counts(m, kind)))
+    {count_answers, status_answers} = Enum.split(rest, length(Kinds.counts(m, kind)))
 
     case answer do
       %{"facts" => facts} ->
@@ -3115,7 +2950,7 @@ defmodule AtlasControl.Pages do
               label: Values.label(k, fact),
               detail: Values.join_detail(Values.detail(k, fact), counted.(fact["key"])),
               kind: k.label,
-              icon: kind_icon(m, kind),
+              icon: Kinds.kind_icon(m, kind),
               to: path({:item, kind, fact["key"]}),
               links: links(k, fact),
               tone: tone,
@@ -3151,7 +2986,7 @@ defmodule AtlasControl.Pages do
   defp presented_parts(m, kind, answers) do
     found =
       for {{relation, _, _}, %{"facts" => facts}} <-
-            Enum.zip(presented_components(m, kind), answers),
+            Enum.zip(Kinds.presented_components(m, kind), answers),
           do: {relation, Map.new(facts, &{&1["key"], &1})}
 
     fn fact ->
@@ -3163,30 +2998,12 @@ defmodule AtlasControl.Pages do
     end
   end
 
-  # A relation a route names that the model does not have: nothing to set or show.
-  @doc false
-  def missing_relation(relation),
-    do: %{
-      name: relation,
-      label: relation,
-      from: [],
-      to: [],
-      one: false,
-      parent: false,
-      set_by: nil,
-      only_target: nil,
-      set: nil,
-      remove: nil,
-      change: nil,
-      requires_completed_children: nil
-    }
-
   # The key that creates a fact in each related list, in order; a list of the facts that
   # point at this one through an association creates nothing (nil).
   defp create_keys(m, kind) do
     {keys, _} =
       Enum.map_reduce(
-        child_relations(m, kind),
+        Kinds.child_relations(m, kind),
         [key_of(:create) | @more_create_keys],
         fn {_, _, r}, free ->
           case {r.parent, free} do
@@ -3228,14 +3045,14 @@ defmodule AtlasControl.Pages do
 
   @doc """
   Whether a client that is `by` (a fact of kind `by_kind`, or nil) may set or remove the
-  links of `relation`: a client may set it (`settable_relation?/3`), and when the model
+  links of `relation`: a client may set it (`Kinds.settable_relation?/3`), and when the model
   says only one of the facts it points at does (`only_target`), `by` is one of that kind,
   or a client the rule names in `also` (a migration).
   """
   def may_link?(m, relation, by, by_kind) do
-    r = rel(m, relation) || missing_relation(relation)
+    r = Kinds.rel(m, relation) || Kinds.missing_relation(relation)
 
-    settable_relation?(m, relation, by) and
+    Kinds.settable_relation?(m, relation, by) and
       case r.only_target do
         %{} = only -> by in only.also or by_kind in r.to
         _ -> true
@@ -3251,7 +3068,7 @@ defmodule AtlasControl.Pages do
   rules about the link, Facts checks.
   """
   def set_problem(m, {:set, kind, key, relation}, [answer | _]) do
-    r = rel(m, relation) || missing_relation(relation)
+    r = Kinds.rel(m, relation) || Kinds.missing_relation(relation)
     fact = answer["fact"] || %{}
     linked = get_in(fact, ["links", relation]) || []
 
@@ -3306,7 +3123,9 @@ defmodule AtlasControl.Pages do
     parts = item_parts(m, kind, rest)
     work = work_presentation(m, kind, fact, parts)
     todo = m.module.todo(kind, fact, parts_by_kind(parts), viewer(form))
-    part_answers = Enum.drop(rest, length(child_relations(m, kind)) + length(cause_fields(m)))
+
+    part_answers =
+      Enum.drop(rest, length(Kinds.child_relations(m, kind)) + length(Kinds.cause_fields(m)))
 
     {picks, supervising} =
       supervision_actions(m, kind, fact, work, candidates(m, kind, part_answers), form)
@@ -3402,13 +3221,13 @@ defmodule AtlasControl.Pages do
           do: made
 
     for {{relation, from, r}, create_key} <-
-          Enum.zip(child_relations(m, kind), create_keys(m, kind)),
+          Enum.zip(Kinds.child_relations(m, kind), create_keys(m, kind)),
         create_key != nil and r.add and by_hand?(m, from, :create),
         from not in made,
         do:
           action(
             :create,
-            kind(m, from) || unknown_kind(from),
+            Kinds.kind(m, from) || Kinds.unknown_kind(from),
             path({:new, from, {relation, key}}),
             create_key
           )
@@ -3416,7 +3235,7 @@ defmodule AtlasControl.Pages do
 
   # Set or remove, as the model names them, for a client that may.
   defp link_actions(m, kind, fact, form) do
-    for r <- associations(m, kind),
+    for r <- Kinds.associations(m, kind),
         r.set != nil or r.remove != nil or r.change != nil,
         may_link?(m, r.name, form[:by], form[:by_kind]),
         {action, page} <-
@@ -3443,7 +3262,8 @@ defmodule AtlasControl.Pages do
   The action that changes an association whether a link is there or not (`%{label, key,
   with, cause}`), or nil.
   """
-  def change_action(m, relation), do: (rel(m, relation) || missing_relation(relation)).change
+  def change_action(m, relation),
+    do: (Kinds.rel(m, relation) || Kinds.missing_relation(relation)).change
 
   @doc """
   The cause of a change made through `change_action/2`: the note, when one is given, as it
@@ -3472,7 +3292,7 @@ defmodule AtlasControl.Pages do
   # its label, then the first line of its first text of several lines. Each row says where
   # it stands for the viewer `by` as far as the fact itself says (`Values.status/4`).
   defp child_list(m, {_relation, from, r}, answer, judged, by) do
-    from_k = kind(m, from) || unknown_kind(from)
+    from_k = Kinds.kind(m, from) || Kinds.unknown_kind(from)
     title = String.capitalize(r.inverse_label || from_k.plural)
 
     # One list per kind for a relation from several: the kind says which.
@@ -3491,7 +3311,7 @@ defmodule AtlasControl.Pages do
               label: if(judged, do: Values.about(from_k, fact), else: Values.label(from_k, fact)),
               detail: Values.detail(from_k, fact),
               kind: from_k && from_k.label,
-              icon: kind_icon(m, from),
+              icon: Kinds.kind_icon(m, from),
               to: path({:item, from, fact["key"]}),
               links: links(from_k, fact),
               tone: tone,
@@ -3512,29 +3332,13 @@ defmodule AtlasControl.Pages do
     {title, Blocks.list(rows: rows, empty: empty)}
   end
 
-  # A kind a relation names that the model does not have: named by its own name.
-  @doc false
-  def unknown_kind(kind),
-    do: %{
-      name: kind,
-      label: Values.humanize(kind),
-      plural: Values.humanize(kind <> "s"),
-      primary: nil,
-      id: %{from: nil},
-      fields: [],
-      newest_first: false,
-      progress: nil,
-      late: nil,
-      hidden: []
-    }
-
   # The facts whose cause field holds this fact's key, one list per such field; only those
   # with rows. They follow the related lists in the references part.
   defp cause_lists(m, key, answers, by) do
-    for {{from, name, title}, %{"facts" => facts}} <- Enum.zip(cause_fields(m), answers),
+    for {{from, name, title}, %{"facts" => facts}} <- Enum.zip(Kinds.cause_fields(m), answers),
         naming = Enum.filter(facts, &(Values.to_text(&1["values"][name]) == key)),
         naming != [] do
-      from_k = kind(m, from)
+      from_k = Kinds.kind(m, from)
 
       rows =
         for fact <- Values.sort_facts(naming, from_k) do
@@ -3545,7 +3349,7 @@ defmodule AtlasControl.Pages do
             label: Values.label(from_k, fact),
             detail: Values.detail(from_k, fact),
             kind: from_k && from_k.label,
-            icon: kind_icon(m, from),
+            icon: Kinds.kind_icon(m, from),
             to: path({:item, from, fact["key"]}),
             tone: tone,
             since: since
@@ -3560,9 +3364,9 @@ defmodule AtlasControl.Pages do
   def after_delete(m, kind, %{"fact" => fact}) when is_map(fact), do: up(m, kind, fact)
   def after_delete(_m, kind, _answer), do: {:list, kind}
 
-  # The page of the fact a component belongs to (`components/2`), from what points at it.
+  # The page of the fact a component belongs to (`Kinds.components/2`), from what points at it.
   defp owner(m, kind, answer) do
-    Enum.find_value(relations(m), fn r ->
+    Enum.find_value(Kinds.relations(m), fn r ->
       with %{} <- r.component,
            true <- kind in r.to,
            [key] <- get_in(answer, ["incoming", r.name]) do
@@ -3576,7 +3380,7 @@ defmodule AtlasControl.Pages do
   # A fact's parent page, when it points at one through a parent relation.
   defp up(m, kind, fact) do
     parent =
-      Enum.find_value(relations(m), fn r ->
+      Enum.find_value(Kinds.relations(m), fn r ->
         with true <- kind in r.from and r.parent,
              [to] <- r.to,
              [parent_key] <- get_in(fact, ["links", r.name]) do
@@ -3594,7 +3398,7 @@ defmodule AtlasControl.Pages do
 
     shown =
       for name <- names,
-          f = field(k, name),
+          f = Kinds.field(k, name),
           f != nil,
           fact["values"][name] not in [nil, ""],
           do: f.label
@@ -3602,7 +3406,7 @@ defmodule AtlasControl.Pages do
     absent =
       for group <- List.wrap(spec["details"]),
           name <- List.wrap(group["fields"]),
-          f = field(k, name),
+          f = Kinds.field(k, name),
           f != nil,
           fact["values"][name] in [nil, ""],
           do: f.label
@@ -3651,14 +3455,14 @@ defmodule AtlasControl.Pages do
       |> Enum.map_reduce(item["props"]["fields"] || [], fn {group, index}, fields ->
         labels =
           for name <- List.wrap(group["fields"]),
-              f = field(k, name),
+              f = Kinds.field(k, name),
               f != nil,
               do: f.label
 
         labels =
           labels ++
             for name <- List.wrap(group["relations"]),
-                r = rel(m, name),
+                r = Kinds.rel(m, name),
                 r != nil,
                 do: String.capitalize(r.label)
 
@@ -4014,7 +3818,7 @@ defmodule AtlasControl.Pages do
 
   # The facts this one belongs under: `[{label, keys}]`.
   defp parents(m, kind, fact) do
-    for r <- relations(m),
+    for r <- Kinds.relations(m),
         r.parent,
         kind in r.from,
         keys = get_in(fact, ["links", r.name]) || [],
@@ -4207,7 +4011,7 @@ defmodule AtlasControl.Pages do
   defp decision_recorded_outcome(k, fact, rule) do
     for property <- ~w(rule consequences),
         name = get_in(rule, ["adopt", property]),
-        f = field(k, name),
+        f = Kinds.field(k, name),
         f != nil,
         value = get_in(fact, ["values", name]),
         Values.normalize_text(Values.to_text(value)) not in ["", "—"],
@@ -4314,7 +4118,7 @@ defmodule AtlasControl.Pages do
   # first recommended, with what it does (`details`); its `actions` (the agent's log) go
   # with the page's other answers.
   defp stuck_blocks(m, kind, key, fact, todo, spec, related, others) do
-    k = kind(m, kind) || unknown_kind(kind)
+    k = Kinds.kind(m, kind) || Kinds.unknown_kind(kind)
 
     records =
       for {name, r} <- spec["records"] || %{}, into: %{} do
@@ -4532,7 +4336,7 @@ defmodule AtlasControl.Pages do
   # values are not all there is not shown: a byline part is left out, anything else is
   # "—". `{panel block, ids of the lists it shows the items of}`.
   defp panel_block(m, kind, key, fact, todo, spec, related) do
-    k = kind(m, kind) || unknown_kind(kind)
+    k = Kinds.kind(m, kind) || Kinds.unknown_kind(kind)
 
     records =
       for {name, r} <- spec["records"] || %{}, into: %{} do
@@ -4577,7 +4381,7 @@ defmodule AtlasControl.Pages do
     |> Enum.max_by(fn {_from, fact} -> natural(fact["key"]) end, fn -> nil end)
     |> case do
       nil -> nil
-      {from, fact} -> {kind(m, from) || unknown_kind(from), fact}
+      {from, fact} -> {Kinds.kind(m, from) || Kinds.unknown_kind(from), fact}
     end
   end
 
@@ -4595,7 +4399,7 @@ defmodule AtlasControl.Pages do
   defp panel_items(m, spec, related) do
     found =
       for {{relation, from, r}, answer} <- related, relation == spec["relation"] do
-        {list_id(relation, from, r), from, answer["facts"] || []}
+        {Kinds.list_id(relation, from, r), from, answer["facts"] || []}
       end
 
     facts =
@@ -4611,7 +4415,7 @@ defmodule AtlasControl.Pages do
       facts
       |> Enum.with_index()
       |> Enum.map(fn {{from, fact}, i} ->
-        item_k = kind(m, from) || unknown_kind(from)
+        item_k = Kinds.kind(m, from) || Kinds.unknown_kind(from)
         before = for {_from, f} <- Enum.take(facts, i), do: f["key"]
 
         Blocks.panel_item(
@@ -4886,7 +4690,7 @@ defmodule AtlasControl.Pages do
   through, `{kind, key, relation}` of the component it changes, nil when the viewer may not.
   """
   def delegation(m, kind, answer, [%{"fact" => fact} | rest] = answers, form) do
-    n = length(delegate_kinds(m, kind))
+    n = length(Kinds.delegate_kinds(m, kind))
 
     delegates =
       for %{"facts" => facts} <- Enum.take(answers, -n),
@@ -4897,7 +4701,7 @@ defmodule AtlasControl.Pages do
 
     handing =
       Enum.find_value(item_parts(m, kind, rest), fn {part_kind, _k, part, _made} ->
-        Enum.find_value(associations(m, part_kind), fn r ->
+        Enum.find_value(Kinds.associations(m, part_kind), fn r ->
           if r.change != nil and may_link?(m, r.name, form[:by], form[:by_kind]),
             do: {part_kind, part["key"], r.name}
         end)
@@ -4931,9 +4735,6 @@ defmodule AtlasControl.Pages do
         {:error, "Choose to whom you delegate it."}
     end
   end
-
-  # The kinds a fact of `kind` may be delegated to (a Delegate's other one).
-  defp delegate_kinds(m, kind), do: Map.get(kind(m, kind) || %{}, :delegate_kinds, [])
 
   # A text with each `{relation}` the keys the fact links through it; one it links none
   # through is left out, with the brackets around it.
@@ -5089,8 +4890,8 @@ defmodule AtlasControl.Pages do
 
   # The component answers of an item page's reads, after its lists and causes.
   defp item_parts(m, kind, rest) do
-    {_children, rest} = Enum.split(rest, length(child_relations(m, kind)))
-    {_causes, part_answers} = Enum.split(rest, length(cause_fields(m)))
+    {_children, rest} = Enum.split(rest, length(Kinds.child_relations(m, kind)))
+    {_causes, part_answers} = Enum.split(rest, length(Kinds.cause_fields(m)))
     parts(m, kind, part_answers)
   end
 
@@ -5098,9 +4899,9 @@ defmodule AtlasControl.Pages do
   # view, fact, made}]`, where `made` names the fields made from the fact's key.
   defp parts(m, kind, answers) do
     for {{_relation, part_kind, component}, %{"fact" => %{} = part}} <-
-          Enum.zip(components(m, kind), answers),
+          Enum.zip(Kinds.components(m, kind), answers),
         do:
-          {part_kind, kind(m, part_kind) || unknown_kind(part_kind), part,
+          {part_kind, Kinds.kind(m, part_kind) || Kinds.unknown_kind(part_kind), part,
            Map.keys(component["values"] || %{})}
   end
 
@@ -5109,7 +4910,7 @@ defmodule AtlasControl.Pages do
   # Its associations, each with the fact that set it (since, by, cause) when Facts knows
   # it. One that was removed shows as removed while that is the latest fact about it.
   defp linked(m, kind, fact) do
-    for r <- associations(m, kind),
+    for r <- Kinds.associations(m, kind),
         not is_map(r.component),
         keys = get_in(fact, ["links", r.name]) || [],
         origin = [get_in(fact, ["origins", r.name])],
@@ -5128,7 +4929,7 @@ defmodule AtlasControl.Pages do
 
   # The facts this one points at, as lists to open them from: `[{id, {title, list}}]`.
   defp parent_lists(m, kind, fact, related, by) do
-    for r <- relations(m),
+    for r <- Kinds.relations(m),
         kind in r.from,
         r.to != [],
         keys = get_in(fact, ["links", r.name]) || [],
@@ -5158,7 +4959,7 @@ defmodule AtlasControl.Pages do
   end
 
   defp parent_row(m, to, key, target, by) do
-    to_kind = kind(m, to) || unknown_kind(to)
+    to_kind = Kinds.kind(m, to) || Kinds.unknown_kind(to)
     fact = if is_map(target), do: target["fact"]
     {tone, since} = if is_map(fact), do: Values.status(fact, [fact], by), else: {nil, nil}
 
@@ -5167,7 +4968,7 @@ defmodule AtlasControl.Pages do
       label: if(is_map(fact), do: Values.label(to_kind, fact), else: Values.singular(m, to)),
       detail: parent_detail(to_kind, fact, target),
       kind: Values.singular(m, to),
-      icon: kind_icon(m, to),
+      icon: Kinds.kind_icon(m, to),
       to: path({:item, to, key}),
       tone: tone,
       since: since || if(is_map(target), do: target["work_since"])
@@ -5199,17 +5000,17 @@ defmodule AtlasControl.Pages do
   end
 
   defp parent_kind(m, {:new, _kind, {relation, _parent}}),
-    do: (rel(m, relation) || missing_relation(relation)).to |> List.first()
+    do: (Kinds.rel(m, relation) || Kinds.missing_relation(relation)).to |> List.first()
 
   @doc "The relations whose facts point at `kind`, with the keys pointing at this fact."
   def children(m, kind, answer) do
-    for r <- relations(m), kind in r.to do
+    for r <- Kinds.relations(m), kind in r.to do
       keys = get_in(answer, ["incoming", r.name]) || []
 
       # One of them is named by its kind's label ("1 part"), more by the inverse label ("2 parts").
       label =
         case {keys, r.from} do
-          {[_], [from]} -> (kind(m, from) || %{label: nil}).label
+          {[_], [from]} -> (Kinds.kind(m, from) || %{label: nil}).label
           _ -> nil
         end || r.inverse_label || r.name
 
@@ -5258,7 +5059,7 @@ defmodule AtlasControl.Pages do
 
   # These fields, in this order, those a user may set.
   defp inputs(k, values, only: names) do
-    for name <- names, f = field(k, name), f.settable do
+    for name <- names, f = Kinds.field(k, name), f.settable do
       Blocks.input(
         name: f.name,
         label: f.label,
@@ -5270,9 +5071,6 @@ defmodule AtlasControl.Pages do
       )
     end
   end
-
-  @doc false
-  def field(k, name), do: Enum.find(k.fields, &(&1.name == name))
 
   defp from_input(k, values) do
     case k.id.from do
@@ -5297,16 +5095,9 @@ defmodule AtlasControl.Pages do
         do: Blocks.input(name: f.name, label: f.label, kind: "readonly", value: values[f.name])
   end
 
-  @doc """
-  The fields a change from the form of the kind `k` is made over (the model's `guard`):
-  Facts stores it only while they still have the values the form was read with.
-  """
-  def guards(nil), do: []
-  def guards(k), do: for(f <- k.fields, f.guard, do: f.name)
-
   @doc "The parent a fact points at through each of its parent relations: `%{relation => key}`."
   def parent_values(m, kind, fact) do
-    for relation <- parent_relations(m, kind),
+    for relation <- Kinds.parent_relations(m, kind),
         [parent | _] <- [get_in(fact, ["links", relation]) || []],
         into: %{},
         do: {relation, parent}
@@ -5315,10 +5106,10 @@ defmodule AtlasControl.Pages do
   # Where a fact can move: per parent relation a choice of every fact of the parent's
   # kind, the current parent selected. A fact that has a parent keeps one: no empty choice.
   defp parent_inputs(m, kind, values, answers) do
-    for {relation, at} <- Enum.with_index(parent_relations(m, kind)) do
+    for {relation, at} <- Enum.with_index(Kinds.parent_relations(m, kind)) do
       answer = Enum.at(answers, at)
-      to = parent_of(m, relation)
-      to_k = kind(m, to) || unknown_kind(to)
+      to = Kinds.parent_of(m, relation)
+      to_k = Kinds.kind(m, to) || Kinds.unknown_kind(to)
       current = values[relation] || ""
 
       facts =
@@ -5341,11 +5132,11 @@ defmodule AtlasControl.Pages do
 
       Blocks.input(
         name: relation,
-        label: String.capitalize(rel(m, relation).label),
+        label: String.capitalize(Kinds.rel(m, relation).label),
         kind: "choice",
         value: current,
         required: current != "",
-        hint: rel(m, relation).description,
+        hint: Kinds.rel(m, relation).description,
         choices: choices
       )
     end
@@ -5393,7 +5184,7 @@ defmodule AtlasControl.Pages do
   @doc "The values of a new fact: what was asked, then the create form's defaults for the rest."
   def create_values(m, kind, raw) do
     form = m.module.form(kind, :create)
-    Map.merge(form.defaults, values_for(kind(m, kind), Map.take(raw, form.ask)))
+    Map.merge(form.defaults, values_for(Kinds.kind(m, kind), Map.take(raw, form.ask)))
   end
 
   @doc """
@@ -5411,7 +5202,7 @@ defmodule AtlasControl.Pages do
   proposal links nobody there, and is not refused for it.
   """
   def put_in_by(m, kind, raw, viewer) do
-    k = kind(m, kind)
+    k = Kinds.kind(m, kind)
     form = m.module.form(kind, :create) || %{}
     producer = form[:producer]
     proposer = form[:proposer]
@@ -5460,12 +5251,6 @@ defmodule AtlasControl.Pages do
       else: %{}
   end
 
-  @doc "The kind as pages show it (`AtlasControl.Model.kinds/0`), or nil."
-  def kind_view(m, kind), do: kind(m, kind) || nil
-
-  defp parent_of(m, relation),
-    do: (rel(m, relation) || missing_relation(relation)).to |> Enum.join(" or ")
-
   defp id_text(k) do
     case k.id do
       %{from: from, template: template} when is_binary(from) and is_binary(template) ->
@@ -5506,7 +5291,7 @@ defmodule AtlasControl.Pages do
   """
   def values_for(k, raw) do
     for {name, text} <- raw, name != "_key", into: %{} do
-      {name, typed(k && field(k, name), text)}
+      {name, typed(k && Kinds.field(k, name), text)}
     end
   end
 

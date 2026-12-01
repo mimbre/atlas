@@ -3,6 +3,8 @@ defmodule AtlasControl.Pages.Values do
 
   require AtlasControl.Blocks, as: Blocks
 
+  alias AtlasControl.Pages.Kinds
+
   # Where a row's work stands for the viewer `by`, with one meaning on every list (a row's
   # `tone` and `since`, platform/atlas_control/backend/README.md): `{tone, since}`, both nil
   # where nothing says. Facts' presentation of the work decides it, on the first of
@@ -248,13 +250,13 @@ defmodule AtlasControl.Pages.Values do
   end
 
   # For a key, its row's counts as text ("3 assigned"), from the answers to the reads
-  # `AtlasControl.Pages.counts/2` adds: the facts of each kind that point at it through the relation, added up
+  # `Kinds.counts/2` adds: the facts of each kind that point at it through the relation, added up
   # over those kinds. A count whose read failed is left out, never shown as 0.
   @doc false
   def counted(m, kind, answers) do
     found =
       m
-      |> AtlasControl.Pages.counts(kind)
+      |> Kinds.counts(kind)
       |> Enum.zip(answers)
       |> Enum.group_by(fn {c, _} -> {c.relation, c.text} end, &elem(&1, 1))
       |> Enum.flat_map(fn {{relation, text}, answers} ->
@@ -298,7 +300,7 @@ defmodule AtlasControl.Pages.Values do
         nil
 
       value ->
-        f = AtlasControl.Pages.field(k, name) || %{label: humanize(name), type: nil, labels: %{}}
+        f = Kinds.field(k, name) || %{label: humanize(name), type: nil, labels: %{}}
         time = "#{f.label} #{String.trim_trailing(show(f, value), " UTC")}"
 
         if fact["late"] == true,
@@ -341,7 +343,7 @@ defmodule AtlasControl.Pages.Values do
       case fact["completion"] do
         %{"by" => relation, "keys" => keys} ->
           label =
-            (AtlasControl.Pages.rel(m, relation) || AtlasControl.Pages.missing_relation(relation)).label
+            (Kinds.rel(m, relation) || Kinds.missing_relation(relation)).label
 
           origin = get_in(fact, ["origins", relation])
 
@@ -398,7 +400,7 @@ defmodule AtlasControl.Pages.Values do
 
   @doc false
   def singular(m, kind),
-    do: (AtlasControl.Pages.kind(m, kind) || AtlasControl.Pages.unknown_kind(kind)).label
+    do: (Kinds.kind(m, kind) || Kinds.unknown_kind(kind)).label
 
   @doc false
   def humanize(name), do: name |> String.replace("_", " ") |> String.capitalize()

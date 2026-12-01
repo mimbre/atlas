@@ -173,7 +173,7 @@ defmodule AtlasControl.Shell do
       case Pages.route(if(is_binary(to), do: to, else: "")) do
         :block_gallery -> tab["assigned"] != true
         :home -> tab["assigned"] == true and Pages.assigned_rule(m) != nil
-        {:list, kind} -> Pages.kind?(m, kind) and text?(canonical_tab(to), 2_048)
+        {:list, kind} -> Pages.Kinds.kind?(m, kind) and text?(canonical_tab(to), 2_048)
         {:worker_page, :health, _} -> tab["assigned"] != true
         {:machine_page, :machines, _} -> tab["assigned"] != true and Pages.machines(m) != nil
         {:open_for_you, _} -> tab["assigned"] != true and Pages.open_for_you_rule(m) != nil
@@ -272,7 +272,7 @@ defmodule AtlasControl.Shell do
   # No rescue hides unrelated resolver, process or programming failures.
   defp target_path(route, kind, params, m) do
     if Enum.all?(params, &text?(&1, 2_048)) do
-      {:ok, if(Pages.kind?(m, kind), do: Pages.path(route))}
+      {:ok, if(Pages.Kinds.kind?(m, kind), do: Pages.path(route))}
     else
       {:error, "Invalid derived boot route parameters"}
     end
@@ -282,7 +282,7 @@ defmodule AtlasControl.Shell do
 
   # The icon of a tab whose model names none: a list's, its kind's (as on its rows); else
   # one from the page it opens.
-  defp icon(m, {:list, kind}), do: Pages.kind_icon(m, kind)
+  defp icon(m, {:list, kind}), do: Pages.Kinds.kind_icon(m, kind)
   defp icon(_m, :home), do: "assigned"
   defp icon(_m, {:supervised_by_you, _}), do: "supervised"
   defp icon(_m, {:open_for_you, _}), do: "open"
@@ -290,7 +290,7 @@ defmodule AtlasControl.Shell do
   defp icon(m, {:machine_page, _, _}), do: m |> Pages.machines() |> machine_icon(m)
   defp icon(_m, _route), do: nil
 
-  defp machine_icon(%{"kind" => kind}, m), do: Pages.kind_icon(m, kind)
+  defp machine_icon(%{"kind" => kind}, m), do: Pages.Kinds.kind_icon(m, kind)
   defp machine_icon(_none, _m), do: nil
 
   # Whether a tab's count is what waits for the viewer: what is assigned to them.
