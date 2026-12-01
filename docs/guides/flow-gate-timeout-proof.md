@@ -129,7 +129,7 @@ Paths are relative to the repository root.
 - `platform/atlas_facts/lib/atlas_facts/flow_runtime.ex`
 - `platform/atlas_facts/lib/atlas_facts/guards.ex`
 - `platform/atlas_facts/lib/atlas_facts/review.ex`
-- `platform/atlas_facts/lib/atlas_facts/server.ex`
+- `platform/atlas_facts/lib/server.ex`
 - `platform/atlas_facts/lib/atlas_facts/subflows.ex`
 - `platform/atlas_facts/test/flow_inputs_test.exs`
 - `platform/atlas_facts/test/review_test.exs`

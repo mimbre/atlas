@@ -29,6 +29,7 @@ defmodule AtlasFacts.RecoveryReadTest do
   use ExUnit.Case, async: false
   alias AtlasFacts.FakeRela
   alias AtlasBus.Envelope
+  alias AtlasFacts.Boundary.{Contract, Generator}
   @moduletag :tmp_dir
 
   defmodule Current do
@@ -70,6 +71,12 @@ defmodule AtlasFacts.RecoveryReadTest do
         Current.with_change(kind, change, lookup) ++
           if(change["values"]["quantity"] > 0, do: [%{"as" => "replaced"}], else: [])
   end
+
+  Module.create(
+    Contract.target(Expanded),
+    Generator.body(Current.rela_schema()),
+    Macro.Env.location(__ENV__)
+  )
 
   defp request(kind, class, content, opts \\ []) do
     e = Envelope.new(class, kind, opts)

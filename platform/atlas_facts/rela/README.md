@@ -77,6 +77,23 @@ subflows are the flows Rela checks. `flow-runtime.json` maps the durable runs.
 Facts runs the compiled model and, at boot, refuses a rela whose served schema is not
 the one the model was built with (`rela_schema/0`).
 
+The internal Facts boundary (`platform/atlas_facts/boundary`) declares the existing
+single-fact plain read. After the composed models compile, `bin/generate model` passes
+the selected model modules to `platform/atlas_facts/boundary/generate.exs`, which calls
+`AtlasFacts.Boundary.Generator.generate/3` to generate separate Elixir targets under
+the Facts boundary's `targets/` from their schemas. Production selects the Atlas Eyra
+composition; other Mix environments also select the Foundation and Incident profiles.
+Facts compiles those targets and selects one for its configured composition; the model
+generator and contract contain no boundary generation. Collection names come from the
+model rather than a second schema. Facts enables the generated collection resolver only
+when its collections agree with the configured model; otherwise it uses the existing
+description lookup without refusing startup. The existing Facts–Rela schema check
+ensures a published description matches that model. Unknown kinds and an unavailable
+description keep the existing lookup and error path. The trusted Bus ingress retains
+stored values, links, versions, sender identity and read-after-write ordering.
+Regenerate after changing the model. This is not a direct co-located API; that needs
+a separately designed trusted caller context. Other operations keep their Bus paths.
+
 `atlas.manifest.json` records the hash of every file of the selected closure and of
 `data-entry.yaml` and of `flows.yaml` (`flows`). Startup and images check the packaged
 hashes against it without needing Elixir or PyYAML in the core image (`scripts/verify.py`).

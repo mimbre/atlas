@@ -19,3 +19,4 @@ platform/ops/orchestrator
 docs
 
 **/__pycache__
+platform/atlas_facts/boundary/targets/*.ex

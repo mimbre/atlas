@@ -10,7 +10,7 @@ The legacy Flow this design started from. Slice 14 removed it: `item.ex` and `de
 
 | Behaviour then | File:line evidence |
 | --- | --- |
-| Facts merges Rela's schema with the extra description on each read. It adds generated subflows and checks the old flows. | `platform/atlas_facts/lib/atlas_facts/server.ex:353-365` |
+| Facts merges Rela's schema with the extra description on each read. It adds generated subflows and checks the old flows. | `platform/atlas_facts/lib/server.ex` |
 | Flow reads `_description` through Facts. Executable definitions come from `description.flows`, excluding `flow_problems`. This is the old extra-description format. | `platform/atlas_flow/lib/atlas_flow/engine.ex:109-143`; `platform/atlas_flow/lib/atlas_flow/definition.ex:43-56`; `products/software_factory/model/targets/rela/atlas.json:898` |
 | A round lists each subject kind. An open fact gets one registered Item process. A missing process is recreated. | `platform/atlas_flow/lib/atlas_flow/engine.ex:125-130,218-246`; `platform/atlas_flow/lib/atlas_flow/item.ex:22-25` |
 | State is the first matching predicate. It is recomputed from the subject and related facts. It is not a durable machine cursor. `next` is checked for reachability, not executed as a transition. | `platform/atlas_flow/lib/atlas_flow/definition.ex:93-143`; `platform/atlas_flow/lib/atlas_flow/item.ex:74-90`; `platform/atlas_facts/lib/atlas_facts/flows.ex:210-232,262-281` |
@@ -19,8 +19,8 @@ The legacy Flow this design started from. Slice 14 removed it: `item.ex` and `de
 | Flow writes expected work, presentation state and owner through Facts over the Bus. It can write on a related assignment. Writes include cause and previous values. | `platform/atlas_flow/lib/atlas_flow/item.ex:103-131,133-212`; `platform/atlas_flow/lib/atlas_flow/talk.ex:13-46` |
 | Manual ownership stays until work changes. Handover can wait for an active turn. Missing owners and unavailable Facts cause retries. | `platform/atlas_flow/lib/atlas_flow/item.ex:142-186,230-281` |
 | Presentation state is cleared on completion. Restart reads facts again; there is no explicit run to restore in Item. | `platform/atlas_flow/lib/atlas_flow/item.ex:74-101,290-295`; `platform/atlas_flow/lib/atlas_flow/application.ex:15-22` |
-| Talk retries with the same envelope id within one call. Facts records answers by id. This alone cannot make an external effect execute once across Flow restarts. | `platform/atlas_flow/lib/atlas_flow/talk.ex:30-46`; `platform/atlas_facts/lib/atlas_facts/server.ex:272-281`; `platform/atlas_facts/lib/atlas_facts/ledger.ex:3-7,19-23` |
-| Facts supports optimistic writes. A conflicting version can succeed if changed fields still match `was`. | `platform/atlas_facts/lib/atlas_facts/server.ex:944-967` |
+| Talk retries with the same envelope id within one call. Facts records answers by id. This alone cannot make an external effect execute once across Flow restarts. | `platform/atlas_flow/lib/atlas_flow/talk.ex:30-46`; `platform/atlas_facts/lib/server.ex`; `platform/atlas_facts/lib/atlas_facts/ledger.ex:3-7,19-23` |
+| Facts supports optimistic writes. A conflicting version can succeed if changed fields still match `was`. | `platform/atlas_facts/lib/server.ex` |
 | Facts already embeds the generated target for owners and presentation. Flow currently depends only on Bus. | `platform/atlas_facts/lib/atlas_facts/subflows.ex:3-21`; `platform/atlas_flow/mix.exs:26-27` |
 | Cross-layer calls and domain names in platform sources and tests are guarded. | `platform/atlas_bus/test/boundary_test.exs:17-33,45-59,109-155` |
 
