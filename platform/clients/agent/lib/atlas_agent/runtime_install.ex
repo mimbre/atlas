@@ -233,7 +233,9 @@ defmodule AtlasAgent.RuntimeInstall do
   defp sent(answer), do: answer
 
   defp made({:refused, reasons}, key, holder),
-    do: {:refused, ["#{key} has no credential of #{holder}" | reasons]}
+    do:
+      {:refused,
+       ["this attempt did not register its credential on #{key} for #{holder}" | reasons]}
 
   defp made(answer, _key, _holder), do: answer
 
@@ -250,7 +252,10 @@ defmodule AtlasAgent.RuntimeInstall do
      #{command}
 
     It installs the released Runtime and Code and loads their launch agents; running it again
-    changes nothing. The credential is in the installer's environment, never in a process's
+    changes nothing. On a Mac whose Runtime runs already (a new credential), it replaces the
+    credential, and the running Runtime takes it at its next poll, without a restart; use the
+    build that Mac runs, and only the newest command (an older one holds a revoked
+    credential). The credential is in the installer's environment, never in a process's
     arguments; the command starts with a space, so a shell with HIST_IGNORE_SPACE keeps it
     out of its history. Then give the Runtime its configuration through Control:
 

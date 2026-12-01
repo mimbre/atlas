@@ -5,7 +5,9 @@ defmodule AtlasRuntime.Sources.Puller.Target do
   reaches it for one lease's `ended` at a given report revision. The in-BEAM target is
   `AtlasRuntime.Sources.InBeamTarget`, the HTTP client target
   `AtlasRuntime.Sources.HttpTarget`. A target may also export `close(ref)`, called when the
-  puller ends.
+  puller ends, and `credential_changed?(ref)`: whether the credential the ref was opened
+  with is no longer the one on disk (a rotation, IS-Atlas-116), which the puller asks when
+  the source refuses the credential (`{:error, :unauthenticated}`, a 401).
   """
 
   @type polled :: %{
@@ -27,6 +29,8 @@ defmodule AtlasRuntime.Sources.Puller.Target do
   """
   @callback get_blob(ref :: term(), lease_id :: String.t(), sha256 :: String.t()) ::
               {:ok, AtlasRuntime.Sources.Store.blob()} | term()
+  @callback credential_changed?(ref :: term()) :: boolean()
+  @optional_callbacks credential_changed?: 1
 end
 
 defmodule AtlasRuntime.Sources.Puller do
@@ -152,6 +156,13 @@ defmodule AtlasRuntime.Sources.Puller do
   `upload_timeout_ms:` (10 min); `register:` a name to register the puller under (the local
   source's puller, which that source nudges when work is added: a `:poll` message polls at
   once).
+
+  **A rotated credential** (IS-Atlas-116): when a poll is refused as `:unauthenticated` (a
+  401) and the puller was given `open:`, it asks the target whether the credential on disk
+  changed since its open (`credential_changed?/1`); if so, it opens the source again with
+  `open:` and polls at once with the new credential. Nothing else is restarted: the leases,
+  their tasks and the Runtime's work go on. A 401 with the same credential on disk is a
+  failed poll as before, retried after `retry_ms`.
   """
   use GenServer
   require Logger
@@ -216,6 +227,9 @@ defmodule AtlasRuntime.Sources.Puller do
           name: name,
           client: Rights.client(name),
           target: target,
+          # How the target was opened, to open it again for a rotated credential; nil
+          # for a given target.
+          open: Keyword.get(opts, :open),
           clock: clock,
           tick: Keyword.get(opts, :tick, LeaseClock.check_interval_ms()),
           polling: Keyword.get(opts, :polling, :auto),
@@ -656,21 +670,55 @@ defmodule AtlasRuntime.Sources.Puller do
           {grouped(state, :error, waiting, &fence_unrenewed/1), false}
       end
 
-    if state.polling == :auto do
-      delay =
-        cond do
-          not match?({:polled, _}, answer) -> state.retry_ms
-          news? -> 0
-          true -> state.min_poll_ms
-        end
+    # A refused credential that was rotated on disk: open again, and poll at once.
+    {state, reopened?} = reopened(state, answer)
 
-      %{state | next_poll: Process.send_after(self(), :poll, delay)}
+    next_poll(state, answer, news? or reopened?)
+  end
+
+  # Polling by itself: at once after news (or a credential opened again), after
+  # `retry_ms` when it failed, else after `min_poll_ms`.
+  defp next_poll(%{polling: :auto} = state, answer, now?) do
+    delay =
+      cond do
+        now? -> 0
+        not match?({:polled, _}, answer) -> state.retry_ms
+        true -> state.min_poll_ms
+      end
+
+    %{state | next_poll: Process.send_after(self(), :poll, delay)}
+  end
+
+  defp next_poll(state, _answer, _now?), do: state
+
+  defp answer_name({name, _}), do: name
+
+  defp reopened(
+         %{target: {module, ref}, open: {open_module, fun, args}} = state,
+         {:error, :unauthenticated}
+       ) do
+    if function_exported?(module, :credential_changed?, 1) and module.credential_changed?(ref) do
+      case apply(open_module, fun, args) do
+        {:ok, new} ->
+          Logger.info(
+            "work source #{state.name}: credential refused; opened again with the new one on disk"
+          )
+
+          {%{state | target: {open_module, new}}, true}
+
+        {:error, reason} ->
+          Logger.warning(
+            "work source #{state.name}: credential refused; the new one did not open: #{inspect(short(reason))}"
+          )
+
+          {state, false}
+      end
     else
-      state
+      {state, false}
     end
   end
 
-  defp answer_name({name, _}), do: name
+  defp reopened(state, _answer), do: {state, false}
 
   # The answer's own shape (its leases are checked one by one, by the executor): lists of
   # leases and of lease ids, and a timing within the contract's ranges.

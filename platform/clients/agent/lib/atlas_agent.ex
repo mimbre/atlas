@@ -111,7 +111,7 @@ defmodule AtlasAgent do
         :ok
 
       changed ->
-        {:refused, ["#{key}: #{Enum.join(changed, ", ")} changed meanwhile; nothing written"]}
+        {:refused, ["#{key}: #{Enum.join(changed, ", ")} changed meanwhile; not written"]}
     end
   end
 

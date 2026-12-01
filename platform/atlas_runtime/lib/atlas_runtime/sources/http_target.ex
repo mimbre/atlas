@@ -6,7 +6,8 @@ defmodule AtlasRuntime.Sources.HttpTarget do
   TLS 1.3 only, the peer verified, no redirect, no proxy) with the source's bearer credential
   (`AtlasRuntime.Sources.Credential`, `<home>/sources/<name>/token`).
 
-  The ref is `%{conn: conn}`, `conn` from `open/3`; the puller closes it with `close/1`.
+  The ref is `%{conn: conn, credential: ...}`, `conn` from `open/3`, with where its credential
+  came from and a digest of it (`credential_changed?/1`); the puller closes it with `close/1`.
 
   It implements the puller's seam (`AtlasRuntime.Sources.Puller.Target`) and `Upload`'s
   (`AtlasRuntime.Sources.Upload`, with the ref and the lease's report revision):
@@ -21,7 +22,7 @@ defmodule AtlasRuntime.Sources.HttpTarget do
 
   require Logger
 
-  alias AtlasRuntime.Sources.{InBeamTarget, Transport}
+  alias AtlasRuntime.Sources.{Credential, InBeamTarget, Transport}
 
   defmodule Client do
     @moduledoc "The `work_source` HTTP client target on W3's transport."
@@ -36,10 +37,32 @@ defmodule AtlasRuntime.Sources.HttpTarget do
   """
   def open(name, url, home, opts \\ []) do
     case Transport.open(name, url, Keyword.put(opts, :home, home)) do
-      {:ok, conn} -> {:ok, %{conn: conn}}
-      {:error, _} = error -> error
+      {:ok, conn} ->
+        {:ok,
+         %{conn: conn, credential: {home, name, Keyword.take(opts, [:uid]), stamp(conn.secret)}}}
+
+      {:error, _} = error ->
+        error
     end
   end
+
+  @doc """
+  Whether the credential on disk (`AtlasRuntime.Sources.Credential.load/3`) is another than
+  the one the ref was opened with: a rotation (IS-Atlas-116), so the puller opens it again.
+  Only a digest of the opened one is kept. An unreadable credential on disk is no change.
+  """
+  @impl AtlasRuntime.Sources.Puller.Target
+  def credential_changed?(%{credential: {home, name, opts, stamp}}) do
+    case Credential.load(home, name, opts) do
+      {:ok, secret} -> stamp(secret) != stamp
+      {:error, _} -> false
+    end
+  end
+
+  def credential_changed?(_ref), do: false
+
+  # A digest of the header value, never the token.
+  defp stamp(secret), do: :crypto.hash(:sha256, secret.())
 
   @doc """
   `open/4` trusting only the CAs of the source's own `ca_file` (pull-e2e D5): the checked

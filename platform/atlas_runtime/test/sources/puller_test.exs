@@ -483,6 +483,73 @@ defmodule AtlasRuntime.Sources.PullerTest do
     assert phase(puller) == [:done]
   end
 
+  test "a credential rotated on disk while the puller runs: the 401 opens it again, the new one polls (IS-Atlas-116)",
+       ctx do
+    write = fn token ->
+      path = Credential.path(ctx.bench.dir, @name)
+      File.write!(path <> ".tmp", token <> "\n")
+      File.chmod!(path <> ".tmp", 0o600)
+      File.rename!(path <> ".tmp", path)
+    end
+
+    old = "a2." <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
+    new = "a2." <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
+    File.mkdir_p!(Path.join([ctx.bench.dir, "sources", @name]))
+    File.chmod!(Path.join(ctx.bench.dir, "sources"), 0o700)
+    write.(old)
+
+    # The source admits one token at a time, as Flow does after it refreshed the digest; it
+    # records which one each request bore.
+    {:ok, admitted} = Agent.start_link(fn -> %{token: old, seen: []} end)
+    pki = TLSFixtures.pki("localhost")
+    source = ctx.source
+
+    handler = fn conn ->
+      Source.use(source)
+      ["Bearer " <> given] = Plug.Conn.get_req_header(conn, "authorization")
+      valid = Agent.get_and_update(admitted, &{&1.token, %{&1 | seen: &1.seen ++ [given]}})
+
+      if given == valid do
+        conn
+        |> Plug.Conn.assign(:client, {"mini", [:lease]})
+        |> WorkSourceRest.call(WorkSourceRest.init([]))
+      else
+        WorkSourceRest.__problem__(:unauthenticated, conn)
+      end
+    end
+
+    server = start_supervised!(TLSFixtures.serve_spec(handler, pki))
+    url = "https://localhost:#{TLSFixtures.port(server)}"
+    ca = TLSFixtures.cacertfile(pki, ctx.bench.dir)
+
+    puller =
+      puller!(ctx,
+        target: nil,
+        open: {HttpTarget, :open, [@name, url, ctx.bench.dir, [cacertfile: ca]]}
+      )
+
+    assert :polled = Puller.poll_now(puller)
+    opened = :sys.get_state(puller).target
+
+    # Refused with the same credential on disk: no new open, a failed poll as before.
+    Agent.update(admitted, &%{&1 | token: "revoked"})
+    refute Puller.poll_now(puller) == :polled
+    assert :sys.get_state(puller).target == opened
+
+    # Rotated: the install writes the new token, the source admits only it. The first poll
+    # is refused, the puller opens the new credential; the next one polls with it.
+    write.(new)
+    Agent.update(admitted, &%{&1 | token: new, seen: []})
+    refute Puller.poll_now(puller) == :polled
+    refute :sys.get_state(puller).target == opened
+    assert :polled = Puller.poll_now(puller)
+    assert Agent.get(admitted, & &1.seen) == [old, new]
+
+    # The old one was refused on the first poll after the rotation, the new one admitted on
+    # the next, by the same running puller.
+    assert Process.alive?(puller)
+  end
+
   defp reports(source, key) do
     case Source.current(source, key) || last_lease(source, key) do
       nil -> []

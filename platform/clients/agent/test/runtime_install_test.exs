@@ -40,7 +40,7 @@ defmodule AtlasAgent.RuntimeInstallTest do
 
       if Enum.all?(expect, fn {name, value} -> shown[name] == value end),
         do: answer(client, :set, {:ok, key}),
-        else: {:refused, ["#{key}: credential_sha256 changed meanwhile; nothing written"]}
+        else: {:refused, ["#{key}: credential_sha256 changed meanwhile; not written"]}
     end
 
     defp answer(%{answer: answer}, step, ok) do
@@ -180,12 +180,12 @@ defmodule AtlasAgent.RuntimeInstallTest do
     assert {:refused, [_, why]} =
              install(options(), client(%{}, :ok, %{stored_meanwhile: "other"}))
 
-    assert why =~ "changed meanwhile; nothing written"
+    assert why =~ "changed meanwhile; not written"
   end
 
   test "a refused registration says so" do
     assert {:refused, [why | _]} = install(options(), client(%{}, :refused))
-    assert why == "new-mac has no credential of ada"
+    assert why == "this attempt did not register its credential on new-mac for ada"
   end
 
   test "a machinery that is there is refused, unless it gets a new credential" do
