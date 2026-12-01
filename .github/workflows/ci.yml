@@ -965,8 +965,11 @@ jobs:
   deploy-mac-app:
     name: Publish the Mac app of this release
     needs: [tested-tree, deploy-prod, deploy-swift-package]
+    # Off until the Developer ID signing secrets exist (issue #831): set the repository
+    # variable MAC_APP_PUBLISH to `true` to turn it back on.
     if: >-
       ${{ !cancelled()
+      && vars.MAC_APP_PUBLISH == 'true'
       && github.event_name == 'push' && github.ref == 'refs/heads/master'
       && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
       && (needs.tested-tree.outputs.tested == 'true' || !contains(needs.*.result, 'skipped')) }}
