@@ -264,7 +264,7 @@ defmodule AtlasAgent.RuntimeInstallTest do
     assert why == "this attempt did not register its credentials on new-mac for ada"
   end
 
-  test "new credentials keep the replaced ones admitted until the Runtime uses them, or 24 h" do
+  test "new credentials keep the replaced ones admitted for what the Runtime holds, till it uses them" do
     assert {:refused, [why]} = install(options(), client(%{"new-mac" => "old"}))
     assert why =~ "--new-credential"
     refute_received {:put, _, _, _}
@@ -300,7 +300,9 @@ defmodule AtlasAgent.RuntimeInstallTest do
 
     text = RuntimeInstall.text(made)
     assert text =~ "given new credentials"
-    assert text =~ "stay admitted until the Runtime uses the new ones"
+    assert text =~ "stay admitted for what the running Runtime holds"
+    assert text =~ "restart the Runtime soon"
+    assert text =~ "never while it holds one"
     assert text =~ "atlas-runtime service stop"
     assert text =~ "launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime"
     assert text =~ "runtime_incarnation"
@@ -318,29 +320,29 @@ defmodule AtlasAgent.RuntimeInstallTest do
       "handed_off_sha256" => ""
     }
 
-    # Rotated again (or recovered from a lost answer about B): B is replaced, A stays the
-    # previous one with its deadline, and the write is compare-and-set on all of it.
-    assert {:runtime_install, _} =
-             install(options(["--new-credential"]), client(%{"new-mac" => pending}))
-
-    assert_received {:set, "new-mac", values, ^pending}
-    refute Map.has_key?(values, "previous_credential_sha256")
-    refute Map.has_key?(values, "previous_until")
-    refute values["credential_sha256"] in ["a", "b"]
-
-    # Once the Runtime used B (the handoff), or after the deadline, B becomes the previous one.
-    for done <- [
-          %{pending | "handed_off_sha256" => "b"},
-          %{pending | "previous_until" => "2026-12-01T11:00:00Z"}
-        ] do
+    # Rotated again (or recovered from a lost answer about B), also past its deadline, since
+    # A stays admitted while it holds a live lease: B is replaced, A stays the previous one
+    # with its deadline, and the write is compare-and-set on all of it.
+    for still <- [pending, %{pending | "previous_until" => "2026-12-01T11:00:00Z"}] do
       assert {:runtime_install, _} =
-               install(options(["--new-credential"]), client(%{"new-mac" => done}))
+               install(options(["--new-credential"]), client(%{"new-mac" => still}))
 
-      assert_received {:set, "new-mac", values, ^done}
-      assert values["previous_credential_sha256"] == "b"
-      assert values["previous_bus_credential_sha256"] == "b-bus"
-      assert values["previous_until"] == "2026-12-02T12:00:00Z"
+      assert_received {:set, "new-mac", values, ^still}
+      refute Map.has_key?(values, "previous_credential_sha256")
+      refute Map.has_key?(values, "previous_until")
+      refute values["credential_sha256"] in ["a", "b"]
     end
+
+    # Once the Runtime used B (the handoff), B becomes the previous one.
+    done = %{pending | "handed_off_sha256" => "b"}
+
+    assert {:runtime_install, _} =
+             install(options(["--new-credential"]), client(%{"new-mac" => done}))
+
+    assert_received {:set, "new-mac", values, ^done}
+    assert values["previous_credential_sha256"] == "b"
+    assert values["previous_bus_credential_sha256"] == "b-bus"
+    assert values["previous_until"] == "2026-12-02T12:00:00Z"
 
     # Another rotation, or Flow's handoff, between the read and the write: refused, nothing written.
     for meanwhile <- [
