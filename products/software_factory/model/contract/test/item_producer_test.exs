@@ -11,7 +11,7 @@ defmodule Model.ItemProducerTest do
   An item from before producers were recorded keeps working without one (IS-Atlas-164):
   writes to it are not refused, and the configured decider counts as its producer.
 
-  On the real path: Control's create (`Pages.put_in_by/4`), the real Facts on its
+  On the real path: Control's create (`Pages.Forms.put_in_by/4`), the real Facts on its
   in-memory rela, and the item's page as Control reads and renders it.
   """
   use ExUnit.Case, async: false
@@ -59,7 +59,7 @@ defmodule Model.ItemProducerTest do
   # parent's link, and who puts it in, taken from who the client is; the agent's write
   # says on whose behalf. `{class, answer}` from Facts, or Control's own refusal.
   defp create(m, kind, key, raw, parent, viewer) do
-    case Pages.put_in_by(m, kind, raw, viewer) do
+    case Pages.Forms.put_in_by(m, kind, raw, viewer) do
       {:refuse, reasons} ->
         {:not_sent, reasons}
 
@@ -68,7 +68,7 @@ defmodule Model.ItemProducerTest do
           %{
             "op" => "create",
             "key" => key,
-            "values" => Pages.create_values(m, kind, raw),
+            "values" => Pages.Forms.create_values(m, kind, raw),
             "links" => Map.merge(parent, put_in),
             "by" => viewer.by
           }
