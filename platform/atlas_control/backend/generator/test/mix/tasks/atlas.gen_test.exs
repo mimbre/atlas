@@ -111,6 +111,8 @@ defmodule Mix.Tasks.Atlas.GenTest do
     end
 
     assert File.exists?(Path.join(swift, "Sources/NeutralKit/Blocks.swift"))
+    pages = File.read!(Path.join(swift, "Sources/NeutralKit/Pages.swift"))
+    assert pages =~ "/// The rules of a page's path (as `AtlasBFF.Paths` has them):"
     gen()
     assert_received {:mix_shell, :info, ["generated files are up to date"]}
 
@@ -135,10 +137,14 @@ defmodule Mix.Tasks.Atlas.GenTest do
   end
 
   test "the targets read only a contract's data, not the schema's internals" do
+    schema_call = ~r/\bSchema\./
+    assert "Schema.example()" =~ schema_call
+    assert "AtlasControl.Backend.Schema.example()" =~ schema_call
+
     for path <- Path.wildcard("lib/**/*.ex") -- ["lib/schema.ex"] do
       code = path |> File.read!() |> String.replace(~r/@(module)?doc\s+"""(?s:.*?)"""/, "")
 
-      refute code =~ "AtlasControl.Backend.Schema.",
+      refute code =~ schema_call,
              "#{path} calls into AtlasControl.Backend.Schema"
     end
   end

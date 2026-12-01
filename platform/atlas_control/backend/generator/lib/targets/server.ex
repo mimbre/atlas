@@ -27,7 +27,6 @@ defmodule AtlasControl.Backend.Targets.Server do
   """
 
   alias AtlasControl.Backend.{Markup, Names, Paths}
-  alias AtlasControl.Backend.Targets.Server
 
   @markup Names.markup()
 
@@ -44,7 +43,7 @@ defmodule AtlasControl.Backend.Targets.Server do
           @doc unquote("Build a `#{name}` #{kind}. Fields: #{field_list(entry)}.")
           defmacro unquote(entry.name)(props),
             do:
-              Server.call(
+              unquote(__MODULE__).call(
                 @fields,
                 unquote(kind),
                 unquote(name),
@@ -67,7 +66,7 @@ defmodule AtlasControl.Backend.Targets.Server do
                )
           defmacro unquote(entry.name)(first, last, props \\ []),
             do:
-              Server.call(
+              unquote(__MODULE__).call(
                 @fields,
                 unquote(@markup),
                 unquote(name),
@@ -94,10 +93,10 @@ defmodule AtlasControl.Backend.Targets.Server do
       The page the contract has for `path`: `{:ok, name, %{param => value}}`, or `:error`
       for a path that is no page (`AtlasControl.Backend.Paths.match/2`).
       """
-      def match(path), do: Paths.match(@pages, path)
+      def match(path), do: unquote(Paths).match(@pages, path)
 
       @doc "The path of page `name` with `params` (`AtlasControl.Backend.Paths.build/3`)."
-      def path(name, params \\ %{}), do: Paths.build(@pages, name, params)
+      def path(name, params \\ %{}), do: unquote(Paths).build(@pages, name, params)
 
       @endpoints unquote(Macro.escape(schema.endpoints))
 
@@ -112,7 +111,11 @@ defmodule AtlasControl.Backend.Targets.Server do
       `:error` for a path that is no such endpoint (`AtlasControl.Backend.Paths.match/2`).
       """
       def endpoint(call, path),
-        do: Paths.match(Enum.filter(@endpoints, &(&1.call == call and &1.path)), path)
+        do:
+          unquote(Paths).match(
+            Enum.filter(@endpoints, &(&1.call == call and &1.path)),
+            path
+          )
 
       @doc """
       The path of endpoint `name` of `call` with `params`; nil for an endpoint without a
@@ -122,7 +125,7 @@ defmodule AtlasControl.Backend.Targets.Server do
         case Enum.find(@endpoints, &(&1.call == call and &1.name == name)) do
           nil -> raise ArgumentError, "no endpoint #{inspect(name)} (#{call})"
           %{path: nil} -> nil
-          endpoint -> Paths.build([endpoint], name, params)
+          endpoint -> unquote(Paths).build([endpoint], name, params)
         end
       end
 
@@ -130,7 +133,7 @@ defmodule AtlasControl.Backend.Targets.Server do
 
       @doc false
       def __build__(kind, name, props, range),
-        do: Server.build(@fields, kind, name, props, range)
+        do: unquote(__MODULE__).build(@fields, kind, name, props, range)
 
       @doc """
       The #{unquote(Names.view_model())}: `content` as `[{id, block}]` in order, and its
@@ -138,7 +141,7 @@ defmodule AtlasControl.Backend.Targets.Server do
       not nest (`AtlasControl.Backend.Markup.check/2`).
       """
       def unquote(Names.view_model_fun())(content, markup \\ []),
-        do: Server.view_model(content, markup)
+        do: unquote(__MODULE__).view_model(content, markup)
     end
   end
 

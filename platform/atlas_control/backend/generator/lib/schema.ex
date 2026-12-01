@@ -92,13 +92,13 @@ defmodule AtlasControl.Backend.Schema do
   `defendpoint`.
   """
 
-  alias AtlasControl.Backend.{Paths, Schema, Wire}
+  alias AtlasControl.Backend.{Paths, Wire}
 
   @primitives [:string, :integer, :boolean]
 
   defmacro __using__(_opts) do
     quote do
-      import Schema,
+      import unquote(__MODULE__),
         only: [
           version: 1,
           defoperation: 2,
@@ -117,7 +117,7 @@ defmodule AtlasControl.Backend.Schema do
 
       Module.register_attribute(__MODULE__, :spec_entries, accumulate: true)
       Module.register_attribute(__MODULE__, :spec_protocol, accumulate: true)
-      @before_compile Schema
+      @before_compile unquote(__MODULE__)
     end
   end
 
@@ -133,7 +133,7 @@ defmodule AtlasControl.Backend.Schema do
     quote do
       @spec_protocol %{
         descriptor:
-          Schema.__operation__(
+          unquote(__MODULE__).__operation__(
             unquote(name),
             unquote(descriptor),
             unquote(file),
@@ -203,7 +203,7 @@ defmodule AtlasControl.Backend.Schema do
 
     quote do
       if open = Module.get_attribute(__MODULE__, :spec_open) do
-        Schema.__fail__(
+        unquote(__MODULE__).__fail__(
           unquote(file),
           unquote(line),
           "page #{inspect(unquote(name))} inside #{inspect(open)}"
@@ -228,7 +228,7 @@ defmodule AtlasControl.Backend.Schema do
   defp endpoint_entry(name, path, opts, %{file: file, line: line}) do
     quote do
       if open = Module.get_attribute(__MODULE__, :spec_open) do
-        Schema.__fail__(
+        unquote(__MODULE__).__fail__(
           unquote(file),
           unquote(line),
           "endpoint #{inspect(unquote(name))} inside #{inspect(open)}"
@@ -249,7 +249,7 @@ defmodule AtlasControl.Backend.Schema do
   defp entry(type, name, body, %{file: file, line: line}) do
     quote do
       if open = Module.get_attribute(__MODULE__, :spec_open) do
-        Schema.__fail__(
+        unquote(__MODULE__).__fail__(
           unquote(file),
           unquote(line),
           "#{inspect(unquote(name))} inside #{inspect(open)}"
@@ -260,7 +260,7 @@ defmodule AtlasControl.Backend.Schema do
       Module.register_attribute(__MODULE__, :spec_fields, accumulate: true)
       unquote(body)
 
-      @spec_entries Schema.__deprecated__(
+      @spec_entries unquote(__MODULE__).__deprecated__(
                       %{
                         type: unquote(type),
                         name: unquote(name),
@@ -298,7 +298,7 @@ defmodule AtlasControl.Backend.Schema do
 
     quote do
       unless Module.get_attribute(__MODULE__, :spec_open) do
-        Schema.__fail__(
+        unquote(__MODULE__).__fail__(
           unquote(file),
           unquote(line),
           "field #{inspect(unquote(name))} outside a block, model or markup"
@@ -312,9 +312,9 @@ defmodule AtlasControl.Backend.Schema do
                      file: unquote(file),
                      line: unquote(line)
                    }
-                   |> Schema.__deprecated__(unquote(opts[:deprecated]))
-                   |> Schema.__metadata__(:intent, unquote(opts[:intent]))
-                   |> Schema.__metadata__(:syntax, unquote(opts[:syntax]))
+                   |> unquote(__MODULE__).__deprecated__(unquote(opts[:deprecated]))
+                   |> unquote(__MODULE__).__metadata__(:intent, unquote(opts[:intent]))
+                   |> unquote(__MODULE__).__metadata__(:syntax, unquote(opts[:syntax]))
     end
   end
 
@@ -325,7 +325,7 @@ defmodule AtlasControl.Backend.Schema do
 
     quote do
       unless Module.get_attribute(__MODULE__, :spec_open) do
-        Schema.__fail__(
+        unquote(__MODULE__).__fail__(
           unquote(file),
           unquote(line),
           "deprecated outside a block, model or markup"

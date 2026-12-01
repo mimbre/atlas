@@ -180,7 +180,9 @@ defmodule AtlasControl.SessionTest do
   defp run_out({pid, message, _ms}), do: send(pid, message)
 
   defmodule Protocol do
-    use AtlasControl.Backend.Targets.Protocol, contract: AtlasBFFContract.Contract, channel: :control
+    use AtlasControl.Backend.Targets.Protocol,
+      contract: AtlasBFFContract.Contract,
+      channel: :control
   end
 
   test "Machines and upgrade reads require the Workers reader permission" do

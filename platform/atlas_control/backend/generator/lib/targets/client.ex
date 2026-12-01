@@ -25,7 +25,6 @@ defmodule AtlasControl.Backend.Targets.Client do
   """
 
   alias AtlasControl.Backend.{Markup, Names, Paths}
-  alias AtlasControl.Backend.Targets.Client
 
   defmacro __using__(opts) do
     schema = Macro.expand(opts[:contract], __CALLER__).__schema__()
@@ -67,10 +66,10 @@ defmodule AtlasControl.Backend.Targets.Client do
       The page the contract has for `path`: `{:ok, name, %{param => value}}`, or `:error`
       for a path that is no page (`AtlasControl.Backend.Paths.match/2`).
       """
-      def match(path), do: Paths.match(@pages, path)
+      def match(path), do: unquote(Paths).match(@pages, path)
 
       @doc "The path of page `name` with `params` (`AtlasControl.Backend.Paths.build/3`)."
-      def path(name, params \\ %{}), do: Paths.build(@pages, name, params)
+      def path(name, params \\ %{}), do: unquote(Paths).build(@pages, name, params)
 
       @endpoints unquote(Macro.escape(schema.endpoints))
 
@@ -85,7 +84,11 @@ defmodule AtlasControl.Backend.Targets.Client do
       `:error` for a path that is no such endpoint (`AtlasControl.Backend.Paths.match/2`).
       """
       def endpoint(call, path),
-        do: Paths.match(Enum.filter(@endpoints, &(&1.call == call and &1.path)), path)
+        do:
+          unquote(Paths).match(
+            Enum.filter(@endpoints, &(&1.call == call and &1.path)),
+            path
+          )
 
       @doc """
       The path of endpoint `name` of `call` with `params`; nil for an endpoint without a
@@ -95,7 +98,7 @@ defmodule AtlasControl.Backend.Targets.Client do
         case Enum.find(@endpoints, &(&1.call == call and &1.name == name)) do
           nil -> raise ArgumentError, "no endpoint #{inspect(name)} (#{call})"
           %{path: nil} -> nil
-          endpoint -> Paths.build([endpoint], name, params)
+          endpoint -> unquote(Paths).build([endpoint], name, params)
         end
       end
 
@@ -109,15 +112,15 @@ defmodule AtlasControl.Backend.Targets.Client do
 
       @doc "Decode one block from its JSON map; a `Fallback` when it cannot be shown."
       def decode(block),
-        do: Client.decode(@table, @blocks, __MODULE__.Fallback, block)
+        do: unquote(__MODULE__).decode(@table, @blocks, __MODULE__.Fallback, block)
 
       @doc "What a block's props say, in plain words: `{title, lines}`."
-      def plain(props), do: Client.plain(props)
+      def plain(props), do: unquote(__MODULE__).plain(props)
 
       @doc "A page's #{unquote(Names.view_model())}: `{blocks, ids, #{unquote(Names.markup())}}`."
       def unquote(Names.view_model_fun())(page),
         do:
-          Client.view_model(
+          unquote(__MODULE__).view_model(
             @table,
             @blocks,
             @markup_kinds,

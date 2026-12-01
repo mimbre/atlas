@@ -5,7 +5,9 @@ defmodule AtlasControl.ShellTest do
   @version AtlasControl.Blocks.version()
 
   defmodule Protocol do
-    use AtlasControl.Backend.Targets.Protocol, contract: AtlasBFFContract.Contract, channel: :control
+    use AtlasControl.Backend.Targets.Protocol,
+      contract: AtlasBFFContract.Contract,
+      channel: :control
   end
 
   # The shop with a shell of two tabs, parts then widgets (`AtlasControl.Shop.Shelled`), as

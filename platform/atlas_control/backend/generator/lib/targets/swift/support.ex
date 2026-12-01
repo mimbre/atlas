@@ -212,7 +212,7 @@ defmodule AtlasControl.Backend.Targets.Swift.Support do
         case missing(page: Page, param: String)
     }
 
-    /// The rules of a page's path (as `AtlasControl.Backend.Paths` has them): segments separated by `/`,
+    /// The rules of a page's path (as `AtlasBFF.Paths` has them): segments separated by `/`,
     /// a literal or a parameter `:name` that takes any one nonempty segment. A value in a
     /// path is percent-encoded (all but `A-Z a-z 0-9 - . _ ~`) and decoded when matched.
     enum PathRules {
