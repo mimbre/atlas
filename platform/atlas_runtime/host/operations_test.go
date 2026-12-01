@@ -10,7 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -270,6 +272,27 @@ func TestServiceStartChecksBackendSocket(t *testing.T) {
 	// Nothing answers: the start goes ahead (and stops here, without the checkout location).
 	if _, err = execute([]string{"service", "start"}); err == nil || err.Error() != "CLI was not built with the Atlas checkout location" {
 		t.Fatalf("expected the start to proceed, got %v", err)
+	}
+}
+
+// The Runtime the CLI starts inherits serviceOpenFiles (at most the hard limit), whatever soft
+// limit the CLI itself started with: Go would hand a child that original limit (launchd's 256).
+func TestServiceStartRaisesTheOpenFileLimitTheRuntimeInherits(t *testing.T) {
+	var saved syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &saved); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Setrlimit(syscall.RLIMIT_NOFILE, &saved) })
+	if err := raiseOpenFiles(); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("/bin/sh", "-c", "ulimit -n").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strconv.FormatUint(min(serviceOpenFiles, saved.Max), 10)
+	if got := strings.TrimSpace(string(out)); got != want {
+		t.Fatalf("the child's open-file limit is %s, want %s", got, want)
 	}
 }
 

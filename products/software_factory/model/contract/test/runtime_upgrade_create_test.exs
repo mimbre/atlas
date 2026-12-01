@@ -64,4 +64,48 @@ defmodule Model.RuntimeUpgradeCreateTest do
 
     assert [%{"state" => "requested"}] = Enum.filter(runs, &(&1["flow"] == "runtime_upgrade"))
   end
+
+  # IS-Atlas-26: Facts refuses a second upgrade under the same machinery while one has not
+  # ended (done or failed), naming it; once it ended, a new one is taken.
+  test "a second upgrade of a machinery is refused while one has not ended" do
+    create = %{
+      "op" => "create",
+      "key" => "RU-02",
+      "values" => %{"build" => "b3"},
+      "links" => %{"upgrade_of" => ["mini"]}
+    }
+
+    with_upgrade = fn step ->
+      Map.put(lookup(), "list", fn
+        "runtime_upgrade" ->
+          {:ok,
+           [%{key: "RU-01", links: %{"upgrade_of" => ["mini"]}, properties: %{"step" => step}}]}
+
+        _ ->
+          {:ok, []}
+      end)
+    end
+
+    for step <- ~w(requested draining waiting updating verifying) do
+      assert {:refuse, [why]} =
+               Model.AtlasEyra.check(
+                 "runtime_upgrade",
+                 create,
+                 %{"by" => "someone"},
+                 with_upgrade.(step)
+               )
+
+      assert why =~ "RU-01"
+    end
+
+    for step <- ~w(done failed) do
+      assert Model.AtlasEyra.check(
+               "runtime_upgrade",
+               create,
+               %{"by" => "someone"},
+               with_upgrade.(step)
+             ) ==
+               :ok
+    end
+  end
 end

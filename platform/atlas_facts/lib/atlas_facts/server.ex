@@ -47,9 +47,11 @@ defmodule AtlasFacts.Server do
   association is set or removed; the hint then reaches every listener of its kind, on
   the old parent's page and the new one's. The cause and who sent it are kept with
   Facts' answer and go along with the hint. A change on an old version is refused only
-  when what it sets changed meanwhile: with `was` (the values and links the sender read)
-  and every field and relation it sets still as it was, it is applied on the current
-  version, so a write to other fields (Flow's, a connector's) never fails a user's save.
+  when what it sets, or another field its `was` names, changed meanwhile: with `was` (the
+  values and links the sender read) and every field and relation it sets, and every other
+  field `was` names (one the change is made over), still as it was, it is applied on the
+  current version, so a write to other fields (Flow's, a connector's) never fails a user's
+  save.
   A change may opt into `strict_version: true`: it requires a version and refuses any
   mismatch, even when the requested values are already present or only other fields
   changed. Replaying the same request id still returns its recorded ledger answer.
@@ -172,6 +174,10 @@ defmodule AtlasFacts.Server do
       description: schema,
       actors: Keyword.get_lazy(opts, :actors, &AtlasBus.Actors.configured/0),
       input_clock: Keyword.get(opts, :flow_input_clock, fn -> DateTime.utc_now() end),
+      reserved:
+        Keyword.get_lazy(opts, :reserved, fn ->
+          Application.get_env(:atlas_facts, :reserved, %{})
+        end),
       inbox_initialized: false
     }
 
@@ -706,23 +712,57 @@ defmodule AtlasFacts.Server do
   end
 
   defp fact(envelope, content, binding, state) do
-    if Ledger.matches_request?(state.ledger, envelope.id, binding) do
-      rela = state.rela
-      log = Changes.open()
+    cond do
+      not Ledger.matches_request?(state.ledger, envelope.id, binding) ->
+        refusal(envelope, :request_conflict, state)
 
-      # Every write rela accepts while this fact is handled is noted, for its hint.
-      recording = Changes.recorder(rela, log)
+      # A Runtime's Bus endpoint writes only its own Runtime's records (IS-Atlas-116); the
+      # inbox answers every sender that is not Control itself.
+      envelope.kind != @inbox and
+          AtlasFacts.Guidance.runtime_write(context(state), envelope, content) != :ok ->
+        refusal(envelope, :runtime_authority, state)
 
-      try do
-        {:noreply, state} =
-          dispatch(envelope, content, Map.merge(state, %{rela: recording, changes: log}))
+      reason = reserved(state.reserved, envelope.kind, content) ->
+        reply(envelope, "refused", %{"code" => "reserved", "reasons" => [reason]}, nil)
+        {:noreply, state}
 
-        {:noreply, %{Map.delete(state, :changes) | rela: rela}}
-      after
-        Changes.close(log)
-      end
-    else
-      refusal(envelope, :request_conflict, state)
+      true ->
+        stored_fact(envelope, content, state)
+    end
+  end
+
+  # A value the configuration keeps for itself (`config :atlas_facts, reserved: %{kind =>
+  # %{"keys", "fields", "reason"}}`): those fields are set (to anything but empty) on none
+  # of those keys, whoever writes; clearing them stays open. The core names the Runtimes its
+  # secrets admit, so no registered credential is made for one (IS-Atlas-116). Its reason,
+  # or nil.
+  defp reserved(reserved, kind, %{"op" => op, "key" => key} = content)
+       when op in ["create", "change"] and is_map_key(reserved, kind) do
+    rule = reserved[kind]
+    values = if is_map(content["values"]), do: content["values"], else: %{}
+
+    if key in List.wrap(rule["keys"]) and
+         Enum.any?(List.wrap(rule["fields"]), &(values[&1] not in [nil, ""])),
+       do: rule["reason"] || "#{key} is reserved",
+       else: nil
+  end
+
+  defp reserved(_reserved, _kind, _content), do: nil
+
+  defp stored_fact(envelope, content, state) do
+    rela = state.rela
+    log = Changes.open()
+
+    # Every write rela accepts while this fact is handled is noted, for its hint.
+    recording = Changes.recorder(rela, log)
+
+    try do
+      {:noreply, state} =
+        dispatch(envelope, content, Map.merge(state, %{rela: recording, changes: log}))
+
+      {:noreply, %{Map.delete(state, :changes) | rela: rela}}
+    after
+      Changes.close(log)
     end
   end
 
@@ -2270,7 +2310,7 @@ defmodule AtlasFacts.Server do
         {:refused, ["#{key} changed meanwhile; open it again"]}
 
       {:error, :version_mismatch} ->
-        changed_meanwhile(rela, plural, key, values, targets, was)
+        changed_meanwhile(rela, spec, key, {values, targets, was})
 
       {:error, :not_found} ->
         {:refused, ["#{key} does not exist (any more)"]}
@@ -2442,27 +2482,17 @@ defmodule AtlasFacts.Server do
   # A change on an old version: already applied (a resend) or a real conflict.
   # A change on an old version: already applied (a resend), applied now when only other
   # fields changed meanwhile, or a real conflict.
-  defp changed_meanwhile(rela, plural, key, values, targets, was, tries \\ 3) do
-    case Rela.get(rela, plural, key) do
+  defp changed_meanwhile(rela, spec, key, {values, targets, was} = change, tries \\ 3) do
+    case Rela.get(rela, spec["plural"], key) do
       {:ok, fact} ->
         cond do
           same?(fact, values) and same_links?(fact, targets) ->
             :stored
 
-          tries > 0 and untouched?(fact, values, targets, was) ->
-            case Rela.change(rela, plural, key, values, fact.version, targets) do
-              {:ok, []} ->
-                :stored
-
-              {:ok, warnings} ->
-                {:refused, ["rela stored it with warnings: " | warnings]}
-
-              {:error, :version_mismatch} ->
-                changed_meanwhile(rela, plural, key, values, targets, was, tries - 1)
-
-              error ->
-                failure(error)
-            end
+          tries > 0 and untouched?(fact, spec, values, targets, was) ->
+            rela
+            |> Rela.change(spec["plural"], key, values, fact.version, targets)
+            |> applied(rela, spec, key, change, tries)
 
           true ->
             {:refused, ["#{key} changed meanwhile; open it again"]}
@@ -2473,9 +2503,24 @@ defmodule AtlasFacts.Server do
     end
   end
 
-  # Every field and relation the change sets still has the value its sender read.
-  defp untouched?(fact, values, targets, was) when is_map(was) do
-    Enum.all?(values, fn {name, _} ->
+  # A change applied again on the current version; changed once more meanwhile, it is
+  # looked at again.
+  defp applied({:ok, []}, _rela, _spec, _key, _change, _tries), do: :stored
+
+  defp applied({:ok, warnings}, _rela, _spec, _key, _change, _tries),
+    do: {:refused, ["rela stored it with warnings: " | warnings]}
+
+  defp applied({:error, :version_mismatch}, rela, spec, key, change, tries),
+    do: changed_meanwhile(rela, spec, key, change, tries - 1)
+
+  defp applied(error, _rela, _spec, _key, _change, _tries), do: failure(error)
+
+  # Every field and relation the change sets, and every other field its sender names in
+  # `was` (a field the change is made over), still has the value its sender read.
+  defp untouched?(fact, spec, values, targets, was) when is_map(was) do
+    read = for {name, _} <- was, Map.has_key?(spec["properties"] || %{}, name), do: name
+
+    Enum.all?(Enum.uniq(Map.keys(values) ++ read), fn name ->
       Map.has_key?(was, name) and loose(fact.properties[name]) == loose(was[name])
     end) and
       Enum.all?(targets, fn {relation, _} ->
@@ -2484,7 +2529,7 @@ defmodule AtlasFacts.Server do
       end)
   end
 
-  defp untouched?(_fact, _values, _targets, _was), do: false
+  defp untouched?(_fact, _spec, _values, _targets, _was), do: false
 
   defp same_links?(fact, targets) do
     Enum.all?(targets, fn {relation, {_kind, keys}} ->

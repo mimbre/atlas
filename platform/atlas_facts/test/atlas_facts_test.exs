@@ -521,6 +521,36 @@ defmodule AtlasFactsTest do
     assert {%{"title" => "One", "shade" => "dark"}, _} = FakeRela.facts(rela)["W-1"]
   end
 
+  test "an old version is refused when a field its was names changed meanwhile, set or not",
+       %{rela: rela} do
+    fact("create", "W-1", %{"title" => "One", "shade" => "light"})
+    %{"fact" => %{"version" => version}} = read("widget", %{"key" => "W-1"})
+
+    # The change sets the title only, made over the shade it read (a guard).
+    change = %{
+      "op" => "change",
+      "key" => "W-1",
+      "values" => %{"title" => "Uno"},
+      "version" => version,
+      "was" => %{"title" => "One", "shade" => "light"}
+    }
+
+    FakeRela.poke(rela, "W-1", %{"shade" => "dark"})
+
+    assert {"refused", %{"reasons" => ["W-1 changed meanwhile; open it again"]}, _} =
+             send_and_wait(Envelope.new("fact", "widget"), change)
+
+    assert {%{"title" => "One", "shade" => "dark"}, _} = FakeRela.facts(rela)["W-1"]
+
+    # Another field changing meanwhile is still no conflict.
+    FakeRela.poke(rela, "W-1", %{"shade" => "light", "done" => true})
+
+    assert {"stored", _, _} = send_and_wait(Envelope.new("fact", "widget"), change)
+
+    assert {%{"title" => "Uno", "shade" => "light", "done" => true}, _} =
+             FakeRela.facts(rela)["W-1"]
+  end
+
   test "an empty optional value clears it; a required one cannot be cleared", %{rela: rela} do
     fact("create", "W-1", %{"title" => "One", "shade" => "dark"})
     assert {"stored", _, _} = fact("change", "W-1", %{"shade" => ""})

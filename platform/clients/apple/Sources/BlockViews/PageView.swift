@@ -59,8 +59,7 @@ public struct PageView: View {
             columns(layout)
                 .toolbar {
                     if header {
-                        ItemToolbar(actions: itemActions, pending: pending,
-                                    trailing: presentation.details == nil || layout.details == nil, act: act)
+                        ItemToolbar(actions: itemActions, pending: pending, isList: false, act: act)
                     }
                 }
         }

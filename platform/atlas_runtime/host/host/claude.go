@@ -251,10 +251,11 @@ type claudeSettings struct {
 }
 
 // claudeRepositorySettings is the native sandbox for a dedicated repository plus its private temp.
-// The Runtime home and the Code token with its directory are denied to Bash reads and writes and to
-// the file tools' Read rules. Claude's denies win over its allows, so a home containing the repository
-// (a managed one) is denied to Bash reads only, with the repository re-allowed there; Bash writes stay
-// limited to allowWrite and --restricted confines the file tools to the repository.
+// The Runtime home, the Code token with its directory and the runtimeCredentialEntries are denied to
+// Bash reads and writes and to the file tools' Read rules. Claude's denies win over its allows, so a
+// home containing the repository (a managed one) is denied to Bash reads only, with the repository
+// re-allowed there; Bash writes stay limited to allowWrite and --restricted confines the file tools
+// to the repository.
 func claudeRepositorySettings(scope any, temporary, home string) (string, error) {
 	fields, _ := scope.(map[string]any)
 	root, ok := fields["root"].(string)
@@ -273,6 +274,11 @@ func claudeRepositorySettings(scope any, temporary, home string) (string, error)
 	if err != nil {
 		return "", err
 	}
+	credentials, err := runtimeCredentialEntries(home, root, temporary)
+	if err != nil {
+		return "", err
+	}
+	denied = append(denied, credentials...)
 	var denyRead, allowRead, rules []string
 	for _, entry := range denied {
 		denyRead = append(denyRead, entry[0])
@@ -296,7 +302,7 @@ func claudeRepositorySettings(scope any, temporary, home string) (string, error)
 // claudeFolderSettings is the native sandbox and file-tool policy of a materialized folder:
 // write only the folder and the private temp, deny Bash reads of the user home except the folder,
 // the private temp and the homeReadable toolchain paths, read the snapshot record and baseline and, once
-// the folder was rebound, the rebind's done marker but not its journal, deny Git metadata, the Runtime home, the Code token and user credentials under user,
+// the folder was rebound, the rebind's done marker but not its journal, deny Git metadata, the Runtime home, the Code token, user credentials under user and the registered Runtime home,
 // loopback networking only: local binding with an empty strict domain allowlist, and Unix-domain
 // sockets only inside the private temp (Claude scopes them on macOS only; Linux still blocks them).
 // Read deny rules cover the native Read/Glob/Grep tools; Claude also merges them into the
@@ -443,6 +449,13 @@ func claudeWorkerSettings(scope map[string]any, temporary, user, inspector strin
 	if codexHome := os.Getenv("CODEX_HOME"); codexHome != "" {
 		credentials = append(credentials, codexHome)
 	}
+	registered, err := registeredRuntimeHome(user)
+	if err != nil {
+		return "", err
+	}
+	if registered != "" {
+		credentials = append(credentials, registered)
+	}
 	for _, credential := range credentials {
 		path, err := resolvePath(credential)
 		if err != nil {
@@ -578,9 +591,10 @@ func claudeTemporaryRoots(root, temporary, subject string) ([]string, error) {
 }
 
 // claudeReadOnlySettings denies a plain read-only turn's file tools (it has no Bash) the Runtime home
-// (for the work folder, every home entry off the chain to it) and the Code token with its directory. A Read rule on a home containing the workspace (resolved
-// through symlinks) would also deny the workspace, so there only --restricted, which confines the file
-// tools to the workspace, keeps them out of the rest of the home.
+// (for the work folder, every home entry off the chain to it), the Code token with its directory and the
+// runtimeCredentialEntries. A Read rule on a home containing the workspace (resolved through symlinks)
+// would also deny the workspace, so there only --restricted, which confines the file tools to the
+// workspace, keeps them out of the rest of the home.
 func claudeReadOnlySettings(project, home string) (string, error) {
 	project, err := resolvePath(project)
 	if err != nil {
@@ -594,6 +608,11 @@ func claudeReadOnlySettings(project, home string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	credentials, err := runtimeCredentialEntries(home, project)
+	if err != nil {
+		return "", err
+	}
+	denied = append(denied, credentials...)
 	globs, err := siblingWorkerGlobs(home, project)
 	if err != nil {
 		return "", err

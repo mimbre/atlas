@@ -75,6 +75,7 @@ var censusHome = map[string]censusEntry{
 	"update.json":           {"denied", "what the update command did for a supervised upgrade, which the Runtime reports to its work source (IS-Atlas-26)", false},
 	"update.lock":           {"denied", "the update command's lock: one update at a time (IS-Atlas-26)", false},
 	"update.log":            {"denied", "the detached update command's log (IS-Atlas-26)", false},
+	"server.token":          {"denied", "a Bus token kept in the home as server.json's token_file on a Mac installed before: the older host/macos/start.sh writes it, Lifecycle takes no other home file for one (lifecycle.ex), the credential migration removes it (credentials.go)", false},
 }
 
 // censusNotHome are the joined names that are not Runtime home entries, with where they live.
@@ -92,6 +93,10 @@ var censusNotHome = map[string]string{
 	".local":                   "user home (~/.local/state/atlas-runtime, the default Runtime home)",
 	"state":                    "user home (~/.local/state/atlas-runtime, the default Runtime home)",
 	"atlas-runtime":            "user home (~/.local/state/atlas-runtime, the default Runtime home)",
+	".config":                  "user home (~/.config/atlas-runtime, the Runtime install's credential root)",
+	"machine.json":             "the Runtime install's credential root (~/.config/atlas-runtime/machine.json, its registered runtime_home)",
+	"bus.token":                "the Runtime install's credential root (~/.config/atlas-runtime/bus.token, the Bus token; credentials.go writes a migrated one there)",
+	"secret.sh":                "the Runtime install's credential root (~/.config/atlas-runtime/secret.sh, which the migration runs for the core secret's Bus token)",
 	".codex":                   "user home, or a project's Codex configuration",
 	".claude":                  "user home (Claude configuration)",
 	"shell-snapshots":          "Claude configuration directory",
@@ -180,9 +185,11 @@ var censusNotHome = map[string]string{
 	"stdin":  "the facts helper's private temp directory",
 	"stderr": "the facts helper's private temp directory",
 	// Below sources (<home>/sources/<name>, work acquisition M2 W3: sources/credential.ex).
-	"token":  "source directory (<home>/sources/<name>/token, sources/credential.ex)",
-	"git":    "source directory (<home>/sources/<name>/git, the source's Git cache of bases, sources/import.ex)",
-	"index-": "prefix of a Git index file in the source's Git cache, removed after a result push (sources/upload.ex)",
+	"token":    "source directory (<home>/sources/<name>/token, sources/credential.ex)",
+	"leases":   "source directory (<home>/sources/<name>/leases, a puller's per-lease capabilities on a Mac not migrated, which the credential migration moves into the credential root)",
+	"finished": "source directory (<home>/sources/<name>/finished, a puller's marks of the leases it is done with, sources/finished.ex)",
+	"git":      "source directory (<home>/sources/<name>/git, the source's Git cache of bases, sources/import.ex)",
+	"index-":   "prefix of a Git index file in the source's Git cache, removed after a result push (sources/upload.ex)",
 }
 
 type censusSite struct {
@@ -497,7 +504,8 @@ func TestS6HomeCensus(t *testing.T) {
 			siblings = append(siblings, name)
 			if entry, ok := censusHome[base]; !ok || entry.class != "denied" {
 				t.Errorf("sensitiveHomeNames entry %q is not the atomic-write sibling of a denied home name of the census", name)
-			} else if required, _ := temporarySibling(base, sites[base], writers); !required {
+			} else if required, _ := temporarySibling(base, sites[base], writers); !required && !entry.reserved {
+				// A reserved entry has no scanned writer; its census entry names the writer that writes it atomically.
 				t.Errorf("sensitiveHomeNames entry %q is the sibling of %q, which is not a home file written atomically", name, base)
 			}
 			continue

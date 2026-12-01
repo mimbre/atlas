@@ -132,6 +132,35 @@ defmodule AtlasFacts.Guidance do
   defp page_content(values, position, more, extra),
     do: Map.merge(extra, %{"facts" => values, "after_position" => position, "more" => more})
 
+  @doc """
+  What a Runtime's Bus endpoint (`runtime@<machine>`, `runtime@<machine>/…`) may write at
+  all (IS-Atlas-116): its own Runtime's records only, never as another writer. That is a
+  turn, created, changed or deleted with no `by` or `by: "runtime"` (`authorize_turn/4`
+  then binds it to a turn of that machine), or a guidance operation, each bound to its
+  sender by its own operation (`register_execution` and `record_receipt` to its machine;
+  `submit_interaction` only from Control). Anything else from such a sender is refused
+  (`:runtime_authority`), whatever `by` it names; a sender that is no Runtime endpoint is
+  not concerned. Reads are not writes and stay open.
+  """
+  def runtime_write(d, %{sender: "runtime@" <> _, kind: kind}, content) do
+    turn = get_in(d, ["runtime", "turn"])
+
+    cond do
+      # Execution, interaction and receipt operations bind their senders themselves.
+      role(d, kind) != nil ->
+        :ok
+
+      is_map(turn) and kind == turn["kind"] and is_map(content) and
+        content["op"] in ~w(create change delete) and content["by"] in [nil, "runtime"] ->
+        :ok
+
+      true ->
+        {:error, :runtime_authority}
+    end
+  end
+
+  def runtime_write(_d, _envelope, _content), do: :ok
+
   @doc "Protect the authority of fenced turns, including attempts introduced by this protocol."
   def authorize_turn(rela, d, e, content) do
     turn = get_in(d, ["runtime", "turn"])
@@ -149,30 +178,55 @@ defmodule AtlasFacts.Guidance do
     with key when is_binary(key) <- content["key"],
          values when is_map(values) <- content["values"] || %{},
          {:ok, fact} <- existing_turn(rela, d, turn, key, op) do
-      existing = fact.properties
-      fenced = Map.has_key?(values, turn["attempt"]) or Map.has_key?(existing, turn["attempt"])
-      machine = existing[turn["machine"]] || values[turn["machine"]]
-
-      unchanged_fence =
-        not Map.has_key?(existing, turn["attempt"]) or
-          Enum.all?([turn["attempt"], turn["machine"]], fn field ->
-            not Map.has_key?(values, field) or values[field] == existing[field]
-          end)
-
-      outcome_only =
-        content["op"] == "change" and Map.keys(values) == [turn["outcome"]] and
-          (content["links"] || %{}) == %{} and is_binary(e.sender) and
-          String.starts_with?(e.sender, "control/session-")
-
-      if not fenced or
-           (unchanged_fence and (runtime?(e.sender, machine, content["key"]) or outcome_only)),
-         do: if(op == "delete", do: {:delete, deletion_target(d, fact)}, else: :ok),
-         else: {:error, :turn_authority}
+      if turn_allowed?(e, content, turn, fact.properties, values),
+        do: if(op == "delete", do: {:delete, deletion_target(d, fact)}, else: :ok),
+        else: {:error, :turn_authority}
     else
       {:error, :not_found} when op == "delete" -> :absent_delete
       {:error, _} = error -> error
       _ -> {:error, :invalid_operation}
     end
+  end
+
+  # A turn's write by `e`: an unfenced one by anyone but another machine's Runtime; a fenced
+  # one, its fence unchanged, by its own machine's Runtime, or its outcome from Control.
+  defp turn_allowed?(e, content, turn, existing, values) do
+    machine = existing[turn["machine"]] || values[turn["machine"]]
+    runtime = runtime?(e.sender, machine, content["key"])
+
+    own =
+      not String.starts_with?(e.sender || "", "runtime@") or owned?(e, content, turn, existing)
+
+    own and
+      (not fenced?(turn, existing, values) or
+         (unchanged_fence?(turn, existing, values) and
+            (runtime or outcome_only?(e, content, turn, values))))
+  end
+
+  # A Runtime endpoint writes only its own machine's turns: a new one made for its machine,
+  # or one stored as its machine's, whose machine it never changes, fenced or not.
+  defp owned?(e, content, turn, existing) do
+    values = content["values"] || %{}
+    owner = if existing == %{}, do: values[turn["machine"]], else: existing[turn["machine"]]
+
+    runtime?(e.sender, owner, content["key"]) and
+      Map.get(values, turn["machine"], owner) == owner
+  end
+
+  defp fenced?(turn, existing, values),
+    do: Map.has_key?(values, turn["attempt"]) or Map.has_key?(existing, turn["attempt"])
+
+  defp unchanged_fence?(turn, existing, values) do
+    not Map.has_key?(existing, turn["attempt"]) or
+      Enum.all?([turn["attempt"], turn["machine"]], fn field ->
+        not Map.has_key?(values, field) or values[field] == existing[field]
+      end)
+  end
+
+  defp outcome_only?(e, content, turn, values) do
+    content["op"] == "change" and Map.keys(values) == [turn["outcome"]] and
+      (content["links"] || %{}) == %{} and is_binary(e.sender) and
+      String.starts_with?(e.sender, "control/session-")
   end
 
   # Only confirmed absence is an absent fact. A timeout/503 must never erase a

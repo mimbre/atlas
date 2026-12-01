@@ -16,5 +16,9 @@ D=$(get infisical.domain)
 TOK=$(INFISICAL_UNIVERSAL_AUTH_CLIENT_ID=$(security find-generic-password -a "$M" -s atlas-infisical-client-id -w) \
   INFISICAL_UNIVERSAL_AUTH_CLIENT_SECRET=$(security find-generic-password -a "$M" -s atlas-infisical-client-secret -w) \
   infisical login --method=universal-auth --domain="$D" --silent --plain 2>/dev/null | tail -1)
+# No access token (the keychain locked or its items missing, the network not up yet): fail
+# at once, so start.sh tries again. With an empty INFISICAL_TOKEN `infisical secrets get`
+# falls back to an interactive `infisical login` that waits for ever.
+[ -n "$TOK" ] || { echo "secret.sh: no Infisical access token" >&2; exit 1; }
 INFISICAL_TOKEN=$TOK infisical secrets get "$1" --projectId "$(get infisical.project_id)" \
   --env "$(get infisical.env)" --path "$(get infisical.path)" --domain="$D" --plain 2>/dev/null | tail -1

@@ -51,6 +51,22 @@ defmodule AtlasControl.Shop.PutInWidget do
   )
 end
 
+defmodule AtlasControl.Shop.GuardedWidget do
+  @moduledoc """
+  A widget whose stamp a connector sets: a change from its form is made over the stamp it
+  read (`guard`).
+  """
+  use RelaDSL
+
+  entity :widget, label: "Widget", plural: "widgets", id_type: :manual, id_prefix: "W-" do
+    icon(:widget)
+    field(:title, :string, required: true)
+    field(:stamp, :string, set_by: [:connector], guard: true)
+    primary(:title)
+    create(ask: [:title], id: [prefix: "W-", digits: 2])
+  end
+end
+
 defmodule AtlasControl.Shop.DecidedWidget do
   @moduledoc "A widget with a state a member decides, and a subflow that reviews it."
   use RelaDSL
