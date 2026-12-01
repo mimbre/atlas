@@ -639,9 +639,10 @@ defmodule AtlasRuntime.Sources.PullerTest do
   end
 
   for on_disk <- [:already, :later] do
+    @tag on_disk: on_disk
     test "the source refuses an import's blob before any poll did (rotated, new credential on disk #{on_disk}): the import takes it and goes on (IS-Atlas-116)",
          ctx do
-      on_disk = unquote(on_disk)
+      on_disk = ctx.on_disk
       path = Credential.path(ctx.bench.dir, @name)
 
       write = fn token ->
