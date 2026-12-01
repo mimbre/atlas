@@ -151,7 +151,7 @@ defmodule AtlasControl.Pages.AnswerPage do
 
   @doc """
   The owner's answer `name` (one that writes a change), or one the state offers the viewer
-  as whom the fact links (`AtlasControl.Pages.offers/4`, its producer), from fresh item reads; or nil.
+  as whom the fact links (`AtlasControl.Pages.ItemPage.offers/4`, its producer), from fresh item reads; or nil.
   """
   def declared_answer(m, kind, "_restart-" <> run, answers, form) do
     case restart_offer(m, kind, answers, form) do
