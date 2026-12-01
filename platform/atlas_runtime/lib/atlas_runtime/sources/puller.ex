@@ -5,9 +5,10 @@ defmodule AtlasRuntime.Sources.Puller.Target do
   reaches it for one lease's `ended` at a given report revision. The in-BEAM target is
   `AtlasRuntime.Sources.InBeamTarget`, the HTTP client target
   `AtlasRuntime.Sources.HttpTarget`. A target may also export `close(ref)`, called when the
-  puller ends, and `credential_changed?(ref)`: whether the credential the ref was opened
-  with is no longer the one on disk (a rotation, IS-Atlas-116), which the puller asks when
-  the source refuses the credential (`{:error, :unauthenticated}`, a 401).
+  puller ends, and `rotate(ref)`: takes the credential on disk when it is another than the
+  ref's (a rotation, IS-Atlas-116), answering `{:ok, ref}`, `:unchanged` or `{:error, _}`;
+  the puller asks it when the source refuses the credential (`{:error, :unauthenticated}`,
+  a 401).
   """
 
   @type polled :: %{
@@ -29,8 +30,8 @@ defmodule AtlasRuntime.Sources.Puller.Target do
   """
   @callback get_blob(ref :: term(), lease_id :: String.t(), sha256 :: String.t()) ::
               {:ok, AtlasRuntime.Sources.Store.blob()} | term()
-  @callback credential_changed?(ref :: term()) :: boolean()
-  @optional_callbacks credential_changed?: 1
+  @callback rotate(ref :: term()) :: {:ok, term()} | :unchanged | {:error, term()}
+  @optional_callbacks rotate: 1
 end
 
 defmodule AtlasRuntime.Sources.Puller do
@@ -158,11 +159,14 @@ defmodule AtlasRuntime.Sources.Puller do
   once).
 
   **A rotated credential** (IS-Atlas-116): when a poll is refused as `:unauthenticated` (a
-  401) and the puller was given `open:`, it asks the target whether the credential on disk
-  changed since its open (`credential_changed?/1`); if so, it opens the source again with
-  `open:` and polls at once with the new credential. Nothing else is restarted: the leases,
-  their tasks and the Runtime's work go on. A 401 with the same credential on disk is a
-  failed poll as before, retried after `retry_ms`.
+  401), the puller asks the target to take the credential on disk if it is another
+  (`rotate/1`), and polls at once when it did. The target puts it in its connection in
+  place: no connection is stopped, so an import, report or upload in flight goes on, and
+  their next requests bear the new credential. The refused poll is still a failed poll: a
+  lease adopted after a restart and not renewed yet is fenced by it, as by any failed poll,
+  and a lease whose renewal waits past its ttl expires as always. A 401 with the same
+  credential on disk is a failed poll as before; every later 401 asks again, so a credential
+  that could not be read at the first one is taken at a later one.
   """
   use GenServer
   require Logger
@@ -227,9 +231,6 @@ defmodule AtlasRuntime.Sources.Puller do
           name: name,
           client: Rights.client(name),
           target: target,
-          # How the target was opened, to open it again for a rotated credential; nil
-          # for a given target.
-          open: Keyword.get(opts, :open),
           clock: clock,
           tick: Keyword.get(opts, :tick, LeaseClock.check_interval_ms()),
           polling: Keyword.get(opts, :polling, :auto),
@@ -693,22 +694,20 @@ defmodule AtlasRuntime.Sources.Puller do
 
   defp answer_name({name, _}), do: name
 
-  defp reopened(
-         %{target: {module, ref}, open: {open_module, fun, args}} = state,
-         {:error, :unauthenticated}
-       ) do
-    if function_exported?(module, :credential_changed?, 1) and module.credential_changed?(ref) do
-      case apply(open_module, fun, args) do
+  defp reopened(%{target: {module, ref}} = state, {:error, :unauthenticated}) do
+    if function_exported?(module, :rotate, 1) do
+      case module.rotate(ref) do
         {:ok, new} ->
-          Logger.info(
-            "work source #{state.name}: credential refused; opened again with the new one on disk"
-          )
+          Logger.info("work source #{state.name}: credential refused; took the new one on disk")
+          {%{state | target: {module, new}}, true}
 
-          {%{state | target: {open_module, new}}, true}
+        :unchanged ->
+          {state, false}
 
         {:error, reason} ->
           Logger.warning(
-            "work source #{state.name}: credential refused; the new one did not open: #{inspect(short(reason))}"
+            "work source #{state.name}: credential refused; the one on disk could not be taken: " <>
+              inspect(short(reason))
           )
 
           {state, false}

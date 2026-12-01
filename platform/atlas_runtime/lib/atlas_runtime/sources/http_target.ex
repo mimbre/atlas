@@ -7,7 +7,7 @@ defmodule AtlasRuntime.Sources.HttpTarget do
   (`AtlasRuntime.Sources.Credential`, `<home>/sources/<name>/token`).
 
   The ref is `%{conn: conn, credential: ...}`, `conn` from `open/3`, with where its credential
-  came from and a digest of it (`credential_changed?/1`); the puller closes it with `close/1`.
+  came from and a digest of it (`rotate/1`); the puller closes it with `close/1`.
 
   It implements the puller's seam (`AtlasRuntime.Sources.Puller.Target`) and `Upload`'s
   (`AtlasRuntime.Sources.Upload`, with the ref and the lease's report revision):
@@ -47,19 +47,26 @@ defmodule AtlasRuntime.Sources.HttpTarget do
   end
 
   @doc """
-  Whether the credential on disk (`AtlasRuntime.Sources.Credential.load/3`) is another than
-  the one the ref was opened with: a rotation (IS-Atlas-116), so the puller opens it again.
-  Only a digest of the opened one is kept. An unreadable credential on disk is no change.
+  Takes a rotated credential (IS-Atlas-116): when the credential on disk
+  (`AtlasRuntime.Sources.Credential.load/3`) is another than the ref's, it is put in the
+  ref's connection in place (`Transport.rotate/2`), so every copy of the ref, and the
+  requests in flight, go on with the same connection. `{:ok, ref}` with the new digest,
+  `:unchanged`, or `{:error, reason}` (an unreadable credential, a superseded connection).
+  Only a digest of a credential is kept.
   """
   @impl AtlasRuntime.Sources.Puller.Target
-  def credential_changed?(%{credential: {home, name, opts, stamp}}) do
-    case Credential.load(home, name, opts) do
-      {:ok, secret} -> stamp(secret) != stamp
-      {:error, _} -> false
+  def rotate(%{conn: conn, credential: {home, name, opts, stamp}} = ref) do
+    with {:ok, secret} <- Credential.load(home, name, opts),
+         new when new != stamp <- stamp(secret),
+         :ok <- Transport.rotate(conn, secret) do
+      {:ok, %{ref | credential: {home, name, opts, new}}}
+    else
+      ^stamp -> :unchanged
+      {:error, _} = error -> error
     end
   end
 
-  def credential_changed?(_ref), do: false
+  def rotate(_ref), do: :unchanged
 
   # A digest of the header value, never the token.
   defp stamp(secret), do: :crypto.hash(:sha256, secret.())

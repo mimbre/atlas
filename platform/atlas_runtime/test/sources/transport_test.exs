@@ -694,4 +694,69 @@ defmodule AtlasRuntime.Sources.TransportTest do
       rotated?(ctx, old, new, ctx.token)
     end
   end
+
+  describe "rotating in place (IS-Atlas-116)" do
+    defp new_secret(ctx) do
+      new_token = "t0k." <> Base.encode16(:crypto.strong_rand_bytes(24), case: :lower)
+      path = Credential.path(ctx.home, @name)
+      File.write!(path <> ".tmp", new_token <> "\n")
+      File.chmod!(path <> ".tmp", 0o600)
+      File.rename!(path <> ".tmp", path)
+      {:ok, secret} = Credential.load(ctx.home, @name)
+      {new_token, secret}
+    end
+
+    test "a copy of the connection kept from before bears the new token after it", ctx do
+      conn = connect(ctx, ok_answer())
+      # A copy, as a lease's import task captured it before the rotation.
+      kept = conn
+
+      {new_token, secret} = new_secret(ctx)
+      assert :ok = Transport.rotate(conn, secret)
+
+      assert {:ok, %{status: 200}} = Transport.request(get(), conn: kept)
+      assert_received {:served, "GET", "/v1/poll", headers, ""}
+      assert {"authorization", "Bearer " <> new_token} in headers
+      refute {"authorization", "Bearer " <> ctx.token} in headers
+      # Still its source's connection: the same profile and filter.
+      assert [{filter, _} | _] = :logger.get_primary_config().filters
+      assert filter == kept.filter
+    end
+
+    test "a request in flight goes on through a rotation", ctx do
+      test = self()
+
+      handler = fn conn ->
+        send(test, {:held, self()})
+        receive do: (:release -> :ok)
+        json(conn, 200, %{"ok" => true})
+      end
+
+      conn = connect(ctx, handler)
+      inflight = Task.async(fn -> Transport.request(get(), conn: conn) end)
+      assert_receive {:held, held}
+      {_new_token, secret} = new_secret(ctx)
+      assert :ok = Transport.rotate(conn, secret)
+      send(held, :release)
+      assert {:ok, %{status: 200}} = Task.await(inflight)
+    end
+
+    test "the filter redacts the new token and the earlier ones", ctx do
+      conn = connect(ctx, ok_answer())
+      {new_token, secret} = new_secret(ctx)
+      assert :ok = Transport.rotate(conn, secret)
+
+      {text, _events} = raw_log(fn -> Logger.error("old #{ctx.token} new #{new_token}") end)
+      refute text =~ ctx.token
+      refute text =~ new_token
+      assert text =~ "[redacted]"
+    end
+
+    test "a connection no longer open is not rotated", ctx do
+      conn = connect(ctx, ok_answer())
+      {_new_token, secret} = new_secret(ctx)
+      assert :ok = Transport.close(conn)
+      assert {:error, :not_open} = Transport.rotate(conn, secret)
+    end
+  end
 end

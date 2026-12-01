@@ -57,8 +57,11 @@ defmodule AtlasRuntime.Sources.Transport do
   by a one-line notice.
 
   One source name has one `:httpc` profile and one log filter, so each `open/3` supersedes
-  the connection an earlier `open/3` of that name answered (credential rotation is
-  re-opening): the earlier one's profile is stopped and its filter replaced. Each
+  the connection an earlier `open/3` of that name answered: the earlier one's profile is
+  stopped and its filter replaced. A rotated credential (IS-Atlas-116) is not a re-open:
+  `rotate/2` puts the new one in the connection's filter, in place, so the profile, every
+  copy of the connection and every request in flight go on; each request after it bears the
+  new token, and the filter redacts the new and the earlier ones. Each
   connection carries the tag of its own `open/3`, which its filter holds too. A superseded
   connection answers every request with `:not_open` (its token is no longer redacted), and
   `close/1` of it changes nothing, so closing an old connection never breaks a newer one.
@@ -71,6 +74,8 @@ defmodule AtlasRuntime.Sources.Transport do
   alias AtlasRuntime.Sources.Credential
 
   @poll_max 25_000
+  # The credentials a rotated connection's filter redacts: the newest and the earlier ones.
+  @kept_secrets 3
   @timeout @poll_max + 10_000
   @connect_timeout 5_000
   @idle_timeout @timeout
@@ -105,7 +110,7 @@ defmodule AtlasRuntime.Sources.Transport do
          {:ok, profile} <- start_profile(name) do
       filter = :"atlas_runtime_source_token_#{name}"
       tag = make_ref()
-      :ok = add_log_filter(filter, secret, tag)
+      :ok = add_log_filter(filter, [secret], tag)
 
       {:ok,
        %__MODULE__{
@@ -134,11 +139,42 @@ defmodule AtlasRuntime.Sources.Transport do
     :ok
   end
 
+  @doc """
+  Rotates `conn`'s credential in place (IS-Atlas-116): `secret` (`Credential.load/3`) is
+  the one each request of this connection, and of every copy of it, bears from now on; the
+  log filter redacts it and the earlier ones (at most #{@kept_secrets} kept). Nothing is
+  stopped: requests in flight go on with the token they were sent with. `:ok`, or
+  `{:error, :not_open}` for a superseded or closed connection.
+  """
+  def rotate(%__MODULE__{filter: filter, tag: tag}, secret) when is_function(secret, 0) do
+    filters(fn filters ->
+      case List.keyfind(filters, filter, 0) do
+        {^filter, {fun, {secrets, ^tag}}} ->
+          kept = Enum.take([secret | secrets], @kept_secrets)
+          {:ok, List.keyreplace(filters, filter, 0, {filter, {fun, {kept, tag}}})}
+
+        _ ->
+          {{:error, :not_open}, filters}
+      end
+    end)
+  end
+
   # Whether conn is its source's latest open: the log filter of its name holds its tag.
-  defp current?(%__MODULE__{filter: filter, tag: tag}) do
+  defp current?(conn), do: secrets(conn) != nil
+
+  # The credentials conn's filter holds, newest first; nil when conn is not current.
+  defp secrets(%__MODULE__{filter: filter, tag: tag}) do
     case List.keyfind(:logger.get_primary_config().filters, filter, 0) do
-      {^filter, {_fun, {_secret, ^tag}}} -> true
-      _ -> false
+      {^filter, {_fun, {secrets, ^tag}}} -> secrets
+      _ -> nil
+    end
+  end
+
+  # The secret a request bears: the newest of its filter (a rotation), else the opened one.
+  defp secret(conn) do
+    case secrets(conn) do
+      [newest | _] -> newest
+      _ -> conn.secret
     end
   end
 
@@ -359,7 +395,7 @@ defmodule AtlasRuntime.Sources.Transport do
 
     headers =
       [
-        {~c"authorization", String.to_charlist(conn.secret.())},
+        {~c"authorization", String.to_charlist(secret(conn).())},
         {~c"connection", ~c"close"}
       ] ++
         for {name, value} <- headers, do: {String.to_charlist(name), String.to_charlist(value)}
@@ -459,21 +495,37 @@ defmodule AtlasRuntime.Sources.Transport do
 
   # At the head of the primary filters, so it sees each event before Elixir's translator
   # formats it (with inspect limits that could cut the token into a part no match finds).
-  defp add_log_filter(filter, secret, tag) do
-    others = List.keydelete(:logger.get_primary_config().filters, filter, 0)
+  defp add_log_filter(filter, secrets, tag) do
+    filters(fn filters ->
+      others = List.keydelete(filters, filter, 0)
+      {:ok, [{filter, {&__MODULE__.log_filter/2, {secrets, tag}}} | others]}
+    end)
+  end
 
-    :logger.set_primary_config(:filters, [
-      {filter, {&__MODULE__.log_filter/2, {secret, tag}}} | others
-    ])
+  # A change of the primary filters, one at a time across the node (an open, a rotation):
+  # `fun` gets the filters and answers {result, filters}.
+  defp filters(fun) do
+    :global.trans({__MODULE__, :filters}, fn ->
+      {result, filters} = fun.(:logger.get_primary_config().filters)
+      :ok = :logger.set_primary_config(:filters, filters)
+      result
+    end)
   end
 
   @doc false
   # The logger primary filter: the event with the token replaced by `[redacted]`. It never
   # raises (logger would drop a raising filter, and with it the redaction): when the
   # redaction fails, the event is replaced by a notice.
-  def log_filter(%{msg: msg, meta: meta} = event, {secret, _tag}) do
-    "Bearer " <> token = secret.()
-    %{event | msg: Credential.redact(msg, token), meta: Credential.redact(meta, token)}
+  def log_filter(%{msg: _, meta: _} = event, {secrets, _tag}) do
+    Enum.reduce(secrets, event, fn secret, event ->
+      "Bearer " <> token = secret.()
+
+      %{
+        event
+        | msg: Credential.redact(event.msg, token),
+          meta: Credential.redact(event.meta, token)
+      }
+    end)
   catch
     _kind, _reason ->
       %{

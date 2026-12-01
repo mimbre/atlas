@@ -550,6 +550,151 @@ defmodule AtlasRuntime.Sources.PullerTest do
     assert Process.alive?(puller)
   end
 
+  test "a rotation while a lease's import holds a blob request: the import goes on, the work completes on the new credential (IS-Atlas-116)",
+       ctx do
+    write = fn token ->
+      path = Credential.path(ctx.bench.dir, @name)
+      File.write!(path <> ".tmp", token <> "\n")
+      File.chmod!(path <> ".tmp", 0o600)
+      File.rename!(path <> ".tmp", path)
+    end
+
+    old = "a2." <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
+    new = "a2." <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
+    File.mkdir_p!(Path.join([ctx.bench.dir, "sources", @name]))
+    File.chmod!(Path.join(ctx.bench.dir, "sources"), 0o700)
+    write.(old)
+
+    test = self()
+    {:ok, admitted} = Agent.start_link(fn -> %{token: old, seen: [], held: false} end)
+    pki = TLSFixtures.pki("localhost")
+    source = ctx.source
+
+    handler = fn conn ->
+      Source.use(source)
+      ["Bearer " <> given] = Plug.Conn.get_req_header(conn, "authorization")
+      blob? = String.contains?(conn.request_path, "/blobs/")
+
+      {valid, hold?} =
+        Agent.get_and_update(admitted, fn a ->
+          hold? = blob? and not a.held
+          {{a.token, hold?}, %{a | seen: a.seen ++ [{blob?, given}], held: a.held or hold?}}
+        end)
+
+      if given == valid do
+        # The first blob request is answered only once the test lets it: past its
+        # authentication, while the credential rotates.
+        if hold? do
+          send(test, {:blob_held, self()})
+          receive do: (:release -> :ok)
+        end
+
+        conn
+        |> Plug.Conn.assign(:client, {"mini", [:lease]})
+        |> WorkSourceRest.call(WorkSourceRest.init([]))
+      else
+        WorkSourceRest.__problem__(:unauthenticated, conn)
+      end
+    end
+
+    server = start_supervised!(TLSFixtures.serve_spec(handler, pki))
+    url = "https://localhost:#{TLSFixtures.port(server)}"
+    ca = TLSFixtures.cacertfile(pki, ctx.bench.dir)
+    add(ctx, "task-1", "complete", :"read-only")
+
+    puller =
+      puller!(ctx,
+        target: nil,
+        open: {HttpTarget, :open, [@name, url, ctx.bench.dir, [cacertfile: ca]]}
+      )
+
+    # The lease arrives; its import holds on its first blob.
+    first = Task.async(fn -> Puller.poll_now(puller) end)
+    assert_receive {:blob_held, held}
+    assert [_] = Map.keys(Puller.leases(puller))
+
+    # Rotated meanwhile: the new token on disk, the source admits only it.
+    write.(new)
+    Agent.update(admitted, &%{&1 | token: new})
+    refute Puller.poll_now(puller) == :polled
+    assert :polled = Puller.poll_now(puller)
+
+    # The held blob answers; the import goes on over the same connection, its later
+    # requests with the new token.
+    send(held, :release)
+    Task.await(first, 60_000)
+    work_id = only_work().work_id
+    await_work(work_id, &(&1.state == :completed and hd(&1.attempts).quiescent), @client)
+    assert :ok = Puller.check_now(puller)
+
+    assert [%S.Accepted{}, %S.Started{}, %S.Ended{result: %{kind: :completed}}] =
+             reports(source, "task-1")
+
+    seen = Agent.get(admitted, & &1.seen)
+    # The held blob request bore the old token; the first poll after the rotation was
+    # refused with it; everything after bore the new one.
+    assert {true, ^old} = Enum.find(seen, fn {blob?, _} -> blob? end)
+    rotated = Enum.drop_while(seen, fn {_, token} -> token == old end)
+    assert rotated != [] and Enum.all?(rotated, fn {_, token} -> token == new end)
+  end
+
+  test "a credential unreadable at the first refused poll is taken at a later one", ctx do
+    path = Credential.path(ctx.bench.dir, @name)
+
+    write = fn token, mode ->
+      File.write!(path <> ".tmp", token <> "\n")
+      File.chmod!(path <> ".tmp", mode)
+      File.rename!(path <> ".tmp", path)
+    end
+
+    old = "a2." <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
+    new = "a2." <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
+    File.mkdir_p!(Path.join([ctx.bench.dir, "sources", @name]))
+    File.chmod!(Path.join(ctx.bench.dir, "sources"), 0o700)
+    write.(old, 0o600)
+    {:ok, admitted} = Agent.start_link(fn -> old end)
+    pki = TLSFixtures.pki("localhost")
+    source = ctx.source
+
+    handler = fn conn ->
+      Source.use(source)
+      ["Bearer " <> given] = Plug.Conn.get_req_header(conn, "authorization")
+
+      if given == Agent.get(admitted, & &1) do
+        conn
+        |> Plug.Conn.assign(:client, {"mini", [:lease]})
+        |> WorkSourceRest.call(WorkSourceRest.init([]))
+      else
+        WorkSourceRest.__problem__(:unauthenticated, conn)
+      end
+    end
+
+    server = start_supervised!(TLSFixtures.serve_spec(handler, pki))
+    url = "https://localhost:#{TLSFixtures.port(server)}"
+    ca = TLSFixtures.cacertfile(pki, ctx.bench.dir)
+
+    puller =
+      puller!(ctx,
+        target: nil,
+        open: {HttpTarget, :open, [@name, url, ctx.bench.dir, [cacertfile: ca]]}
+      )
+
+    assert :polled = Puller.poll_now(puller)
+
+    # The new token lands with a mode the credential rule refuses (not 600): not taken,
+    # the old target kept.
+    write.(new, 0o644)
+    Agent.update(admitted, fn _ -> new end)
+    before = :sys.get_state(puller).target
+    refute Puller.poll_now(puller) == :polled
+    assert :sys.get_state(puller).target == before
+
+    # Fixed: the next refused poll takes it, and the one after polls.
+    File.chmod!(path, 0o600)
+    refute Puller.poll_now(puller) == :polled
+    assert :polled = Puller.poll_now(puller)
+  end
+
   defp reports(source, key) do
     case Source.current(source, key) || last_lease(source, key) do
       nil -> []
