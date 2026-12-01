@@ -20,7 +20,10 @@ defmodule AtlasFlow.Backend.Listener do
     (`AtlasFlow.WorkSource.Registered`, IS-Atlas-116: a Runtime installed through
     Control by its supervisor), when that table runs. The secret wins: a token both know
     is the secret's, and a registered credential for a Runtime id the secret names is
-    never taken, so no registration stands in for a Runtime the secret admits.
+    never taken, so no registration stands in for a Runtime the secret admits. The
+    registered credential's digest goes to the router as `conn.assigns.credential` (nil
+    for the secret's): a poll's, so Dispatch tells a Runtime's new credential from the one
+    it replaced. Admitting a request hands nothing off (`Registered`).
   - **Limits.** `AtlasFlow.Backend.Listener.Limits`, one per listener, keeps the request
     rate per credential and the blob streams per Runtime (see `AtlasFlow.Backend.Router`).
   - **Bodies.** Read only through `AtlasBodyLimit` (by the router), which keeps each
@@ -124,12 +127,12 @@ defmodule AtlasFlow.Backend.Listener do
     conn = AtlasBodyLimit.guard(conn)
 
     with {:ok, token} <- bearer(conn),
-         {:ok, client} <- lookup(credentials, state[:registered], token) do
+         {:ok, client, credential} <- lookup(credentials, state[:registered], token) do
       conn
       |> Plug.Conn.assign(:client, client)
+      |> Plug.Conn.assign(:credential, credential)
       |> Router.call(router)
     else
-      # Also a handoff Facts has not recorded yet (Registered): the Runtime asks again.
       _ -> Router.error(conn, :unauthenticated)
     end
   end
@@ -139,13 +142,16 @@ defmodule AtlasFlow.Backend.Listener do
       :unauthenticated when is_atom(registered) and registered != nil ->
         registered |> Registered.lookup(token) |> unless_secret(credentials)
 
-      found ->
-        found
+      {:ok, client} ->
+        {:ok, client, nil}
+
+      unauthenticated ->
+        unauthenticated
     end
   end
 
   # A registration for a Runtime id the secret names is never taken: the secret wins.
-  defp unless_secret({:ok, {runtime, _holder}} = found, credentials),
+  defp unless_secret({:ok, {runtime, _holder}, _credential} = found, credentials),
     do: if(Map.has_key?(credentials, runtime), do: :unauthenticated, else: found)
 
   defp unless_secret(other, _credentials), do: other

@@ -84,9 +84,9 @@ defmodule Model.Machinery do
 
     field(:previous_credential_sha256, :string,
       description:
-        "After a new credential: the sha256 of the one it replaced, still admitted until the " <>
-          "Runtime polls with the new one or previous_until passes, so a running Runtime " <>
-          "settles its work before its restart. Empty: none"
+        "After a new credential: the sha256 of the one it replaced, still admitted until a " <>
+          "poll with the new one holds every live lease it may hold, or previous_until has " <>
+          "passed with none left, so the Runtime on it settles its work. Empty: none"
     )
 
     field(:previous_bus_credential_sha256, :string,
@@ -97,13 +97,14 @@ defmodule Model.Machinery do
 
     field(:previous_until, :string,
       description:
-        "Until when the previous credentials are admitted at most (ISO 8601, UTC). Empty: none"
+        "From when the previous credentials are refused once no live lease may be theirs " <>
+          "(ISO 8601, UTC). Empty: none"
     )
 
     field(:handed_off_sha256, :string,
       description:
-        "The credential_sha256 its Runtime has used: from then on the previous credentials " <>
-          "are refused, also after a restart of the core",
+        "The credential_sha256 of the Runtime's poll that held every live lease the previous " <>
+          "credentials may hold: from then on they are refused, also after a restart of the core",
       set_by: [:flow]
     )
 

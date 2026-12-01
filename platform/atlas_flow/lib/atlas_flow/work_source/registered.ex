@@ -36,20 +36,28 @@ defmodule AtlasFlow.WorkSource.Registered do
   does not concern the Bus.
   Options of `start_link/1`: `name` (default this module), `ttl` and `max_age` (ms),
   `exclude` (Runtime ids), `read` (a `Talk.read/2`-like function, for tests), `clock` (ms,
-  default `System.monotonic_time(:millisecond)`, for tests) and `endpoint` (default
-  `flow/registered`; nil attaches none, for tests). `refresh/1` reads at once, for tests.
+  default `System.monotonic_time(:millisecond)`, for tests), `wall` and `held` (below, for
+  tests) and `endpoint` (default `flow/registered`; nil attaches none, for tests).
+  `refresh/1` reads at once, for tests.
 
   **A new credential overlaps the old one** (`previous_credential_sha256`,
   `previous_bus_credential_sha256`, `previous_until`, written with the new digests by
   `atlas runtime install --new-credential`): the replaced credentials stay admitted, for Flow,
-  Code and the Bus, so the running Runtime renews, uploads and reports what it holds, until
-  the handoff: the first request the work source admits with the new credential (the
-  restarted Runtime polls with it), after which only the new one is; or until
-  `previous_until` (wall clock, `wall:` option) passes. The handoff is durable: before that
-  first request is admitted, this process records the new digest as the machinery's
-  `handed_off_sha256` (Flow's own field) in Facts, so a core restart never admits the
-  previous ones again; while that write fails, the request is refused (401, as a poll
-  that fails) and the Runtime asks again. Option `hand_off` replaces the write (tests).
+  Code and the Bus, so the Runtime that still holds them renews, uploads and reports what it
+  holds, until the handoff; or once `previous_until` (wall clock, `wall:` option) has passed
+  while no live lease is left that they may hold. Such a lease is one Dispatch holds for the
+  Runtime that no poll with the current credential was granted (`held:` option, default
+  `AtlasFlow.Dispatch.granted_with/1`; while Dispatch cannot tell, every lease counts).
+
+  The handoff is Dispatch's (`hand_off/3`), never a request's: a poll with the current
+  credential that holds every such lease, so nothing is left that only the replaced
+  credential could settle (the restarted Runtime took over the records of the one it
+  replaced). Another request, or a poll that leaves one out (a validation request, the new
+  credential on another machine), hands nothing off. The handoff is durable: this process
+  records the current digest as the machinery's `handed_off_sha256` (Flow's own field) in
+  Facts first, so a core restart never admits the replaced ones again; until that write is
+  stored nothing is handed off, and the next such poll tries again. Clearing the previous
+  digests (`--revoke-old`) ends the overlap at the next read, live leases or not.
   """
   use GenServer
   require Logger
@@ -80,7 +88,8 @@ defmodule AtlasFlow.WorkSource.Registered do
     table = :ets.new(Keyword.fetch!(opts, :name), [:named_table, :public, read_concurrency: true])
     clock = Keyword.get(opts, :clock, &now/0)
     wall = Keyword.get(opts, :wall, fn -> System.os_time(:millisecond) end)
-    :ets.insert(table, {:settings, clock, Keyword.get(opts, :max_age, @max_age), wall})
+    held = Keyword.get(opts, :held, &AtlasFlow.Dispatch.granted_with/1)
+    :ets.insert(table, {:settings, clock, Keyword.get(opts, :max_age, @max_age), wall, held})
 
     case Keyword.get(opts, :endpoint, @endpoint) do
       nil -> :ok
@@ -88,7 +97,6 @@ defmodule AtlasFlow.WorkSource.Registered do
     end
 
     state = %{
-      hand_off: Keyword.get(opts, :hand_off, &write_hand_off/2),
       table: table,
       read: Keyword.get(opts, :read, &Talk.read/2),
       ttl: Keyword.get(opts, :ttl, @ttl),
@@ -116,13 +124,17 @@ defmodule AtlasFlow.WorkSource.Registered do
   @impl true
   def handle_call(:refresh, _from, state), do: {:reply, :ok, read_now(state)}
 
-  # One writer of handoffs: a second request with the new credential finds it recorded.
+  # One writer of handoffs: a second covering poll finds it recorded. Only to the credential
+  # that is current now: one replaced meanwhile is handed nothing.
   def handle_call({:hand_off, runtime, sha}, _from, state) do
     cond do
+      current(state.table, runtime) != sha ->
+        {:reply, {:error, :not_current}, state}
+
       handed_off?(state.table, runtime) ->
         {:reply, :ok, state}
 
-      state.hand_off.(runtime, sha) == :ok ->
+      write_hand_off(runtime, sha) == :ok ->
         :ets.insert(state.table, {{:handed_off, runtime}, sha})
         {:reply, :ok, state}
 
@@ -139,7 +151,8 @@ defmodule AtlasFlow.WorkSource.Registered do
       "values" => %{@handed_off => sha},
       "version" => nil,
       "by" => "flow",
-      "cause" => "the Runtime used its new credential: the previous ones are no longer admitted"
+      "cause" =>
+        "a poll with the new credential holds every live lease: the previous ones are no longer admitted"
     }
 
     case Talk.put(@kind, content) do
@@ -207,21 +220,23 @@ defmodule AtlasFlow.WorkSource.Registered do
   end
 
   @doc """
-  The client a registered bearer token stands for (`Credentials.lookup/2`): its current
-  credential, which completes a pending handoff (recorded in Facts first: `{:error,
-  :unavailable}` while it cannot be), or, during an overlap, the one it replaced.
+  The client a registered bearer token stands for (`Credentials.lookup/2`), with the digest
+  (hex) it matched: its current credential's, or, during an overlap, the one it replaced.
+  Admitting either hands nothing off (`standing/3`, `hand_off/3`).
   """
-  @spec lookup(atom(), term()) ::
-          {:ok, Credentials.client()} | :unauthenticated | {:error, :unavailable}
+  @spec lookup(atom(), term()) :: {:ok, Credentials.client(), String.t()} | :unauthenticated
   def lookup(name \\ __MODULE__, token) do
     credentials = credentials(name)
 
-    case Credentials.lookup(credentials, token) do
-      {:ok, {runtime, _holder}} = found ->
-        with :ok <- hand_off(name, runtime, credentials[runtime].token_sha256), do: found
+    with :unauthenticated <- matched(credentials, token) do
+      name |> previous_credentials(credentials) |> matched(token)
+    end
+  end
 
-      :unauthenticated ->
-        name |> previous_credentials(credentials) |> Credentials.lookup(token)
+  defp matched(credentials, token) do
+    case Credentials.lookup(credentials, token) do
+      {:ok, {runtime, _holder} = client} -> {:ok, client, credentials[runtime].token_sha256}
+      :unauthenticated -> :unauthenticated
     end
   end
 
@@ -233,22 +248,48 @@ defmodule AtlasFlow.WorkSource.Registered do
         do: {runtime, %{entry | token_sha256: sha}}
   end
 
-  # The handoff: once the new credential is used, the one it replaced no longer is, durably.
-  defp hand_off(name, runtime, sha) do
-    if overlap(name, runtime) == %{},
-      do: :ok,
-      else: GenServer.call(name, {:hand_off, runtime, sha}, 15_000)
+  @doc """
+  Where the credential with digest `sha` (hex, as `lookup/2` matched it; nil: the core
+  secret's) stands for `runtime` now: `:current`; `:handing_off`, current while the one it
+  replaced is still admitted; `:previous`, that one; or `:refused`.
+  """
+  @spec standing(atom(), String.t(), String.t() | nil) ::
+          :current | :handing_off | :previous | :refused
+  def standing(name \\ __MODULE__, runtime, sha)
+  def standing(_name, _runtime, nil), do: :current
+
+  def standing(name, runtime, sha) do
+    overlap = overlap(name, runtime)
+
+    cond do
+      sha == current(name, runtime) and overlap == %{} -> :current
+      sha == current(name, runtime) -> :handing_off
+      sha == overlap[:previous_sha256] -> :previous
+      true -> :refused
+    end
+  end
+
+  @doc """
+  The handoff of `runtime` to its current credential, digest `sha` (Dispatch's, on a poll
+  with it that holds every live lease the replaced one may hold): recorded in Facts first,
+  then the replaced credentials are no longer admitted. `:ok`, or `{:error, why}` while it
+  is not recorded.
+  """
+  @spec hand_off(atom(), String.t(), String.t()) :: :ok | {:error, term()}
+  def hand_off(name \\ __MODULE__, runtime, sha) do
+    GenServer.call(name, {:hand_off, runtime, sha}, 15_000)
   catch
     :exit, _ -> {:error, :unavailable}
   end
 
-  # The previous credentials of `runtime` still admitted: before `previous_until` and
-  # before the handoff to its current credential. `%{}` when none.
+  # The previous credentials of `runtime` still admitted: before the handoff to its current
+  # credential, and before `previous_until` or while a live lease may still be theirs.
+  # `%{}` when none.
   defp overlap(name, runtime) do
-    with [{:settings, _clock, _max_age, wall}] <- :ets.lookup(name, :settings),
+    with [{:settings, _clock, _max_age, wall, held}] <- :ets.lookup(name, :settings),
          %{until: until} = previous <- fresh(name, :previous)[runtime],
-         true <- wall.() < until,
-         false <- handed_off?(name, runtime) do
+         false <- handed_off?(name, runtime),
+         true <- wall.() < until or held_otherwise?(held.(runtime), current(name, runtime)) do
       Map.drop(previous, [:until, :handed_off])
     else
       _ -> %{}
@@ -257,9 +298,15 @@ defmodule AtlasFlow.WorkSource.Registered do
     ArgumentError -> %{}
   end
 
+  # A live lease of the Runtime's that no poll with its current credential was granted.
+  defp held_otherwise?(:unknown, _current), do: true
+  defp held_otherwise?(granted_with, current), do: Enum.any?(granted_with, &(&1 != current))
+
+  defp current(name, runtime), do: (fresh(name, :credentials)[runtime] || %{})[:token_sha256]
+
   # Handed off to its current credential: as recorded in Facts, or by this process.
   defp handed_off?(name, runtime) do
-    current = (fresh(name, :credentials)[runtime] || %{})[:token_sha256]
+    current = current(name, runtime)
 
     current != nil and
       (fresh(name, :previous)[runtime][:handed_off] == current or
@@ -269,7 +316,7 @@ defmodule AtlasFlow.WorkSource.Registered do
   defp raw(shas), do: Enum.map(shas, &Base.decode16!(&1, case: :lower))
 
   defp fresh(name, tag) do
-    with [{:settings, clock, max_age, _wall}] <- :ets.lookup(name, :settings),
+    with [{:settings, clock, max_age, _wall, _held}] <- :ets.lookup(name, :settings),
          [{^tag, values, read_at}] <- :ets.lookup(name, tag),
          true <- clock.() - read_at <= max_age do
       values

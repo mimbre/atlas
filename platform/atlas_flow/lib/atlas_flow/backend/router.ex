@@ -17,7 +17,9 @@ defmodule AtlasFlow.Backend.Router do
   The client is `conn.assigns.client`, `{runtime_id, holder}`, set by
   `AtlasFlow.Backend.Listener` from the request's credential before the router runs; the
   router raises without one. It calls the work source (`AtlasFlow.WorkSource`) and nothing
-  else.
+  else; a poll's source options carry `conn.assigns.credential`, the registered credential's
+  digest (nil: the core secret's), with which Dispatch tells a rotated Runtime's credentials
+  apart.
 
   **Bodies.** A JSON body holds only its route's body fields (`AtlasFlow.Backend.Codec`);
   anything else is the `invalid` error, and a body past its limit the `too_large` error.
@@ -173,8 +175,11 @@ defmodule AtlasFlow.Backend.Router do
   defp params([same | template], [same | segments], acc), do: params(template, segments, acc)
   defp params(_template, _segments, _acc), do: :error
 
-  defp serve(:poll, conn, params, client, opts),
-    do: json_route(:poll, conn, params, opts.poll_max_bytes, client, opts)
+  defp serve(:poll, conn, params, client, opts) do
+    source_opts = Keyword.put(opts.source_opts, :credential, conn.assigns[:credential])
+    opts = %{opts | source_opts: source_opts}
+    json_route(:poll, conn, params, opts.poll_max_bytes, client, opts)
+  end
 
   defp serve(:report, conn, params, client, opts),
     do: json_route(:report, conn, params, opts.report_max_bytes, client, opts)

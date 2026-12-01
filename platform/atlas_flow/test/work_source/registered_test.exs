@@ -323,11 +323,12 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
       assert poll(%{state | registered: nil}, @token).status == 401
     end
 
-    test "a new credential overlaps the old one until the Runtime uses it, or until previous_until" do
+    test "a new credential overlaps the old one until the recorded handoff, or past previous_until while no live lease may be the old one's" do
       new = "token-of-the-restarted-mac"
       bus_old = Credentials.token_sha256("bus-old")
       bus_new = Credentials.token_sha256("bus-new")
       new_sha = Credentials.token_sha256(new)
+      until = "2026-12-02T12:00:00Z"
 
       # Facts as the test keeps it: the machinery, and Flow's handoff written into it.
       overlap = fn until, handed_off ->
@@ -347,92 +348,72 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
         ]
       end
 
-      {:ok, agent} = Agent.start_link(fn -> overlap.("2026-12-02T12:00:00Z", nil) end)
+      {:ok, agent} = Agent.start_link(fn -> overlap.(until, nil) end)
       {:ok, wall} = Agent.start_link(fn -> ms("2026-12-01T12:00:00Z") end)
-      {:ok, facts_up} = Agent.start_link(fn -> true end)
-      test = self()
+      # The credentials Dispatch's live leases of new-mac were granted with.
+      {:ok, held} = Agent.start_link(fn -> [@sha] end)
+      name = :"registered-#{System.unique_integer([:positive])}"
 
-      hand_off = fn runtime, sha ->
-        send(test, {:hand_off, runtime})
+      start_supervised!(
+        {Registered,
+         name: name,
+         read: facts_read(agent),
+         ttl: 3_600_000,
+         wall: fn -> Agent.get(wall, & &1) end,
+         held: fn "new-mac" -> Agent.get(held, & &1) end,
+         endpoint: nil}
+      )
 
-        if Agent.get(facts_up, & &1) do
-          Agent.update(agent, fn _ -> overlap.("2026-12-02T12:00:00Z", sha) end)
-          :ok
-        else
-          :error
-        end
-      end
-
-      registered = fn ->
-        name = :"registered-#{System.unique_integer([:positive])}"
-
-        start_supervised!(
-          {Registered,
-           name: name,
-           read: facts_read(agent),
-           ttl: 3_600_000,
-           wall: fn -> Agent.get(wall, & &1) end,
-           hand_off: hand_off,
-           endpoint: nil},
-          id: name
-        )
-
-        :ok = Registered.refresh(name)
-        name
-      end
-
-      name = registered.()
+      :ok = Registered.refresh(name)
       router = Router.init(source: Source, source_opts: [test: self()])
       state = %{credentials: %{}, registered: name, router: router}
       raw = &Base.decode16!(&1, case: :lower)
+      both = &Enum.sort([raw.(&1), raw.(&2)])
 
-      # The running Runtime still holds the old ones: admitted, for Flow, Code and the Bus.
-      poll(state, @token)
-      assert_received {:poll, {"new-mac", "ada"}}
+      # Both admitted, for Flow, Code and the Bus; a request with either hands nothing off.
+      for token <- [@token, new, @token] do
+        poll(state, token)
+        assert_received {:poll, {"new-mac", "ada"}}
+      end
 
-      assert Enum.sort(Registered.runtime_digests(name)["new-mac"]) ==
-               Enum.sort([raw.(new_sha), raw.(@sha)])
+      assert Enum.sort(Registered.runtime_digests(name)["new-mac"]) == both.(new_sha, @sha)
+      assert Enum.sort(Registered.bus_digests(name)["new-mac"]) == both.(bus_new, bus_old)
+      assert Registered.standing(name, "new-mac", new_sha) == :handing_off
+      assert Registered.standing(name, "new-mac", @sha) == :previous
+      assert Registered.standing(name, "new-mac", Credentials.token_sha256("x")) == :refused
+      assert Registered.standing(name, "new-mac", nil) == :current
+      # Only to the current credential.
+      assert Registered.hand_off(name, "new-mac", @sha) == {:error, :not_current}
 
-      assert Enum.sort(Registered.bus_digests(name)["new-mac"]) ==
-               Enum.sort([raw.(bus_new), raw.(bus_old)])
+      # Past previous_until: admitted while a live lease may be the old one's (granted to it,
+      # read at Dispatch's boot, or Dispatch cannot tell), and not once none may.
+      Agent.update(wall, fn _ -> ms(until) end)
 
-      # The new credential while Facts cannot record the handoff: refused, nothing changes.
-      Agent.update(facts_up, fn _ -> false end)
-      assert poll(state, new).status == 401
-      assert_received {:hand_off, "new-mac"}
-      poll(state, @token)
-      assert_received {:poll, {"new-mac", "ada"}}
+      for granted_with <- [[@sha], [new_sha, nil], :unknown] do
+        Agent.update(held, fn _ -> granted_with end)
+        poll(state, @token)
+        assert_received {:poll, {"new-mac", "ada"}}
+      end
 
-      # Recorded: the handoff, after which the old ones are refused everywhere.
-      Agent.update(facts_up, fn _ -> true end)
-      poll(state, new)
-      assert_received {:hand_off, "new-mac"}
-      assert_received {:poll, {"new-mac", "ada"}}
+      Agent.update(held, fn _ -> [new_sha] end)
       assert poll(state, @token).status == 401
-      refute_received {:poll, _}
       assert Registered.runtime_digests(name)["new-mac"] == [raw.(new_sha)]
       assert Registered.bus_digests(name)["new-mac"] == [raw.(bus_new)]
+      assert Registered.standing(name, "new-mac", new_sha) == :current
+      assert Registered.standing(name, "new-mac", @sha) == :refused
 
-      # A core restart (a new table reading Facts): the old ones stay refused.
-      restarted = registered.()
-      assert poll(%{state | registered: restarted}, @token).status == 401
-      assert Registered.bus_digests(restarted)["new-mac"] == [raw.(bus_new)]
-      refute_received {:hand_off, _}
-
-      # Without a handoff the old ones end at previous_until.
-      Agent.update(agent, fn _ -> overlap.("2026-12-02T12:00:00Z", nil) end)
-      other = registered.()
-      state = %{state | registered: other}
-      poll(state, @token)
-      assert_received {:poll, {"new-mac", "ada"}}
-      Agent.update(wall, fn _ -> ms("2026-12-02T12:00:00Z") end)
+      # The handoff Facts holds ends it before previous_until, live leases or not.
+      Agent.update(wall, fn _ -> ms("2026-12-01T12:00:00Z") end)
+      Agent.update(held, fn _ -> [@sha] end)
+      Agent.update(agent, fn _ -> overlap.(until, new_sha) end)
+      :ok = Registered.refresh(name)
       assert poll(state, @token).status == 401
-      assert Registered.bus_digests(other)["new-mac"] == [raw.(bus_new)]
+      assert Registered.bus_digests(name)["new-mac"] == [raw.(bus_new)]
+      refute_received {:poll, _}
 
       # A malformed previous_until is no overlap.
       Agent.update(agent, fn _ -> overlap.("tomorrow", nil) end)
-      Agent.update(wall, fn _ -> ms("2026-12-01T12:00:00Z") end)
-      :ok = Registered.refresh(other)
+      :ok = Registered.refresh(name)
       assert poll(state, @token).status == 401
     end
 
