@@ -152,7 +152,7 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
     :ok = Registered.refresh(name)
     assert_received {:read, ^server}
     assert %{"new-mac" => %{holder: "ada"}} = Registered.credentials(name)
-    assert Registered.digests(name) == [:crypto.hash(:sha256, @token)]
+    assert Registered.runtime_digests(name) == %{"new-mac" => [:crypto.hash(:sha256, @token)]}
 
     Agent.update(agent, fn _ -> :down end)
     :ok = Registered.refresh(name)
@@ -207,7 +207,7 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
     # Past max_age since the last read: none, for Flow and Code alike, however long it lasts.
     pass.(1)
     assert Registered.credentials(name) == %{}
-    assert Registered.digests(name) == []
+    assert Registered.runtime_digests(name) == %{}
     pass.(3_600_000)
     :ok = Registered.refresh(name)
     assert Registered.credentials(name) == %{}
@@ -241,7 +241,7 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
 
     :ok = Registered.refresh(name)
     assert Map.keys(Registered.credentials(name)) == ["new-mac"]
-    refute :crypto.hash(:sha256, @token) in Registered.digests(name)
+    assert Registered.runtime_digests(name) == %{"new-mac" => [:crypto.hash(:sha256, "other")]}
   end
 
   test "by default it excludes the Runtime ids of the core secret" do
@@ -271,12 +271,12 @@ defmodule AtlasFlow.WorkSource.RegisteredTest do
 
     :ok = Registered.refresh(name)
     assert Registered.credentials(name) == %{}
-    assert Registered.digests(name) == []
+    assert Registered.runtime_digests(name) == %{}
   end
 
   test "without its table there are none" do
     assert Registered.credentials(:no_such_table) == %{}
-    assert Registered.digests(:no_such_table) == []
+    assert Registered.runtime_digests(:no_such_table) == %{}
   end
 
   describe "the listener" do

@@ -31,6 +31,11 @@ defmodule AtlasFlow.Delivery do
   (`result_ref`), and never asks for a blob (`missing` is always empty). A change set an
   older Runtime still reports is not read. A read-only task brings back its answer only.
 
+  **Result writer (IS-Atlas-116).** Code's Git endpoint asks `result_writable?/4` before
+  every push (`leases` of Code's `git` settings): a Runtime writes only the result ref of a
+  lease it holds live, read from the task fact then (`Leases.writes_result?/4`); so no
+  other Runtime, no ended, expired or lost lease, and no other ref.
+
   **Fenced attempts (F10).** Dispatch fences a lease (`expired`, `lost`) on the task fact
   and notifies Delivery with a cast (`lease_fenced/4`), never a call, so a busy Delivery
   never holds a grant up. Delivery then ends that lease's running `task_attempt` `lost`,
@@ -107,6 +112,23 @@ defmodule AtlasFlow.Delivery do
   def blob_scope(client, lease_id, sha256, server \\ __MODULE__),
     do: GenServer.call(server, {:scope, client, lease_id, sha256}, :infinity)
 
+  @doc """
+  Whether the Runtime `runtime_id` may now write `ref` on the base `base_id` in Code's Git
+  endpoint: `ref` is `refs/atlas/results/<task>`, and the Runtime holds the live lease on
+  that task fact whose input names `ref`, on that base (`Leases.writes_result?/4`). False
+  otherwise, and when Facts or Delivery does not answer within 10 s.
+  """
+  def result_writable?(runtime_id, base_id, ref, server \\ __MODULE__)
+
+  def result_writable?(runtime_id, base_id, "refs/atlas/results/" <> task = ref, server)
+      when is_binary(runtime_id) and is_binary(base_id) and task != "" do
+    GenServer.call(server, {:result, runtime_id, base_id, task, ref}, 10_000) == true
+  catch
+    :exit, _ -> false
+  end
+
+  def result_writable?(_runtime_id, _base_id, _ref, _server), do: false
+
   ## Server
 
   @impl true
@@ -170,6 +192,16 @@ defmodule AtlasFlow.Delivery do
 
   def handle_call({:scope, {runtime_id, _}, lease_id, sha}, _from, state) do
     {:reply, scope(state, runtime_id, lease_id, sha), state}
+  end
+
+  def handle_call({:result, runtime_id, base_id, task_key, ref}, _from, state) do
+    writable =
+      case Leases.read(task_key) do
+        {:ok, fact} -> Leases.writes_result?(fact, runtime_id, base_id, ref)
+        {:error, _} -> false
+      end
+
+    {:reply, writable, state}
   end
 
   ## Reports

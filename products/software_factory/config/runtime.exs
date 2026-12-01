@@ -201,16 +201,19 @@ if config_env() != :test do
         config(:atlas_code, service: %{"home" => expand.(home), "repositories" => sources})
 
         # Code's Git endpoint (AtlasCode.Git): Runtimes fetch their bases from Code over Git,
-        # on 127.0.0.1 at `code.git_port` behind the tailnet edge, with their work source token.
-        # A Runtime installed through Control is admitted by the credential registered on
-        # its machinery fact too (AtlasFlow.WorkSource.Registered, IS-Atlas-116).
+        # on 127.0.0.1 at `code.git_port` behind the tailnet edge, with their work source token,
+        # which names the Runtime. A Runtime installed through Control is admitted by the
+        # credential registered on its machinery fact too (AtlasFlow.WorkSource.Registered,
+        # IS-Atlas-116). A push writes only the result ref of a task whose live lease that
+        # Runtime holds, as Flow's Delivery reads it at that push.
         if port = code["git_port"],
           do:
             config(:atlas_code,
               git: %{
                 "port" => port,
                 "credentials_env" => source["credentials_env"],
-                "registered" => {AtlasFlow.WorkSource.Registered, :digests}
+                "registered" => {AtlasFlow.WorkSource.Registered, :runtime_digests},
+                "leases" => {AtlasFlow.Delivery, :result_writable?}
               }
             )
       end

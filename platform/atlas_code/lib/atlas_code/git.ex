@@ -6,32 +6,73 @@ defmodule AtlasCode.Git do
   A base is a repository URL of its own, `/bases/<base_id>`, which advertises the ref
   `refs/atlas/bases/<base_id>` on the base's prepared commit, the base's commit plus its
   dependencies (`AtlasCode.Service.base_repository/2`): a Runtime fetches that ref and never
-  names a commit. A Runtime pushes a subject's result
-  commit to the same URL, under the ref Flow named for it (`refs/atlas/results/<task>`).
+  names a commit. A Runtime pushes a subject's result commit to the same URL, under the ref
+  Flow named for it (`refs/atlas/results/<task>`).
 
-  Every request needs `Authorization: Bearer <token>` with a Runtime's work source token: the
-  credentials secret Flow's work source reads (`{runtime_id: {holder, token_sha256}}`, in the
-  environment variable `credentials_env` names), read once when the endpoint starts; and,
-  with `"registered" => {module, function}`, the digests that function answers at each
-  request (raw sha256 bytes): those registered in Facts for Runtimes installed through
-  Control (IS-Atlas-116; the core's settings name the work source's registered digests
-  function, so Code names no other layer). Such a function caches its own reads.
+  **Who.** Every request needs `Authorization: Bearer <token>` with a Runtime's work source
+  token, which names the Runtime: the credentials secret Flow's work source reads
+  (`{runtime_id: {holder, token_sha256}}`, in the environment variable `credentials_env`
+  names), read once when the endpoint starts; and, with `"registered" => {module,
+  function}`, what that function answers at each request, `%{runtime_id => [raw sha256]}`:
+  the digests registered in Facts for Runtimes installed through Control (IS-Atlas-116).
+  Such a function caches its own reads. The secret wins: a digest registered for a Runtime
+  it names is never admitted, and a token two registered Runtimes share admits neither.
 
-  `config :atlas_code, git: %{"port" => port, "credentials_env" => name}` starts it
-  (`AtlasCode.Application`); it serves the registered Code (`AtlasCode.settings/0`).
+  **Writes (IS-Atlas-116).** A Runtime writes only the result ref of a task whose live lease
+  it holds, on that lease's base: never another Runtime's result, a base, any other ref, a
+  delete, nor once its lease ended, expired or was lost. Before Git runs a push
+  (`git-receive-pack`), Code asks `"leases" => {module, function}` about each ref the
+  push's commands name, `function.(runtime_id, base_id, ref)`, which answers `true` only
+  for such a ref, from the lease as it is then. Git's `pre-receive` hook (`core.hooksPath`,
+  `<Code home>/git-hooks`, written before each run) then refuses the whole push when any
+  command updates a ref not so answered, or deletes one. So what Git applies is checked,
+  not what Code read of the request. Without `leases` nothing is written. A lease that
+  ends while a push it allowed runs is not seen by that push.
+
+  **Reads.** A fetch is bound to no lease: an admitted Runtime reads every base it names and
+  every ref of that base's repository copy, other tasks' results too. A read changes
+  nothing a later task or publication takes; what it reads is the work source's own
+  repositories.
+
+  The core's settings name the work source's functions for `registered` and `leases`, so
+  Code names no other layer. `config :atlas_code, git: %{"port" => port, "credentials_env"
+  => name, "registered" => mfa, "leases" => mfa}` starts it (`AtlasCode.Application`); it
+  serves the registered Code (`AtlasCode.settings/0`).
   """
   @behaviour Plug
   import Plug.Conn
 
   alias AtlasCode.Service
 
+  @hook """
+  #!/bin/sh
+  # AtlasCode.Git: a push updates only the refs Code found this Runtime may write
+  # (ATLAS_GIT_WRITABLE, one per line) and deletes none; any other command refuses it all.
+  refused=0
+  while read -r old new ref; do
+    case "$new" in
+      *[!0]*) ;;
+      *) echo "atlas: $ref: a Runtime deletes no ref" >&2; refused=1; continue ;;
+    esac
+    if ! printf '%s\\n' "$ATLAS_GIT_WRITABLE" | grep -qxF -e "$ref"; then
+      echo "atlas: $ref: not the result of a live lease this Runtime holds" >&2
+      refused=1
+    fi
+  done
+  exit $refused
+  """
+
   def child_spec(%{"port" => port, "credentials_env" => env} = settings) do
-    digests =
-      for {_runtime, %{"token_sha256" => sha}} <- JSON.decode!(System.fetch_env!(env)),
-          do: Base.decode16!(sha, case: :lower)
+    secret =
+      for {runtime, %{"token_sha256" => sha}} <- JSON.decode!(System.fetch_env!(env)),
+          digest = Base.decode16!(sha, case: :lower),
+          byte_size(digest) == 32,
+          do: {runtime, digest}
+
+    endpoint = %{secret: secret, registered: settings["registered"], leases: settings["leases"]}
 
     Bandit.child_spec(
-      plug: {__MODULE__, {digests, settings["registered"]}},
+      plug: {__MODULE__, endpoint},
       ip: {127, 0, 0, 1},
       port: port,
       startup_log: false
@@ -39,47 +80,65 @@ defmodule AtlasCode.Git do
   end
 
   @impl true
-  def init(digests), do: digests
+  def init(endpoint), do: endpoint
 
   @impl true
-  def call(conn, {digests, registered}) do
-    if authorized?(conn, digests, registered),
-      do: serve(conn),
-      else: send_resp(conn, 401, "")
-  end
-
-  def call(conn, digests) when is_list(digests), do: call(conn, {digests, nil})
-
-  defp authorized?(conn, digests, registered) do
-    case get_req_header(conn, "authorization") do
-      ["Bearer " <> token] ->
-        hash = :crypto.hash(:sha256, token)
-
-        Enum.any?(digests, &:crypto.hash_equals(&1, hash)) or
-          Enum.any?(registered(registered), &:crypto.hash_equals(&1, hash))
-
-      _ ->
-        false
+  def call(conn, endpoint) do
+    case runtime(conn, endpoint) do
+      nil -> send_resp(conn, 401, "")
+      runtime -> serve(conn, runtime, endpoint.leases)
     end
   end
 
-  defp registered({module, function}) when is_atom(module) and is_atom(function) do
-    case apply(module, function, []) do
-      digests when is_list(digests) ->
-        Enum.filter(digests, &(is_binary(&1) and byte_size(&1) == 32))
+  # The Runtime the bearer token names: the secret's, else one registered Runtime's.
+  defp runtime(conn, %{secret: secret, registered: registered}) do
+    case get_req_header(conn, "authorization") do
+      ["Bearer " <> token] ->
+        hash = :crypto.hash(:sha256, token)
+        named(secret, hash) || named(registered(registered, secret), hash)
 
       _ ->
-        []
+        nil
+    end
+  end
+
+  defp named(digests, hash) do
+    runtimes =
+      for {runtime, digest} <- digests,
+          :crypto.hash_equals(digest, hash),
+          uniq: true,
+          do: runtime
+
+    case runtimes do
+      [runtime] -> runtime
+      _none_or_shared -> nil
+    end
+  end
+
+  defp registered({module, function}, secret) when is_atom(module) and is_atom(function) do
+    case apply(module, function, []) do
+      %{} = digests -> registered_digests(digests, Map.new(secret))
+      _ -> []
     end
   catch
     _, _ -> []
   end
 
-  defp registered(_none), do: []
+  defp registered(_none, _secret), do: []
 
-  defp serve(%{path_info: ["bases", base_id | rest]} = conn) do
-    {:ok, dir} = Service.base_repository(AtlasCode.settings(), base_id)
+  defp registered_digests(digests, secret) do
+    for {runtime, list} when is_binary(runtime) and is_list(list) <- digests,
+        not is_map_key(secret, runtime),
+        digest <- list,
+        is_binary(digest) and byte_size(digest) == 32,
+        do: {runtime, digest}
+  end
+
+  defp serve(%{path_info: ["bases", base_id | rest]} = conn, runtime, leases) do
+    settings = AtlasCode.settings()
+    {:ok, dir} = Service.base_repository(settings, base_id)
     {body, conn} = body(conn, [])
+    writable = writable(conn, rest, body, &leases?(leases, runtime, base_id, &1))
     input = Path.join(System.tmp_dir!(), "atlas-git-#{System.unique_integer([:positive])}")
     File.write!(input, body)
 
@@ -93,11 +152,16 @@ defmodule AtlasCode.Git do
       {"CONTENT_TYPE", header(conn, "content-type")},
       {"HTTP_CONTENT_ENCODING", header(conn, "content-encoding")},
       {"GIT_PROTOCOL", header(conn, "git-protocol")},
-      # A Runtime pushes its result commit (refs/atlas/results/<task>) with receive-pack.
-      {"REMOTE_USER", "runtime"},
-      {"GIT_CONFIG_COUNT", "1"},
+      # Git's reflog names the Runtime that pushed.
+      {"REMOTE_USER", runtime},
+      # A Runtime pushes its result commit (refs/atlas/results/<task>) with receive-pack, which
+      # updates only the refs of `writable` (the pre-receive hook).
+      {"ATLAS_GIT_WRITABLE", Enum.join(writable, "\n")},
+      {"GIT_CONFIG_COUNT", "2"},
       {"GIT_CONFIG_KEY_0", "http.receivepack"},
-      {"GIT_CONFIG_VALUE_0", "true"}
+      {"GIT_CONFIG_VALUE_0", "true"},
+      {"GIT_CONFIG_KEY_1", "core.hooksPath"},
+      {"GIT_CONFIG_VALUE_1", hooks(settings.home)}
     ]
 
     port =
@@ -113,6 +177,58 @@ defmodule AtlasCode.Git do
     after
       File.rm(input)
     end
+  end
+
+  # The refs a push's commands name that `writes?` answers true for; none for any other
+  # request. Only which refs to ask about: the hook checks what Git applies. Git never
+  # compresses a push's request; one that is compressed names none here, so writes nothing.
+  defp writable(%{method: "POST"}, ["git-receive-pack"], body, writes?),
+    do: body |> commands() |> Enum.uniq() |> Enum.filter(writes?)
+
+  defp writable(_conn, _rest, _body, _writes?), do: []
+
+  # The refs of a receive-pack request's commands: its pkt-lines up to the first flush,
+  # each `<old> <new> <ref>` (the first one's capabilities after a NUL); a `shallow` line
+  # names none.
+  defp commands(<<"0000", _::binary>>), do: []
+
+  defp commands(<<size::binary-size(4), rest::binary>>) do
+    with {length, ""} when length > 4 <- Integer.parse(size, 16),
+         <<line::binary-size(length - 4), rest::binary>> <- rest do
+      command(line) ++ commands(rest)
+    else
+      _ -> []
+    end
+  end
+
+  defp commands(_end), do: []
+
+  defp command(line) do
+    case Regex.run(~r/\A[0-9a-f]{40,64} [0-9a-f]{40,64} ([^\0\n ]+)/, line) do
+      [_, ref] -> [ref]
+      nil -> []
+    end
+  end
+
+  defp leases?({module, function}, runtime, base_id, ref)
+       when is_atom(module) and is_atom(function) do
+    apply(module, function, [runtime, base_id, ref]) == true
+  catch
+    _, _ -> false
+  end
+
+  defp leases?(_none, _runtime, _base_id, _ref), do: false
+
+  # Code's pre-receive hook, in `<home>/git-hooks`: written and made executable, then put in
+  # place whole, before each run of Git, so a push never runs without it or with half of it.
+  defp hooks(home) do
+    dir = Path.join(home, "git-hooks")
+    File.mkdir_p!(dir)
+    partial = Path.join(dir, ".pre-receive-#{System.unique_integer([:positive])}")
+    File.write!(partial, @hook)
+    File.chmod!(partial, 0o755)
+    File.rename!(partial, Path.join(dir, "pre-receive"))
+    dir
   end
 
   defp header(conn, name), do: conn |> get_req_header(name) |> List.first("")

@@ -22,16 +22,22 @@ defmodule AtlasFlow.WorkSource.Leases do
   the request's, its `runtime` is not the caller's, or its `lease_state` is `expired` or
   `lost`.
 
+  **Result writer (IS-Atlas-116).** Only a Runtime that holds a task's live lease writes the
+  result ref its input names (`writes_result?/4`), for Code's Git endpoint.
+
   Every function here talks to Facts from the calling process, which must be attached to
   the Bus.
   """
 
   alias AtlasFlow.Talk
+  alias AtlasFlow.WorkSource.Translate
 
   @task "task"
   @attempt "task_attempt"
   @tries 3
   @fenced_states ~w(expired lost)
+  # A Runtime pushes its result before it reports `ended` (`done`), cancelled or not.
+  @writing_states ~w(accepted started cancel_requested)
 
   @doc "The kind of the facts leases are kept on."
   def task_kind, do: @task
@@ -97,6 +103,22 @@ defmodule AtlasFlow.WorkSource.Leases do
   def fenced?(fact, lease_id, runtime_id) do
     value(fact, "lease_id") != lease_id or value(fact, "runtime") != runtime_id or
       value(fact, "lease_state") in @fenced_states
+  end
+
+  @doc """
+  Whether the Runtime `runtime_id` holds the live lease on `fact` whose input names `ref` as
+  its result, on the base `base_id`: the fact's `runtime` is it, its `lease_state` one the
+  Runtime pushes its result in (`accepted`, `started`, `cancel_requested`: never `offered`,
+  `done`, `expired` or `lost`), its `base_id` is `base_id` and its input's `result_ref` is
+  `ref`.
+  """
+  @spec writes_result?(map() | nil, String.t(), String.t(), String.t()) :: boolean()
+  def writes_result?(nil, _runtime_id, _base_id, _ref), do: false
+
+  def writes_result?(fact, runtime_id, base_id, ref) do
+    value(fact, "runtime") == runtime_id and value(fact, "lease_state") in @writing_states and
+      value(fact, "base_id") == base_id and
+      Translate.input_result_ref(value(fact, "input")) == ref
   end
 
   @doc """

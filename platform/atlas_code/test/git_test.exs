@@ -1,6 +1,7 @@
 defmodule AtlasCode.GitTest do
   # Code's Git endpoint (AtlasCode.Git): a Runtime with its work source token fetches a base's
-  # ref over Git's smart HTTP; without a valid token it gets nothing.
+  # ref over Git's smart HTTP; without a valid token it gets nothing. It pushes only the
+  # result ref of a task whose live lease it holds, as Flow answers (`leases`).
   use ExUnit.Case, async: false
 
   alias AtlasCode.Boundary
@@ -10,7 +11,20 @@ defmodule AtlasCode.GitTest do
 
   @client {"test:flow", [:snapshot]}
   @token "runtime-work-source-token"
+  @other "other-runtime-work-source-token"
   @env "ATLAS_CODE_GIT_TEST_CREDENTIALS"
+
+  defmodule Leases do
+    @moduledoc "The live leases a test granted, as Flow's `leases` answers: {runtime, base, ref}."
+    use Agent
+
+    def start_link(_), do: Agent.start_link(fn -> MapSet.new() end, name: __MODULE__)
+    def grant(lease), do: Agent.update(__MODULE__, &MapSet.put(&1, lease))
+    def revoke(lease), do: Agent.update(__MODULE__, &MapSet.delete(&1, lease))
+
+    def writes?(runtime, base_id, ref),
+      do: Agent.get(__MODULE__, &MapSet.member?(&1, {runtime, base_id, ref}))
+  end
 
   setup %{tmp_dir: dir} do
     source = Path.join(dir, "app-source")
@@ -49,14 +63,21 @@ defmodule AtlasCode.GitTest do
     File.write!(Path.join(home, "config.json"), JSON.encode!(config))
     {:ok, pid, _port} = AtlasCode.start(home, register: true)
     on_exit(fn -> AtlasCode.stop(pid) end)
+    sha = &Base.encode16(:crypto.hash(:sha256, &1), case: :lower)
 
-    sha = Base.encode16(:crypto.hash(:sha256, @token), case: :lower)
-    System.put_env(@env, JSON.encode!(%{"mini" => %{"holder" => "m", "token_sha256" => sha}}))
+    credentials = %{
+      "mini" => %{"holder" => "m", "token_sha256" => sha.(@token)},
+      "other" => %{"holder" => "o", "token_sha256" => sha.(@other)}
+    }
+
+    System.put_env(@env, JSON.encode!(credentials))
     on_exit(fn -> System.delete_env(@env) end)
-    git = start_supervised!({AtlasCode.Git, %{"port" => 0, "credentials_env" => @env}})
+    start_supervised!(Leases)
+    settings = %{"port" => 0, "credentials_env" => @env, "leases" => {Leases, :writes?}}
+    git = start_supervised!({AtlasCode.Git, settings})
     {:ok, {_ip, port}} = ThousandIsland.listener_info(git)
 
-    %{url: "http://127.0.0.1:#{port}", dir: dir}
+    %{url: "http://127.0.0.1:#{port}", dir: dir, settings: settings}
   end
 
   test "a Runtime fetches a base's ref, its dependencies prepared, with its token and only with it",
@@ -89,18 +110,23 @@ defmodule AtlasCode.GitTest do
 
   defmodule Registered do
     @moduledoc "The digests a test registered, as the work source's registered digests answer them."
-    def digests, do: :persistent_term.get({__MODULE__, :digests}, [])
+    def runtime_digests, do: :persistent_term.get({__MODULE__, :digests}, %{})
   end
 
-  test "a Runtime installed through Control fetches with its registered token (IS-Atlas-116)",
-       %{dir: dir} do
-    :persistent_term.put({Registered, :digests}, [:crypto.hash(:sha256, "registered-token")])
+  test "a Runtime installed through Control fetches and pushes with its registered token (IS-Atlas-116)",
+       %{dir: dir, settings: settings} do
+    registered = %{
+      "new-mac" => [:crypto.hash(:sha256, "registered-token")],
+      # The core secret names `mini`: a digest registered for it is never `mini`'s.
+      "mini" => [:crypto.hash(:sha256, "registered-mini")]
+    }
+
+    :persistent_term.put({Registered, :digests}, registered)
     on_exit(fn -> :persistent_term.erase({Registered, :digests}) end)
 
     git =
       start_supervised!(
-        {AtlasCode.Git,
-         %{"port" => 0, "credentials_env" => @env, "registered" => {Registered, :digests}}},
+        {AtlasCode.Git, Map.put(settings, "registered", {Registered, :runtime_digests})},
         id: :registered_git
       )
 
@@ -111,16 +137,94 @@ defmodule AtlasCode.GitTest do
 
     assert {refs, 0} = ls.(header("registered-token"))
     assert refs =~ "refs/atlas/bases/" <> base_id
-    # The secret's token still works next to it; an unknown one does not.
+    # The secret's token still works next to it; an unknown one does not, nor one registered
+    # for a Runtime the secret names.
     assert {_, 0} = ls.(header(@token))
-    assert {_, status} = ls.(header("another-token") ++ [{"GIT_TERMINAL_PROMPT", "0"}])
+    assert {_, status} = ls.(header("another-token"))
+    assert status != 0
+    assert {_, status} = ls.(header("registered-mini"))
     assert status != 0
 
-    # Unregistered: turned away.
-    :persistent_term.put({Registered, :digests}, [])
-    assert {_, status} = ls.(header("registered-token") ++ [{"GIT_TERMINAL_PROMPT", "0"}])
+    # It pushes the result of the lease it holds, as itself: `mini` may not.
+    cache = fetched(dir, url, base_id, "registered-token")
+    commit = result_commit(cache, dir, "refs/atlas/bases/" <> base_id, "registered\n")
+    ref = "refs/atlas/results/TK-5"
+    Leases.grant({"new-mac", base_id, ref})
+    assert {_, status} = push(cache, url, "#{commit}:#{ref}", @token)
     assert status != 0
-    _ = dir
+    assert {_, 0} = push(cache, url, "#{commit}:#{ref}", "registered-token")
+
+    assert {:ok, %{"commit" => ^commit}} =
+             AtlasCode.Service.result(AtlasCode.settings(), "github.com/test/app", ref)
+
+    # Unregistered: turned away.
+    :persistent_term.put({Registered, :digests}, %{})
+    assert {_, status} = ls.(header("registered-token"))
+    assert status != 0
+  end
+
+  test "only the Runtime holding a task's live lease writes its result, and only that ref (IS-Atlas-116)",
+       %{url: url, dir: dir} do
+    base_id = "code-" <> snapshot()
+    base = "refs/atlas/bases/" <> base_id
+    url = "#{url}/bases/#{base_id}"
+    cache = fetched(dir, url, base_id, @token)
+    mine = result_commit(cache, dir, base, "mine\n")
+    poison = result_commit(cache, dir, base, "poisoned\n")
+    ref = "refs/atlas/results/TK-1"
+    Leases.grant({"mini", base_id, ref})
+    assert {_, 0} = push(cache, url, "#{mine}:#{ref}", @token)
+
+    {:ok, code} = AtlasCode.Service.base_repository(AtlasCode.settings(), base_id)
+    refs = fn -> git(dir, ["--git-dir", code, "for-each-ref"]) end
+    before = refs.()
+    assert before =~ mine <> " commit\t" <> ref
+
+    # What Code publishes for the task (`AtlasCode.Effects`) and resolves for a review or fix
+    # on it (`AtlasCode.Service`): another Runtime's force push there must not change it.
+    # Git's pre-receive hook refuses it.
+    result = fn -> AtlasCode.Service.result(AtlasCode.settings(), "github.com/test/app", ref) end
+    assert {out, status} = push(cache, url, "+#{poison}:#{ref}", @other)
+    assert {:ok, %{"commit" => ^mine}} = result.()
+    assert status != 0
+    assert out =~ "atlas: #{ref}: not the result of a live lease this Runtime holds"
+
+    # Nor the base, nor any other ref, for another Runtime; nor for the holder itself, but its
+    # result: never the base, another task's result, a branch, a delete; nor its result next
+    # to any of them (the push is one).
+    refused = [
+      {@other, ["+#{poison}:#{base}"]},
+      {@other, ["#{poison}:refs/atlas/results/TK-9"]},
+      {@other, ["#{poison}:refs/heads/poisoned"]},
+      {@other, [":#{ref}"]},
+      {@token, ["+#{poison}:#{base}"]},
+      {@token, ["#{poison}:refs/atlas/results/TK-9"]},
+      {@token, ["#{poison}:refs/heads/poisoned"]},
+      {@token, [":#{ref}"]},
+      {@token, ["+#{poison}:#{ref}", "+#{poison}:#{base}"]}
+    ]
+
+    pushed =
+      for {token, refspecs} <- refused,
+          {out, status} = push(cache, url, refspecs, token),
+          status == 0 or not (out =~ "remote: atlas: "),
+          do: {token, refspecs, out}
+
+    assert pushed == []
+    assert refs.() == before
+    assert {out, _} = push(cache, url, ":#{ref}", @token)
+    assert out =~ "atlas: #{ref}: a Runtime deletes no ref"
+
+    # An unknown token is turned away before Git.
+    assert {_, status} = push(cache, url, "+#{poison}:#{ref}", "unknown-token")
+    assert status != 0
+
+    # Flow no longer answers that it holds the lease (ended, expired, lost): refused too.
+    Leases.revoke({"mini", base_id, ref})
+    assert {_, status} = push(cache, url, "+#{poison}:#{ref}", @token)
+    assert status != 0
+    assert refs.() == before
+    assert {:ok, %{"commit" => ^mine}} = result.()
   end
 
   test "a Runtime pushes a result commit on the base under the ref Flow named", %{
@@ -145,6 +249,7 @@ defmodule AtlasCode.GitTest do
 
     push = ["--git-dir", cache, "push", "-q", "#{url}/bases/#{base_id}"]
     result = "refs/atlas/results/TK-1"
+    Leases.grant({"mini", base_id, result})
     {_, 0} = System.cmd("git", push ++ ["#{commit}:#{result}"], env: header(@token))
 
     {:ok, code} = AtlasCode.Service.base_repository(AtlasCode.settings(), base_id)
@@ -205,6 +310,7 @@ defmodule AtlasCode.GitTest do
       cache |> git_in(["commit-tree", tree, "-p", merge, "-m", "result"], "") |> String.trim()
 
     ref = "refs/atlas/results/TK-2"
+    Leases.grant({"mini", base_id, ref})
     push = ["--git-dir", cache, "push", "-q", "#{url}/bases/#{base_id}"]
     {_, 0} = System.cmd("git", push ++ ["#{result}:#{ref}"], env: header(@token))
 
@@ -342,6 +448,7 @@ defmodule AtlasCode.GitTest do
       tree = cache |> git_in(["write-tree"], "", index) |> String.trim()
       result = cache |> git_in(["commit-tree", tree, "-p", on, "-m", task], "") |> String.trim()
       push = ["--git-dir", cache, "push", "-q", "#{url}/bases/#{base_id}"]
+      Leases.grant({"mini", base_id, "refs/atlas/results/" <> task})
 
       {_, 0} =
         System.cmd("git", push ++ ["#{result}:refs/atlas/results/#{task}"], env: header(@token))
@@ -423,6 +530,31 @@ defmodule AtlasCode.GitTest do
     AtlasCode.FakeGitHub.commit(gh, stale, [published])
     assert %{"status" => "refused", "reason" => "branch_taken"} = push.("b", "TK-4")
     assert AtlasCode.FakeGitHub.get_pull(gh, 7)["head"] == fixed
+  end
+
+  # A Runtime's Git cache holding the base `base_id`, fetched from `url` with `token`.
+  defp fetched(dir, url, base_id, token) do
+    base = "refs/atlas/bases/" <> base_id
+    cache = Path.join(dir, "runtime-#{System.unique_integer([:positive])}.git")
+    git(dir, ["init", "-q", "--bare", cache])
+    fetch = ["--git-dir", cache, "fetch", "-q", url, "+#{base}:#{base}"]
+    {_, 0} = System.cmd("git", fetch, env: header(token), stderr_to_stdout: true)
+    cache
+  end
+
+  # A commit on `base` in `cache` whose README.md is `readme`.
+  defp result_commit(cache, dir, base, readme) do
+    blob = cache |> git_in(["hash-object", "-w", "--stdin"], readme) |> String.trim()
+    index = [{"GIT_INDEX_FILE", Path.join(dir, "index-#{System.unique_integer([:positive])}")}]
+    git_in(cache, ["read-tree", base], "", index)
+    git_in(cache, ["update-index", "--add", "--cacheinfo", "100644,#{blob},README.md"], "", index)
+    tree = cache |> git_in(["write-tree"], "", index) |> String.trim()
+    cache |> git_in(["commit-tree", tree, "-p", base, "-m", readme], "") |> String.trim()
+  end
+
+  defp push(cache, url, refspecs, token) do
+    args = ["--git-dir", cache, "push", "-q", url | List.wrap(refspecs)]
+    System.cmd("git", args, env: header(token), stderr_to_stdout: true)
   end
 
   defp git_in(git_dir, args, input, env \\ []) do

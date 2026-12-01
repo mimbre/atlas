@@ -25,8 +25,8 @@ defmodule AtlasFlow.WorkSource.Registered do
   process could not read is never honoured for longer; before any were read, there are
   none.
 
-  `credentials/1` serves Flow's listener (`AtlasFlow.Backend.Listener`) and `digests/1`
-  Code's Git endpoint (through the `registered` of Code's `git` settings).
+  `credentials/1` serves Flow's listener (`AtlasFlow.Backend.Listener`) and
+  `runtime_digests/1` Code's Git endpoint (through the `registered` of Code's `git` settings).
 
   The Bus link's tokens (`bus_digests/1`, for `AtlasBus.Link.Server` through the
   `registered` of the core's `bus_link` settings) are read in the same read, under the
@@ -234,11 +234,6 @@ defmodule AtlasFlow.WorkSource.Registered do
   rescue
     ArgumentError -> %{}
   end
-
-  @doc "The registered token digests (raw 32 bytes), for Code's Git endpoint."
-  @spec digests(atom()) :: [binary()]
-  def digests(name \\ __MODULE__),
-    do: name |> runtime_digests() |> Map.values() |> List.flatten()
 
   @doc "The credentials the machinery facts `facts` (Facts' wire form) stand for."
   @spec from_facts([map()]) :: AtlasFlow.WorkSource.Credentials.t()

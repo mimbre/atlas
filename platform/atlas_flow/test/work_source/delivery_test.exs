@@ -229,6 +229,73 @@ defmodule AtlasFlow.WorkSource.DeliveryTest do
       refute function_exported?(WorkSource, :put_blob, 2)
       refute function_exported?(WorkSource, :put_blob, 3)
     end
+
+    test "only the Runtime holding the live lease writes the result ref its input names (IS-Atlas-116)",
+         ctx do
+      %{lease: lease, task: task} = grant_writable(ctx)
+      values = L.values(task)
+      ref = Translate.input_result_ref(values["input"])
+      assert ref == "refs/atlas/results/" <> task
+      base = values["base_id"]
+      writable? = &Delivery.result_writable?(&1, &2, &3)
+
+      # Offered: not yet.
+      refute writable?.("mini", base, ref)
+
+      for {revision, report} <- [{1, state(:accepted)}, {2, state(:started)}] do
+        assert {:recorded, _} = report(@mini, lease, revision, report)
+        assert writable?.("mini", base, ref)
+        # Never another Runtime, another base, another task's result, another ref.
+        refute writable?.("laptop", base, ref)
+        refute writable?.("mini", L.base("other").base_id, ref)
+        refute writable?.("mini", base, "refs/atlas/results/TK-B-9-1")
+        refute writable?.("mini", base, "refs/atlas/bases/" <> base)
+        refute writable?.("mini", base, "refs/heads/develop")
+      end
+
+      # A cancel asked for: it still pushes what it has before it reports ended.
+      put_state(task, "cancel_requested")
+      assert writable?.("mini", base, ref)
+
+      # Lost (as Dispatch's fence writes it): no more.
+      put_state(task, "lost")
+      refute writable?.("mini", base, ref)
+      put_state(task, "started")
+
+      # Ended: its result is recorded, and stays what it was.
+      assert {:recorded, _} = report(@mini, lease, 3, ended([]))
+      assert L.values(task)["lease_state"] == "done"
+      refute writable?.("mini", base, ref)
+    end
+
+    test "a lease the sweep expired writes no result", ctx do
+      %{lease: lease, task: task} = grant_writable(ctx)
+      %{"base_id" => base, "input" => input} = L.values(task)
+      ref = Translate.input_result_ref(input)
+      assert {:recorded, _} = report(@mini, lease, 1, state(:accepted))
+      assert Delivery.result_writable?("mini", base, ref)
+      L.advance(ctx, 900)
+      Dispatch.sweep()
+      assert L.values(task)["lease_state"] == "expired"
+      refute Delivery.result_writable?("mini", base, ref)
+    end
+
+    test "a task with no fact, or a ref that names no task, writes nothing" do
+      refute Delivery.result_writable?("mini", L.base().base_id, "refs/atlas/results/TK-none")
+      refute Delivery.result_writable?("mini", L.base().base_id, "refs/atlas/results/")
+      refute Delivery.result_writable?(nil, L.base().base_id, "refs/atlas/results/TK-none")
+    end
+
+    # A lease on a writable task (B-1's), whose input names its result ref.
+    defp grant_writable(ctx) do
+      task = "TK-B-1-1"
+      grant(ctx, intent: Translate.result_ref(L.intent(task), task))
+    end
+
+    defp put_state(task, lease_state) do
+      fact = FakeFacts.get("task", task)
+      FakeFacts.put("task", put_in(fact, ["values", "lease_state"], lease_state))
+    end
   end
 
   describe "completion (acceptance 7)" do
