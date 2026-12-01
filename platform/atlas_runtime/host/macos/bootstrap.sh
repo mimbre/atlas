@@ -3,10 +3,17 @@
 # proxy and Code service (IS-Atlas-116, UC-Atlas-50). It is the command a supervisor runs on
 # a Mac that has no Runtime; published next to the release as install-macos.sh (release.sh).
 #
-#   ATLAS_WORK_SOURCE_TOKEN=… ATLAS_BUS_TOKEN=… zsh install-macos.sh --build BUILD \
-#     --environment test|prod --machine NAME --workers dev1,dev2 --source-url https://… [options]
+#   zsh install-macos.sh --build BUILD --environment test|prod --machine NAME \
+#     --workers dev1,dev2 --source-url https://… --ask-tokens [options]
 #
-# Secrets come only from the environment, never from an argument (`ps` shows none):
+# Secrets never come from an argument (`ps` shows none). With --ask-tokens it asks on the
+# terminal (/dev/tty, also when this script itself comes on stdin, as in curl … | zsh) for
+# each token below that is not in the environment, with echo off, and never shows it: a
+# token pasted there is no shell input, so no shell history keeps it (a history file is
+# readable by workers). An empty answer keeps the one stored. The command `atlas runtime
+# install` prints runs it so, and prints the two tokens to paste. A dry run asks nothing.
+# The environment is for automation only: never set these on an interactive shell's
+# command line, whose history keeps them.
 #   ATLAS_WORK_SOURCE_TOKEN                     the credential the work source admits this
 #                                               Runtime with; stored as ~/.config/atlas-
 #                                               runtime/sources/SOURCE/token (0600), the
@@ -19,7 +26,8 @@
 #   INFISICAL_UNIVERSAL_AUTH_CLIENT_ID/_SECRET  this machine's Infisical identity, only with
 #                                               --infisical-project-id (a Fly proxy's token,
 #                                               or a Bus token of the core secret); stored in
-#                                               the login keychain for secret.sh
+#                                               the login keychain for secret.sh (or put
+#                                               there first: README, "By hand")
 # Each may be left out once it is stored. What it does, each step skipped when done already:
 #   1. the keychain items, the Runtime home with its source credential, and a first
 #      policy.json (version 1: the work source and the slots, no profile) when there is none.
@@ -38,9 +46,11 @@
 #   3. ~/.config/atlas-runtime/machine.json from the arguments, and ATLAS_RUNTIME_HOME in
 #      ~/.zshenv when that names none;
 #   4. the release's install.sh: the Runtime, Fly proxy and Code launch agents, loaded.
-# Running it again with the same arguments changes nothing. --dry-run shows what it would do.
+# Running it again with the same arguments changes nothing (with --ask-tokens: given empty
+# answers). --dry-run shows what it would do.
 #
 # Options (defaults in brackets):
+#   --ask-tokens                  (ask for the tokens on the terminal, see above)
 #   --source-name NAME [flow]  --git-url URL  --source-max-slots N [number of workers]
 #   --runtime-home DIR [~/.local/state/atlas-runtime]  --path PATH [~/.local/bin:$PATH]
 #   --bus-host HOST [127.0.0.1]  --bus-port PORT [7595]   the Bus route: the core's TLS edge
@@ -64,10 +74,11 @@ O=(source-name flow runtime-home $HOME/.local/state/atlas-runtime path "$HOME/.l
   code-home $HOME/.local/state/atlas-code code-port 7596
   releases https://github.com/mimbre/atlas/releases/download)
 typeset -a REPOS
-DRY= CODE=1
+DRY= CODE=1 ASK=
 while (( $# )); do
   case $1 in
     --dry-run) DRY=1; shift ;;
+    --ask-tokens) ASK=1; shift ;;
     --no-code) CODE=; shift ;;
     --code-repository) (( $# > 1 )) || die "$1 needs a value"; REPOS+=$2; shift 2 ;;
     --(build|environment|machine|workers|source-url|source-name|git-url|source-max-slots|runtime-home|path|bus-host|bus-port|fly-app|fly-remote-port|infisical-domain|infisical-project-id|infisical-env|infisical-path|code-home|code-port|releases))
@@ -173,6 +184,31 @@ running() { local s; s=$(ATLAS_RUNTIME_HOME=$H $BIN service status 2>/dev/null) 
 if [[ -n $LEGACY && -z $DRY ]] && running; then
   die "a Mac installed before migrates its credentials only while no Runtime runs: drain it (atlas-runtime service drain), stop it (atlas-runtime service stop), unload its launch agent (launchctl bootout gui/$(id -u)/com.mimbre.atlas-runtime), then run this again (it loads the agent again)"
 fi
+# --ask-tokens: each token not in the environment, read from the terminal with echo off (off
+# before the prompt shows), so it is no shell input, no history line and no process's
+# argument or environment (only the migration's below gets it). A dry run asks nothing and
+# goes on as if a new one were given.
+ask() {
+  local name=$1 what=$2 answer= tty
+  [[ -n $ASK && -z ${(P)name:-} ]] || return 0
+  if [[ -n $DRY ]]; then
+    note "would ask for $what on the terminal"
+    typeset -g $name=asked-on-the-terminal
+    return 0
+  fi
+  tty=$(stty -g 2>/dev/null </dev/tty) || die "--ask-tokens asks on the terminal, and there is none to ask for $what on (automation sets $name)"
+  trap "stty $tty </dev/tty; print >/dev/tty; exit 130" INT TERM
+  stty -echo </dev/tty
+  print -rn -- "install: paste $what (not shown; empty keeps the one stored): " >/dev/tty
+  read -r answer </dev/tty || answer=
+  stty $tty </dev/tty
+  trap - INT TERM
+  print >/dev/tty
+  typeset -g $name=$answer
+}
+ask ATLAS_WORK_SOURCE_TOKEN "the work source token"
+# A registered Bus token goes only over TLS: no Bus token to ask for without it.
+[[ -z $BUS_TLS ]] || ask ATLAS_BUS_TOKEN "the Bus token"
 if [[ -n ${ATLAS_WORK_SOURCE_TOKEN:-} ]]; then
   [[ $ATLAS_WORK_SOURCE_TOKEN =~ '^[A-Za-z0-9._~+/=-]+$' ]] || die "ATLAS_WORK_SOURCE_TOKEN holds characters a token does not"
   if [[ -n $LEGACY ]]; then
@@ -184,9 +220,9 @@ if [[ -n ${ATLAS_WORK_SOURCE_TOKEN:-} ]]; then
     NEW_CREDENTIAL=1
   fi
 elif [[ -f $H/$TOKEN_FILE ]]; then
-  die "set ATLAS_WORK_SOURCE_TOKEN to a new credential ($H/$TOKEN_FILE could be read by workers of other Runtime homes: the migration takes no credential from the home)"
+  die "a new work source token is needed ($H/$TOKEN_FILE could be read by workers of other Runtime homes: the migration takes no credential from the home): paste it at the --ask-tokens prompt (automation sets ATLAS_WORK_SOURCE_TOKEN)"
 elif [[ ! -f $C/$TOKEN_FILE ]]; then
-  [[ -n $DRY ]] && note "would need ATLAS_WORK_SOURCE_TOKEN: no $C/$TOKEN_FILE yet" || die "set ATLAS_WORK_SOURCE_TOKEN (no $C/$TOKEN_FILE yet)"
+  [[ -n $DRY ]] && note "would need the work source token: no $C/$TOKEN_FILE yet" || die "the work source token is needed (no $C/$TOKEN_FILE yet): paste it at the --ask-tokens prompt (automation sets ATLAS_WORK_SOURCE_TOKEN)"
 fi
 # The Bus token registered through Control, kept as the source credential is; without one
 # (nor kept from an earlier install), the core secret's, which start.sh takes from Infisical.
@@ -210,7 +246,7 @@ elif [[ -f $BUS_TOKEN && $(/usr/bin/plutil -extract bus.registered raw -o - $C/m
   [[ -n $BUS_TLS ]] || die "a registered Bus token goes only over TLS: --bus-host the core's TLS edge (its tailnet name), no --fly-app"
   REGISTERED=1
 elif [[ -z $INFISICAL ]]; then
-  [[ -n $DRY ]] && note "would need ATLAS_BUS_TOKEN: no $BUS_TOKEN yet" || die "set ATLAS_BUS_TOKEN (no $BUS_TOKEN yet, and no Infisical for the core secret's)"
+  [[ -n $DRY ]] && note "would need the Bus token: no $BUS_TOKEN yet" || die "the Bus token is needed (no $BUS_TOKEN yet, and no Infisical for the core secret's): paste it at the --ask-tokens prompt (automation sets ATLAS_BUS_TOKEN)"
 fi
 json_list() { local out= w; for w in "$@"; do out+="${out:+,}\"$w\""; done; print -r -- "[$out]" }
 if [[ ! -f $H/policy.json ]] && act "write the first policy.json (version 1, source $SOURCE; Control's configuration replaces it)"; then
@@ -251,9 +287,9 @@ fi
 # nothing, while anything of a Runtime runs or its launch agent is loaded, or while a
 # credential in the home has no new one; else the new ones go into the root, the home's are
 # removed and machine.json is marked. What it cannot do, revoke the replaced ones where they
-# are admitted, it names.
+# are admitted, it names. The new tokens go into its environment only.
 if [[ -n $LEGACY ]] && act "migrate the Runtime's credentials from $H into $C"; then
-  out=$($BIN credentials migrate --runtime-home $H --source $SOURCE) || die "the credentials were not migrated (see above)"
+  out=$(ATLAS_WORK_SOURCE_TOKEN=${ATLAS_WORK_SOURCE_TOKEN:-} ATLAS_BUS_TOKEN=${ATLAS_BUS_TOKEN:-} $BIN credentials migrate --runtime-home $H --source $SOURCE) || die "the credentials were not migrated (see above)"
   for k in removed revoke; do
     for i in {0..19}; do
       r=$(print -r -- $out | /usr/bin/plutil -extract $k.$i raw -o - - 2>/dev/null) || break

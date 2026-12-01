@@ -1,8 +1,9 @@
 defmodule AtlasAgent.RuntimeInstallTest do
   # IS-Atlas-116: `atlas runtime install` makes the machinery by name, links its supervisor
   # and registers only the sha256 of two credentials made here (the work source's and the
-  # Bus link's), then prints the install command of the release (install-macos.sh), the
-  # credentials in its environment and never in a process's arguments.
+  # Bus link's), then prints the install command of the release (install-macos.sh), which
+  # holds neither: it asks for them on the terminal (--ask-tokens), and the two tokens are
+  # printed apart, labelled, to paste there. No shell input or history ever holds one.
   use ExUnit.Case, async: false
 
   alias AtlasAgent.RuntimeInstall
@@ -111,8 +112,7 @@ defmodule AtlasAgent.RuntimeInstallTest do
 
   defp install(options, client), do: RuntimeInstall.run(options, client, Api, fn -> @now end)
 
-  defp token(made),
-    do: Regex.run(~r/ATLAS_WORK_SOURCE_TOKEN='([^']+)'/, made["command"]) |> List.last()
+  defp token(made), do: made["tokens"]["work_source"]
 
   defp with_as(value, fun) do
     old = System.get_env("ATLAS_AS")
@@ -210,8 +210,7 @@ defmodule AtlasAgent.RuntimeInstallTest do
     refute Map.has_key?(registered, "previous_credential_sha256")
     assert made["machinery"] == "new-mac"
 
-    [_, credential] = Regex.run(~r/ATLAS_WORK_SOURCE_TOKEN='([^']+)'/, made["command"])
-    [_, bus] = Regex.run(~r/ATLAS_BUS_TOKEN='([^']+)'/, made["command"])
+    %{"work_source" => credential, "bus" => bus} = made["tokens"]
     assert RuntimeInstall.sha256(credential) == sha
     assert RuntimeInstall.sha256(bus) == bus_sha
     assert byte_size(Base.url_decode64!(credential, padding: false)) == 32
@@ -219,28 +218,28 @@ defmodule AtlasAgent.RuntimeInstallTest do
     # Two credentials: the Bus link's is not the work source's.
     refute bus == credential
 
-    # The credentials are in zsh's environment, not in curl's or zsh's arguments.
-    [curl, zsh] = String.split(made["command"], " && ")
-    refute curl =~ credential
-    refute curl =~ bus
+    # The command holds no credential: pasted into a shell, its history keeps it whole.
+    command = made["command"]
+    refute command =~ credential
+    refute command =~ bus
+    refute command =~ "TOKEN"
 
-    assert curl ==
-             "curl -fsSLO 'https://github.com/mimbre/atlas/releases/download/atlas-runtime-master-0123456789ab/install-macos.sh'"
-
-    assert zsh ==
-             "ATLAS_WORK_SOURCE_TOKEN='#{credential}' ATLAS_BUS_TOKEN='#{bus}' zsh install-macos.sh " <>
+    assert command ==
+             "curl -fsSLO 'https://github.com/mimbre/atlas/releases/download/atlas-runtime-master-0123456789ab/install-macos.sh' " <>
+               "&& zsh install-macos.sh " <>
                "'--build' 'master-0123456789ab' " <>
                "'--environment' 'prod' '--machine' 'new-mac' '--workers' 'dev1,dev2' " <>
                "'--source-url' 'https://flow.example.ts.net:7596' " <>
                "'--git-url' 'https://code.example.ts.net:7597' " <>
-               "'--bus-host' 'atlas-prod.example.ts.net' '--bus-port' '7594'"
+               "'--bus-host' 'atlas-prod.example.ts.net' '--bus-port' '7594' '--ask-tokens'"
 
-    [_, args] = String.split(zsh, " install-macos.sh ")
-    refute args =~ credential
-    refute args =~ bus
-
+    # The tokens apart from it, labelled, after it, each on a line of its own.
     text = RuntimeInstall.text(made)
-    assert text =~ "\n #{made["command"]}\n"
+    assert [above, below] = String.split(text, "\n  #{command}\n")
+    refute above =~ credential or above =~ bus
+    assert below =~ "\n  work source token:  #{credential}\n"
+    assert below =~ "\n  Bus token:          #{bus}\n"
+    assert below =~ "without showing it: paste it there, never on a\ncommand line"
     refute text =~ "INFISICAL"
     assert text =~ "atlas set new-mac configuration=@policy.json"
     refute text =~ "service stop"
@@ -302,7 +301,8 @@ defmodule AtlasAgent.RuntimeInstallTest do
     assert text =~ "given new credentials"
     assert text =~ "stay admitted for what the running Runtime holds"
     assert text =~ "restart the Runtime soon"
-    assert text =~ "never while it holds one"
+    assert text =~ "no turn of the machine is still running"
+    assert text =~ "no running turn of the machine remain; until then --revoke-old is the cutoff"
     assert text =~ "atlas-runtime service stop"
     assert text =~ "launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime"
     assert text =~ "runtime_incarnation"

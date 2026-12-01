@@ -40,7 +40,8 @@
 #                      --source <URL> [--git <URL>] --bus-host <host> --bus-port <port>
 #                      [--new-credential [--revoke-old]]   as yourself (no ATLAS_AS): make your
 #                      machinery with the sha256 of new work source and Bus credentials, and
-#                      print the one command that installs its Runtime on a Mac (IS-Atlas-116)
+#                      print the command that installs its Runtime on a Mac, which holds no
+#                      token, then the two tokens to paste at its prompts (IS-Atlas-116)
 #
 # Everything else is another command:
 #   atlas-ops          operating an environment: its processes, logs, tunnel, data moves, and

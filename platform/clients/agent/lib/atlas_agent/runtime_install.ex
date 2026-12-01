@@ -25,24 +25,27 @@ defmodule AtlasAgent.RuntimeInstall do
   only where the core runs with `ATLAS_CONTROL_TAILSCALE_BUS=1` (`control-tailscale.sh`).
 
   Then it prints the install command: the release's `install-macos.sh`
-  (`platform/atlas_runtime/host/macos/bootstrap.sh`), with the credentials in its
-  environment (`ATLAS_WORK_SOURCE_TOKEN=…`, `ATLAS_BUS_TOKEN=…`), never in a process's
-  arguments.
+  (`platform/atlas_runtime/host/macos/bootstrap.sh`) with `--ask-tokens`, and no
+  credential in it, then the two tokens, each labelled. The installer asks for each on the
+  terminal and reads it with echo off, so a token is never shell input, a command line or a
+  history line (a shell history file is readable by workers), nor a process's argument.
 
   The credentials are shown once. For a machinery that is there already the command is
-  refused, unless `--new-credential` gives it new ones and prints the command with them.
+  refused, unless `--new-credential` gives it new ones and prints the command and them.
   The ones they replace stay admitted (`previous_credential_sha256`,
   `previous_bus_credential_sha256`) for what the running Runtime holds, which it renews,
   uploads and reports with them while it is given no new work, until the handoff: its
   first poll with the new ones that holds every live lease the old ones may hold (the
-  Runtime restarted on them, with its records), which Flow records in Facts as
-  `handed_off_sha256`. So restart it on the new ones soon: no drain is needed. After
-  `previous_until` (24 h on) the old ones end once the old Runtime holds no live lease,
-  never while it holds one. While an overlap is pending (no handoff yet, whatever
-  `previous_until` says), another `--new-credential` (a second rotation, or the recovery
-  from a lost answer) replaces only the new ones and keeps the old ones and their
-  deadline, which the running Runtime still uses. `--revoke-old` turns the old ones away
-  at once instead (within 10 s, the Bus link within 15 s), live leases or not, for a
+  Runtime restarted on them, with its records), once the old process's Bus link has been
+  gone for its reconnect grace and no turn of the machine is still running, which Flow
+  records in Facts as `handed_off_sha256`. So restart it on the new ones soon: no drain is
+  needed. Past `previous_until` (24 h on) the old ones end only once no live lease they
+  may hold, no old Bus link (or one within its grace) and no running turn of the machine
+  remain; until then `--revoke-old` is the cutoff. While an overlap is pending (no handoff
+  yet, whatever `previous_until` says), another `--new-credential` (a second rotation, or
+  the recovery from a lost answer) replaces only the new ones and keeps the old ones and
+  their deadline, which the running Runtime still uses. `--revoke-old` turns the old ones
+  away at once instead (within 10 s, the Bus link within 15 s), live leases or not, for a
   credential that leaked: what the running Runtime holds then cannot be renewed or
   reported until it restarts on the new ones.
 
@@ -68,8 +71,8 @@ defmodule AtlasAgent.RuntimeInstall do
   @worker ~r/\A[A-Za-z0-9._-]{1,64}\z/
   @build ~r/\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\z/
   @holder ~r/\A[A-Za-z0-9._-]{1,64}\z/
-  # After this many hours (`previous_until`) the replaced credentials end once the old
-  # Runtime holds no live lease, without a handoff.
+  # After this many hours (`previous_until`) the replaced credentials end without a
+  # handoff, once no live lease, old Bus link or running turn of the machine remains.
   @overlap_hours 24
   @digests ~w(credential_sha256 bus_credential_sha256)
   @overlap ~w(previous_credential_sha256 previous_bus_credential_sha256 previous_until
@@ -83,8 +86,8 @@ defmodule AtlasAgent.RuntimeInstall do
 
   --new-credential gives an installed Runtime new credentials; the old ones stay admitted
   for what the running Runtime holds until it polls with the new ones (restart it soon;
-  after #{@overlap_hours} h they end once it holds no live lease).
-  --revoke-old turns them away at once instead (a leaked credential).
+  after #{@overlap_hours} h they end once no live lease, old Bus link or running turn
+  remains). --revoke-old turns them away at once instead (a leaked credential).
   """
 
   @known ~w(machine workers for build source git bus-host bus-port releases)
@@ -169,11 +172,11 @@ defmodule AtlasAgent.RuntimeInstall do
   def sha256(credential), do: Base.encode16(:crypto.hash(:sha256, credential), case: :lower)
 
   @doc """
-  The install command for `options` in environment `env` with the work source's
-  `credential` and the Bus link's `bus`: the release's `install-macos.sh`, downloaded,
-  then run by zsh with its arguments, the credentials in its environment only.
+  The install command for `options` in environment `env`: the release's `install-macos.sh`,
+  downloaded, then run by zsh with its arguments and `--ask-tokens`. It holds no credential:
+  the installer asks for them on the terminal.
   """
-  def command(options, env, credential, bus) do
+  def command(options, env) do
     installer = "#{options.releases}/atlas-runtime-#{options.build}/install-macos.sh"
     {host, port} = options.bus
 
@@ -192,22 +195,23 @@ defmodule AtlasAgent.RuntimeInstall do
       ] ++
         if(options.git, do: ["--git-url", options.git], else: []) ++
         ["--bus-host", host, "--bus-port", port] ++
-        if(options.releases == @releases, do: [], else: ["--releases", options.releases])
+        if(options.releases == @releases, do: [], else: ["--releases", options.releases]) ++
+        ["--ask-tokens"]
 
-    "curl -fsSLO #{sh_quote(installer)} && ATLAS_WORK_SOURCE_TOKEN=#{sh_quote(credential)} " <>
-      "ATLAS_BUS_TOKEN=#{sh_quote(bus)} zsh install-macos.sh " <>
+    "curl -fsSLO #{sh_quote(installer)} && zsh install-macos.sh " <>
       Enum.map_join(args, " ", &sh_quote/1)
   end
 
   @doc """
   Makes (or, with `renew`, gives new credentials to) the machinery through `client`, then
-  `{:runtime_install, %{"machinery", "for", "command", "renew"}}`; a refusal as Control
-  gave it, or `{:error, why}`, which says whether anything may have been written. The
-  machinery is made with its name only; then the link to its supervisor and the digests
-  (`AtlasAgent.set/5`: the link first, then the fields; a new link clears old digests in
-  Facts), on a plain install only over empty digests; a renewal over exactly the digests it
-  read, which it keeps as the previous ones until `now` plus the overlap (`clock`, for
-  tests), or clears with `revoke`.
+  `{:runtime_install, %{"machinery", "for", "command", "tokens", "renew"}}` (`tokens`: the
+  work source's `"work_source"` and the Bus link's `"bus"`, which the command asks for); a
+  refusal as Control gave it, or `{:error, why}`, which says whether anything may have been
+  written. The machinery is made with its name only; then the link to its supervisor and
+  the digests (`AtlasAgent.set/5`: the link first, then the fields; a new link clears old
+  digests in Facts), on a plain install only over empty digests; a renewal over exactly the
+  digests it read, which it keeps as the previous ones until `now` plus the overlap
+  (`clock`, for tests), or clears with `revoke`.
   """
   def run(options, client, api \\ AtlasAgent, clock \\ &DateTime.utc_now/0) do
     credential = credential()
@@ -252,7 +256,8 @@ defmodule AtlasAgent.RuntimeInstall do
          %{
            "machinery" => key,
            "for" => options.for,
-           "command" => command(options, client.env, credential, bus),
+           "command" => command(options, client.env),
+           "tokens" => %{"work_source" => credential, "bus" => bus},
            "renew" => options.renew,
            "revoke" => options.revoke
          }}
@@ -340,18 +345,24 @@ defmodule AtlasAgent.RuntimeInstall do
   defp made(answer, _key, _holder), do: answer
 
   @doc "What `atlas runtime install` prints."
-  def text(%{"machinery" => key, "for" => holder, "command" => command} = made) do
+  def text(
+        %{"machinery" => key, "for" => holder, "command" => command, "tokens" => tokens} = made
+      ) do
     """
     Machinery #{key} is #{if made["renew"], do: "given new credentials", else: "made"} for #{holder}. Control keeps only the sha256
-    of its credentials, which are in the command below and shown only now.
+    of its credentials, the two tokens below, shown only now.
 
     On the Mac, logged in as the user that runs the Runtime, run:
 
-     #{command}
+      #{command}
 
-    The credentials (the work source's and the Bus link's) are in the installer's
-    environment, never in a process's arguments; the command starts with a space, so a shell
-    with HIST_IGNORE_SPACE keeps them out of its history. #{next(key, made)}
+    It asks for each token on the terminal, without showing it: paste it there, never on a
+    command line (a shell's history keeps that, where workers can read it).
+
+      work source token:  #{tokens["work_source"]}
+      Bus token:          #{tokens["bus"]}
+
+    #{next(key, made)}
     """
   end
 
@@ -359,8 +370,8 @@ defmodule AtlasAgent.RuntimeInstall do
     """
     The old credentials are refused from now on (within 10 s, the Bus link within 15 s),
     whatever the running Runtime holds: it cannot be renewed or reported until it restarts
-    on the new ones. On that Mac, run the command above with the build it runs, then
-    restart the Runtime at once:
+    on the new ones. On that Mac, run the command above with the build it runs, pasting
+    these tokens at its prompts, then restart the Runtime at once:
 
       atlas-runtime service stop
       launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime
@@ -374,23 +385,26 @@ defmodule AtlasAgent.RuntimeInstall do
     """
     The old credentials stay admitted for what the running Runtime holds, which it renews,
     uploads and reports meanwhile; it is given no new work. On that Mac, run the command
-    above with the build it runs (only the newest command: an older one holds credentials
-    no longer admitted), then restart the Runtime soon:
+    above with the build it runs, pasting these tokens at its prompts (only the newest
+    tokens: older ones are no longer admitted), then restart the Runtime soon:
 
       atlas-runtime service stop
       launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime
 
-    Its first poll with the new credentials ends the overlap; `atlas get #{key}` then shows
-    the runtime_incarnation that `atlas-runtime service status` shows. After
-    previous_until (24 h after the first of these rotations) the old ones end once the old
-    Runtime holds no live lease, never while it holds one.
+    Its first poll with the new credentials ends the overlap once the old process's Bus
+    link has been gone for its reconnect grace and no turn of the machine is still running;
+    `atlas get #{key}` then shows the runtime_incarnation that `atlas-runtime service
+    status` shows. Past previous_until (24 h after the first of these rotations) the old
+    ones end only once no live lease they may hold, no old Bus link (or one within its
+    grace) and no running turn of the machine remain; until then --revoke-old is the cutoff.
     """
   end
 
   defp next(key, _made) do
     """
     It installs the released Runtime and Code and loads their launch agents; running it
-    again changes nothing. Then give the Runtime its configuration through Control:
+    again (with empty answers) changes nothing. Then give the Runtime its configuration
+    through Control:
 
       atlas set #{key} configuration=@policy.json
     """
