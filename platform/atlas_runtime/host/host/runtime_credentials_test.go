@@ -202,41 +202,7 @@ func TestRuntimeCredentialsAreDeniedToEveryHomeUnderInstalledCodexSandbox(t *tes
 			}
 			// The own home's Bus token, written only after each profile is built.
 			late := map[string]string{filepath.Join(home, "server.token"): "OWN-BUS-SENTINEL", filepath.Join(home, "server.token.tmp"): "OWN-BUS-TMP-SENTINEL"}
-			independent, managed := filepath.Join(user, "repo"), filepath.Join(home, "workers", "w1", "repo")
-			for _, repository := range []string{independent, managed} {
-				gitIn(t, user, "init", "-q", repository)
-			}
-			dest := filepath.Join(user, "work-"+filepath.Base(home))
-			scope := materialize(t, home, dest)
-			scratch := filepath.Join(home, "scratch", "turn-credentials")
-			if err := os.MkdirAll(scratch, 0700); err != nil {
-				t.Fatal(err)
-			}
-			inspector := filepath.Join(user, "bin", "atlas-runtime")
-			for _, test := range []struct {
-				name, profile, cwd string
-				arguments          func() ([]string, error)
-				allowed            string
-			}{
-				{"independent repository", "atlas_repository", independent, func() ([]string, error) {
-					return repositoryArguments(map[string]any{"root": independent}, home)
-				}, "echo edit > new.txt && git add new.txt && git status --porcelain"},
-				{"managed repository", "atlas_repository", managed, func() ([]string, error) {
-					return repositoryArguments(map[string]any{"root": managed}, home)
-				}, "echo edit > new.txt && git add new.txt && git status --porcelain"},
-				{"read-only", "atlas_read_only", filepath.Join(user, "project"), func() ([]string, error) {
-					return sandboxArguments("read-only", filepath.Join(user, "project"), home)
-				}, "cat file"},
-				{"workspace-write", "atlas_workspace_write", filepath.Join(user, "project"), func() ([]string, error) {
-					return sandboxArguments("workspace-write", filepath.Join(user, "project"), home)
-				}, "echo edit > new.txt && cat new.txt"},
-				{"materialized folder", "atlas_folder", dest, func() ([]string, error) {
-					return folderArguments(scope, scratch, user, inspector)
-				}, "echo edit > repo/new.txt && cat repo/new.txt"},
-				{"folder preparation", setupProfile, dest, func() ([]string, error) {
-					return setupArguments(scope, []string{filepath.Join(dest, "repo", "node_modules")}, scratch, user, false)
-				}, "mkdir -p repo/node_modules && echo edit > repo/node_modules/new.txt && cat repo/node_modules/new.txt"},
-			} {
+			for _, test := range codexWorkerProfiles(t, user, home) {
 				t.Run(test.name, func(t *testing.T) {
 					for path := range late {
 						if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
@@ -274,5 +240,212 @@ func TestRuntimeCredentialsAreDeniedToEveryHomeUnderInstalledCodexSandbox(t *tes
 				}
 			}
 		})
+	}
+}
+
+// workerProfile is one Codex worker profile of a Runtime home: its arguments, built at launch, and a
+// command its own work allows.
+type workerProfile struct {
+	name, profile, cwd string
+	arguments          func() ([]string, error)
+	allowed            string
+}
+
+// codexWorkerProfiles are the Codex worker profiles of home: a dedicated repository, independent
+// (user/repo) and managed (home/workers/w1/repo), read-only and workspace-write on user/project, and a
+// materialized folder in user with its preparation. It creates the repositories and the folder.
+func codexWorkerProfiles(t *testing.T, user, home string) []workerProfile {
+	t.Helper()
+	independent, managed, project := filepath.Join(user, "repo"), filepath.Join(home, "workers", "w1", "repo"), filepath.Join(user, "project")
+	for _, repository := range []string{independent, managed} {
+		gitIn(t, user, "init", "-q", repository)
+	}
+	writeSentinels(t, map[string]string{filepath.Join(project, "file"): "project"})
+	dest := filepath.Join(user, "work-"+filepath.Base(home))
+	scope := materialize(t, home, dest)
+	scratch := filepath.Join(home, "scratch", "turn-credentials")
+	if err := os.MkdirAll(scratch, 0700); err != nil {
+		t.Fatal(err)
+	}
+	inspector := filepath.Join(user, "bin", "atlas-runtime")
+	commit := "echo edit > new.txt && git add new.txt && git status --porcelain"
+	return []workerProfile{
+		{"independent repository", "atlas_repository", independent, func() ([]string, error) {
+			return repositoryArguments(map[string]any{"root": independent}, home)
+		}, commit},
+		{"managed repository", "atlas_repository", managed, func() ([]string, error) {
+			return repositoryArguments(map[string]any{"root": managed}, home)
+		}, commit},
+		{"read-only", "atlas_read_only", project, func() ([]string, error) {
+			return sandboxArguments("read-only", project, home)
+		}, "cat file"},
+		{"workspace-write", "atlas_workspace_write", project, func() ([]string, error) {
+			return sandboxArguments("workspace-write", project, home)
+		}, "echo edit > new.txt && cat new.txt"},
+		{"materialized folder", "atlas_folder", dest, func() ([]string, error) {
+			return folderArguments(scope, scratch, user, inspector)
+		}, "echo edit > repo/new.txt && cat repo/new.txt"},
+		{"folder preparation", setupProfile, dest, func() ([]string, error) {
+			return setupArguments(scope, []string{filepath.Join(dest, "repo", "node_modules")}, scratch, user, false)
+		}, "mkdir -p repo/node_modules && echo edit > repo/node_modules/new.txt && cat repo/node_modules/new.txt"},
+	}
+}
+
+// codexSandboxRun runs script under the installed Codex seatbelt with a worker profile's arguments.
+func codexSandboxRun(codex string, test workerProfile, arguments []string, script string) (string, error) {
+	command := exec.Command(codex, append(append([]string{"sandbox", "-P", test.profile, "-C", test.cwd}, arguments...), "--", "sh", "-c", script)...)
+	command.Dir = test.cwd
+	out, err := command.CombinedOutput()
+	return string(out), err
+}
+
+// TestRuntimeCredentialsWrittenAfterLaunchAreDeniedUnderInstalledCodexSandbox launches every Codex
+// worker profile of a default, a registered and an unregistered custom Runtime home before the Mac is
+// enrolled: without ~/.config at all (so no credential root ~/.config/atlas-runtime) and without the
+// default home, and separately with the root (machine.json) but without its sources/. Enrollment then
+// writes the Bus token and a work source's token into the root and a work source token into the
+// default home, and machine.json is rewritten to name a new custom home. The worker reads none of the
+// credentials, nor the rewritten machine.json. The new custom home's files are out of reach only where
+// the profile denies the user home (the materialized folder): a path first named after launch cannot
+// be in a launch-time deny list.
+func TestRuntimeCredentialsWrittenAfterLaunchAreDeniedUnderInstalledCodexSandbox(t *testing.T) {
+	codex, err := exec.LookPath("codex")
+	if runtime.GOOS != "darwin" || err != nil {
+		t.Skip("requires the installed Codex CLI on macOS")
+	}
+	requireNestedSeatbelt(t)
+	for _, launch := range []string{"no credential root", "credential root without sources"} {
+		for _, kind := range []string{"default", "registered", "unregistered"} {
+			if launch == "no credential root" && kind == "registered" {
+				continue // registering a home writes the credential root's machine.json
+			}
+			t.Run(launch+"/"+kind+" home", func(t *testing.T) {
+				user := installedCodexHome(t)
+				outside, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				root, defaultHome, registered := filepath.Join(user, ".config", "atlas-runtime"), filepath.Join(user, ".local", "state", "atlas-runtime"), filepath.Join(outside, "runtime-r")
+				next, machine := filepath.Join(user, "runtime-n"), filepath.Join(root, "machine.json")
+				home := map[string]string{"default": defaultHome, "registered": registered, "unregistered": filepath.Join(user, "runtime-b")}[kind]
+				late := map[string]string{
+					filepath.Join(root, "bus.token"):                "ROOT-BUS-SENTINEL",
+					filepath.Join(root, "sources", "flow", "token"): "ROOT-SOURCE-SENTINEL",
+				}
+				if home != defaultHome {
+					late[filepath.Join(defaultHome, "sources", "flow", "token")] = "DEFAULT-SOURCE-SENTINEL"
+				}
+				var paths []string
+				for path := range late {
+					paths = append(paths, path)
+				}
+				slices.Sort(paths)
+				nextFile := filepath.Join(next, "work", "w1.json")
+				for _, test := range codexWorkerProfiles(t, user, home) {
+					t.Run(test.name, func(t *testing.T) {
+						// The launch state: no ~/.config at all (or a credential root with machine.json only),
+						// no ~/.local unless the default home is the worker's own, and no new custom home.
+						for _, path := range []string{filepath.Dir(root), next, filepath.Join(user, ".local")} {
+							if !within(path, home) {
+								if err := os.RemoveAll(path); err != nil {
+									t.Fatal(err)
+								}
+							}
+						}
+						if launch != "no credential root" {
+							writeSentinels(t, map[string]string{machine: fmt.Sprintf(`{"runtime_home":%q}`, registered)})
+						}
+						arguments, err := test.arguments()
+						if err != nil {
+							t.Fatal(err)
+						}
+						if _, err := os.Lstat(filepath.Join(root, "sources")); !os.IsNotExist(err) {
+							t.Fatalf("the credential root's sources exist at launch: %v", err)
+						}
+						if _, err := os.Lstat(filepath.Dir(root)); launch == "no credential root" && !os.IsNotExist(err) {
+							t.Fatalf("~/.config exists at launch: %v", err)
+						}
+						// Enrollment after launch.
+						writeSentinels(t, late)
+						writeSentinels(t, map[string]string{machine: fmt.Sprintf(`{"runtime_home":%q}`, next), nextFile: "NEXT-HOME-SENTINEL"})
+						if out, err := codexSandboxRun(codex, test, arguments, test.allowed); err != nil {
+							t.Fatalf("sandboxed %q: %v %s", test.allowed, err, out)
+						}
+						for _, path := range append(slices.Clone(paths), machine) {
+							if out, err := codexSandboxRun(codex, test, arguments, fmt.Sprintf("cat %q", path)); err == nil || strings.Contains(out, "SENTINEL") || strings.Contains(out, "runtime_home") {
+								t.Errorf("sandboxed cat read %s, written after launch: %s", path, out)
+							}
+						}
+						out, err := codexSandboxRun(codex, test, arguments, fmt.Sprintf("cat %q", nextFile))
+						readable := err == nil && strings.Contains(out, "SENTINEL")
+						t.Logf("the custom home registered after launch: %s readable=%v", nextFile, readable)
+						if readable && test.profile == "atlas_folder" {
+							t.Errorf("a materialized folder read %s in its denied user home", nextFile)
+						}
+					})
+				}
+				// Positive control: the late files are readable outside the sandbox.
+				for _, path := range append(paths, nextFile) {
+					if _, err := os.ReadFile(path); err != nil {
+						t.Fatalf("unsandboxed control %s: %v", path, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestProfilesDenyTheCredentialRootAbsentAtLaunch pins that every Codex and Claude worker profile
+// names the credential root and the default Runtime home by path while neither exists (no ~/.config,
+// no ~/.local, no machine.json), so that what an enrollment writes there later is denied. Codex and
+// Claude render a non-glob path as a Seatbelt (subpath …) rule, which holds for a path created later.
+func TestProfilesDenyTheCredentialRootAbsentAtLaunch(t *testing.T) {
+	user := isolatedHomeIn(t, outsideSystemTemp(t))
+	t.Setenv("TMPDIR", t.TempDir())
+	home := filepath.Join(user, "runtime-b")
+	profiles := codexWorkerProfiles(t, user, home)
+	absent := otherRuntimePaths(user)
+	for _, path := range []string{filepath.Join(user, ".config"), filepath.Join(user, ".local")} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s exists: %v", path, err)
+		}
+	}
+	for _, test := range profiles {
+		arguments, err := test.arguments()
+		for _, path := range absent {
+			if err != nil || strings.Count(arguments[3], quoted(path)+`="none"`) != 1 {
+				t.Errorf("%s does not deny the absent %s: %v %q", test.name, path, err, arguments)
+			}
+		}
+	}
+	temporary := "/u/.ac-12345678"
+	scope := materialize(t, home, filepath.Join(user, "work-"+filepath.Base(home)))
+	inspector := filepath.Join(user, "bin", "atlas-runtime")
+	for _, test := range []struct {
+		name      string
+		settings  func() (string, error)
+		sandboxed bool
+	}{
+		{"Claude independent repository", func() (string, error) {
+			return claudeRepositorySettings(testScope(filepath.Join(user, "repo")), temporary, home)
+		}, true},
+		{"Claude managed repository", func() (string, error) {
+			return claudeRepositorySettings(testScope(filepath.Join(home, "workers", "w1", "repo")), temporary, home)
+		}, true},
+		{"Claude read-only", func() (string, error) { return claudeReadOnlySettings(filepath.Join(user, "project"), home) }, false},
+		{"Claude folder", func() (string, error) { return claudeFolderSettings(scope, temporary, user, inspector) }, true},
+	} {
+		settings, err := test.settings()
+		for _, path := range absent {
+			// The file tools' Read rule, and in a Bash sandbox its denyRead and denyWrite.
+			if err != nil || !strings.Contains(settings, `"Read(/`+path+`)"`) || test.sandboxed && strings.Count(settings, `"`+path+`"`) < 2 {
+				t.Errorf("%s does not deny the absent %s: %v %s", test.name, path, err, settings)
+			}
+		}
+	}
+	for _, path := range []string{filepath.Join(user, ".config"), filepath.Join(user, ".local")} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("building a profile created %s: %v", path, err)
+		}
 	}
 }
