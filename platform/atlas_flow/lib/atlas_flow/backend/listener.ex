@@ -124,27 +124,32 @@ defmodule AtlasFlow.Backend.Listener do
     conn = AtlasBodyLimit.guard(conn)
 
     with {:ok, token} <- bearer(conn),
-         {:ok, client} <- lookup(credentials, state[:registered], token) do
+         {:ok, client, standing} <- lookup(credentials, state[:registered], token) do
       conn
       |> Plug.Conn.assign(:client, client)
+      |> Plug.Conn.assign(:standing, standing)
       |> Router.call(router)
     else
       _ -> Router.error(conn, :unauthenticated)
     end
   end
 
+  # `{:ok, client, :current | :previous}`: the core secret's credentials are current.
   defp lookup(credentials, registered, token) do
     case Credentials.lookup(credentials, token) do
       :unauthenticated when is_atom(registered) and registered != nil ->
-        registered |> Registered.lookup(token) |> unless_secret(credentials)
+        registered |> Registered.standing(token) |> unless_secret(credentials)
 
-      found ->
-        found
+      {:ok, client} ->
+        {:ok, client, :current}
+
+      other ->
+        other
     end
   end
 
   # A registration for a Runtime id the secret names is never taken: the secret wins.
-  defp unless_secret({:ok, {runtime, _holder}} = found, credentials),
+  defp unless_secret({:ok, {runtime, _holder}, _standing} = found, credentials),
     do: if(Map.has_key?(credentials, runtime), do: :unauthenticated, else: found)
 
   defp unless_secret(other, _credentials), do: other

@@ -170,10 +170,31 @@ defmodule AtlasFlow.WorkSource.Registered do
   """
   @spec lookup(atom(), term()) :: {:ok, Credentials.client()} | :unauthenticated
   def lookup(name \\ __MODULE__, token) do
+    case standing(name, token) do
+      {:ok, client, _standing} -> {:ok, client}
+      :unauthenticated -> :unauthenticated
+    end
+  end
+
+  @doc """
+  As `lookup/2`, with which of the machinery's credentials `token` is: `:current`, or
+  `:previous` (replaced, not yet retired), which may settle what its Runtime holds but is
+  granted no new work (`AtlasFlow.Dispatch`).
+  """
+  @spec standing(atom(), String.t()) ::
+          {:ok, {String.t(), String.t()}, :current | :previous} | :unauthenticated
+  def standing(name \\ __MODULE__, token) do
     credentials = credentials(name)
 
-    with :unauthenticated <- Credentials.lookup(credentials, token) do
-      name |> previous_credentials(credentials) |> Credentials.lookup(token)
+    case Credentials.lookup(credentials, token) do
+      {:ok, client} ->
+        {:ok, client, :current}
+
+      :unauthenticated ->
+        case name |> previous_credentials(credentials) |> Credentials.lookup(token) do
+          {:ok, client} -> {:ok, client, :previous}
+          other -> other
+        end
     end
   end
 

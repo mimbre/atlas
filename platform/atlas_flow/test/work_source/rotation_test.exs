@@ -154,6 +154,22 @@ defmodule AtlasFlow.WorkSource.RotationTest do
     assert_old_refused(ctx)
   end
 
+  test "during the overlap A settles what it holds but is granted no new work; B is", ctx do
+    held = granted(ctx, @old, "B-1")
+    rotate(ctx)
+
+    # Work is ready and A offers a slot: nothing for it, and its poll is not held open for it.
+    L.supervised_task("B-2", "ada")
+    Dispatch.resync()
+    assert {200, %{"leases" => [], "lease_lost" => []}} = poll(ctx, @old, [held], @slot)
+
+    # B, offering the same slot, is granted it.
+    assert {200, %{"leases" => [%{"lease_id" => _}]}} = poll(ctx, @new, [], @slot)
+
+    # A's own lease still settles with A.
+    end_lease(ctx, @old, held)
+  end
+
   test "retiring (or revoking) the previous digests refuses A at once, live lease or not",
        ctx do
     lease = granted(ctx, @old, "B-1")

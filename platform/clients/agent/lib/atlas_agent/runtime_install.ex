@@ -36,8 +36,8 @@ defmodule AtlasAgent.RuntimeInstall do
   The ones they replace stay admitted (`previous_credential_sha256`,
   `previous_bus_credential_sha256`), by Flow, Code and the Bus, next to the new ones, until
   their supervisor retires them: nothing ends them by time or use. So the running Runtime
-  renews, uploads and reports what it holds with them until it restarts on the new ones.
-  Once it runs on the new ones (`atlas get <machine>` shows the runtime_incarnation that
+  renews, uploads and reports what it holds with them until it restarts on the new ones;
+  Flow grants it no new work on them. Once it runs on the new ones (`atlas get <machine>` shows the runtime_incarnation that
   `atlas-runtime service status` shows, and that status shows no work held from before the
   restart), `--retire-old` clears them (it takes only `--machine`, and is refused when
   there are none). While old ones are kept, another `--new-credential` is refused: they are
@@ -478,7 +478,7 @@ defmodule AtlasAgent.RuntimeInstall do
     """
     #{replaced(made)}The old credentials stay valid, next to the new ones, until you retire them (or revoke
     them): nothing ends them on its own. Meanwhile the running Runtime renews, uploads and
-    reports what it holds with them.
+    reports what it holds with them, and is granted no new work.
 
     1. On that Mac, run the command above with the build it runs, pasting these tokens at
        its prompts.

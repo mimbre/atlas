@@ -376,6 +376,8 @@ defmodule AtlasFlow.Dispatch do
          holdings when is_list(holdings) <- input["holdings"],
          true <- Enum.all?(holdings, &is_binary((&1 || %{})["lease_id"])) do
       held = Enum.map(holdings, &{&1["lease_id"], &1["capability"]})
+      # A replaced credential not yet retired settles what it holds, and is offered nothing.
+      offer = if input["previous_credential"] == true, do: %{}, else: offer
       {:ok, offer, held, input["capabilities"] in [true, "true"]}
     else
       _ -> :error
