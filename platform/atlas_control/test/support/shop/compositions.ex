@@ -442,6 +442,13 @@ defmodule Shop.PutIn do
     concepts: [Shop.PutInWidget, Shop.Part, Shop.Tag, Shop.Member, Shop.Links]
 end
 
+defmodule Shop.Guarded do
+  @moduledoc "A widget's change is made over the stamp a connector set (`Shop.GuardedWidget`)."
+  use Shop.Composition,
+    name: "shop-guarded",
+    concepts: [Shop.GuardedWidget, Shop.Part, Shop.Tag, Shop.Member, Shop.Links]
+end
+
 defmodule Shop.Supervised do
   @moduledoc """
   Members supervise the work on widgets (`Shop.Supervision`): the two supervision screens

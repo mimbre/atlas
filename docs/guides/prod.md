@@ -27,8 +27,22 @@ The owned daemon uses userspace networking, a dedicated persisted node directory
 `ATLAS_CONTROL_TS_STATE_DIR` and `ATLAS_CONTROL_TS_SOCKET_DIR` override these paths.
 `ATLAS_CONTROL_TLS_PORT` defaults to 443. Startup reads the same `ATLAS_ENV_FILE`
 (or `$ATLAS_ROOT/products/software_factory/environments/$ATLAS_ENV.json`) as the core and forwards only its configured
-Control port, after checking that localhost can reach it. The existing Fly Control
-listener/private path stays intact; Bus and Runtime are unchanged.
+Control port, after checking that localhost can reach it, and, when the settings give them,
+Flow's work source port, Code's Git port and the Bus link's port (`bus_link.port`), each
+TLS-terminated the same way. The existing Fly Control listener/private path stays intact,
+and so does the Bus's Fly private path (`fly proxy` to `bus_link.port`).
+
+The Bus route (IS-Atlas-116) lets a Mac installed through Control link over the tailnet
+with its registered Bus token, which its link client sends only over TLS, verified against
+this node's certificate name. It is served only with `ATLAS_CONTROL_TAILSCALE_BUS=1`, which
+no environment sets: turning Control's ingress on never opens the Bus with it, and enabling
+it is its own operator permission and exposure review (the tailnet grant is broad). Observed
+read-only on 2026-12-01: the core's userspace `tailscaled` hands a tailnet connection to a
+port Serve does not own to the core's own listener, so the link server (7594) and the plain
+Control port (7591) answer in the clear on the tailnet today; a link client never sends a
+token there (TLS, or its own loopback only). With the route enabled, Serve owning 7594 is
+expected to replace the plain answer with TLS; verify then (a plain connect to 7594 gets no
+`{"op":"refused"}` line).
 
 The supervised foreground command is
 `tailscale serve --tls-terminated-tcp=<port> tcp://localhost:<control-port>`
@@ -424,15 +438,17 @@ dedicated Mac, launchd starts it at login with its Bus link and the tunnel to Fl
 Its only link to the core is the optional `server.json` in its Runtime home, read once when
 the service starts (`AtlasRuntime.Integrations.AtlasServer.Lifecycle`). Without that file
 nothing connects and the service runs purely locally. With it, the file must contain exactly
-these keys, or the service refuses to start:
+these keys (`tls` and `ca_file` optional), or the service refuses to start:
 
 | Key | Meaning |
 | --- | --- |
 | `environment` | `test` or `prod` |
 | `host`, `port` | The core's Bus listener this service connects to. It never retargets on its own, for example from the Mac to Fly |
 | `machine` | This service's own dedicated machine name, never one another Bus client uses |
-| `token_file` | A regular file inside the Runtime home, owned by the home's owner, mode `0600` or stricter, no symbolic link, at most 4 KiB, holding this machine's Bus token |
+| `token_file` | The absolute path of a regular file in the credential root `~/.config/atlas-runtime` (`bus.token`, as the install writes it); on a Mac installed before and not yet migrated, also `server.token` in its default or registered Runtime home. Owned by its folder's owner, mode `0600` or stricter, no symbolic link, at most 4 KiB, holding this machine's Bus token |
 | `workers` | Nonempty list of distinct local worker IDs whose turns are reported. Each must be a Server agent. Other workers run without any Facts write |
+| `tls` | Optional, `true`: connect over TLS, the core verified by the system's CAs and `host`'s name before the token is sent (the tailnet route). Without it, `host` must be this machine's loopback (a Fly proxy) |
+| `ca_file` | Optional, with `tls`: a PEM file in the Runtime home with the CAs to verify the core by, instead of the system's (a private CA) |
 
 The token is read only from `token_file` and passed only to the Bus link. It never reaches
 native agents, status, history or log messages, and the repository never stores it. Keep

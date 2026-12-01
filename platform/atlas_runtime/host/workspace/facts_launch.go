@@ -30,7 +30,8 @@ import (
 //	 "home_names": ["<home entry>", ...],    // lstat'd in every reported home
 //	 "paths": ["<path>", ...],               // resolved as resolvePath does (host/host/claude.go)
 //	 "root": "<path>",                       // optional: every ancestor directory of root is listed
-//	 "markers": [{"home": "<home>", "root": "<folder>"}, ...]}
+//	 "markers": [{"home": "<home>", "root": "<folder>"}, ...],
+//	 "machine": "<name relative to the user home>"} // optional: the install's machine.json, as written
 //
 // The resolution helpers below repeat host/host's resolvePath, pythonAbsolute, homeDirectory,
 // temporaryDirectory and deniedRuntimeHome (without its unsetenv) mechanically; package host
@@ -49,6 +50,7 @@ type launchInput struct {
 		Home string `json:"home"`
 		Root string `json:"root"`
 	} `json:"markers"`
+	Machine string `json:"machine"`
 }
 
 // launchEnvironment are the variables whose raw value the decision reads.
@@ -213,6 +215,15 @@ func launchFacts(args []string, stdin io.Reader) (any, error) {
 	}
 	facts["markers"] = markers
 
+	// The install's machine.json below the resolved user home, as written.
+	if input.Machine != "" {
+		if resolvedUser == "" {
+			facts["machine"] = map[string]any{"error": "user home unavailable"}
+		} else {
+			facts["machine"] = machineFact(filepath.Join(resolvedUser, input.Machine))
+		}
+	}
+
 	// The codex executable on PATH, as exec.LookPath reports it.
 	codex := map[string]any{}
 	if found, err := exec.LookPath("codex"); err == nil {
@@ -274,6 +285,31 @@ func codeJSONFact(home string) any {
 		resolved := map[string]any{}
 		resolvedFact(resolved, config.TokenFile)
 		fact["token"] = resolved
+	}
+	return fact
+}
+
+// machineFact is the install's machine.json as written: absent, its runtime_home string, a decode
+// failure (as registeredRuntimeHome decodes it, host/host/codex.go) or a read error; plus the
+// runtime_home resolved when it is absolute.
+func machineFact(path string) any {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "absent"
+	} else if err != nil {
+		return map[string]any{"read_error": err.Error()}
+	}
+	var machine struct {
+		RuntimeHome string `json:"runtime_home"`
+	}
+	if json.Unmarshal(data, &machine) != nil {
+		return map[string]any{"error": "decode"}
+	}
+	fact := map[string]any{"runtime_home": machine.RuntimeHome}
+	if filepath.IsAbs(machine.RuntimeHome) {
+		resolved := map[string]any{}
+		resolvedFact(resolved, machine.RuntimeHome)
+		fact["home"] = resolved
 	}
 	return fact
 }

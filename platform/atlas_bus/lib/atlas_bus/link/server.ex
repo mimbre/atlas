@@ -1,7 +1,22 @@
 defmodule AtlasBus.Link.Server do
-  @moduledoc "The private, opt-in Bus listener. Tokens are bound to machine names."
+  @moduledoc """
+  The private, opt-in Bus listener. Tokens are bound to machine names.
+
+  A hello is admitted by the token its machine has in `tokens` (the core secret), or, for
+  a machine `tokens` does not name, by a token whose sha256 is the one `registered`
+  answers for that machine: `{module, function}` (or a 0-arity function) giving
+  `%{machine => [raw sha256]}` (its current digest and, after a new credential, the one it
+  replaced until its supervisor retires or revokes it), read at each hello (IS-Atlas-116: a Runtime installed
+  through Control, its digest registered on its machinery). `tokens` wins: a machine it
+  names is never admitted by a registered token. A link admitted by a registered token is
+  checked again every `recheck_ms` (5 s): once its machine's digest is another, gone, or
+  `registered` answers none (stale, or not running), it is told `revoked` and closed, so
+  a cleared or replaced registration ends it within its source's refresh and this check.
+  """
   use GenServer
   alias AtlasBus.Link
+
+  @recheck_ms 5_000
 
   def start_link(settings), do: GenServer.start_link(__MODULE__, settings, name: __MODULE__)
   def port, do: GenServer.call(__MODULE__, :port)
@@ -82,10 +97,11 @@ defmodule AtlasBus.Link.Server do
              JSON.decode(line),
            true <- env == AtlasBus.environment(),
            true <- is_binary(machine) and Regex.match?(~r/^[a-zA-Z0-9_.-]+$/, machine),
-           true <- Link.same_token?(token, (settings["tokens"] || %{})[machine]) do
+           {:ok, check} <- admitted(settings, machine, token) do
         :ok = :gen_tcp.send(socket, Link.encode("welcome", %{}))
         :inet.setopts(socket, active: :once)
-        loop(socket, machine, %{})
+        recheck(check)
+        loop(socket, machine, %{}, check)
       else
         _ -> :gen_tcp.send(socket, Link.encode("refused", %{"reason" => "hello refused"}))
       end
@@ -94,15 +110,82 @@ defmodule AtlasBus.Link.Server do
     end
   end
 
-  defp loop(socket, machine, endpoints) do
+  # The core secret's token for a machine it names; else the registered digest's. A link
+  # admitted by a registered digest carries what to check again (`recheck/1`).
+  defp admitted(settings, machine, token) do
+    tokens = settings["tokens"] || %{}
+
+    cond do
+      Map.has_key?(tokens, machine) ->
+        if Link.same_token?(token, tokens[machine]), do: {:ok, nil}, else: :refused
+
+      is_binary(token) and token != "" ->
+        digest = :crypto.hash(:sha256, token)
+
+        if registered?(registered(settings)[machine], digest),
+          do: {:ok, {settings, digest}},
+          else: :refused
+
+      true ->
+        :refused
+    end
+  end
+
+  defp registered(settings) do
+    digests =
+      case settings["registered"] do
+        {module, function} -> apply(module, function, [])
+        function when is_function(function, 0) -> function.()
+        _ -> %{}
+      end
+
+    if is_map(digests), do: digests, else: %{}
+  rescue
+    _ -> %{}
+  catch
+    _, _ -> %{}
+  end
+
+  # Whether `digest` is one of the machine's registered digests (its current one, and during
+  # an overlap the one it replaced).
+  defp registered?(digests, digest) when is_list(digests),
+    do:
+      Enum.any?(
+        digests,
+        &(is_binary(&1) and byte_size(&1) == 32 and :crypto.hash_equals(&1, digest))
+      )
+
+  defp registered?(_digests, _digest), do: false
+
+  defp recheck(nil), do: :ok
+
+  defp recheck({settings, _digest}),
+    do: Process.send_after(self(), :recheck, settings["recheck_ms"] || @recheck_ms)
+
+  # Still this machine's registered digest, and still not one the core secret names.
+  defp still?({settings, digest}, machine),
+    do:
+      not Map.has_key?(settings["tokens"] || %{}, machine) and
+        registered?(registered(settings)[machine], digest)
+
+  defp loop(socket, machine, endpoints, check) do
     receive do
+      :recheck ->
+        if still?(check, machine) do
+          recheck(check)
+          loop(socket, machine, endpoints, check)
+        else
+          :gen_tcp.send(socket, Link.encode("refused", %{"reason" => "revoked"}))
+          stop(endpoints)
+        end
+
       {:tcp, ^socket, line} ->
         case JSON.decode(line) do
           {:ok, %{} = frame} ->
             case frame(socket, machine, endpoints, frame) do
               {:ok, next} ->
                 :inet.setopts(socket, active: :once)
-                loop(socket, machine, next)
+                loop(socket, machine, next, check)
 
               :close ->
                 stop(endpoints)
@@ -124,7 +207,7 @@ defmodule AtlasBus.Link.Server do
           )
         end
 
-        loop(socket, machine, endpoints)
+        loop(socket, machine, endpoints, check)
 
       {:tcp_closed, ^socket} ->
         stop(endpoints)

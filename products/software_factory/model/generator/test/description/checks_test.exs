@@ -523,6 +523,14 @@ defmodule RelaDSL.Description.ChecksTest do
     end
   end
 
+  test "a field's guard is true or absent" do
+    assert checked(concept(entity: "field :stamp, :string, set_by: [:flow], guard: true")) == []
+    assert checked(concept(entity: "field :stamp, :string, guard: true")) == []
+
+    assert checked(concept(entity: "field :stamp, :string, guard: :yes")) ==
+             [{:guard, ["thing", "stamp"]}]
+  end
+
   test "a composition refuses at the file and line that wrote the mistake" do
     source = """
     defmodule RelaDSL.ChecksTest.Refused.Thing do

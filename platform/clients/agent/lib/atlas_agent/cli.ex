@@ -19,6 +19,11 @@ defmodule AtlasAgent.CLI do
                                                            form, submitted; prints the page
                                                            after (--help: its page, unsubmitted)
       atlas plan --on <key or path> <request ...>          what the agent proposes; writes nothing
+      atlas runtime install --machine <name> ...          as yourself: make your machinery, and
+                                                           print the command that installs its
+                                                           Runtime on a Mac (AtlasAgent.RuntimeInstall)
+      atlas runtime install --machine <name> --retire-old  retire its old credentials, once
+                                                           its Runtime runs on the new ones
 
   Every command takes --json: it then prints one JSON value on stdout, the item, the
   list, or `{"refused": [reasons]}` / `{"error": text}`; `actions` the actions and `do` the
@@ -65,10 +70,12 @@ defmodule AtlasAgent.CLI do
   end
 
   # The page commands act as the TUI does: as its user, for whom this machine runs them,
-  # unless ATLAS_AS names the agent that runs them (agents always do). The other commands
-  # are an agent's.
+  # unless ATLAS_AS names the agent that runs them (agents always do). `runtime install` is
+  # that user's own (it refuses ATLAS_AS): only the supervisor registers their Runtime's
+  # credential. The other commands are an agent's.
   defp client_for({:actions, _at}), do: page_client()
   defp client_for({:do, _at, _name, _values, _submit?}), do: page_client()
+  defp client_for({:runtime_install, _options}), do: "tui"
   defp client_for(_command), do: "agent"
 
   defp page_client, do: if(System.get_env("ATLAS_AS") in [nil, ""], do: "tui", else: "agent")
@@ -83,6 +90,11 @@ defmodule AtlasAgent.CLI do
       {:ok, options} -> {:ok, {:runtime_discovery, options["machine"]}}
       {:invalid, why} -> {:error, why}
     end
+  end
+
+  defp parse(["runtime", "install" | args]) do
+    with {:ok, options} <- AtlasAgent.RuntimeInstall.options(args),
+         do: {:ok, {:runtime_install, options}}
   end
 
   defp parse(["facts", kind]), do: {:ok, {:facts, kind, nil}}
@@ -157,6 +169,9 @@ defmodule AtlasAgent.CLI do
   # A write answers with the item as it is now stored.
   defp run({:runtime_discovery, machine}, client),
     do: AtlasAgent.RuntimeDiscovery.read(client, machine)
+
+  defp run({:runtime_install, options}, client),
+    do: AtlasAgent.RuntimeInstall.run(options, client)
 
   # Links go through each association's own form once the fact is there; when one is
   # refused, the fact stays made and the refusal names its key, so it can be linked again.
@@ -266,6 +281,13 @@ defmodule AtlasAgent.CLI do
         )
 
     code
+  end
+
+  defp show({:runtime_install, made}, true), do: json(made, 0)
+
+  defp show({:runtime_install, made}, false) do
+    IO.puts(AtlasAgent.RuntimeInstall.text(made))
+    0
   end
 
   defp show({:turn, context}, true), do: json(context, 0)

@@ -35,7 +35,8 @@
     "bases",
     "update.json",
     "update.lock",
-    "update.log"
+    "update.log",
+    "server.token"
   ],
   "atomic_temps": [
     "code.json.tmp",
@@ -48,7 +49,8 @@
     "clients.json.tmp",
     "update.json.tmp",
     "update.lock.tmp",
-    "update.log.tmp"
+    "update.log.tmp",
+    "server.token.tmp"
   ],
   "chain": [
     "workers"

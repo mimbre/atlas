@@ -1,6 +1,5 @@
 # frozen_string_literal: true
 
-require 'digest'
 require 'open3'
 
 ENV['MIX_ENV'] = 'dev'
@@ -8,8 +7,6 @@ $stdout.sync = true
 
 root = File.expand_path('../../..', __dir__)
 tool = __dir__
-cache = File.join(ENV.fetch('XDG_CACHE_HOME', File.join(Dir.home, '.cache')), 'atlas', 'dialyzer',
-                  Digest::SHA256.hexdigest(File.realpath(root)))
 Dir.chdir(root) do
   files, status = Open3.capture2('git', 'ls-files', '-z', '--', 'mix.exs', '**/mix.exs')
   abort 'dialyzer: cannot list Mix projects' unless status.success?
@@ -30,10 +27,12 @@ Dir.chdir(root) do
   end
   version, status = Open3.capture2e('elixir', '-e', <<~ELIXIR)
     release = Path.join([List.to_string(:code.root_dir()), "releases", System.otp_release(), "OTP_VERSION"])
-    IO.write(Enum.join([System.version(), System.build_info().otp_release, String.trim(File.read!(release))], " "))
+    IO.write(Enum.join([System.version(), String.trim(File.read!(release))], " "))
   ELIXIR
-  unless status.success? && version == '1.18.6 27 27.3.4.20'
-    abort "dialyzer: requires Elixir 1.18.6 compiled with OTP 27 and OTP 27.3.4.20; got #{version.strip}"
+  pins = File.readlines('.tool-versions').map(&:split).to_h
+  expected = "#{pins.fetch('elixir').split('-otp-').first} #{pins.fetch('erlang')}"
+  unless status.success? && version == expected
+    abort "dialyzer: requires Elixir and OTP #{expected} from .tool-versions; got #{version.strip}"
   end
 
 
@@ -42,10 +41,9 @@ Dir.chdir(root) do
     system(*command, chdir: dir)
   end
 
-  ENV['MIX_BUILD_PATH'] = File.join(cache, 'tool')
   abort 'dialyzer: tool dependencies failed' unless run('mix', 'deps.get', '--check-locked', dir: tool) &&
                                                    run('mix', 'compile', dir: tool)
-  paths = Dir.glob(File.join(ENV.fetch('MIX_BUILD_PATH'), 'lib', '*', 'ebin'))
+  paths = Dir.glob(File.join(tool, '_build', 'dev', 'lib', '*', 'ebin'))
   abort 'dialyzer: tool build has no BEAM paths' if paths.empty?
 
   # Compile without loading runtime.exs, then restore the paths Mix prunes.
@@ -63,12 +61,11 @@ Dir.chdir(root) do
     compile_deps = Mix.Dep.cached() |> Enum.map(& &1.app) |> Kernel.--(children)
     config = config |> Keyword.put(:no_umbrella, true) |> Keyword.update(:plt_add_apps, [:mix | compile_deps], &Enum.uniq([:mix | compile_deps ++ &1]))
     Mix.ProjectStack.merge_config(dialyzer: config)
-    Mix.Task.run("dialyzer", ["--force-check"])
+    Mix.Task.run("dialyzer", ["--force-check", "--list-unused-filters"])
   ELIXIR
 
   failed = []
   projects.each do |project|
-    ENV['MIX_BUILD_PATH'] = File.join(cache, project)
     abort "dialyzer: dependency setup failed for #{project}" unless run('mix', 'deps.get', '--check-locked', dir: project)
     next if run('elixir', '-e', invoke, '--', *paths, dir: project)
 

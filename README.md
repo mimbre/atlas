@@ -98,24 +98,16 @@ It analyzes tracked Mix projects in the dev environment, with the platform apps
 analyzed together in the software factory umbrella. The dependency-only Credo tool is
 skipped while it has no application source. Dialyxir and its dependencies are
 locked separately under `platform/ops/dialyzer`; project dependencies must be available
-from Hex (or its offline cache). The checker requires Erlang/OTP **27.3.4.20** with its
-Dialyzer application and Elixir **1.18.6 compiled for OTP 27** on `PATH`. It analyzes OTP
-27, not the repository's production/CI OTP 28: the pinned OTP 28 Dialyzer reports
-recursive `MapSet` opaque-type false positives
-([upstream issue](https://github.com/elixir-lang/elixir/issues/15673)). This is not a
-substitute for testing on OTP 28. Install Hex into a separate writable `MIX_HOME` using
-that toolchain before using the checker; keep the normal toolchain for `bin/generate`,
-Runtime and `bin/check`.
+from Hex (or its offline cache). Install the Erlang/OTP and Elixir versions in
+`.tool-versions`, including Erlang's Dialyzer application, and provide writable Mix home
+and project build directories. Dialyxir keeps core PLTs in Mix home and per-project PLTs
+in the build directories; the first run takes longer. Pass tracked Mix project paths after
+`check.rb` to analyze only those projects.
 
-The checker keeps separate per-worktree, per-project OTP 27 builds and PLTs under
-`${XDG_CACHE_HOME:-~/.cache}/atlas/dialyzer`, and core PLTs in its `MIX_HOME`. The first
-run can take substantially longer. Pass one or more tracked Mix project paths after
-`check.rb` to analyze only those projects. Findings and missing prerequisites fail the
-check; this does not change Runtime's `bin/check` or install a Git hook.
-
-The full check currently fails: the TUI calls OTP 28-only terminal APIs, and the e2e
-watchdog deliberately halts the VM. These findings are not suppressed; the checker is
-not ready to be enabled as a push gate.
+The per-project `.dialyzer_ignore.exs` files record only specific recursive `MapSet`
+opaque-type false positives ([upstream issue](https://github.com/elixir-lang/elixir/issues/15673)).
+Unlisted findings and unused ignore entries fail the check. This does not change Runtime's
+`bin/check` or install a Git hook.
 
 ### Shared Control fixtures
 
@@ -157,6 +149,13 @@ combinations or recursively vary every ancestor and descendant together.
 The schema does not declare enum domains, action-key grammars, routable targets or other
 cross-field semantics, so these are structural specimens, not operational pages or
 real-server checks.
+
+The real Console also offers **Blocks** (`g b`) as a separate browse tab. Its
+`/_blocks` page links the required-only and all-present structural specimens from
+the current BFF schema. Example destinations and keys are made safe for navigation;
+submissions are refused while viewing the gallery. These examples illustrate shape,
+not product semantics. `console_action` is protocol metadata rather than a visual
+block and is represented by the real Console projection instead of a sample card.
 
 The separate operational replay path below uses synthetic facts through the real product
 model and BFF, with a local in-process Bus and test FakeStore. It writes native pages and

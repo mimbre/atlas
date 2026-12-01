@@ -67,7 +67,12 @@ defmodule Model.SentBackRunsTest do
     )
 
     start_supervised!(
-      {Delivery, model: Model.AtlasEyra, actors: @actors, clock: clock, engine: self()}
+      {Delivery,
+       model: Model.AtlasEyra,
+       actors: @actors,
+       clock: clock,
+       engine: self(),
+       settle: FakeCode.settler(code)}
     )
 
     %{runner: runner, clock: clock, code: code}
@@ -272,6 +277,7 @@ defmodule Model.SentBackRunsTest do
     assert %{"key" => ^second} = again["pending"]["task"]
     instructions = again["pending"]["task"]["work"]["instructions"]
     assert instructions =~ "## description\n\n#{description}"
+    refute instructions =~ "## description\n\n#{scene["values"]["description"]}"
     assert instructions =~ "## questions\n\n#{questions}"
     assert instructions =~ "## answers\n\n#{answers}"
 
@@ -356,6 +362,13 @@ defmodule Model.SentBackRunsTest do
     assert again["supervised_by"] == "ada"
     assert %{"key" => ^second} = again["pending"]["task"]
     instructions = again["pending"]["task"]["work"]["instructions"]
+
+    assert instructions =~
+             "UI implementation may instead be its own independently reviewable issue"
+
+    assert instructions =~ "do not make unrelated bugs its prerequisites"
+    assert instructions =~ "describing UI work does not automatically route it to a specialist"
+    assert instructions =~ "ask the producer in questions.md rather than guessing"
     assert instructions =~ "## description\n\n#{description}"
     assert instructions =~ "## questions\n\n#{questions}"
     assert instructions =~ "## answers\n\n#{answers}"
@@ -531,12 +544,13 @@ defmodule Model.SentBackRunsTest do
   # The task's lease worked to its end, its result commit holding its proposal (or the
   # files given).
   defp work(c, _p, task, files) when is_map(files) do
-    {lease, _work} = lease!()
+    {lease, work} = lease!()
+    assert work.work_key == task
 
     FakeCode.put(
       c.code,
       @repository,
-      "refs/atlas/results/" <> task,
+      work.input.result_ref,
       "rev_#{task}",
       Map.put(files, "README.md", "# Atlas\n")
     )

@@ -13,7 +13,8 @@ A profile names expertise, not authority. The assignment supplies the goal, non-
 ## Required skills
 
 - This skill, in the mode the assignment names. The assignment may name further skills; correctness review is part of review mode below.
-- Read the assigned design or findings, the code around the change and its existing tests. Follow the surrounding code's naming, idiom and comment density.
+- Read the assigned design or findings, the code around the change and its existing tests. Follow the surrounding code's idiom and comment density.
+- When creating or moving Elixir files, follow [ADR 0007](../../docs/adr/0007-elixir-file-naming.md); do not rename unrelated files solely to apply it.
 - Inspect the folder only with `"$ATLAS_RUNTIME_EXECUTABLE" snapshot status|diff --dest DEST [--path atlas]`. No Git, `gh`, Code APIs, credentials, publication or integration. Route questions through the orchestrator.
 
 ## Author mode

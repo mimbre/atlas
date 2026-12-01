@@ -155,6 +155,54 @@ defmodule AtlasCode.EffectsTest do
     assert %{"status" => "refused", "reason" => "unknown_result"} = call(s, "submit", unknown)
   end
 
+  test "a lease's own result (refs/atlas/attempts/<task>/<n>-<random>) is published on its task's branch (IS-Atlas-116)",
+       c do
+    result = FakeGitHub.sha("second attempt")
+    random = "Q2xBc3NpY0VsaXhpclJhbg"
+    ref = "refs/atlas/attempts/TK-JB-1-3/2-" <> random
+
+    results = fn
+      "github.com/o/r", ^ref -> {:ok, %{"dir" => "/cache.git", "commit" => result}}
+      _, _ -> :error
+    end
+
+    s =
+      Effects.new(
+        dir: c.dir,
+        github: {FakeGitHub, FakeGitHub.config(c.gh)},
+        repositories: ["o/r"],
+        results: results
+      )
+
+    publish = fn id, ref ->
+      request(nil, %{
+        "id" => String.duplicate(id, 64),
+        "name" => "publish",
+        "subject" => "JB-1",
+        "operation" => "publish",
+        "fingerprint_definition" => %{"fields" => ["title"], "relations" => []},
+        "payload" => %{"title" => "Fix the README"},
+        "input" => %{"repository" => "github.com/o/r", "base" => "main", "result" => ref}
+      })
+      |> Map.drop(["target", "approved"])
+    end
+
+    assert %{"status" => "done", "outputs" => %{"head" => ^result}} =
+             call(s, "submit", publish.("d", ref))
+
+    assert [{:push, "atlas/TK-JB-1-3", ^result}, {:create_pull, _}] = FakeGitHub.writes(c.gh)
+
+    for {bad, id} <- [
+          {"refs/atlas/attempts/TK-JB-1-3", "e"},
+          {"refs/atlas/attempts/TK-JB-1-3/2", "f"},
+          {"refs/atlas/attempts/TK-JB-1-3/0-" <> random, "a"},
+          {"refs/atlas/attempts/TK-JB-1-3/2-short", "b"}
+        ] do
+      assert %{"status" => "refused", "reason" => "invalid_result"} =
+               call(s, "submit", publish.(id, bad))
+    end
+  end
+
   test "a result published without a review says that no review was made", c do
     # Its review ended without a result; its supervisor published the author's result.
     result = FakeGitHub.sha("unreviewed")

@@ -2,7 +2,7 @@ defmodule AtlasFlow.Backend.Router do
   @moduledoc """
   The HTTP carriage of Flow's work source (plan m3 §3.6; ADR 0006; decision 2026-11-17
   §6.2): exactly the routes, outcomes, statuses and problem types of the Runtime's
-  `work_source` backend contract (its route description, `routes.json`, version 0.4.0),
+  `work_source` backend contract (its route description, `routes.json`, version 0.5.0),
   and nothing else. `__routes__/0` and `__errors__/0` are that table as data; the router
   answers from it.
 
@@ -21,6 +21,9 @@ defmodule AtlasFlow.Backend.Router do
 
   **Bodies.** A JSON body holds only its route's body fields (`AtlasFlow.Backend.Codec`);
   anything else is the `invalid` error, and a body past its limit the `too_large` error.
+  A route's request headers (`Lease-Capabilities` of a poll, `Lease-Capability` of a
+  report: a lease's capability, `AtlasFlow.WorkSource.Capability`) join the input as their
+  fields, as the path's parameters do; a Runtime that predates them sends none.
   The blob of `get_blob` goes out chunked as it is read, with `Blob-Sha256` and
   `Blob-Size`. Every body is read by `AtlasBodyLimit`, which counts the bytes itself
   whatever the transfer encoding; answered before the body was read to its end, the
@@ -58,7 +61,7 @@ defmodule AtlasFlow.Backend.Router do
       capability: :poll,
       method: "POST",
       path: "/v1/poll",
-      headers: %{},
+      headers: %{"lease-capabilities" => :capabilities},
       upload: nil,
       outcomes: [%{outcome: :polled, status: 200}, %{outcome: :rejected, cases: @rejected}]
     },
@@ -66,7 +69,7 @@ defmodule AtlasFlow.Backend.Router do
       capability: :report,
       method: "POST",
       path: "/v1/leases/{lease_id}/reports",
-      headers: %{},
+      headers: %{"lease-capability" => :capability},
       upload: nil,
       outcomes: [
         %{outcome: :recorded, status: 200},
@@ -114,7 +117,7 @@ defmodule AtlasFlow.Backend.Router do
   @read [read_timeout: 60_000]
 
   # The version of the Runtime's backend contract whose routes these are.
-  @version "0.4.0"
+  @version "0.5.0"
 
   @doc "The version of the Runtime's `work_source` backend contract this router carries."
   def __version__, do: @version
@@ -135,7 +138,7 @@ defmodule AtlasFlow.Backend.Router do
     admit(opts, runtime_id)
 
     case match(conn.method, conn.path_info) do
-      {route, params} -> serve(route.capability, conn, params, client, opts)
+      {route, params} -> serve(route.capability, conn, headers(conn, route, params), client, opts)
       nil -> error(conn, :no_route)
     end
   end
@@ -163,6 +166,14 @@ defmodule AtlasFlow.Backend.Router do
         _ -> nil
       end
     end)
+  end
+
+  # The route's request headers the request carries, as their fields, with `params`.
+  defp headers(conn, route, params) do
+    for {name, field} <- route.headers,
+        [value | _] <- [get_req_header(conn, name)],
+        into: params,
+        do: {Atom.to_string(field), value}
   end
 
   defp params([], [], acc), do: {:ok, acc}
@@ -199,6 +210,7 @@ defmodule AtlasFlow.Backend.Router do
     with :ok <- length_fits(conn, limit),
          {:ok, body, conn} <- read_json(conn, limit),
          {:ok, input} <- input(capability, body, params) do
+      input = credential(capability, input, conn.assigns[:credential])
       answer = apply(opts.source, capability, [client, input, opts.source_opts])
       answer(conn, capability, Codec.outcome(capability, answer))
     else
@@ -206,6 +218,14 @@ defmodule AtlasFlow.Backend.Router do
       {:error, kind, conn} -> error(conn, kind)
     end
   end
+
+  # A poll with a registered credential carries its sha256 (the listener's `:credential`),
+  # which Dispatch checks when it grants work: a replaced or revoked one gets none. Set here,
+  # never by the request.
+  defp credential(:poll, input, sha) when is_binary(sha),
+    do: Map.put(input, "credential_sha256", sha)
+
+  defp credential(_capability, input, _sha), do: input
 
   defp input(capability, body, params) do
     case Codec.input(capability, body, params) do
