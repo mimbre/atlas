@@ -36,14 +36,18 @@ func legacyMac(t *testing.T, machineFields string) (user, root, home string) {
 	return user, root, home
 }
 
-// quietMac stubs the migration's view of the Mac: no process, no launch agent loaded, and the core
-// secret's Bus token secret.sh would read.
+// quietMac stubs the migration's view of the Mac: no process, no launch agent loaded, the core
+// secret's Bus token secret.sh would read, and the host name the machine's (server.json's "mini"),
+// so the runtime id the Runtime polls as stays the same.
 func quietMac(t *testing.T, table []listedProcess, coreBus string) {
 	t.Helper()
-	processes, agent, secret := migrationProcesses, launchAgentLoaded, coreSecretBusToken
-	t.Cleanup(func() { migrationProcesses, launchAgentLoaded, coreSecretBusToken = processes, agent, secret })
+	processes, agent, secret, host := migrationProcesses, launchAgentLoaded, coreSecretBusToken, hostName
+	t.Cleanup(func() {
+		migrationProcesses, launchAgentLoaded, coreSecretBusToken, hostName = processes, agent, secret, host
+	})
 	migrationProcesses = func() ([]listedProcess, error) { return table, nil }
 	launchAgentLoaded = func() (bool, error) { return false, nil }
+	hostName = func() (string, error) { return "mini.local", nil }
 	coreSecretBusToken = func(string) (string, error) {
 		if coreBus == "" {
 			return "", errors.New("exit status 1")
@@ -89,8 +93,9 @@ func readJSON(t *testing.T, path string) map[string]any {
 func TestMigrationMovesEveryCredentialIntoTheRootAndMarks(t *testing.T) {
 	user, root, home := legacyMac(t, `, "infisical": {"env": "test"}, "bus": {"host": "127.0.0.1", "port": 7595}`)
 	writeSentinels(t, map[string]string{
-		filepath.Join(home, "server.token.tmp"):                     "OLD-BUS-TOKEN-TMP",
-		filepath.Join(home, "sources", "flow", "leases", "lease-1"): "LEASE-CAPABILITY",
+		filepath.Join(home, "server.token.tmp"):                        "OLD-BUS-TOKEN-TMP",
+		filepath.Join(home, "sources", "flow", "leases", "lease-1"):    "LEASE-CAPABILITY",
+		filepath.Join(home, "sources", "flow", "leases", ".partial-7"): "LEASE-PART",
 	})
 	quietMac(t, nil, "NEW-CORE-BUS-TOKEN")
 
@@ -126,8 +131,20 @@ func TestMigrationMovesEveryCredentialIntoTheRootAndMarks(t *testing.T) {
 	if machine["credentials"] != "root" || machine["machine"] != "mini" || machine["runtime_home"] != home || machine["infisical"] == nil {
 		t.Errorf("machine.json: %v", machine)
 	}
+	capability := filepath.Join(root, "sources", "flow", "leases", "lease-1")
+	if data, err := os.ReadFile(capability); err != nil || string(data) != "LEASE-CAPABILITY" {
+		t.Errorf("the lease capability was not moved into the root: %q %v", data, err)
+	}
+	for path, mode := range map[string]os.FileMode{capability: 0600, filepath.Dir(capability): 0700 | os.ModeDir, filepath.Dir(filepath.Dir(capability)): 0700 | os.ModeDir} {
+		if info, err := os.Lstat(path); err != nil || info.Mode() != mode {
+			t.Errorf("%s: %v %v, want %v", path, info.Mode(), err, mode)
+		}
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(capability)); len(entries) != 1 {
+		t.Errorf("the root's lease folder holds more than the capability (a partial write moved?): %v", entries)
+	}
 	removed, _ := result["removed"].([]string)
-	if result["migrated"] != true || len(removed) != 4 || !slices.Contains(result["written"].([]string), token) {
+	if result["migrated"] != true || len(removed) != 4 || !slices.Contains(result["written"].([]string), token) || !slices.Equal(result["moved"].([]string), []string{capability}) {
 		t.Errorf("result: %v", result)
 	}
 	revoke := strings.Join(result["revoke"].([]string), "\n")
@@ -146,6 +163,105 @@ func TestMigrationMovesEveryCredentialIntoTheRootAndMarks(t *testing.T) {
 	}
 	if after := snapshotTree(t, root, home); !mapsEqual(before, after) {
 		t.Errorf("a second run changed files")
+	}
+}
+
+// TestMigrationRefusesALeaseCapabilityItCannotMove: a capability in the root with another value for
+// the same lease, a home capability that is no regular file, or a symbolic link where the root's
+// lease folder goes, is refused before anything changes. An equal one in the root (a run before
+// moved it) is no conflict.
+func TestMigrationRefusesALeaseCapabilityItCannotMove(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		setup func(t *testing.T, root, home string)
+		why   string
+	}{
+		{"another value in the root", func(t *testing.T, root, _ string) {
+			writeSentinels(t, map[string]string{filepath.Join(root, "sources", "flow", "leases", "lease-1"): "OTHER"})
+		}, "conflicts with"},
+		{"a symbolic link in the home", func(t *testing.T, root, home string) {
+			if err := os.Symlink(filepath.Join(root, "machine.json"), filepath.Join(home, "sources", "flow", "leases", "lease-2")); err != nil {
+				t.Fatal(err)
+			}
+		}, "is no lease capability file"},
+		{"a symbolic link for the root's lease folder", func(t *testing.T, root, _ string) {
+			if err := os.MkdirAll(filepath.Join(root, "sources", "flow"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(t.TempDir(), filepath.Join(root, "sources", "flow", "leases")); err != nil {
+				t.Fatal(err)
+			}
+		}, "is no folder"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			user, root, home := legacyMac(t, `, "infisical": {}`)
+			writeSentinels(t, map[string]string{filepath.Join(home, "sources", "flow", "leases", "lease-1"): "LEASE-CAPABILITY"})
+			test.setup(t, root, home)
+			quietMac(t, nil, "NEW-CORE-BUS")
+			before := snapshotTree(t, root, home)
+			_, err := MigrateCredentials(Migration{User: user, Source: "flow", SourceToken: "NEW-SOURCE"})
+			if err == nil || !strings.Contains(err.Error(), test.why) {
+				t.Fatalf("not refused for %q: %v", test.why, err)
+			}
+			if after := snapshotTree(t, root, home); !mapsEqual(before, after) {
+				t.Errorf("a refusal changed files")
+			}
+		})
+	}
+
+	t.Run("an equal one in the root", func(t *testing.T) {
+		user, root, home := legacyMac(t, `, "infisical": {}`)
+		writeSentinels(t, map[string]string{
+			filepath.Join(home, "sources", "flow", "leases", "lease-1"): "LEASE-CAPABILITY",
+			filepath.Join(root, "sources", "flow", "leases", "lease-1"): "LEASE-CAPABILITY",
+		})
+		quietMac(t, nil, "NEW-CORE-BUS")
+		if _, err := MigrateCredentials(Migration{User: user, Source: "flow", SourceToken: "NEW-SOURCE"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(filepath.Join(home, "sources", "flow", "leases")); !os.IsNotExist(err) {
+			t.Errorf("the home's lease folder is left: %v", err)
+		}
+	})
+}
+
+// TestMigrationRefusesAHeldLeaseWhenTheRuntimeIdChanges: unmarked, the Runtime polls as its host
+// name; marked, as server.json's machine. When they differ, Flow fences every lease granted before,
+// so the migration refuses while the puller holds one (its capability in the home), changing
+// nothing, and goes on once the Runtime reported them (no capability left; a partial write is none).
+func TestMigrationRefusesAHeldLeaseWhenTheRuntimeIdChanges(t *testing.T) {
+	user, root, home := legacyMac(t, `, "infisical": {}`)
+	held := filepath.Join(home, "sources", "flow", "leases", "lease-1")
+	writeSentinels(t, map[string]string{
+		held: "LEASE-CAPABILITY",
+		filepath.Join(home, "sources", "flow", "leases", ".partial-3"): "PART",
+	})
+	quietMac(t, nil, "NEW-CORE-BUS")
+	hostName = func() (string, error) { return "mac-mini.local", nil }
+	before := snapshotTree(t, root, home)
+	migration := Migration{User: user, Source: "flow", SourceToken: "NEW-SOURCE"}
+	_, err := MigrateCredentials(migration)
+	if err == nil || !strings.Contains(err.Error(), held) || !strings.Contains(err.Error(), `polls as "mac-mini", after the migration as "mini"`) {
+		t.Fatalf("not refused naming the held lease and both ids: %v", err)
+	}
+	if after := snapshotTree(t, root, home); !mapsEqual(before, after) {
+		t.Errorf("a refusal changed files")
+	}
+	if _, err = MigrateCredentials(Migration{User: user, DryRun: true}); err == nil || !strings.Contains(err.Error(), held) {
+		t.Errorf("a dry run without the new credentials (before the rotation) does not name the held lease: %v", err)
+	}
+
+	if err = os.Remove(held); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = MigrateCredentials(migration); err != nil {
+		t.Fatalf("refused once the lease was reported: %v", err)
+	}
+	if machine := readJSON(t, filepath.Join(root, "machine.json")); machine["credentials"] != "root" {
+		t.Errorf("not marked: %v", machine)
+	}
+	if _, err = os.Lstat(filepath.Join(home, "sources", "flow", "leases")); !os.IsNotExist(err) {
+		t.Errorf("the home's lease folder is left: %v", err)
 	}
 }
 

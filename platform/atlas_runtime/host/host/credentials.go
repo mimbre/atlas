@@ -16,10 +16,12 @@ package host
 //     new one given to this run (a source's, a registered Bus token) or, for the core secret's Bus
 //     token, the one secret.sh now reads: a value that was in the home is refused, so the exposed
 //     ones are no longer the ones the Mac uses. It changes nothing when one is missing;
-//  3. it writes the new ones into the root, removes every exposed file from the home, points
-//     server.json's token_file at the root's bus.token and marks machine.json ("credentials":
-//     "root"), after which the Runtime reads its credentials only from the root and an older build
-//     finds none in the home to fall back to.
+//  3. it writes the new ones into the root, moves the per-lease capabilities a puller keeps in the
+//     home (sources/<name>/leases) to the root where the marked Runtime reads them (a lease still
+//     held, finished but not yet reported, renews and reports after the restart), removes every
+//     exposed file from the home, points server.json's token_file at the root's bus.token and
+//     marks machine.json ("credentials": "root"), after which the Runtime reads its credentials
+//     only from the root and an older build finds none in the home to fall back to.
 //
 // What it cannot do on the Mac is revoke the exposed values where they are admitted (the work source,
 // the Bus link): it answers the operator's actions for that (revoke).
@@ -56,11 +58,12 @@ type Migration struct {
 }
 
 // The migration's view of the Mac, replaced by tests: the processes, whether the launch agent is
-// loaded, and the core secret's Bus token as secret.sh in the root reads it.
+// loaded, the core secret's Bus token as secret.sh in the root reads it, and the host name.
 var (
 	migrationProcesses  = processTable
 	launchAgentLoaded   = loadedLaunchAgent
 	coreSecretBusToken  = secretBusToken
+	hostName            = os.Hostname
 	credentialTokenText = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]+$`)
 	// A source's name as Sources.Credential takes it.
 	sourceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -88,12 +91,16 @@ func MigrateCredentials(migration Migration) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The per-lease capabilities a puller keeps beside an unmarked Mac's source token: each ends
-	// with its lease (the Runtime is drained first), so they are removed, not replaced.
+	// The per-lease capabilities a puller keeps beside an unmarked Mac's source token: each
+	// authorizes only its own lease, so they move to the root (where the marked Runtime reads them),
+	// not replaced; a lease held but not yet reported still renews and reports after the restart.
 	leases, _ := filepath.Glob(filepath.Join(home, "sources", "*", "leases"))
 	marked := string(machine["credentials"]) == `"root"`
 	if marked && len(exposed) == 0 && len(leases) == 0 && migration.SourceToken == "" && migration.BusToken == "" {
 		return map[string]any{"credentials": "root", "runtime_home": home, "migrated": false}, nil
+	}
+	if err = unsettledUnderNewIdentity(home); err != nil {
+		return nil, err
 	}
 	if err = validNewTokens(migration); err != nil {
 		return nil, err
@@ -103,17 +110,27 @@ func MigrateCredentials(migration Migration) (map[string]any, error) {
 		return nil, err
 	}
 	defer release()
+	// Again with nothing of a Runtime running: a lease taken between the check above and the quiesce.
+	if err = unsettledUnderNewIdentity(home); err != nil {
+		return nil, err
+	}
+	leases, _ = filepath.Glob(filepath.Join(home, "sources", "*", "leases"))
 	writes, err := replacements(migration, machine, root, exposed)
 	if err != nil {
 		return nil, err
 	}
+	moves, err := capabilityMoves(root, leases)
+	if err != nil {
+		return nil, err
+	}
 	result := map[string]any{"credentials": "root", "runtime_home": home, "migrated": true,
-		"written": slices.Sorted(maps.Keys(writes)), "removed": append(exposedPaths(exposed), leases...), "revoke": revocations(machine, exposed)}
+		"written": slices.Sorted(maps.Keys(writes)), "moved": movedPaths(moves),
+		"removed": append(exposedPaths(exposed), leases...), "revoke": revocations(machine, exposed)}
 	if migration.DryRun {
 		result["dry_run"] = true
 		return result, nil
 	}
-	return result, apply(root, home, machine, writes, exposed, leases)
+	return result, apply(root, home, machine, writes, moves, exposed, leases)
 }
 
 // migrationHome is the Runtime home to migrate: the given one, which must be the one machine.json
@@ -384,15 +401,21 @@ func quiesce(home, defaultHome string) (func(), error) {
 	return release, nil
 }
 
-// apply writes the new credentials into root, removes the exposed files, points server.json at the
-// root's Bus token and marks machine.json, in that order: an interruption leaves the home's files to
-// be removed by a second run, never a marked Mac with a credential left in its home.
-func apply(root, home string, machine map[string]json.RawMessage, writes map[string]string, exposed []exposedCredential, leases []string) error {
+// apply writes the new credentials into root, moves the lease capabilities, removes the exposed
+// files, points server.json at the root's Bus token and marks machine.json, in that order: an
+// interruption leaves the home's files to be moved or removed by a second run, never a marked Mac
+// with a credential left in its home.
+func apply(root, home string, machine map[string]json.RawMessage, writes map[string]string, moves []capabilityMove, exposed []exposedCredential, leases []string) error {
 	for _, path := range slices.Sorted(maps.Keys(writes)) {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return err
 		}
 		if err := writePrivate(path, []byte(writes[path])); err != nil {
+			return err
+		}
+	}
+	for _, move := range moves {
+		if err := move.apply(root); err != nil {
 			return err
 		}
 	}
@@ -459,6 +482,142 @@ func exposedPaths(exposed []exposedCredential) []string {
 		paths = append(paths, credential.path)
 	}
 	return paths
+}
+
+// capabilityMove is one per-lease capability file to move from the home into the root.
+type capabilityMove struct{ from, to string }
+
+// leasePartial is the prefix of a capability the Runtime was writing (Capabilities.put): never one
+// it reads, so it is removed with its folder, not moved.
+const leasePartial = ".partial-"
+
+// capabilityMoves are the capabilities in the home's lease folders (sources/<name>/leases/<file>),
+// each to root/sources/<name>/leases/<file>, the file name kept (the sha256 of the lease id), as
+// the marked Runtime reads them (Capabilities). Anything but a folder of regular files is refused,
+// as is a capability in the root that differs (one equal to it is a move a run before finished).
+func capabilityMoves(root string, folders []string) ([]capabilityMove, error) {
+	moves := []capabilityMove{}
+	for _, folder := range folders {
+		if info, err := os.Lstat(folder); err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("%s is no folder of lease capabilities (%v): remove it first", folder, err)
+		}
+		entries, err := os.ReadDir(folder)
+		if err != nil {
+			return nil, err
+		}
+		target := filepath.Join(root, "sources", filepath.Base(filepath.Dir(folder)), "leases")
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), leasePartial) {
+				continue
+			}
+			move := capabilityMove{filepath.Join(folder, entry.Name()), filepath.Join(target, entry.Name())}
+			if err = move.check(root); err != nil {
+				return nil, err
+			}
+			moves = append(moves, move)
+		}
+	}
+	return moves, nil
+}
+
+// check refuses a move of anything but a regular file, through anything but folders in the root, or
+// onto anything but nothing or a regular file with the same value.
+func (move capabilityMove) check(root string) error {
+	if info, err := os.Lstat(move.from); err != nil || !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is no lease capability file (%v): remove it first", move.from, err)
+	}
+	for _, folder := range rootFolders(root, filepath.Dir(move.to)) {
+		if info, err := os.Lstat(folder); err == nil && !info.IsDir() || err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%s in the credential root is no folder (%v): resolve it first", folder, err)
+		}
+	}
+	info, err := os.Lstat(move.to)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err == nil && info.Mode().IsRegular() && sameFile(move.from, move.to) {
+		return nil
+	}
+	return fmt.Errorf("lease capability %s conflicts with %s in the credential root: resolve it first", move.from, move.to)
+}
+
+// apply writes the capability into the root (mode 0600, whole, each folder from the root down
+// 0700 and no symbolic link) and removes it from the home.
+func (move capabilityMove) apply(root string) error {
+	for _, folder := range rootFolders(root, filepath.Dir(move.to)) {
+		if err := os.Mkdir(folder, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		if info, err := os.Lstat(folder); err != nil || !info.IsDir() {
+			return fmt.Errorf("%s in the credential root is no folder (%v)", folder, err)
+		}
+		if err := os.Chmod(folder, 0700); err != nil {
+			return err
+		}
+	}
+	data, err := os.ReadFile(move.from)
+	if err != nil {
+		return err
+	}
+	if err = writePrivate(move.to, data); err != nil {
+		return err
+	}
+	return os.Remove(move.from)
+}
+
+// rootFolders are root and each folder below it down to folder (which lies in root).
+func rootFolders(root, folder string) []string {
+	folders := []string{root}
+	relative, _ := filepath.Rel(root, folder)
+	for _, part := range strings.Split(relative, string(filepath.Separator)) {
+		folders = append(folders, filepath.Join(folders[len(folders)-1], part))
+	}
+	return folders
+}
+
+func sameFile(a, b string) bool {
+	x, errA := os.ReadFile(a)
+	y, errB := os.ReadFile(b)
+	return errA == nil && errB == nil && bytes.Equal(x, y)
+}
+
+func movedPaths(moves []capabilityMove) []string {
+	paths := []string{}
+	for _, move := range moves {
+		paths = append(paths, move.to)
+	}
+	return paths
+}
+
+// unsettledUnderNewIdentity refuses while the home's puller still holds a lease and the migration
+// changes the runtime id it polls as: unmarked it polls as the host name (:inet.gethostname, the
+// name up to its first dot), marked as server.json's machine (service.exs), and Flow fences a
+// lease for any other runtime id than the one it was granted to, so the result would be lost. A
+// lease the puller holds is one whose capability it keeps (Capabilities, removed once the lease
+// is no longer live); the operator resumes the Runtime until they are gone, then migrates.
+func unsettledUnderNewIdentity(home string) error {
+	server, err := readMachine(filepath.Join(home, "server.json"))
+	if err != nil {
+		return err
+	}
+	var machine string
+	if raw, ok := server["machine"]; !ok || json.Unmarshal(raw, &machine) != nil || machine == "" {
+		return nil
+	}
+	host, err := hostName()
+	if err != nil {
+		return err
+	}
+	if host, _, _ = strings.Cut(host, "."); host == machine {
+		return nil
+	}
+	held, _ := filepath.Glob(filepath.Join(home, "sources", "*", "leases", "*"))
+	held = slices.DeleteFunc(held, func(path string) bool { return strings.HasPrefix(filepath.Base(path), leasePartial) })
+	if len(held) == 0 {
+		return nil
+	}
+	return fmt.Errorf("the Runtime still holds %d lease(s) (%s) and polls as %q, after the migration as %q, for which Flow fences them: start it again on its current credentials (service start, then service drain) until they are reported and these files are gone, then stop it and migrate",
+		len(held), strings.Join(held, ", "), host, machine)
 }
 
 // listedProcess is one process of the ps listing.
