@@ -23,7 +23,7 @@ defmodule AtlasFlow.WorkSource.Leases do
   `lost`.
 
   **Result writer (IS-Atlas-116).** Only a Runtime that holds a task's live lease writes the
-  result ref its input names (`writes_result?/4`), for Code's Git endpoint.
+  result ref its input names, and how (`result_write/4`), for Code's Git endpoint.
 
   Every function here talks to Facts from the calling process, which must be attached to
   the Bus.
@@ -106,19 +106,36 @@ defmodule AtlasFlow.WorkSource.Leases do
   end
 
   @doc """
-  Whether the Runtime `runtime_id` holds the live lease on `fact` whose input names `ref` as
-  its result, on the base `base_id`: the fact's `runtime` is it, its `lease_state` one the
-  Runtime pushes its result in (`accepted`, `started`, `cancel_requested`: never `offered`,
-  `done`, `expired` or `lost`), its `base_id` is `base_id` and its input's `result_ref` is
-  `ref`.
-  """
-  @spec writes_result?(map() | nil, String.t(), String.t(), String.t()) :: boolean()
-  def writes_result?(nil, _runtime_id, _base_id, _ref), do: false
+  How the Runtime `runtime_id` may now write `ref` on the base `base_id`, for Code's Git
+  endpoint: only when it holds the live lease on `fact` whose input names `ref` as its
+  result, on that base: the fact's `runtime` is it, its `lease_state` one the Runtime pushes
+  its result in (`accepted`, `started`, `cancel_requested`: never `offered`, `done`,
+  `expired` or `lost`), its `base_id` is `base_id` and its input's `result_ref` is `ref`.
+  Then:
 
-  def writes_result?(fact, runtime_id, base_id, ref) do
-    value(fact, "runtime") == runtime_id and value(fact, "lease_state") in @writing_states and
-      value(fact, "base_id") == base_id and
-      Translate.input_result_ref(value(fact, "input")) == ref
+  - `:create` for that lease's own ref (`Translate.lease_ref/1` of the fact's `lease_id`):
+    it is created once, and holds that commit (Code takes it again only re-dated);
+  - `:update` for the legacy `refs/atlas/results/<key>` (`Translate.result_ref/1`), which
+    only a lease Dispatch granted before leases had refs of their own names: as before
+    then, it may be created or moved while that lease is live, never deleted. No lease
+    granted since names it, so these end with the leases that hold them.
+
+  `nil` otherwise.
+  """
+  @spec result_write(map() | nil, String.t(), String.t(), String.t()) :: :create | :update | nil
+  def result_write(nil, _runtime_id, _base_id, _ref), do: nil
+
+  def result_write(fact, runtime_id, base_id, ref) do
+    if value(fact, "runtime") == runtime_id and value(fact, "lease_state") in @writing_states and
+         value(fact, "base_id") == base_id and
+         Translate.input_result_ref(value(fact, "input")) == ref,
+       do: write_mode(value(fact, "lease_id"), ref)
+  end
+
+  defp write_mode(_lease_id, "refs/atlas/results/" <> _legacy), do: :update
+
+  defp write_mode(lease_id, ref) do
+    if parse(lease_id) != :error and ref == Translate.lease_ref(lease_id), do: :create
   end
 
   @doc """

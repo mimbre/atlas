@@ -231,42 +231,47 @@ defmodule AtlasFlow.WorkSource.DeliveryTest do
       refute function_exported?(WorkSource, :put_blob, 3)
     end
 
-    test "only the Runtime holding the live lease writes the result ref its input names (IS-Atlas-116)",
+    test "only the Runtime holding the live lease creates its own result ref, named by the lease (IS-Atlas-116)",
          ctx do
       %{lease: lease, task: task} = grant_writable(ctx)
       values = L.values(task)
       ref = Translate.input_result_ref(values["input"])
-      assert ref == "refs/atlas/results/" <> task
+      [_, _, random] = String.split(lease, "~")
+      assert ref == "refs/atlas/attempts/#{task}/1-#{random}"
+      assert ref == Translate.lease_ref(lease)
       base = values["base_id"]
-      writable? = &Delivery.result_writable?(&1, &2, &3)
+      write = &Delivery.result_write(&1, &2, &3)
 
       # Offered: not yet.
-      refute writable?.("mini", base, ref)
+      assert write.("mini", base, ref) == nil
 
       for {revision, report} <- [{1, state(:accepted)}, {2, state(:started)}] do
         assert {:recorded, _} = report(@mini, lease, revision, report)
-        assert writable?.("mini", base, ref)
-        # Never another Runtime, another base, another task's result, another ref.
-        refute writable?.("laptop", base, ref)
-        refute writable?.("mini", L.base("other").base_id, ref)
-        refute writable?.("mini", base, "refs/atlas/results/TK-B-9-1")
-        refute writable?.("mini", base, "refs/atlas/bases/" <> base)
-        refute writable?.("mini", base, "refs/heads/develop")
+        assert write.("mini", base, ref) == :create
+        # Never another Runtime, another base, another task's result, another ref; nor the
+        # legacy ref of its own task, which no lease granted now names.
+        assert write.("laptop", base, ref) == nil
+        assert write.("mini", L.base("other").base_id, ref) == nil
+        assert write.("mini", base, "refs/atlas/attempts/TK-B-9-1/1-" <> random) == nil
+        assert write.("mini", base, "refs/atlas/results/" <> task) == nil
+        assert write.("mini", base, "refs/atlas/bases/" <> base) == nil
+        assert write.("mini", base, "refs/heads/develop") == nil
       end
 
       # A cancel asked for: it still pushes what it has before it reports ended.
       put_state(task, "cancel_requested")
-      assert writable?.("mini", base, ref)
+      assert write.("mini", base, ref) == :create
 
       # Lost (as Dispatch's fence writes it): no more.
       put_state(task, "lost")
-      refute writable?.("mini", base, ref)
+      assert write.("mini", base, ref) == nil
       put_state(task, "started")
 
       # Ended: its result is recorded, and stays what it was.
       assert {:recorded, _} = report(@mini, lease, 3, ended([]))
       assert L.values(task)["lease_state"] == "done"
-      refute writable?.("mini", base, ref)
+      assert L.values(task)["result_ref"] == ref
+      assert write.("mini", base, ref) == nil
     end
 
     test "a lease the sweep expired writes no result", ctx do
@@ -274,26 +279,25 @@ defmodule AtlasFlow.WorkSource.DeliveryTest do
       %{"base_id" => base, "input" => input} = L.values(task)
       ref = Translate.input_result_ref(input)
       assert {:recorded, _} = report(@mini, lease, 1, state(:accepted))
-      assert Delivery.result_writable?("mini", base, ref)
+      assert Delivery.result_write("mini", base, ref) == :create
       L.advance(ctx, 900)
       Dispatch.sweep()
       assert L.values(task)["lease_state"] == "expired"
-      refute Delivery.result_writable?("mini", base, ref)
+      assert Delivery.result_write("mini", base, ref) == nil
     end
 
-    test "each attempt has a result ref of its own: an earlier one, by the same Runtime, never writes a later one's (IS-Atlas-116)",
+    test "the same Runtime's next lease of the task has a ref no stale process of it names (IS-Atlas-116)",
          ctx do
       %{lease: first, task: task} = grant_writable(ctx)
       %{"base_id" => base, "input" => input} = L.values(task)
       earlier = Translate.input_result_ref(input)
-      assert earlier == "refs/atlas/results/" <> task
       assert {:recorded, _} = report(@mini, first, 1, state(:accepted))
       assert {:recorded, _} = report(@mini, first, 2, state(:started))
 
       # Past its deadline, before the sweep wrote it: Facts still holds it live, so it may
       # still write its own ref, as its ended would still be recorded (one sweep at most).
       L.advance(ctx, 900)
-      assert Delivery.result_writable?("mini", base, earlier)
+      assert Delivery.result_write("mini", base, earlier) == :create
 
       # Expired, then lost: the task is leased again, to the same Runtime, as attempt 2.
       Dispatch.sweep()
@@ -305,17 +309,26 @@ defmodule AtlasFlow.WorkSource.DeliveryTest do
       # Its run counts the silent attempt and starts it once more (`Translate.retried/1`).
       L.retried(Run.key("watch", "bin", "B-1", 1), [1])
       assert {:polled, %{leases: [%{lease_id: second, work: work}]}} = poll(@mini)
-      later = "refs/atlas/attempts/#{task}/2"
+      later = Translate.lease_ref(second)
       assert work.input.result_ref == later
       assert Translate.input_result_ref(L.values(task)["input"]) == later
       assert L.values(task)["result_ref"] == nil
-
-      # Attempt 1's ref is no longer writable, and never names attempt 2's result; attempt 2
-      # writes its own once accepted.
-      refute Delivery.result_writable?("mini", base, later)
       assert {:recorded, _} = report(@mini, second, 1, state(:accepted))
-      refute Delivery.result_writable?("mini", base, earlier)
-      assert Delivery.result_writable?("mini", base, later)
+
+      # A stale process of the same Runtime, with its credential, knows the task, the base
+      # and its own lease: never the ref of the lease the Runtime holds now.
+      [_, _, random] = String.split(first, "~")
+
+      for stale <- [
+            earlier,
+            "refs/atlas/attempts/#{task}/2",
+            "refs/atlas/attempts/#{task}/2-#{random}",
+            "refs/atlas/results/" <> task
+          ] do
+        assert Delivery.result_write("mini", base, stale) == nil, stale
+      end
+
+      assert Delivery.result_write("mini", base, later) == :create
 
       # Attempt 1's late ended is not recorded; attempt 2's names its own ref on the task.
       assert :lease_lost = report(@mini, first, 3, ended([]))
@@ -323,10 +336,34 @@ defmodule AtlasFlow.WorkSource.DeliveryTest do
       assert L.values(task)["result_ref"] == later
     end
 
+    test "a lease granted before leases had refs of their own moves its legacy ref while live, and its ended names it",
+         ctx do
+      %{lease: lease, task: task} = grant_writable(ctx)
+      legacy = "refs/atlas/results/" <> task
+      # As Dispatch wrote attempt 2 before the deploy: its input names the task's one ref.
+      legacy!(task, 2)
+      %{"base_id" => base} = L.values(task)
+      assert Delivery.result_write("mini", base, legacy) == nil
+      assert {:recorded, _} = report(@mini, lease, 1, state(:accepted))
+
+      # Live: created or moved, by its Runtime only; never the ref a lease now gets.
+      assert Delivery.result_write("mini", base, legacy) == :update
+      assert Delivery.result_write("laptop", base, legacy) == nil
+      assert Delivery.result_write("mini", base, Translate.lease_ref(lease)) == nil
+      put_state(task, "lost")
+      assert Delivery.result_write("mini", base, legacy) == nil
+      put_state(task, "started")
+
+      assert {:recorded, _} = report(@mini, lease, 2, ended([]))
+      assert L.values(task)["result_ref"] == legacy
+      assert Delivery.result_write("mini", base, legacy) == nil
+    end
+
     test "a task with no fact, or a ref that names no task, writes nothing" do
-      refute Delivery.result_writable?("mini", L.base().base_id, "refs/atlas/results/TK-none")
-      refute Delivery.result_writable?("mini", L.base().base_id, "refs/atlas/results/")
-      refute Delivery.result_writable?(nil, L.base().base_id, "refs/atlas/results/TK-none")
+      base = L.base().base_id
+      assert Delivery.result_write("mini", base, "refs/atlas/results/TK-none") == nil
+      assert Delivery.result_write("mini", base, "refs/atlas/results/") == nil
+      assert Delivery.result_write(nil, base, "refs/atlas/results/TK-none") == nil
     end
 
     # A lease on a writable task (B-1's), whose input names its result ref.
@@ -338,6 +375,15 @@ defmodule AtlasFlow.WorkSource.DeliveryTest do
     defp put_state(task, lease_state) do
       fact = FakeFacts.get("task", task)
       FakeFacts.put("task", put_in(fact, ["values", "lease_state"], lease_state))
+    end
+
+    # The task fact as Dispatch wrote attempt `attempt` before leases had refs of their own.
+    defp legacy!(task, attempt) do
+      fact = FakeFacts.get("task", task)
+      input = JSON.decode!(fact["values"]["input"])
+      input = JSON.encode!(Map.put(input, "result_ref", "refs/atlas/results/" <> task))
+      values = Map.merge(fact["values"], %{"input" => input, "attempt" => attempt})
+      FakeFacts.put("task", Map.put(fact, "values", values))
     end
   end
 

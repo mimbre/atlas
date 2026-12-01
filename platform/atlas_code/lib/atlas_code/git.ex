@@ -7,8 +7,8 @@ defmodule AtlasCode.Git do
   `refs/atlas/bases/<base_id>` on the base's prepared commit, the base's commit plus its
   dependencies (`AtlasCode.Service.base_repository/2`): a Runtime fetches that ref and never
   names a commit. A Runtime pushes a subject's result commit to the same URL, under the ref
-  Flow named for its lease (`refs/atlas/results/<task>` for a task's first attempt,
-  `refs/atlas/attempts/<task>/<n>` for attempt `n` > 1).
+  Flow named for its lease (`refs/atlas/attempts/<task>/<n>-<random>`, the lease's own; a
+  lease Flow granted before leases had refs of their own names `refs/atlas/results/<task>`).
 
   **Who.** Every request needs `Authorization: Bearer <token>` with a Runtime's work source
   token, which names the Runtime: the credentials secret Flow's work source reads
@@ -19,24 +19,36 @@ defmodule AtlasCode.Git do
   Such a function caches its own reads. The secret wins: a digest registered for a Runtime
   it names is never admitted, and a token two registered Runtimes share admits neither.
 
-  **Writes (IS-Atlas-116).** A Runtime creates only the result ref of the lease it holds
-  live, on that lease's base, and only once: never another Runtime's or another attempt's
-  result, a base, any other ref; it never moves or deletes a ref, nor writes once its lease
-  ended, expired or was lost. Before Git runs a push (`git-receive-pack`), Code asks
-  `"leases" => {module, function}` about each ref the push's commands name,
-  `function.(runtime_id, base_id, ref)`, which answers `true` only for such a ref, from the
-  lease as it is then. Git's `pre-receive` hook (`core.hooksPath`, `<Code home>/git-hooks`,
-  written before each run) then refuses the whole push when any command writes a ref not so
-  answered, or one that exists already, or deletes one. So what Git applies is checked, not
-  what Code read of the request.
+  **Writes (IS-Atlas-116).** A Runtime writes only the result ref of the lease it holds
+  live, on that lease's base: never another Runtime's or another lease's result, a base, any
+  other ref; it never deletes a ref, nor writes once its lease ended, expired or was lost.
+  Once the push's request is read whole, and before Git runs it (`git-receive-pack`), Code
+  asks `"leases" => {module, function}` about each ref the push's commands name,
+  `function.(runtime_id, base_id, ref)`, from the lease as it is then. It answers how:
+
+  - `:create`: the lease's own ref, which names the lease's random part, so no other
+    process predicts it. It is created once and holds that commit: a later push may only
+    put the same commit there again, re-dated (an older Runtime's repeated upload commits
+    its result again at another time: the same tree, parents, author, committer and
+    message, other dates), never another result;
+  - `:update`: a legacy ref (`refs/atlas/results/<task>`) of a lease Flow granted before
+    leases had refs of their own: created or moved while that lease is live, as then. No
+    lease granted since names one, so these end with those leases.
+
+  Anything else answers no write. Git's `pre-receive` hook (`core.hooksPath`, `<Code
+  home>/git-hooks`, written before each run) then refuses the whole push when any command
+  writes a ref not so answered, or one answered `:create` that exists already with another
+  result, or deletes one. So what Git applies is checked, not what Code read of the
+  request; and Git applies a command only while the ref still holds what the pushing client
+  read, so a slow push never overwrites a later one.
 
   That answer is taken before Git runs: a lease can end while a push it allowed runs, and
   Facts says a lease expired only once Flow's sweep wrote it. Neither lets anything else be
   read as the task's result: every lease has its own ref, which only a push allowed for that
-  lease creates, once; and what a later task or a publication reads is the ref Flow
-  recorded at the `ended` of the lease that has the task's result (fenced by its lease, as
-  every report is), never a ref another attempt or Runtime could create. Without `leases`
-  nothing is written.
+  lease creates; and what a later task or a publication reads is the ref Flow recorded at
+  the `ended` of the lease that has the task's result (fenced by its lease, as every report
+  is), never a ref another lease or Runtime could create. Without `leases` nothing is
+  written.
 
   **Reads.** A fetch is bound to no lease: an admitted Runtime reads every base it names and
   every ref of that base's repository copy, other tasks' results too. A read changes
@@ -55,23 +67,38 @@ defmodule AtlasCode.Git do
 
   @hook """
   #!/bin/sh
-  # AtlasCode.Git: a push creates only the refs Code found this Runtime may write
-  # (ATLAS_GIT_WRITABLE, one per line), each once, and moves or deletes none; any other
-  # command refuses it all.
+  # AtlasCode.Git: a push writes only the refs Code found this Runtime's live lease may write:
+  # each of ATLAS_GIT_CREATE (one per line) once, holding that commit, which it may only put
+  # there again re-dated; each of ATLAS_GIT_UPDATE created or moved. It deletes none. Any
+  # other command refuses it all.
+  listed() { printf '%s\\n' "$1" | grep -qxF -e "$2"; }
+  # A commit without its author's and committer's dates.
+  undated() {
+    git cat-file commit "$1" |
+      awk 'body == 0 && $0 == "" { body = 1 }
+           body == 0 && /^(author|committer) / { sub(/ [0-9]+ [-+][0-9]+$/, "") }
+           { print }'
+  }
   refused=0
   while read -r old new ref; do
     case "$new" in
       *[!0]*) ;;
       *) echo "atlas: $ref: a Runtime deletes no ref" >&2; refused=1; continue ;;
     esac
-    if ! printf '%s\\n' "$ATLAS_GIT_WRITABLE" | grep -qxF -e "$ref"; then
+    if listed "$ATLAS_GIT_UPDATE" "$ref"; then continue; fi
+    if ! listed "$ATLAS_GIT_CREATE" "$ref"; then
       echo "atlas: $ref: not the result of a live lease this Runtime holds" >&2
       refused=1
       continue
     fi
     case "$old" in
-      *[!0]*) echo "atlas: $ref: a result is pushed once, never moved" >&2; refused=1 ;;
+      *[!0]*) ;;
+      *) continue ;;
     esac
+    if [ "$(git cat-file -t "$new")" != commit ] || [ "$(undated "$old")" != "$(undated "$new")" ]; then
+      echo "atlas: $ref: a result is pushed once, never moved" >&2
+      refused=1
+    fi
   done
   exit $refused
   """
@@ -152,7 +179,7 @@ defmodule AtlasCode.Git do
     settings = AtlasCode.settings()
     {:ok, dir} = Service.base_repository(settings, base_id)
     {body, conn} = body(conn, [])
-    writable = writable(conn, rest, body, &leases?(leases, runtime, base_id, &1))
+    {create, update} = writable(conn, rest, body, &write(leases, runtime, base_id, &1))
     input = Path.join(System.tmp_dir!(), "atlas-git-#{System.unique_integer([:positive])}")
     File.write!(input, body)
 
@@ -168,9 +195,10 @@ defmodule AtlasCode.Git do
       {"GIT_PROTOCOL", header(conn, "git-protocol")},
       # Git's reflog names the Runtime that pushed.
       {"REMOTE_USER", runtime},
-      # A Runtime pushes its result commit (refs/atlas/results/<task>) with receive-pack, which
-      # updates only the refs of `writable` (the pre-receive hook).
-      {"ATLAS_GIT_WRITABLE", Enum.join(writable, "\n")},
+      # A Runtime pushes its result commit (its lease's result ref) with receive-pack, which
+      # writes only the refs of `create` and `update` (the pre-receive hook).
+      {"ATLAS_GIT_CREATE", Enum.join(create, "\n")},
+      {"ATLAS_GIT_UPDATE", Enum.join(update, "\n")},
       {"GIT_CONFIG_COUNT", "2"},
       {"GIT_CONFIG_KEY_0", "http.receivepack"},
       {"GIT_CONFIG_VALUE_0", "true"},
@@ -193,13 +221,16 @@ defmodule AtlasCode.Git do
     end
   end
 
-  # The refs a push's commands name that `writes?` answers true for; none for any other
-  # request. Only which refs to ask about: the hook checks what Git applies. Git never
-  # compresses a push's request; one that is compressed names none here, so writes nothing.
-  defp writable(%{method: "POST"}, ["git-receive-pack"], body, writes?),
-    do: body |> commands() |> Enum.uniq() |> Enum.filter(writes?)
+  # The refs a push's commands name that `write` answers `:create` and `:update` for; none
+  # for any other request. Only which refs to ask about: the hook checks what Git applies.
+  # Git never compresses a push's request; one that is compressed names none here, so
+  # writes nothing.
+  defp writable(%{method: "POST"}, ["git-receive-pack"], body, write) do
+    modes = for ref <- body |> commands() |> Enum.uniq(), do: {ref, write.(ref)}
+    {for({ref, :create} <- modes, do: ref), for({ref, :update} <- modes, do: ref)}
+  end
 
-  defp writable(_conn, _rest, _body, _writes?), do: []
+  defp writable(_conn, _rest, _body, _write), do: {[], []}
 
   # The refs of a receive-pack request's commands: its pkt-lines up to the first flush,
   # each `<old> <new> <ref>` (the first one's capabilities after a NUL); a `shallow` line
@@ -224,14 +255,14 @@ defmodule AtlasCode.Git do
     end
   end
 
-  defp leases?({module, function}, runtime, base_id, ref)
+  defp write({module, function}, runtime, base_id, ref)
        when is_atom(module) and is_atom(function) do
-    apply(module, function, [runtime, base_id, ref]) == true
+    apply(module, function, [runtime, base_id, ref])
   catch
-    _, _ -> false
+    _, _ -> nil
   end
 
-  defp leases?(_none, _runtime, _base_id, _ref), do: false
+  defp write(_none, _runtime, _base_id, _ref), do: nil
 
   # Code's pre-receive hook, in `<home>/git-hooks`: written and made executable, then put in
   # place whole, before each run of Git, so a push never runs without it or with half of it.

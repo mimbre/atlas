@@ -10,7 +10,8 @@ defmodule Model.Task do
   it; branches read the run's own task results.
 
   Its result travels over Git (IS-Atlas-100): a writable task's Runtime pushes its result
-  commit to `refs/atlas/results/<key>` in Code, which `result_ref` names once it ended. No
+  commit to its lease's own ref in Code (IS-Atlas-116), which `result_ref` names once it
+  ended. No
   change set, published revision or Code review is kept on it: the review → fix ladder,
   Flow's Landing and its per-file upload were retired with the package kind.
   """

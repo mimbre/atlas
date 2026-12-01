@@ -100,7 +100,7 @@ defmodule AtlasFlow.Activities.Task do
   the instructions, to write what it proposes to that file at the top of the repository: a
   JSON list of `{title, description}`, and of the texts the spec's `fields` name. When the
   task completed, Flow reads the file from
-  its result commit (`refs/atlas/results/<key>`, through Bases and Code) and makes one fact of that kind per entry,
+  its result commit (its task fact's `result_ref`, through Bases and Code) and makes one fact of that kind per entry,
   with the spec's `values` too, and its place in the list, from 1, in the spec's `order` field,
   linked to the subject through the kind's parent relation to it and numbered after the
   facts of that kind there are (the model's `ids`), `by` Flow with the run's supervisor in
@@ -140,8 +140,9 @@ defmodule AtlasFlow.Activities.Task do
 
   **Results travel over Git (IS-Atlas-100).** A writable task's Runtime pushes its result
   commit to its lease's own ref (`Translate.result_ref/2`, `Translate.attempt/2`:
-  `refs/atlas/results/<key>` for the first attempt, `refs/atlas/attempts/<key>/<n>` for a
-  later one); the task fact names it at that lease's `ended`, and its run's result keeps it
+  `refs/atlas/attempts/<key>/<n>-<random>`, the lease's random part in it; a lease granted
+  before leases had refs of their own kept `refs/atlas/results/<key>`); the task fact names
+  it at that lease's `ended`, and its run's result keeps it
   (`result_ref`), so a later task starts from that commit, never from another attempt's
   (IS-Atlas-116). No task reads or offers a change set, and none is a step of a review → fix
   ladder: a subflow sequences its own author, review and fix states.
@@ -595,7 +596,7 @@ defmodule AtlasFlow.Activities.Task do
   end
 
   # Where the next task starts: its spec's base reference; a subject's review or fix from the
-  # run's latest result (`refs/atlas/results/<key>`), with the review's answer format or the
+  # run's latest result (`Translate.latest_result_ref/1`), with the review's answer format or the
   # findings of the review before it.
   defp work(run, spec, subject) do
     input = spec["input"]

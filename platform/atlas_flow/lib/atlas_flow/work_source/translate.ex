@@ -11,7 +11,8 @@ defmodule AtlasFlow.WorkSource.Translate do
                     "after_check" => %{"command" => [...]} (only with a check),
                     "input" => %{"base" => %{"base_id", "manifest"},
                                  "permissions" => "workspace-write" | "read-only",
-                                 "result_ref" => "refs/atlas/results/<key>" (a writable task's),
+                                 "result_ref" => "refs/atlas/results/<key>" (a writable task's: a
+                                                 marker; each lease names its own, `attempt/2`),
                                  "checkout" => true (a read-only task on a result: a review's)}}}
 
   Title and instructions are built as `AtlasFlow.Activities.Task.request/3` builds them;
@@ -92,14 +93,13 @@ defmodule AtlasFlow.WorkSource.Translate do
   def root_check(intent, _repository), do: intent
 
   @doc """
-  The intent of task `key` with its result over Git: `input.result_ref`, the ref
-  `refs/atlas/results/<key>` the Runtime pushes its result commit to in the base's Code
-  repository. Every writable task's: a result travels over Git only, never as a change set.
-  The Runtime makes such a task's folder a Git checkout of its base; a subject's fix too, its
-  result on the author's. A read-only task (`permissions/1`) brings back its answer only and
-  gets no `result_ref`: a subject's review gets its checkout through `checkout` instead, so
-  no `refs/atlas/results/<review task>` is ever pushed. Each lease gets its attempt's own
-  ref (`attempt/2`).
+  The intent of task `key` with its result over Git: `input.result_ref`, which marks it
+  writable; the ref a Runtime pushes its result commit to in the base's Code repository is
+  its lease's own (`attempt/2`). Every writable task's: a result travels over Git only, never
+  as a change set. The Runtime makes such a task's folder a Git checkout of its base; a
+  subject's fix too, its result on the author's. A read-only task (`permissions/1`) brings
+  back its answer only and gets no `result_ref`: a subject's review gets its checkout through
+  `checkout` instead, so no review ever pushes a result.
   """
   def result_ref(intent, key) do
     if get_in(intent, ["work", "input", "permissions"]) == "workspace-write",
@@ -107,37 +107,50 @@ defmodule AtlasFlow.WorkSource.Translate do
       else: intent
   end
 
-  @doc "The ref the result commit of task `key` is pushed to: `refs/atlas/results/<key>`."
+  @doc """
+  The legacy result ref of task `key`, `refs/atlas/results/<key>`: every lease of the task
+  Dispatch granted before leases had refs of their own pushed there, and a result a run
+  took before its task fact named its ref is read there (`latest_result_ref/1`). No lease
+  granted since names it (`attempt/2`).
+  """
   def result_ref(key), do: "refs/atlas/results/" <> key
 
   @doc """
-  The intent as attempt `n` of its task is leased (IS-Atlas-116): a writable task's
-  `result_ref` is that attempt's own. The first keeps `refs/atlas/results/<key>`; attempt
-  `n` > 1 gets `refs/atlas/attempts/<key>/<n>`. Code lets only the Runtime that holds that
-  very lease, while it is live, create it, once (Code's Git endpoint), and the task fact names
-  the ref of the lease whose `ended` Delivery recorded (`result_ref`), which every later
-  task and publication reads (`latest_result_ref/1`). So a push of an expired, lost or
-  earlier attempt of the task, by any Runtime, lands on its own attempt's ref, which nothing
-  reads.
+  The intent as lease `lease_id` offers it (IS-Atlas-116): a writable task's `result_ref` is
+  that lease's own, `lease_ref/1`, never another lease's and never the legacy
+  `refs/atlas/results/<key>`. Code lets only the Runtime that holds that very lease live
+  create it, once (Code's Git endpoint), and the task fact names the ref of the lease whose
+  `ended` Delivery recorded (`result_ref`), which every later task and publication reads
+  (`latest_result_ref/1`). So a push of an expired, lost or earlier lease of the task, by
+  any Runtime, lands on that lease's own ref, which nothing reads; and no other process of
+  the same Runtime names a later lease's ref before that lease is offered to it.
   """
-  def attempt(intent, n) when is_integer(n) and n > 0 do
-    case get_in(intent, ["work", "input", "result_ref"]) do
-      "refs/atlas/results/" <> key when n > 1 ->
-        put_in(intent, ["work", "input", "result_ref"], attempt_ref(key, n))
-
-      _first_or_none ->
-        intent
-    end
+  def attempt(intent, lease_id) when is_binary(lease_id) do
+    if is_binary(get_in(intent, ["work", "input", "result_ref"])),
+      do: put_in(intent, ["work", "input", "result_ref"], lease_ref(lease_id)),
+      else: intent
   end
 
-  defp attempt_ref(key, n), do: "refs/atlas/attempts/#{key}/#{n}"
+  @doc """
+  The result ref of lease `lease_id` (`Leases.new_id/2`, `<key>~<n>~<random>`):
+  `refs/atlas/attempts/<key>/<n>-<random>`. Its random part is the lease's own: no Runtime
+  process learns it before the lease is offered to it, so none names a lease's ref before
+  that lease's Runtime creates it.
+  """
+  def lease_ref(lease_id) do
+    [key, n, random] = String.split(lease_id, "~")
+    "refs/atlas/attempts/#{key}/#{n}-#{random}"
+  end
 
   @doc """
-  The task whose result `ref` names: `{:ok, key}` for `refs/atlas/results/<key>` or
-  `refs/atlas/attempts/<key>/<n>` (`attempt/2`), `:error` for any other ref.
+  The task whose result `ref` names: `{:ok, key}` for a lease's own
+  (`refs/atlas/attempts/<key>/<n>-<random>`, `lease_ref/1`) or the legacy
+  `refs/atlas/results/<key>`, `:error` for any other ref.
   """
   def result_task(ref) when is_binary(ref) do
-    case Regex.run(~r{\Arefs/atlas/(?:results/([^/]+)|attempts/([^/]+)/[1-9][0-9]*)\z}, ref,
+    case Regex.run(
+           ~r"\Arefs/atlas/(?:results/([^/]+)|attempts/([^/]+)/[1-9][0-9]*-[A-Za-z0-9_-]{22})\z",
+           ref,
            capture: :all_but_first
          ) do
       nil -> :error

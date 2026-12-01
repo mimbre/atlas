@@ -155,10 +155,11 @@ defmodule AtlasCode.EffectsTest do
     assert %{"status" => "refused", "reason" => "unknown_result"} = call(s, "submit", unknown)
   end
 
-  test "a later attempt's result (refs/atlas/attempts/<task>/<n>) is published on its task's branch (IS-Atlas-116)",
+  test "a lease's own result (refs/atlas/attempts/<task>/<n>-<random>) is published on its task's branch (IS-Atlas-116)",
        c do
     result = FakeGitHub.sha("second attempt")
-    ref = "refs/atlas/attempts/TK-JB-1-3/2"
+    random = "Q2xBc3NpY0VsaXhpclJhbg"
+    ref = "refs/atlas/attempts/TK-JB-1-3/2-" <> random
 
     results = fn
       "github.com/o/r", ^ref -> {:ok, %{"dir" => "/cache.git", "commit" => result}}
@@ -193,7 +194,9 @@ defmodule AtlasCode.EffectsTest do
 
     for {bad, id} <- [
           {"refs/atlas/attempts/TK-JB-1-3", "e"},
-          {"refs/atlas/attempts/TK-JB-1-3/0", "f"}
+          {"refs/atlas/attempts/TK-JB-1-3/2", "f"},
+          {"refs/atlas/attempts/TK-JB-1-3/0-" <> random, "a"},
+          {"refs/atlas/attempts/TK-JB-1-3/2-short", "b"}
         ] do
       assert %{"status" => "refused", "reason" => "invalid_result"} =
                call(s, "submit", publish.(id, bad))

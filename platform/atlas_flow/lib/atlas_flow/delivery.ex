@@ -31,10 +31,12 @@ defmodule AtlasFlow.Delivery do
   (`result_ref`), and never asks for a blob (`missing` is always empty). A change set an
   older Runtime still reports is not read. A read-only task brings back its answer only.
 
-  **Result writer (IS-Atlas-116).** Code's Git endpoint asks `result_writable?/4` before
-  every push (`leases` of Code's `git` settings): a Runtime writes only the result ref of a
-  lease it holds live, read from the task fact then (`Leases.writes_result?/4`); so no
-  other Runtime, no ended, expired or lost lease, and no other ref.
+  **Result writer (IS-Atlas-116).** Code's Git endpoint asks `result_write/4` before every
+  push (`leases` of Code's `git` settings): a Runtime writes only the result ref of a lease
+  it holds live, read from the task fact then (`Leases.result_write/4`); so no other
+  Runtime, no ended, expired or lost lease, and no other ref. A lease's own ref
+  (`Translate.lease_ref/1`) is created once; only the legacy `refs/atlas/results/<task>` of
+  a lease granted before leases had refs of their own may still be moved by it.
 
   **Fenced attempts (F10).** Dispatch fences a lease (`expired`, `lost`) on the task fact
   and notifies Delivery with a cast (`lease_fenced/4`), never a call, so a busy Delivery
@@ -113,25 +115,25 @@ defmodule AtlasFlow.Delivery do
     do: GenServer.call(server, {:scope, client, lease_id, sha256}, :infinity)
 
   @doc """
-  Whether the Runtime `runtime_id` may now write `ref` on the base `base_id` in Code's Git
+  How the Runtime `runtime_id` may now write `ref` on the base `base_id` in Code's Git
   endpoint: `ref` names a task's result (`Translate.result_task/1`), and the Runtime holds
-  the live lease on that task fact whose input names `ref`, its attempt's own, on that base
-  (`Leases.writes_result?/4`). False otherwise, and when Facts or Delivery does not answer
-  within 10 s.
+  the live lease on that task fact whose input names `ref`, on that base
+  (`Leases.result_write/4`): `:create` for the lease's own ref, `:update` for a legacy one.
+  Nil otherwise, and when Facts or Delivery does not answer within 10 s.
   """
-  def result_writable?(runtime_id, base_id, ref, server \\ __MODULE__)
+  def result_write(runtime_id, base_id, ref, server \\ __MODULE__)
 
-  def result_writable?(runtime_id, base_id, ref, server)
+  def result_write(runtime_id, base_id, ref, server)
       when is_binary(runtime_id) and is_binary(base_id) do
     case Translate.result_task(ref) do
       {:ok, task} -> GenServer.call(server, {:result, runtime_id, base_id, task, ref}, 10_000)
-      :error -> false
-    end == true
+      :error -> nil
+    end
   catch
-    :exit, _ -> false
+    :exit, _ -> nil
   end
 
-  def result_writable?(_runtime_id, _base_id, _ref, _server), do: false
+  def result_write(_runtime_id, _base_id, _ref, _server), do: nil
 
   ## Server
 
@@ -199,13 +201,13 @@ defmodule AtlasFlow.Delivery do
   end
 
   def handle_call({:result, runtime_id, base_id, task_key, ref}, _from, state) do
-    writable =
+    mode =
       case Leases.read(task_key) do
-        {:ok, fact} -> Leases.writes_result?(fact, runtime_id, base_id, ref)
-        {:error, _} -> false
+        {:ok, fact} -> Leases.result_write(fact, runtime_id, base_id, ref)
+        {:error, _} -> nil
       end
 
-    {:reply, writable, state}
+    {:reply, mode, state}
   end
 
   ## Reports

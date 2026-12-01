@@ -3,7 +3,7 @@ defmodule Model.IssueRunsTest do
   The issue subflow on Flow's durable runs (slice 6): its author, who reads the issue and
   why it is to be done (its use case and scene), has its result reviewed
   by a second task before Code opens its pull request. The review's base is the author's
-  result, which Code serves like a branch (`refs/atlas/results/<task>`); it reads a Git
+  result, which Code serves like a branch (its lease's result ref); it reads a Git
   checkout of it, read-only, and pushes no result of its own (IS-Atlas-20). A review that asks for changes leads to one fix on that result, with its
   findings; the fix's result is published, with the review and the fix's answer. Run by
   `AtlasFlow.Runs.Store` with `AtlasFlow.FakeFacts`, the work source's processes on
@@ -15,6 +15,7 @@ defmodule Model.IssueRunsTest do
   alias AtlasFlow.WorkSource
   alias AtlasFlow.FakeFacts.Leasing, as: L
   alias AtlasFlow.Runs.{Run, Store}
+  alias AtlasFlow.WorkSource.Translate
 
   @now ~U[2026-11-19 09:00:00Z]
   @key "IS-Atlas-01"
@@ -92,7 +93,7 @@ defmodule Model.IssueRunsTest do
     finish(lease: leased, answer: "Done.")
 
     # The author's Runtime pushed its result to Code: the review's base is that result.
-    FakeCode.put(c.code, @repository, "refs/atlas/results/" <> @author, "rev_2", %{
+    FakeCode.put(c.code, @repository, ref(@author), "rev_2", %{
       "README.md" => "# Atlas\n\nChanged.\n"
     })
 
@@ -100,7 +101,7 @@ defmodule Model.IssueRunsTest do
     assert_receive {:reconcile, "issue", @key}, 2_000
     reviewing = settle(c)
     assert %{"key" => @review} = intent = reviewing["pending"]["task"]
-    {:ok, base} = Bases.cached(@repository, "refs/atlas/results/" <> @author)
+    {:ok, base} = Bases.cached(@repository, ref(@author))
     assert intent["work"]["input"]["base"]["base_id"] == base.base_id
     assert FakeFacts.get("task", @review)["values"]["kind"] == "review"
 
@@ -139,7 +140,7 @@ defmodule Model.IssueRunsTest do
     assert reconcile(c)["state"] == "fixing"
     {_, work} = leased = lease!()
     assert work.profile == "deep_coding"
-    assert work.input.result_ref == "refs/atlas/results/" <> @fix
+    assert work.input.result_ref == Translate.lease_ref(elem(leased, 0))
     assert work.instructions =~ "A second typo."
     refute work.instructions =~ "contributing guide"
 
@@ -150,7 +151,7 @@ defmodule Model.IssueRunsTest do
 
     # The publication names the fix's result; the review and the fix go with it.
     input = publishing["pending"]["effect"]["request"]["input"]
-    assert input["result"] == "refs/atlas/results/" <> @fix
+    assert input["result"] == ref(@fix)
 
     assert input["review"] == %{
              "task" => @review,
@@ -202,7 +203,7 @@ defmodule Model.IssueRunsTest do
     assert values["pr_url"] == @url
 
     # Code answered with the head it pushed: the CI gate waits for that head's checks.
-    published = head("refs/atlas/results/" <> @author)
+    published = head(ref(@author))
     assert values["pr_head"] == published
 
     # rela's GitHub sync: the checks of its head failed.
@@ -215,7 +216,7 @@ defmodule Model.IssueRunsTest do
     assert FakeFacts.get("task", @fix)["values"]["kind"] == "fix"
     {_, work} = leased = lease!()
     assert work.input.base.base_id == base.base_id
-    assert work.input.result_ref == "refs/atlas/results/" <> @fix
+    assert work.input.result_ref == ref(@fix)
     assert work.instructions =~ "a Git checkout of the pull request's head"
     assert work.instructions =~ "## What to fix\n\n" <> @red
     refute work.instructions =~ "Name it better."
@@ -227,11 +228,11 @@ defmodule Model.IssueRunsTest do
 
     assert_received {:published, %{"name" => "push", "input" => input}}
     assert input["pull"] == @url
-    assert input["result"] == "refs/atlas/results/TK-IS-Atlas-01-3"
+    assert input["result"] == ref("TK-IS-Atlas-01-3")
 
     # Its head is now the fix Code pushed, on the same pull request.
     values = FakeFacts.get("issue", @key)["values"]
-    assert values["pr_head"] == head("refs/atlas/results/" <> @fix)
+    assert values["pr_head"] == head(ref(@fix))
     assert values["pr_url"] == @url
 
     # IS-Atlas-120: rela's sync read the head before the push (red) and wrote it after: that
@@ -297,8 +298,7 @@ defmodule Model.IssueRunsTest do
     finish(lease: leased, answer: "Fixed the README test.")
     assert until(c, "checking")["state"] == "checking"
 
-    assert FakeFacts.get("issue", @key)["values"]["pr_head"] ==
-             head("refs/atlas/results/" <> @fix)
+    assert FakeFacts.get("issue", @key)["values"]["pr_head"] == head(ref(@fix))
 
     # Its fix green and mergeable: its supervisor's to merge again.
     sync(%{"pr_checks" => "success", "pr_mergeable" => "clean"})
@@ -313,14 +313,14 @@ defmodule Model.IssueRunsTest do
     update = fn task ->
       finish(answer: "Resolved the README.")
 
-      FakeCode.put(c.code, @repository, "refs/atlas/results/" <> task, "rev_#{task}", %{
+      FakeCode.put(c.code, @repository, ref(task), "rev_#{task}", %{
         "README.md" => "# Atlas!\n"
       })
 
       assert until(c, "checking")["state"] == "checking"
       assert_received {:published, %{"name" => "update", "input" => input}}
       assert input["pull"] == @url
-      assert input["result"] == "refs/atlas/results/" <> task
+      assert input["result"] == ref(task)
     end
 
     # Green but conflicting: never its supervisor's; an update first.
@@ -335,7 +335,7 @@ defmodule Model.IssueRunsTest do
     # Its head is the update Code pushed: the conflict GitHub read for the head before it
     # is not this one's.
     values = FakeFacts.get("issue", @key)["values"]
-    assert values["pr_head"] == head("refs/atlas/results/" <> @fix)
+    assert values["pr_head"] == head(ref(@fix))
     assert values["pr_checks_head"] != values["pr_head"]
     assert values["pr_updates"] == "one"
     assert settle(c)["state"] == "checking"
@@ -374,7 +374,7 @@ defmodule Model.IssueRunsTest do
       assert intent(c)["state"] == to_string(state)
       finish(answer: "Tried.")
 
-      FakeCode.put(c.code, @repository, "refs/atlas/results/" <> task, "rev_#{task}", %{
+      FakeCode.put(c.code, @repository, ref(task), "rev_#{task}", %{
         "README.md" => "# Atlas\n"
       })
 
@@ -495,14 +495,14 @@ defmodule Model.IssueRunsTest do
     refute again.input.base.base_id == first.input.base.base_id
     finish(lease: leased, answer: "Done.")
 
-    FakeCode.put(c.code, @repository, "refs/atlas/results/" <> @review, "rev_4", %{
+    FakeCode.put(c.code, @repository, ref(@review), "rev_4", %{
       "README.md" => "# Atlas 3\n\nChanged.\n"
     })
 
     # It goes on to Reviewing, on the new author's result.
     reviewing = intent(c)
     assert reviewing["state"] == "reviewing"
-    {:ok, base} = Bases.cached(@repository, "refs/atlas/results/" <> @review)
+    {:ok, base} = Bases.cached(@repository, ref(@review))
     assert reviewing["pending"]["task"]["work"]["input"]["base"]["base_id"] == base.base_id
     assert FakeFacts.get("issue", @key)["values"]["task_failure"] == "none"
   end
@@ -570,20 +570,23 @@ defmodule Model.IssueRunsTest do
        c do
     started(c)
     {first, work} = lease!()
-    assert work.input.result_ref == "refs/atlas/results/" <> @author
+    earlier = Translate.lease_ref(first)
+    assert work.input.result_ref == earlier
     run(first)
     silent(c)
     assert %{"retried" => [1]} = settle(c)["pending"]["task"]
 
-    # The same task on the same Runtime again, as attempt 2: its result has a ref of its own.
-    {_second, work} = leased = lease!()
-    later = "refs/atlas/attempts/#{@author}/2"
+    # The same task on the same Runtime again, as attempt 2: its result has a ref of its own,
+    # named by its lease; no lease names the task's legacy ref.
+    {second, work} = leased = lease!()
+    later = Translate.lease_ref(second)
     assert work.input.result_ref == later
+    refute later in [earlier, "refs/atlas/results/" <> @author]
     finish(lease: leased, answer: "Done.")
     FakeCode.put(c.code, @repository, later, "rev_good", %{"README.md" => "# Atlas\n\nGood.\n"})
 
     # The first attempt's push lands after all: on its own ref, which nothing reads.
-    FakeCode.put(c.code, @repository, "refs/atlas/results/" <> @author, "rev_late", %{
+    FakeCode.put(c.code, @repository, earlier, "rev_late", %{
       "README.md" => "# Atlas\n\nLate.\n"
     })
 
@@ -597,6 +600,57 @@ defmodule Model.IssueRunsTest do
     finish(answer: verdict("approved", [], []))
     publishing = until(c, "publishing")
     assert publishing["pending"]["effect"]["request"]["input"]["result"] == later
+  end
+
+  # IS-Atlas-116, its migration: a lease Dispatch granted before leases had refs of their
+  # own names the task's one ref, `refs/atlas/results/<task>`, which an earlier attempt may
+  # have pushed before it was lost. Live across the deploy, it still moves that ref (Code's
+  # Git endpoint asks Delivery, which answers `:update` for it alone), and its ended names it.
+  test "an author's attempt 2 leased before the deploy pushes over attempt 1's push to the task's one ref; its result is reviewed and published",
+       c do
+    started(c)
+    legacy = "refs/atlas/results/" <> @author
+    {first, _} = lease!()
+    run(first)
+    # Attempt 1 pushed the task's one ref, then its Runtime went silent and it was lost.
+    FakeCode.put(c.code, @repository, legacy, "rev_first", %{"README.md" => "# Atlas\n\nFirst.\n"})
+
+    silent(c)
+    assert %{"retried" => [1]} = settle(c)["pending"]["task"]
+
+    # Attempt 2, as Dispatch wrote it before the deploy: its input names the same ref.
+    {second, _} = lease!()
+    fact = FakeFacts.get("task", @author)
+    input = fact["values"]["input"] |> JSON.decode!() |> Map.put("result_ref", legacy)
+    FakeFacts.put("task", put_in(fact, ["values", "input"], JSON.encode!(input)))
+    base_id = fact["values"]["base_id"]
+
+    report = &WorkSource.report(@mini, %{lease_id: second, revision: &1, report: &2})
+    assert {:recorded, _} = report.(1, %{state: :accepted})
+    assert Delivery.result_write("mac-mini", base_id, legacy) == :update
+    assert Delivery.result_write("mac-mini", base_id, Translate.lease_ref(second)) == nil
+    assert Delivery.result_write("laptop", base_id, legacy) == nil
+
+    # Its push moves the ref attempt 1 pushed; then it ends.
+    FakeCode.put(c.code, @repository, legacy, "rev_second", %{
+      "README.md" => "# Atlas\n\nSecond.\n"
+    })
+
+    assert {:recorded, _} = report.(2, %{state: :started})
+    assert {:recorded, _} = report.(3, L.ended(nil, answer: "Done."))
+    assert Delivery.result_write("mac-mini", base_id, legacy) == nil
+
+    assert [%{"key" => @author, "attempt" => 2, "result_ref" => ^legacy}] =
+             until(c, "reviewing")["pending"]["tasks"]
+
+    reviewing = intent(c)
+    {:ok, base} = Bases.cached(@repository, legacy)
+    assert reviewing["pending"]["task"]["work"]["input"]["base"]["base_id"] == base.base_id
+    assert FakeCode.resolve_reference(c.code, @repository, legacy) == {:ok, "rev_second"}
+
+    finish(answer: verdict("approved", [], []))
+    publishing = until(c, "publishing")
+    assert publishing["pending"]["effect"]["request"]["input"]["result"] == legacy
   end
 
   test "a Flow restart between two silences neither resets nor doubles the count", c do
@@ -673,7 +727,7 @@ defmodule Model.IssueRunsTest do
     again = intent(c)
     assert again["state"] == "reviewing"
     assert %{"key" => @fix} = again["pending"]["task"]
-    {:ok, base} = Bases.cached(@repository, "refs/atlas/results/" <> @author)
+    {:ok, base} = Bases.cached(@repository, ref(@author))
     assert again["pending"]["task"]["work"]["input"]["base"]["base_id"] == base.base_id
   end
 
@@ -684,7 +738,7 @@ defmodule Model.IssueRunsTest do
     decide("publish")
     assert until(c, "checking")["state"] == "checking"
     assert_received {:published, %{"name" => "publish", "input" => input}}
-    assert input["result"] == "refs/atlas/results/" <> @author
+    assert input["result"] == ref(@author)
     refute Map.has_key?(input, "review")
     refute Map.has_key?(input, "fix")
   end
@@ -705,7 +759,7 @@ defmodule Model.IssueRunsTest do
     fixing = intent(c)
     assert fixing["state"] == "fixing"
     assert %{"key" => "TK-IS-Atlas-01-4"} = task = fixing["pending"]["task"]
-    {:ok, base} = Bases.cached(@repository, "refs/atlas/results/" <> @author)
+    {:ok, base} = Bases.cached(@repository, ref(@author))
     assert task["work"]["input"]["base"]["base_id"] == base.base_id
     assert task["work"]["instructions"] =~ "A second typo."
   end
@@ -727,13 +781,13 @@ defmodule Model.IssueRunsTest do
       assert retried["pending"]["task"]["work"]["instructions"] =~ @red
       finish(answer: "Fixed.")
 
-      FakeCode.put(c.code, @repository, "refs/atlas/results/TK-IS-Atlas-01-#{n}", "rev_#{n}", %{
+      FakeCode.put(c.code, @repository, ref("TK-IS-Atlas-01-#{n}"), "rev_#{n}", %{
         "README.md" => "# Atlas\n"
       })
 
       assert until(c, "checking")["state"] == "checking"
       assert_received {:published, %{"name" => "push", "input" => input}}
-      assert input["result"] == "refs/atlas/results/TK-IS-Atlas-01-#{n}"
+      assert input["result"] == ref("TK-IS-Atlas-01-#{n}")
     end
 
     # Red a third time after its two fixes: its supervisor decides, as before.
@@ -759,7 +813,7 @@ defmodule Model.IssueRunsTest do
     assert FakeFacts.get("task", @fix)["values"]["kind"] == "author"
     {_, again} = leased = lease!()
     refute again.input.base.base_id == first.input.base.base_id
-    assert again.input.result_ref == "refs/atlas/results/" <> @fix
+    assert again.input.result_ref == ref(@fix)
 
     values = FakeFacts.get("issue", @key)["values"]
     assert {values["retry_step"], values["task_failure"]} == {"author", "none"}
@@ -767,7 +821,7 @@ defmodule Model.IssueRunsTest do
     # Its new author's result goes on to Reviewing, as any author's.
     finish(lease: leased, answer: "Done.")
 
-    FakeCode.put(c.code, @repository, "refs/atlas/results/" <> @fix, "rev_4", %{
+    FakeCode.put(c.code, @repository, ref(@fix), "rev_4", %{
       "README.md" => "# Atlas 3\n\nChanged.\n"
     })
 
@@ -843,7 +897,7 @@ defmodule Model.IssueRunsTest do
     assert FakeFacts.get("task", @fix)["values"]["kind"] == "author"
     finish(answer: "Done again.")
 
-    FakeCode.put(c.code, @repository, "refs/atlas/results/" <> @fix, "rev_5", %{
+    FakeCode.put(c.code, @repository, ref(@fix), "rev_5", %{
       "README.md" => "# Atlas\n\nChanged again.\n"
     })
 
@@ -854,7 +908,7 @@ defmodule Model.IssueRunsTest do
     # again.
     assert until(c, "checking")["state"] == "checking"
     assert_received {:published, %{"name" => "publish", "input" => %{"result" => result}}}
-    assert result == "refs/atlas/results/" <> @fix
+    assert result == ref(@fix)
     values = FakeFacts.get("issue", @key)["values"]
 
     assert {values["pr_state"], values["ci_fixes"], values["pr_updates"]} ==
@@ -1068,10 +1122,15 @@ defmodule Model.IssueRunsTest do
   end
 
   defp author_result(c) do
-    FakeCode.put(c.code, @repository, "refs/atlas/results/" <> @author, "rev_2", %{
+    FakeCode.put(c.code, @repository, ref(@author), "rev_2", %{
       "README.md" => "# Atlas\n\nChanged.\n"
     })
   end
+
+  # The result ref task `task`'s lease names (IS-Atlas-116: each lease its own), as its
+  # task fact keeps it: where its Runtime pushes, and what its ended names.
+  defp ref(task),
+    do: Translate.input_result_ref(FakeFacts.get("task", task)["values"]["input"])
 
   # Its author done, its review ended without a result: with its supervisor, who is told.
   defp review_failed(c) do
@@ -1232,7 +1291,7 @@ defmodule Model.IssueRunsTest do
     assert %{"key" => @author} = reconcile(c)["pending"]["task"]
     finish(answer: "Done.")
 
-    FakeCode.put(c.code, @repository, "refs/atlas/results/" <> @author, "rev_2", %{
+    FakeCode.put(c.code, @repository, ref(@author), "rev_2", %{
       "README.md" => "# Atlas\n\nChanged.\n"
     })
 

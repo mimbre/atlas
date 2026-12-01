@@ -83,8 +83,8 @@ defmodule AtlasCode.Service do
 
   @doc """
   `POST /v1/references/resolve`: the revision handle of a branch's current commit, of a
-  subject's result (`refs/atlas/results/<task>`, or `refs/atlas/attempts/<task>/<n>` for a
-  later attempt: the commit a Runtime pushed to Code's copy of
+  subject's result (`refs/atlas/attempts/<task>/<n>-<random>`, a lease's own, or a legacy
+  `refs/atlas/results/<task>`: the commit a Runtime pushed to Code's copy of
   the repository), which a review then gets as its base, or of an update of an open pull
   (`refs/atlas/updates/<number>/<base>`): `base` merged into the pull's head, a merge commit
   Code makes in its copy (`update/4`), whose conflicting files hold Git's conflict markers
@@ -285,9 +285,10 @@ defmodule AtlasCode.Service do
   end
 
   @doc """
-  The result commit a Runtime pushed to `ref` (`refs/atlas/results/<task>`, or
-  `refs/atlas/attempts/<task>/<n>` for its attempt `n` > 1, through Code's Git endpoint,
-  which lets each be created once and never moved by a Runtime) in the cache repository of
+  The result commit a Runtime pushed to `ref` (`refs/atlas/attempts/<task>/<n>-<random>`,
+  its lease's own, which a Runtime creates once through Code's Git endpoint; or a legacy
+  `refs/atlas/results/<task>` of a lease Flow granted before leases had refs of their own)
+  in the cache repository of
   `repository`, where its base was served from: `{:ok, %{"dir" => git_dir, "commit" =>
   commit}}`, or `:error` when there is no such commit. For Code's publication of a
   subject's result (`AtlasCode.Effects`); clients never see either.

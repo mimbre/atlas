@@ -408,7 +408,9 @@ defmodule AtlasFlow.Activities.TaskTest do
       # Offered at once (Dispatch was told; no resync runs), only to the supervisor's Runtime.
       assert {:polled, %{leases: []}} = poll(@laptop)
       assert %{lease_id: lease, work: offered} = lease!(@mini)
-      assert offered == Translate.offered_work(intent)
+      # As the intent, its result ref the lease's own (IS-Atlas-116).
+      assert offered == Translate.offered_work(Translate.attempt(intent, lease))
+      assert offered.input.result_ref == Translate.lease_ref(lease)
       assert offered.work_key == @task
       assert offered.input.base == %{base_id: base.base_id, manifest: base.manifest}
       # The pulled folder holds the repository at its root (`bench`): the check is there.

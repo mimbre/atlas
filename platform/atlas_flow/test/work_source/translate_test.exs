@@ -6,7 +6,7 @@ defmodule AtlasFlow.WorkSource.TranslateTest do
   use ExUnit.Case, async: true
 
   alias AtlasFlow.FakeFacts.Leasing, as: L
-  alias AtlasFlow.WorkSource.Translate
+  alias AtlasFlow.WorkSource.{Leases, Translate}
 
   @contract_fields [:work_key, :title, :instructions, :profile, :cost_class, :input, :after_check]
   @forbidden ~w(slot folder resume_from repository workspace branch url path)
@@ -394,7 +394,7 @@ defmodule AtlasFlow.WorkSource.TranslateTest do
     assert Translate.latest_result([t.("TK-1", "author", "stuck")]) == nil
   end
 
-  test "each attempt of a writable task pushes to its own result ref, which names its task (IS-Atlas-116)" do
+  test "each lease of a writable task pushes to its own result ref, which names its task and the lease's random part (IS-Atlas-116)" do
     spec = %{
       spec(1)
       | "kind" => "fix",
@@ -407,13 +407,19 @@ defmodule AtlasFlow.WorkSource.TranslateTest do
       |> Translate.result_ref("TK-IS-1-2")
 
     ref = &(&1 |> Translate.attempt(&2) |> Translate.offered_work() |> Map.get(:input))
-    assert ref.(fix, 1).result_ref == "refs/atlas/results/TK-IS-1-2"
-    assert ref.(fix, 2).result_ref == "refs/atlas/attempts/TK-IS-1-2/2"
+    first = Leases.new_id("TK-IS-1-2", 1)
+    [_, _, random] = String.split(first, "~")
+    assert ref.(fix, first).result_ref == "refs/atlas/attempts/TK-IS-1-2/1-" <> random
+    # Every lease its own, the first one too: none the legacy refs/atlas/results/<key>.
+    again = Leases.new_id("TK-IS-1-2", 1)
+    assert ref.(fix, again).result_ref == Translate.lease_ref(again)
+    assert ref.(fix, again).result_ref != ref.(fix, first).result_ref
+    third = Leases.new_id("TK-IS-1-2", 3)
 
-    assert Translate.input_result_ref(Translate.lease_input(Translate.attempt(fix, 3))) ==
-             "refs/atlas/attempts/TK-IS-1-2/3"
+    assert Translate.input_result_ref(Translate.lease_input(Translate.attempt(fix, third))) ==
+             Translate.lease_ref(third)
 
-    # A read-only task has none, whatever its attempt.
+    # A read-only task has none, whatever its lease.
     review =
       Translate.intent(
         %{spec | "kind" => "review"},
@@ -424,12 +430,13 @@ defmodule AtlasFlow.WorkSource.TranslateTest do
         L.epoch()
       )
 
-    refute Map.has_key?(ref.(review, 2), :result_ref)
+    refute Map.has_key?(ref.(review, Leases.new_id("TK-IS-1-3", 2)), :result_ref)
 
     assert Translate.result_task("refs/atlas/results/TK-IS-1-2") == {:ok, "TK-IS-1-2"}
-    assert Translate.result_task("refs/atlas/attempts/TK-IS-1-2/2") == {:ok, "TK-IS-1-2"}
+    assert Translate.result_task(Translate.lease_ref(third)) == {:ok, "TK-IS-1-2"}
 
-    for other <- ~w(refs/atlas/attempts/TK-IS-1-2 refs/atlas/attempts/TK-IS-1-2/0
+    for other <- ~w(refs/atlas/attempts/TK-IS-1-2 refs/atlas/attempts/TK-IS-1-2/2
+                    refs/atlas/attempts/TK-IS-1-2/0-#{random} refs/atlas/attempts/TK-IS-1-2/2-short
                     refs/atlas/results/ refs/atlas/bases/code-1 refs/heads/develop) do
       assert Translate.result_task(other) == :error
     end
@@ -440,7 +447,8 @@ defmodule AtlasFlow.WorkSource.TranslateTest do
     review = %{"key" => "TK-2", "task_kind" => "review", "outcome" => "completed"}
     assert Translate.latest_result_ref([]) == nil
     assert Translate.latest_result_ref([author, review]) == "refs/atlas/results/TK-1"
-    again = Map.put(author, "result_ref", "refs/atlas/attempts/TK-1/2")
-    assert Translate.latest_result_ref([again, review]) == "refs/atlas/attempts/TK-1/2"
+    own = Translate.lease_ref(Leases.new_id("TK-1", 2))
+    again = Map.put(author, "result_ref", own)
+    assert Translate.latest_result_ref([again, review]) == own
   end
 end

@@ -539,12 +539,13 @@ defmodule Model.SentBackRunsTest do
   # The task's lease worked to its end, its result commit holding its proposal (or the
   # files given).
   defp work(c, _p, task, files) when is_map(files) do
-    {lease, _work} = lease!()
+    {lease, work} = lease!()
+    assert work.work_key == task
 
     FakeCode.put(
       c.code,
       @repository,
-      "refs/atlas/results/" <> task,
+      work.input.result_ref,
       "rev_#{task}",
       Map.put(files, "README.md", "# Atlas\n")
     )

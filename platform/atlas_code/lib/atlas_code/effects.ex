@@ -64,8 +64,9 @@ defmodule AtlasCode.Effects do
 
   **Publish.** The request's `input` names the `repository` (`github.com/<owner>/<repo>`,
   listed in `repositories`), the `base` branch, and the `result`: the ref
-  (`refs/atlas/results/<task>`, or `refs/atlas/attempts/<task>/<n>`: the one of the attempt
-  whose `ended` Flow recorded) a Runtime pushed the task's result commit to in Code's
+  (`refs/atlas/attempts/<task>/<n>-<random>`, the one of the lease whose `ended` Flow
+  recorded, or `refs/atlas/results/<task>` of a lease Flow granted before leases had refs
+  of their own) a Runtime pushed the task's result commit to in Code's
   copy of that repository (`AtlasCode.Service.result/3`), resolved once when it is
   accepted. Code pushes that commit to the branch `atlas/<task>` on GitHub and opens a
   pull from it onto `base`, titled with the payload's `title`, its body the
@@ -123,8 +124,8 @@ defmodule AtlasCode.Effects do
   @handle ~r/\Arev_[0-9a-f]{64}\z/
   @id ~r/\A[0-9a-f]{64}\z/
   @methods ~w(merge squash rebase)
-  # A result ref, its task in one of the two groups.
-  @result ~r{\Arefs/atlas/(?:results/([A-Za-z0-9][A-Za-z0-9._-]*)|attempts/([A-Za-z0-9][A-Za-z0-9._-]*)/[1-9][0-9]*)\z}
+  # A result ref, its task in one of the two groups: a lease's own, or a legacy one.
+  @result ~r"\Arefs/atlas/(?:results/([A-Za-z0-9][A-Za-z0-9._-]*)|attempts/([A-Za-z0-9][A-Za-z0-9._-]*)/[1-9][0-9]*-[A-Za-z0-9_-]{22})\z"
   @branch ~r{\A[A-Za-z0-9][A-Za-z0-9._/-]*\z}
   @repository ~r{\Agithub\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\z}
 

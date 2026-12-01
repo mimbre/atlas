@@ -1,7 +1,8 @@
 defmodule AtlasCode.GitTest do
   # Code's Git endpoint (AtlasCode.Git): a Runtime with its work source token fetches a base's
   # ref over Git's smart HTTP; without a valid token it gets nothing. It pushes only the
-  # result ref of a task whose live lease it holds, as Flow answers (`leases`).
+  # result ref of a lease it holds live, as Flow answers (`leases`), and only as it answers:
+  # created once (`:create`), or created and moved (`:update`, a legacy ref).
   use ExUnit.Case, async: false
 
   alias AtlasCode.Boundary
@@ -16,23 +17,27 @@ defmodule AtlasCode.GitTest do
 
   defmodule Leases do
     @moduledoc """
-    The live leases a test granted, as Flow's `leases` answers: {runtime, base, ref}. A lease
-    granted `ending` ends right after it was asked about: the push it allowed still runs.
+    The live leases a test granted, as Flow's `leases` answers: {runtime, base, ref} and how
+    it may write it. A lease granted `ending` ends right after it was asked about: the push
+    it allowed still runs.
     """
     use Agent
 
-    def start_link(_), do: Agent.start_link(fn -> MapSet.new() end, name: __MODULE__)
-    def grant(lease), do: Agent.update(__MODULE__, &MapSet.put(&1, lease))
-    def revoke(lease), do: Agent.update(__MODULE__, &MapSet.delete(&1, lease))
-    def ending(lease), do: Agent.update(__MODULE__, &MapSet.put(&1, {:ending, lease}))
+    def start_link(_), do: Agent.start_link(fn -> %{} end, name: __MODULE__)
+    def grant(lease, mode \\ :create), do: Agent.update(__MODULE__, &Map.put(&1, lease, mode))
+    def revoke(lease), do: Agent.update(__MODULE__, &Map.delete(&1, lease))
 
-    def writes?(runtime, base_id, ref) do
+    def ending(lease, mode \\ :create),
+      do: Agent.update(__MODULE__, &Map.put(&1, {:ending, lease}, mode))
+
+    def write(runtime, base_id, ref) do
       lease = {runtime, base_id, ref}
 
       Agent.get_and_update(__MODULE__, fn leases ->
-        if MapSet.member?(leases, {:ending, lease}),
-          do: {true, MapSet.delete(leases, {:ending, lease})},
-          else: {MapSet.member?(leases, lease), leases}
+        case Map.pop(leases, {:ending, lease}) do
+          {nil, leases} -> {leases[lease], leases}
+          {mode, leases} -> {mode, leases}
+        end
       end)
     end
   end
@@ -84,7 +89,7 @@ defmodule AtlasCode.GitTest do
     System.put_env(@env, JSON.encode!(credentials))
     on_exit(fn -> System.delete_env(@env) end)
     start_supervised!(Leases)
-    settings = %{"port" => 0, "credentials_env" => @env, "leases" => {Leases, :writes?}}
+    settings = %{"port" => 0, "credentials_env" => @env, "leases" => {Leases, :write}}
     git = start_supervised!({AtlasCode.Git, settings})
     {:ok, {_ip, port}} = ThousandIsland.listener_info(git)
 
@@ -159,7 +164,7 @@ defmodule AtlasCode.GitTest do
     # It pushes the result of the lease it holds, as itself: `mini` may not.
     cache = fetched(dir, url, base_id, "registered-token")
     commit = result_commit(cache, dir, "refs/atlas/bases/" <> base_id, "registered\n")
-    ref = "refs/atlas/results/TK-5"
+    ref = lease_ref("TK-5")
     Leases.grant({"new-mac", base_id, ref})
     assert {_, status} = push(cache, url, "#{commit}:#{ref}", @token)
     assert status != 0
@@ -182,7 +187,7 @@ defmodule AtlasCode.GitTest do
     cache = fetched(dir, url, base_id, @token)
     mine = result_commit(cache, dir, base, "mine\n")
     poison = result_commit(cache, dir, base, "poisoned\n")
-    ref = "refs/atlas/results/TK-1"
+    ref = lease_ref("TK-1")
     Leases.grant({"mini", base_id, ref})
     assert {_, 0} = push(cache, url, "#{mine}:#{ref}", @token)
 
@@ -238,52 +243,117 @@ defmodule AtlasCode.GitTest do
     assert {:ok, %{"commit" => ^mine}} = result.()
   end
 
-  test "a result ref is created once, by its own lease; a push its lease outlived lands on that lease's ref only (IS-Atlas-116)",
+  test "a lease's own ref is created once: a repeated upload puts there only the same result re-dated, never another (IS-Atlas-116)",
        %{url: url, dir: dir} do
     base_id = "code-" <> snapshot()
     base = "refs/atlas/bases/" <> base_id
     url = "#{url}/bases/#{base_id}"
     cache = fetched(dir, url, base_id, @token)
-    first = "refs/atlas/results/TK-7"
-    second = "refs/atlas/attempts/TK-7/2"
+    first = lease_ref("TK-7", 1)
+    second = lease_ref("TK-7", 2)
     late = result_commit(cache, dir, base, "late\n")
-    good = result_commit(cache, dir, base, "good\n")
-    again = result_commit(cache, dir, base, "again\n")
     {:ok, code} = AtlasCode.Service.base_repository(AtlasCode.settings(), base_id)
+    tip = &tip(code, &1)
+    upload = &runtime_upload(%{cache: cache, dir: dir, url: url, base: base, ref: second}, &1)
 
-    tip = fn ref ->
-      case System.cmd("git", ["--git-dir", code, "rev-parse", "--verify", "-q", ref]) do
-        {out, 0} -> String.trim(out)
-        _ -> nil
-      end
-    end
-
-    # Attempt 1, the other Runtime's, is asked about while live and ends while its push runs:
-    # that push still lands, on attempt 1's own ref.
+    # Lease 1, the other Runtime's, is asked about while live and ends while its push runs:
+    # that push still lands, on lease 1's own ref.
     Leases.ending({"other", base_id, first})
     assert {_, 0} = push(cache, url, "#{late}:#{first}", @other)
     assert tip.(first) == late
 
-    # Attempt 2, the mini's, has a ref of its own, which attempt 1 cannot write.
+    # Lease 2, the mini's, has a ref of its own, which lease 1 cannot write.
     assert {_, status} = push(cache, url, "#{late}:#{second}", @other)
     assert status != 0
     assert tip.(second) == nil
     Leases.grant({"mini", base_id, second})
-    assert {_, 0} = push(cache, url, "#{good}:#{second}", @token)
+    assert {good, {_, 0}} = upload.(readme: "good\n", at: 1_000, token: @token)
     assert tip.(second) == good
 
-    # Created once: its own Runtime, its lease live, moves it no more; the same commit again
-    # (a repeated upload) is no push at all.
-    assert {out, status} = push(cache, url, "+#{again}:#{second}", @token)
-    assert tip.(second) == good
+    # This Runtime's upload again, its result dated by its attempt: the same commit, no push.
+    assert {^good, {_, 0}} = upload.(readme: "good\n", at: 1_000, token: @token)
+
+    # An older Runtime's upload again after a lost answer: its result committed again, now,
+    # so only its dates differ. It holds the same result, so it is taken.
+    assert {redated, {_, 0}} = upload.(readme: "good\n", at: 2_000, token: @token)
+    assert redated != good
+    assert tip.(second) == redated
+
+    assert git(dir, ["--git-dir", code, "rev-parse", second <> "^{tree}"]) ==
+             git(dir, ["--git-dir", code, "rev-parse", good <> "^{tree}"])
+
+    # Never another result, nor the same tree under another message, nor a delete, by its
+    # own Runtime with its lease live.
+    for {attempt, refspec} <- [
+          {"another result", fn -> upload.(readme: "again\n", at: 3_000, token: @token) end},
+          {"another message",
+           fn ->
+             upload.(readme: "good\n", at: 2_000, token: @token, message: "Atlas result of x")
+           end}
+        ] do
+      assert {_, {out, status}} = refspec.()
+      assert status != 0, attempt
+      assert out =~ "atlas: #{second}: a result is pushed once, never moved"
+    end
+
+    assert {out, status} = push(cache, url, ":#{second}", @token)
     assert status != 0
-    assert out =~ "atlas: #{second}: a result is pushed once, never moved"
-    assert {_, 0} = push(cache, url, "#{good}:#{second}", @token)
+    assert out =~ "atlas: #{second}: a Runtime deletes no ref"
+    assert tip.(second) == redated
 
-    # Code publishes, and resolves for a later task, each attempt's own (`Service.result/3`).
+    # Code publishes, and resolves for a later task, each lease's own (`Service.result/3`).
     result = &AtlasCode.Service.result(AtlasCode.settings(), "github.com/test/app", &1)
-    assert {:ok, %{"commit" => ^good}} = result.(second)
+    assert {:ok, %{"commit" => ^redated}} = result.(second)
     assert {:ok, %{"commit" => ^late}} = result.(first)
+  end
+
+  test "a legacy ref (a lease granted before leases had refs of their own): its live lease moves it, an older Runtime's retry too; nothing else writes it, none deletes it (IS-Atlas-116)",
+       %{url: url, dir: dir} do
+    base_id = "code-" <> snapshot()
+    base = "refs/atlas/bases/" <> base_id
+    url = "#{url}/bases/#{base_id}"
+    cache = fetched(dir, url, base_id, @token)
+    legacy = "refs/atlas/results/TK-8"
+    {:ok, code} = AtlasCode.Service.base_repository(AtlasCode.settings(), base_id)
+    tip = &tip(code, &1)
+    upload = &runtime_upload(%{cache: cache, dir: dir, url: url, base: base, ref: legacy}, &1)
+
+    # Attempt 1, the other Runtime's, pushed the task's one ref, then was lost before its
+    # ended was recorded.
+    Leases.grant({"other", base_id, legacy}, :update)
+    assert {first, {_, 0}} = upload.(readme: "first\n", at: 1_000, token: @other)
+    Leases.revoke({"other", base_id, legacy})
+    assert tip.(legacy) == first
+
+    # Attempt 2, the mini's, granted before the deploy with the same ref, live across it:
+    # its own result moves it.
+    Leases.grant({"mini", base_id, legacy}, :update)
+    assert {second, {_, 0}} = upload.(readme: "second\n", at: 2_000, token: @token)
+    assert tip.(legacy) == second
+
+    # An older Runtime's retry of that upload commits it again, now: taken too.
+    assert {retried, {_, 0}} = upload.(readme: "second\n", at: 3_000, token: @token)
+    assert retried != second
+    assert tip.(legacy) == retried
+
+    # Never by the lost attempt, another Runtime, a lease Flow granted since (it names its
+    # own ref, never this one), nor by any once Flow no longer answers: never deleted.
+    Leases.grant({"mini", base_id, lease_ref("TK-8", 3)})
+    poison = result_commit(cache, dir, base, "poisoned\n")
+
+    for {token, refspec} <- [{@other, "+#{poison}:#{legacy}"}, {@token, ":#{legacy}"}] do
+      assert {out, status} = push(cache, url, refspec, token)
+      assert status != 0
+      assert out =~ "remote: atlas: #{legacy}: "
+    end
+
+    Leases.revoke({"mini", base_id, legacy})
+    assert {_, status} = push(cache, url, "+#{poison}:#{legacy}", @token)
+    assert status != 0
+    assert tip.(legacy) == retried
+
+    assert {:ok, %{"commit" => ^retried}} =
+             AtlasCode.Service.result(AtlasCode.settings(), "github.com/test/app", legacy)
   end
 
   test "a Runtime pushes a result commit on the base under the ref Flow named", %{
@@ -307,7 +377,7 @@ defmodule AtlasCode.GitTest do
       cache |> git_in(["commit-tree", tree, "-p", base, "-m", "result"], "") |> String.trim()
 
     push = ["--git-dir", cache, "push", "-q", "#{url}/bases/#{base_id}"]
-    result = "refs/atlas/results/TK-1"
+    result = lease_ref("TK-1")
     Leases.grant({"mini", base_id, result})
     {_, 0} = System.cmd("git", push ++ ["#{commit}:#{result}"], env: header(@token))
 
@@ -368,7 +438,7 @@ defmodule AtlasCode.GitTest do
     result =
       cache |> git_in(["commit-tree", tree, "-p", merge, "-m", "result"], "") |> String.trim()
 
-    ref = "refs/atlas/results/TK-2"
+    ref = lease_ref("TK-2")
     Leases.grant({"mini", base_id, ref})
     push = ["--git-dir", cache, "push", "-q", "#{url}/bases/#{base_id}"]
     {_, 0} = System.cmd("git", push ++ ["#{result}:#{ref}"], env: header(@token))
@@ -507,10 +577,10 @@ defmodule AtlasCode.GitTest do
       tree = cache |> git_in(["write-tree"], "", index) |> String.trim()
       result = cache |> git_in(["commit-tree", tree, "-p", on, "-m", task], "") |> String.trim()
       push = ["--git-dir", cache, "push", "-q", "#{url}/bases/#{base_id}"]
-      Leases.grant({"mini", base_id, "refs/atlas/results/" <> task})
+      Leases.grant({"mini", base_id, lease_ref(task)})
 
       {_, 0} =
-        System.cmd("git", push ++ ["#{result}:refs/atlas/results/#{task}"], env: header(@token))
+        System.cmd("git", push ++ ["#{result}:#{lease_ref(task)}"], env: header(@token))
 
       result
     end
@@ -560,7 +630,7 @@ defmodule AtlasCode.GitTest do
         "input" => %{
           "repository" => "github.com/test/app",
           "base" => "develop",
-          "result" => "refs/atlas/results/" <> task,
+          "result" => lease_ref(task),
           "pull" => "https://github.com/test/app/pull/7"
         }
       }
@@ -589,6 +659,56 @@ defmodule AtlasCode.GitTest do
     AtlasCode.FakeGitHub.commit(gh, stale, [published])
     assert %{"status" => "refused", "reason" => "branch_taken"} = push.("b", "TK-4")
     assert AtlasCode.FakeGitHub.get_pull(gh, 7)["head"] == fixed
+  end
+
+  # A lease's own result ref (`refs/atlas/attempts/<task>/<n>-<random>`), its random part
+  # made of the task and `n` here.
+  defp lease_ref(task, n \\ 1) do
+    random = Base.url_encode64(:crypto.hash(:md5, "#{task}~#{n}"), padding: false)
+    "refs/atlas/attempts/#{task}/#{n}-#{random}"
+  end
+
+  # The commit `ref` names in Code's repository `code`, or nil.
+  defp tip(code, ref) do
+    case System.cmd("git", ["--git-dir", code, "rev-parse", "--verify", "-q", ref]) do
+      {out, 0} -> String.trim(out)
+      _ -> nil
+    end
+  end
+
+  # A Runtime's upload of its result, as `AtlasRuntime.Sources.Upload` makes it: its
+  # folder's tree (here the base's with `readme`) committed on the base's commit as the
+  # Atlas Runtime, `at` (unix seconds) its dates, and force-pushed to `ref`. This Runtime
+  # dates it by its attempt; an older one by the clock at each upload, so a repeat makes
+  # another commit of the same result. `{commit, push's {output, status}}`.
+  defp runtime_upload(%{cache: cache, dir: dir, url: url, base: base, ref: ref}, opts) do
+    blob = cache |> git_in(["hash-object", "-w", "--stdin"], opts[:readme]) |> String.trim()
+    index = [{"GIT_INDEX_FILE", Path.join(dir, "index-#{System.unique_integer([:positive])}")}]
+    git_in(cache, ["read-tree", base], "", index)
+    git_in(cache, ["update-index", "--add", "--cacheinfo", "100644,#{blob},README.md"], "", index)
+    tree = cache |> git_in(["write-tree"], "", index) |> String.trim()
+    date = "@#{opts[:at]} +0000"
+    message = Keyword.get(opts, :message, "Atlas result of w-1")
+
+    env = [
+      {"GIT_AUTHOR_NAME", "Atlas Runtime"},
+      {"GIT_AUTHOR_EMAIL", "runtime@atlas"},
+      {"GIT_AUTHOR_DATE", date},
+      {"GIT_COMMITTER_NAME", "Atlas Runtime"},
+      {"GIT_COMMITTER_EMAIL", "runtime@atlas"},
+      {"GIT_COMMITTER_DATE", date}
+    ]
+
+    {commit, 0} =
+      System.cmd(
+        "git",
+        ["--git-dir", cache, "-c", "commit.gpgsign=false", "commit-tree", tree] ++
+          ["-p", base <> "^", "-m", message],
+        env: env
+      )
+
+    commit = String.trim(commit)
+    {commit, push(cache, url, "+#{commit}:#{ref}", opts[:token])}
   end
 
   # A Runtime's Git cache holding the base `base_id`, fetched from `url` with `token`.
