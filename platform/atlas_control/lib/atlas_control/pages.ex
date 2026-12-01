@@ -45,7 +45,6 @@ defmodule AtlasControl.Pages do
   is under each, as their attempts), then the fact itself, which ends its run
   (IS-Atlas-09, IS-Atlas-30).
 
-
   Relations are of two sorts, as the model marks them (`parent`):
 
   - A parent relation (`parent: true`, at most one): a fact belongs under the one it
@@ -66,6 +65,9 @@ defmodule AtlasControl.Pages do
   """
 
   require AtlasControl.Blocks, as: Blocks
+
+  alias AtlasControl.Pages.Frame
+  alias AtlasControl.Pages.Values
 
   # Every action is one of the CRUD operations: its verb and its key, the same on every
   # page. Read is the row itself: enter opens it.
@@ -258,8 +260,10 @@ defmodule AtlasControl.Pages do
 
   # The model's kinds, sorted by name; one kind, or nil; one relation, or nil.
   defp kinds(m), do: m.kinds |> Map.values() |> Enum.sort_by(& &1.name)
-  defp kind(m, kind), do: is_binary(kind) && Map.get(m.kinds, kind)
-  defp rel(m, relation), do: is_binary(relation) && Map.get(m.relations, relation)
+  @doc false
+  def kind(m, kind), do: is_binary(kind) && Map.get(m.kinds, kind)
+  @doc false
+  def rel(m, relation), do: is_binary(relation) && Map.get(m.relations, relation)
   defp relations(m), do: m.relations |> Map.values() |> Enum.sort_by(& &1.name)
 
   @doc "Whether the model has `kind`."
@@ -275,16 +279,6 @@ defmodule AtlasControl.Pages do
       %{} = k -> Map.get(k, :icon)
       _ -> nil
     end
-  end
-
-  # A page's header and panel with the icon of the kind of its fact; as they are without one.
-  defp iconed(blocks, nil), do: blocks
-
-  defp iconed(blocks, icon) do
-    Enum.map(blocks, fn
-      {id, block} when id in ["header", "panel"] -> {id, put_in(block, ["props", "icon"], icon)}
-      other -> other
-    end)
   end
 
   @doc """
@@ -677,7 +671,7 @@ defmodule AtlasControl.Pages do
       ] ++ status_reads(m, kind)
 
   # The components of a fact of `kind` whose work Facts presents, every fact of each,
-  # plainly, with that presentation: where a list row of the kind stands (`status/4`).
+  # plainly, with that presentation: where a list row of the kind stands (`Values.status/4`).
   defp status_reads(m, kind) do
     for {_relation, part_kind, _component} <- presented_components(m, kind),
         do: {part_kind, %{"linked" => %{}, "plain" => true, "presentation" => true}}
@@ -692,7 +686,8 @@ defmodule AtlasControl.Pages do
 
   # What a list row of `kind` counts: `[%{relation, from, text}]`, one per kind the
   # relation starts at.
-  defp counts(m, kind) do
+  @doc false
+  def counts(m, kind) do
     case kind(m, kind) do
       %{} = k -> k.counts
       _ -> []
@@ -838,7 +833,8 @@ defmodule AtlasControl.Pages do
     String.replace(rule.count || "{count}", "{count}", Integer.to_string(n))
   end
 
-  defp completed?(fact), do: get_in(fact, ["completion", "done"]) == true
+  @doc false
+  def completed?(fact), do: get_in(fact, ["completion", "done"]) == true
 
   # Work to show: its presentation has something to do, or someone set its owner by hand;
   # a fact no presenter presents is shown as it is. A row this session just wrote (one
@@ -930,7 +926,7 @@ defmodule AtlasControl.Pages do
     rows
     |> Enum.sort_by(fn {row, deadline} ->
       since = instant(row["since"])
-      {deadline == nil, deadline, since == nil, since, key_order(row["id"])}
+      {deadline == nil, deadline, since == nil, since, Values.key_order(row["id"])}
     end)
     |> Enum.map(&elem(&1, 0))
   end
@@ -964,7 +960,7 @@ defmodule AtlasControl.Pages do
     late = Enum.count(items, fn {_, fact, link} -> true in [link["late"], fact["late"]] end)
 
     blocked =
-      Enum.count(items, fn {_, fact, link} -> shown(fact, link, "status") == "blocked" end)
+      Enum.count(items, fn {_, fact, link} -> Values.shown(fact, link, "status") == "blocked" end)
 
     summary([{main, length(items)}, {"Late", late}, {"Blocked", blocked} | more])
   end
@@ -989,7 +985,7 @@ defmodule AtlasControl.Pages do
   # Open work), why it is to be reviewed (the rule's label), what is to be done (its
   # state's short name, `Merge it`; on Open work the flow its work is in; never the long
   # sentence of what is expected), whether it is blocked, and its deadline (late first);
-  # where it stands for the viewer `by`, since when (`status/4`).
+  # where it stands for the viewer `by`, since when (`Values.status/4`).
   defp calm_row(m, relation, {from, fact, link}, by, owner? \\ false) do
     link_k = kind(m, link_kind(m, relation))
 
@@ -998,104 +994,28 @@ defmodule AtlasControl.Pages do
         owner? && owner_text(link, relation),
         get_in(fact, ["review", "label"]),
         if(owner?, do: flow_name(m, fact, link), else: todo_name(m, fact, link)),
-        shown(fact, link, "status") == "blocked" && "blocked",
-        late_detail(link_k, link)
+        Values.shown(fact, link, "status") == "blocked" && "blocked",
+        Values.late_detail(link_k, link)
       ]
       |> Enum.reject(&(&1 in [nil, "", false]))
       |> Enum.join(" · ")
 
     {tone, since} =
-      status(fact, [link, fact], by,
+      Values.status(fact, [link, fact], by,
         owners: owners(link, relation),
         since: get_in(link, ["origins", relation, "since"])
       )
 
     Blocks.row(
       id: fact["key"],
-      label: label(kind(m, from), fact),
-      kind: singular(m, from),
+      label: Values.label(kind(m, from), fact),
+      kind: Values.singular(m, from),
       icon: kind_icon(m, from),
       detail: detail,
       to: path({:item, from, fact["key"]}),
       tone: tone,
       since: since
     )
-  end
-
-  # Where a row's work stands for the viewer `by`, with one meaning on every list (a row's
-  # `tone` and `since`, platform/atlas_control/backend/README.md): `{tone, since}`, both nil
-  # where nothing says. Facts' presentation of the work decides it, on the first of
-  # `written` (the component it is presented on, then the fact) that has one, with who it
-  # is assigned to (`owners:`) where nothing presents it:
-  #
-  #   * "done": the fact is completed and no run is still at it (active or blocked), or its
-  #     run ended (and it is not reopened);
-  #   * "attention": the next step is the viewer's (or it was handed to them by hand), or
-  #     its run is blocked and the viewer owns or supervises it;
-  #   * "waiting": it was reopened, waits for another fact, is blocked on someone else, or
-  #     its next step is nobody's or someone's whose flow nobody drives (no supervisor);
-  #   * "active": under way: the viewer's running work is on it (`doing:`), its next step
-  #     is someone else's in a flow someone supervises, or Flow is at it.
-  #
-  # `since` is when the presenting run entered its state, else (`since:`) when it was
-  # assigned; for a completed fact, when it was completed.
-  defp status(fact, written, by, opts \\ []) do
-    shown =
-      Enum.find_value(written, %{}, fn w ->
-        is_map(w) and is_map(w["presentation"]) and w["presentation"]
-      end)
-
-    mine? = by != nil and by in (shown["owner"] || opts[:owners] || [])
-    supervisor = shown["supervisor"] || []
-    since = shown["since"] || opts[:since]
-
-    cond do
-      completed?(fact) and shown["status"] not in ["active", "blocked"] ->
-        {"done", completed_since(fact) || shown["since"]}
-
-      shown["status"] == "completed" and shown["reopened"] != true ->
-        {"done", shown["since"]}
-
-      shown["status"] == "blocked" ->
-        {if(mine? or (by != nil and by in supervisor), do: "attention", else: "waiting"), since}
-
-      shown["reopened"] == true or is_binary(shown["waiting_for"]) ->
-        {"waiting", since}
-
-      mine? and (shown["actionable"] != false or shown["manual"] == true) ->
-        {"attention", since}
-
-      opts[:doing] != nil ->
-        {"active", since}
-
-      shown["actionable"] == true ->
-        {if(supervisor != [], do: "active", else: "waiting"), since}
-
-      shown["status"] == "active" ->
-        {"active", since}
-
-      true ->
-        {nil, nil}
-    end
-  end
-
-  # When a completed fact was completed: the fact that set the link that completes it.
-  defp completed_since(fact) do
-    case fact["completion"] do
-      %{"by" => relation} -> get_in(fact, ["origins", relation, "since"])
-      _ -> nil
-    end
-  end
-
-  # What Facts' presentation of the work says of `name`: on the component it is presented
-  # on (`link`), or on the fact itself; nil when neither says anything.
-  defp shown(fact, link, name) do
-    Enum.find_value([link, fact], fn written ->
-      case written["presentation"] do
-        %{^name => value} when value not in [nil, "", false, []] -> value
-        _ -> nil
-      end
-    end)
   end
 
   # Who an Open work row is with: the keys its link points at, or "unassigned".
@@ -1134,13 +1054,13 @@ defmodule AtlasControl.Pages do
             actions: []
           )
 
-        page(rule.title || "", "/", [
+        Frame.page(rule.title || "", "/", [
           {"summary", overview(items, "Open", [{"Unassigned", unassigned}])},
           {"list", list}
         ])
 
       failed ->
-        unavailable(failed, "/")
+        Frame.unavailable(failed, "/")
     end
   end
 
@@ -1148,7 +1068,7 @@ defmodule AtlasControl.Pages do
   # the component it is presented on (`link`), or on the fact itself.
   defp expected(fact, link) do
     Enum.find_value([link, fact], fn written ->
-      case to_text(get_in(written, ["presentation", "expected"])) do
+      case Values.to_text(get_in(written, ["presentation", "expected"])) do
         "" -> nil
         value -> value
       end
@@ -1202,31 +1122,6 @@ defmodule AtlasControl.Pages do
 
   # The operations a kind offers by hand (`AtlasControl.Model` `actions/3`, no fact).
   defp by_hand?(m, kind, op), do: op in m.module.actions(kind, nil, nil)
-
-  # `newest_first` lists a kind newest first (by key, which counts up).
-  defp sort_facts(facts, k) do
-    direction = if k && k.newest_first, do: :desc, else: :asc
-    Enum.sort_by(facts, &key_order(&1["key"]), direction)
-  end
-
-  # How keys sort wherever rows go by key: their numbers as numbers, so IS-Atlas-100 comes
-  # after IS-Atlas-99, not between IS-Atlas-07 and IS-Atlas-11. Equal numbers (07, 7) go
-  # by the key itself.
-  defp key_order(key) when is_binary(key) do
-    parts =
-      for part <- Regex.split(~r/\d+/, key, include_captures: true, trim: true) do
-        case Integer.parse(part) do
-          {n, ""} -> n
-          _ -> part
-        end
-      end
-
-    {parts, key}
-  end
-
-  defp key_order(key), do: {[], key}
-
-  # Supervision (work acquisition decision 2026-11-17, §5.6–5.8; M3b P4)
 
   @doc """
   Open for you (the model's `start_page().open_for_you`), or nil: its words (`title`,
@@ -1336,7 +1231,7 @@ defmodule AtlasControl.Pages do
     end
   end
 
-  defp item_key({_kind, fact, _work}), do: key_order(fact["key"])
+  defp item_key({_kind, fact, _work}), do: Values.key_order(fact["key"])
 
   # How Facts presents the work on a fact of `kind`, on its page: on the component among
   # its `parts` (`item_parts/3`) that a span's work is written on, else on the fact itself.
@@ -1725,8 +1620,9 @@ defmodule AtlasControl.Pages do
       required: true,
       choices:
         for(
-          p <- Enum.sort_by(others, &key_order(&1["key"])),
-          do: Blocks.choice(value: p["key"], label: "#{p["key"]}: #{label(candidate_k, p)}")
+          p <- Enum.sort_by(others, &Values.key_order(&1["key"])),
+          do:
+            Blocks.choice(value: p["key"], label: "#{p["key"]}: #{Values.label(candidate_k, p)}")
         )
     )
   end
@@ -1833,7 +1729,7 @@ defmodule AtlasControl.Pages do
         grouped_page(m, {:open_for_you, nil}, counts, active, rule.title || "", [{"list", list}])
 
       failed ->
-        unavailable(failed, "/")
+        Frame.unavailable(failed, "/")
     end
   end
 
@@ -1874,7 +1770,7 @@ defmodule AtlasControl.Pages do
       end
 
     title
-    |> page(back, blocks)
+    |> Frame.page(back, blocks)
     |> Map.put(:console_actions, actions)
     |> Map.put(:group_total, Enum.sum(Map.values(counts)))
   end
@@ -1958,7 +1854,7 @@ defmodule AtlasControl.Pages do
         ])
 
       failed ->
-        unavailable(failed, "/")
+        Frame.unavailable(failed, "/")
     end
   end
 
@@ -1969,7 +1865,7 @@ defmodule AtlasControl.Pages do
   # heading or group says the flow, the row says what it belongs under (its parents' keys)
   # instead. While the client's running work is on it (`doing`, `{kind, fact}`), the row
   # says that work (its kind and detail) in place of the flow: an agent is at it. Where it
-  # stands for the viewer `by`, since when: `status/4`.
+  # stands for the viewer `by`, since when: `Values.status/4`.
   defp screen_row(m, kind, fact, work, by, flow?, doing \\ nil) do
     parents = if flow?, do: [], else: Map.values(parent_values(m, kind, fact))
     p = work["presentation"] || %{}
@@ -1977,7 +1873,10 @@ defmodule AtlasControl.Pages do
     todo =
       case doing do
         {work_kind, t} ->
-          Enum.join([singular(m, work_kind), detail(kind(m, work_kind), t)] -- [nil], " · ")
+          Enum.join(
+            [Values.singular(m, work_kind), Values.detail(kind(m, work_kind), t)] -- [nil],
+            " · "
+          )
 
         nil ->
           if flow?, do: flow_name(m, fact, work)
@@ -1995,17 +1894,17 @@ defmodule AtlasControl.Pages do
              _ ->
                nil
            end,
-           shown(fact, work, "status") == "blocked" && "blocked"
+           Values.shown(fact, work, "status") == "blocked" && "blocked"
          ])
       |> Enum.reject(&(&1 in [nil, "", false]))
       |> Enum.join(" · ")
 
-    {tone, since} = status(fact, [work, fact], by, doing: doing)
+    {tone, since} = Values.status(fact, [work, fact], by, doing: doing)
 
     Blocks.row(
       id: fact["key"],
-      label: label(kind(m, kind), fact),
-      kind: singular(m, kind),
+      label: Values.label(kind(m, kind), fact),
+      kind: Values.singular(m, kind),
       icon: kind_icon(m, kind),
       detail: detail,
       to: path({:item, kind, fact["key"]}),
@@ -2140,21 +2039,21 @@ defmodule AtlasControl.Pages do
          )}
       end
 
-    page("Kinds", "/", items)
+    Frame.page("Kinds", "/", items)
   end
 
   def render(:unknown, _m, _answers, _form),
-    do: missing("No such page", "Control serves no page at this path.", "/")
+    do: Frame.missing("No such page", "Control serves no page at this path.", "/")
 
   # A page of the contract that could not be worked out, because Facts did not answer
   # (`AtlasControl.Session`): said as a failed read says it, never "No such page".
   def render({:unavailable, _path, failed}, _m, _answers, _form),
-    do: unavailable(failed, "/")
+    do: Frame.unavailable(failed, "/")
 
   def render(route, m, answers, form) do
     case kind(m, kind_of(route)) do
       %{} = k -> page(route, k.name, k, m, answers, form)
-      _ -> missing("Nothing here", "This page does not exist (any more).", "/")
+      _ -> Frame.missing("Nothing here", "This page does not exist (any more).", "/")
     end
   end
 
@@ -2162,10 +2061,10 @@ defmodule AtlasControl.Pages do
     rows =
       for kind <- kinds do
         k = kind(m, kind)
-        Blocks.row(label: k.plural, detail: first_line(k.about), to: path({:list, kind}))
+        Blocks.row(label: k.plural, detail: Values.first_line(k.about), to: path({:list, kind}))
       end
 
-    page("Atlas", nil, [
+    Frame.page("Atlas", nil, [
       Blocks.list(
         title: "Atlas",
         rows: rows,
@@ -2188,7 +2087,11 @@ defmodule AtlasControl.Pages do
   defp page({:item, kind, key}, kind, k, m, [answer | child_answers], form) do
     case answer do
       %{"fact" => nil} ->
-        missing("#{k.label} #{key}", "#{key} does not exist (any more).", path({:list, kind}))
+        Frame.missing(
+          "#{k.label} #{key}",
+          "#{key} does not exist (any more).",
+          path({:list, kind})
+        )
 
       %{"fact" => fact} ->
         back = path(owner(m, kind, answer) || up(m, kind, fact))
@@ -2215,13 +2118,13 @@ defmodule AtlasControl.Pages do
             Enum.map(parents(m, kind, fact), fn {label, keys} ->
               Blocks.pair(label: label, value: Enum.join(keys, ", "))
             end) ++
-            progress_pair(m, k, fact) ++
-            review_pair(fact) ++
+            Values.progress_pair(m, k, fact) ++
+            Values.review_pair(fact) ++
             linked(m, kind, fact) ++
             Enum.flat_map(parts, fn {part_kind, _k, part, _made} -> linked(m, part_kind, part) end) ++
             supervisor_pair(m, kind, work) ++
             waiting_pair(work) ++
-            copy(answer["copy"])
+            Values.copy(answer["copy"])
 
         # Beside what its owner decides, only what says something about the fact:
         # its title says its key; then its own fields that are filled but its title, who it
@@ -2229,19 +2132,19 @@ defmodule AtlasControl.Pages do
         # `atlas get`.
         details_fields =
           Enum.reject(own_fields(k, fact, [k.primary | k.hidden]), &(&1["value"] == "—")) ++
-            progress_pair(m, k, fact) ++
-            review_pair(fact) ++
+            Values.progress_pair(m, k, fact) ++
+            Values.review_pair(fact) ++
             linked(m, kind, fact) ++
             Enum.flat_map(parts, fn {part_kind, _k, part, _made} -> linked(m, part_kind, part) end) ++
             supervisor_pair(m, kind, work) ++
             waiting_pair(work) ++
-            copy(answer["copy"])
+            Values.copy(answer["copy"])
 
         # The flow's next step, the page's actions, which a client shows with the page's
         # title; everything else (`offered/6`) in an `actions` block of its own.
         item =
           Blocks.item(
-            title: "#{k.label} #{key}: #{label(k, fact)}",
+            title: "#{k.label} #{key}: #{Values.label(k, fact)}",
             fields: fields,
             actions: page_actions(next),
             links: links(k, fact)
@@ -2310,13 +2213,13 @@ defmodule AtlasControl.Pages do
         # item no title of its own (the header has key and title), and no field whose text
         # a main block already shows (`head`).
         details = fn item, head ->
-          shown = shown_texts(head)
+          shown = Values.shown_texts(head)
 
           item
           |> put_in(["props", "title"], "")
           |> put_in(
             ["props", "fields"],
-            Enum.reject(details_fields, &(normalize_text(&1["value"]) in shown))
+            Enum.reject(details_fields, &(Values.normalize_text(&1["value"]) in shown))
           )
         end
 
@@ -2325,7 +2228,7 @@ defmodule AtlasControl.Pages do
             spec = k.page
 
             {_tone, since} =
-              status(fact, for({_, _, part, _} <- parts, do: part) ++ [fact], form[:by])
+              Values.status(fact, for({_, _, part, _} <- parts, do: part) ++ [fact], form[:by])
 
             state =
               for name <- List.wrap(spec["state"]),
@@ -2333,10 +2236,10 @@ defmodule AtlasControl.Pages do
                   f != nil,
                   value = fact["values"][name],
                   value not in [nil, ""],
-                  do: show(f, value)
+                  do: Values.show(f, value)
 
             intro = get_in(spec, ["intro", "field"])
-            text = if intro, do: to_text(fact["values"][intro]), else: ""
+            text = if intro, do: Values.to_text(fact["values"][intro]), else: ""
             related = Enum.zip(relations, child_answers)
             item_relation = get_in(spec, ["items", "relation"])
 
@@ -2394,7 +2297,7 @@ defmodule AtlasControl.Pages do
               Blocks.header(
                 eyebrow: String.upcase(k.label),
                 key: key,
-                title: label(k, fact),
+                title: Values.label(k, fact),
                 icon: kind_icon(m, kind),
                 detail: if(state == [], do: nil, else: Enum.join(state, " · ")),
                 since: since
@@ -2448,7 +2351,7 @@ defmodule AtlasControl.Pages do
                     {"section-" <> name,
                      Blocks.text(
                        label: f.label,
-                       text: to_text(value),
+                       text: Values.to_text(value),
                        syntax: Map.get(f, :syntax)
                      )}
                 ) ++
@@ -2466,7 +2369,7 @@ defmodule AtlasControl.Pages do
               ) ++
                 for({id, {title, _list}} <- remaining, do: Blocks.section(id, id, title: title))
 
-            page("#{k.label} #{key}", back, content, markup)
+            Frame.page("#{k.label} #{key}", back, content, markup)
 
           deciding and todo.section[:steps] != nil ->
             # A to-do with steps, as a stack of simple blocks: its header, why, each step,
@@ -2475,7 +2378,9 @@ defmodule AtlasControl.Pages do
             %{steps: %{from: from}} = todo.section
             shown = for f <- k.fields, f.name == from, do: f.label
 
-            head = todo_blocks(todo, key, label(k, fact), next) |> iconed(kind_icon(m, kind))
+            head =
+              todo_blocks(todo, key, Values.label(k, fact), next)
+              |> Frame.iconed(kind_icon(m, kind))
 
             item =
               item
@@ -2502,7 +2407,7 @@ defmodule AtlasControl.Pages do
               for({id, {title, _list}} <- judged, do: Blocks.section(id, id, title: title)) ++
                 detail_markup
 
-            page("#{k.label} #{key}", back, content, markup)
+            Frame.page("#{k.label} #{key}", back, content, markup)
 
           deciding ->
             # A page where its owner decides is one stretch, top down: the to-do and its
@@ -2541,7 +2446,7 @@ defmodule AtlasControl.Pages do
             detail_markup = details_part(detail_content) ++ sections
 
             content =
-              iconed(head, kind_icon(m, kind)) ++
+              Frame.iconed(head, kind_icon(m, kind)) ++
                 others_block(more) ++
                 for({id, {_title, list}} <- judged, do: {id, list}) ++
                 detail_content
@@ -2550,10 +2455,10 @@ defmodule AtlasControl.Pages do
               for({id, {title, _list}} <- judged, do: Blocks.section(id, id, title: title)) ++
                 detail_markup
 
-            page("#{k.label} #{key}", back, content, markup)
+            Frame.page("#{k.label} #{key}", back, content, markup)
 
           true ->
-            head = decision_read_blocks(k, fact, key) |> iconed(kind_icon(m, kind))
+            head = decision_read_blocks(k, fact, key) |> Frame.iconed(kind_icon(m, kind))
 
             {content, markup} =
               read_item_page(m, k, fact, item, head, others_block(more), lists, sections)
@@ -2569,11 +2474,11 @@ defmodule AtlasControl.Pages do
                    [Blocks.part("todo", "todo", title: todo.words.title, role: "todo") | markup]}
               end
 
-            page("#{k.label} #{key}", back, content, markup)
+            Frame.page("#{k.label} #{key}", back, content, markup)
         end
 
       %{"error" => _} = failed ->
-        unavailable(failed, path({:list, kind}))
+        Frame.unavailable(failed, path({:list, kind}))
     end
   end
 
@@ -2584,17 +2489,21 @@ defmodule AtlasControl.Pages do
 
     case answer do
       %{"fact" => nil} ->
-        missing(title, "#{key} does not exist (any more).", path({:list, kind}))
+        Frame.missing(title, "#{key} does not exist (any more).", path({:list, kind}))
 
       %{"fact" => fact} ->
         {_next, more} = offered(m, kind, k, fact, rest, form)
 
-        page(title, path({:item, kind, key}), [
-          Blocks.item(title: "#{k.label} #{key}: #{label(k, fact)}", fields: [], actions: more)
+        Frame.page(title, path({:item, kind, key}), [
+          Blocks.item(
+            title: "#{k.label} #{key}: #{Values.label(k, fact)}",
+            fields: [],
+            actions: more
+          )
         ])
 
       %{"error" => _} = failed ->
-        unavailable(failed, path({:item, kind, key}))
+        Frame.unavailable(failed, path({:item, kind, key}))
     end
   end
 
@@ -2607,17 +2516,17 @@ defmodule AtlasControl.Pages do
 
     title =
       if change,
-        do: "#{change.label} #{label(k, fact_of(answer, key))}",
+        do: "#{change.label} #{Values.label(k, fact_of(answer, key))}",
         else: "#{String.capitalize(name)}: #{key}"
 
     case answer do
       %{"fact" => nil} ->
-        missing(title, "#{key} does not exist (any more).", path({:list, kind}))
+        Frame.missing(title, "#{key} does not exist (any more).", path({:list, kind}))
 
       %{"fact" => fact} ->
         cond do
           kind not in r.from ->
-            missing(title, "#{k.label} has no #{name}.", back)
+            Frame.missing(title, "#{k.label} has no #{name}.", back)
 
           not may_link?(m, relation, form[:by], form[:by_kind]) ->
             why =
@@ -2627,7 +2536,7 @@ defmodule AtlasControl.Pages do
                 true -> "it says what the fact belongs under"
               end
 
-            missing(title, "#{String.capitalize(name)} is not set here: #{why}.", back)
+            Frame.missing(title, "#{String.capitalize(name)} is not set here: #{why}.", back)
 
           true ->
             current = Enum.join(get_in(fact, ["links", relation]) || [], ", ")
@@ -2637,7 +2546,7 @@ defmodule AtlasControl.Pages do
             held =
               for name <- with_fields,
                   into: %{},
-                  do: {name, to_text(get_in(fact, ["values", name]))}
+                  do: {name, Values.to_text(get_in(fact, ["values", name]))}
 
             values = Map.merge(Map.put(held, "to", current), form[:values] || %{})
 
@@ -2665,11 +2574,11 @@ defmodule AtlasControl.Pages do
                 errors: form[:errors] || []
               )
 
-            page(title, back, [form_block])
+            Frame.page(title, back, [form_block])
         end
 
       %{"error" => _} = failed ->
-        unavailable(failed, back)
+        Frame.unavailable(failed, back)
     end
   end
 
@@ -2680,12 +2589,16 @@ defmodule AtlasControl.Pages do
 
     case renderable_answer(m, kind, name, answers, form) do
       nil ->
-        missing(key, "This answer is only available to the current owner in this state.", back)
+        Frame.missing(
+          key,
+          "This answer is only available to the current owner in this state.",
+          back
+        )
 
       %{hand_over: true, choices: %{}} = answer ->
         title = "#{answer.label} #{key} to…"
         d = delegation(m, kind, answer, answers, form)
-        page(title, back, [delegate_form(m, route, title, d, form, back)])
+        Frame.page(title, back, [delegate_form(m, route, title, d, form, back)])
 
       answer ->
         title = "#{answer.label} #{key}"
@@ -2720,7 +2633,7 @@ defmodule AtlasControl.Pages do
             )
           end
 
-        page(title, back, [block])
+        Frame.page(title, back, [block])
     end
   end
 
@@ -2734,7 +2647,7 @@ defmodule AtlasControl.Pages do
 
     case hd(answers) do
       %{"fact" => nil} ->
-        missing(title, "#{key} does not exist (any more).", path({:list, kind}))
+        Frame.missing(title, "#{key} does not exist (any more).", path({:list, kind}))
 
       %{"fact" => fact} ->
         problem =
@@ -2747,20 +2660,20 @@ defmodule AtlasControl.Pages do
             confirm =
               Blocks.confirm(
                 title: "#{title}?",
-                text: "#{key}: #{label(k, fact)} will be #{r.label} #{form[:by]}.",
+                text: "#{key}: #{Values.label(k, fact)} will be #{r.label} #{form[:by]}.",
                 confirm_label: label,
                 confirm_to: call_to(route),
                 cancel_to: back
               )
 
-            page(title, back, [confirm])
+            Frame.page(title, back, [confirm])
 
           problem ->
-            missing(title, problem, back)
+            Frame.missing(title, problem, back)
         end
 
       %{"error" => _} = failed ->
-        unavailable(failed, back)
+        Frame.unavailable(failed, back)
     end
   end
 
@@ -2787,15 +2700,15 @@ defmodule AtlasControl.Pages do
 
     case answer do
       %{"fact" => nil} ->
-        missing(title, "#{key} does not exist (any more).", path({:list, kind}))
+        Frame.missing(title, "#{key} does not exist (any more).", path({:list, kind}))
 
       %{"fact" => fact} ->
         cond do
           not may_link?(m, relation, form[:by], form[:by_kind]) ->
-            missing(title, "#{title} is not done here: #{why_not(r)}.", back)
+            Frame.missing(title, "#{title} is not done here: #{why_not(r)}.", back)
 
           (get_in(fact, ["links", relation]) || []) == [] and as_answer == nil ->
-            missing(title, "#{key} has no #{r.label}.", back)
+            Frame.missing(title, "#{key} has no #{r.label}.", back)
 
           true ->
             form_block =
@@ -2818,11 +2731,11 @@ defmodule AtlasControl.Pages do
                 errors: form[:errors] || []
               )
 
-            page(title, back, [form_block])
+            Frame.page(title, back, [form_block])
         end
 
       %{"error" => _} = failed ->
-        unavailable(failed, back)
+        Frame.unavailable(failed, back)
     end
   end
 
@@ -2837,7 +2750,7 @@ defmodule AtlasControl.Pages do
       |> put_in(["props", "submit_to"], call_to(route))
       |> put_in(["props", "cancel_to"], path(parent_route))
 
-    page(title, path(parent_route), [form_block])
+    Frame.page(title, path(parent_route), [form_block])
   end
 
   # A create asks only what the kind's create rule asks; the id is made, never typed.
@@ -2855,7 +2768,7 @@ defmodule AtlasControl.Pages do
         errors: form[:errors] || []
       )
 
-    page(elem(operation(:create, k), 0), path({:list, kind}), [form_block])
+    Frame.page(elem(operation(:create, k), 0), path({:list, kind}), [form_block])
   end
 
   defp page({:edit, kind, key}, kind, k, m, [answer | parent_answers], form) do
@@ -2863,14 +2776,14 @@ defmodule AtlasControl.Pages do
 
     case answer do
       %{"fact" => nil} ->
-        missing(
+        Frame.missing(
           "#{verb(:update)} #{key}",
           "#{key} does not exist (any more).",
           path({:list, kind})
         )
 
       %{"fact" => fact} ->
-        shown = Map.new(fact["values"] || %{}, fn {k, v} -> {k, to_text(v)} end)
+        shown = Map.new(fact["values"] || %{}, fn {k, v} -> {k, Values.to_text(v)} end)
 
         values =
           shown
@@ -2896,16 +2809,16 @@ defmodule AtlasControl.Pages do
             errors: form[:errors] || []
           )
 
-        page("#{verb(:update)} #{key}", back, [form_block])
+        Frame.page("#{verb(:update)} #{key}", back, [form_block])
 
       %{"error" => _} = failed ->
-        unavailable(failed, back)
+        Frame.unavailable(failed, back)
     end
   end
 
   defp page({:delete, kind, key}, kind, %{delete_error: error}, _m, _answers, _form)
        when is_binary(error) do
-    missing("Delete #{key}", error, path({:item, kind, key}))
+    Frame.missing("Delete #{key}", error, path({:item, kind, key}))
   end
 
   defp page({:delete, kind, key}, kind, k, m, [answer], _form) do
@@ -2913,7 +2826,7 @@ defmodule AtlasControl.Pages do
 
     case answer do
       %{"fact" => nil} ->
-        missing(
+        Frame.missing(
           "#{verb(:delete)} #{key}",
           "#{key} does not exist (any more).",
           path({:list, kind})
@@ -2936,7 +2849,7 @@ defmodule AtlasControl.Pages do
         parts =
           for {relation, part_kind, _} <- components(m, kind),
               part <- get_in(fact, ["links", relation]) || [],
-              do: "#{singular(m, part_kind)} #{part}"
+              do: "#{Values.singular(m, part_kind)} #{part}"
 
         with_parts = if parts == [], do: "", else: ", with its #{Enum.join(parts, " and ")}"
 
@@ -2949,21 +2862,21 @@ defmodule AtlasControl.Pages do
                 cancel_to: back
               )
 
-            page("#{verb(:delete)} #{key}", back, [confirm])
+            Frame.page("#{verb(:delete)} #{key}", back, [confirm])
 
           [] ->
             confirm =
               Blocks.confirm(
                 title: "#{elem(operation(:delete, k), 0)} #{key}?",
                 text:
-                  "#{key}: #{label(k, fact)} will be deleted#{with_parts}. " <>
+                  "#{key}: #{Values.label(k, fact)} will be deleted#{with_parts}. " <>
                     "This cannot be undone.",
                 confirm_label: verb(:delete),
                 confirm_to: call_to({:delete, kind, key}),
                 cancel_to: back
               )
 
-            page("#{verb(:delete)} #{key}", back, [confirm])
+            Frame.page("#{verb(:delete)} #{key}", back, [confirm])
 
           held ->
             confirm =
@@ -2973,11 +2886,11 @@ defmodule AtlasControl.Pages do
                 cancel_to: back
               )
 
-            page("#{verb(:delete)} #{key}", back, [confirm])
+            Frame.page("#{verb(:delete)} #{key}", back, [confirm])
         end
 
       %{"error" => _} = failed ->
-        unavailable(failed, back)
+        Frame.unavailable(failed, back)
     end
   end
 
@@ -2993,15 +2906,16 @@ defmodule AtlasControl.Pages do
 
     case hd(answers) do
       %{"fact" => nil} ->
-        missing(title, "#{key} does not exist (any more).", path({:list, kind}))
+        Frame.missing(title, "#{key} does not exist (any more).", path({:list, kind}))
 
       %{"fact" => fact} = answer ->
         case confirm_problem(verb, m, route, answers, form) do
           nil ->
-            page(title, back, [
+            Frame.page(title, back, [
               Blocks.confirm(
                 title: "#{title}?",
-                text: "#{key}: #{label(k, fact)}" <> confirming(verb, m, kind, answer, form),
+                text:
+                  "#{key}: #{Values.label(k, fact)}" <> confirming(verb, m, kind, answer, form),
                 confirm_label: label,
                 confirm_to: call_to(route),
                 cancel_to: back
@@ -3009,11 +2923,11 @@ defmodule AtlasControl.Pages do
             ])
 
           problem ->
-            missing(title, problem, back)
+            Frame.missing(title, problem, back)
         end
 
       %{"error" => _} = failed ->
-        unavailable(failed, back)
+        Frame.unavailable(failed, back)
     end
   end
 
@@ -3027,7 +2941,7 @@ defmodule AtlasControl.Pages do
 
     case hd(answers) do
       %{"fact" => nil} ->
-        missing(title, "#{key} does not exist (any more).", path({:list, kind}))
+        Frame.missing(title, "#{key} does not exist (any more).", path({:list, kind}))
 
       %{"fact" => fact} ->
         case hand_over_problem(m, route, answers, form) do
@@ -3049,7 +2963,7 @@ defmodule AtlasControl.Pages do
                          do:
                            Blocks.row(
                              id: t["key"],
-                             label: label(work_k, t),
+                             label: Values.label(work_k, t),
                              to: path({:item, work.kind, t["key"]})
                            )
                        ),
@@ -3060,7 +2974,7 @@ defmodule AtlasControl.Pages do
 
             form_block =
               Blocks.form(
-                title: "#{title}: #{label(k, fact)}",
+                title: "#{title}: #{Values.label(k, fact)}",
                 inputs: [to],
                 submit_label: label,
                 submit_to: call_to(submit),
@@ -3068,19 +2982,19 @@ defmodule AtlasControl.Pages do
                 errors: form[:errors] || []
               )
 
-            page(title, back, [{"form", form_block} | stops])
+            Frame.page(title, back, [{"form", form_block} | stops])
 
           problem ->
-            missing(title, problem, back)
+            Frame.missing(title, problem, back)
         end
 
       %{"error" => _} = failed ->
-        unavailable(failed, back)
+        Frame.unavailable(failed, back)
     end
   end
 
   defp page(_route, _kind, _k, _m, _answers, _form),
-    do: missing("Nothing here", "This page does not exist.", "/")
+    do: Frame.missing("Nothing here", "This page does not exist.", "/")
 
   # A delegation's form (D-0106): to whom, nothing chosen until the viewer chooses: its
   # proposer, who decides as the viewer delegates, or, when the page can hand it over,
@@ -3123,8 +3037,8 @@ defmodule AtlasControl.Pages do
         shown_when: Blocks.input_condition(name: "to", value: "other"),
         choices:
           for(
-            p <- Enum.sort_by(d.delegates, &key_order(&1["key"])),
-            do: Blocks.choice(value: p["key"], label: "#{p["key"]}: #{label(whom_k, p)}")
+            p <- Enum.sort_by(d.delegates, &Values.key_order(&1["key"])),
+            do: Blocks.choice(value: p["key"], label: "#{p["key"]}: #{Values.label(whom_k, p)}")
           )
       )
 
@@ -3187,19 +3101,19 @@ defmodule AtlasControl.Pages do
 
     case answer do
       %{"facts" => facts} ->
-        counted = counted(m, kind, count_answers)
+        counted = Values.counted(m, kind, count_answers)
         written = presented_parts(m, kind, status_answers)
 
         rows =
           facts
-          |> sort_facts(k)
+          |> Values.sort_facts(k)
           |> Enum.map(fn fact ->
-            {tone, since} = status(fact, written.(fact) ++ [fact], form[:by])
+            {tone, since} = Values.status(fact, written.(fact) ++ [fact], form[:by])
 
             Blocks.row(
               id: fact["key"],
-              label: label(k, fact),
-              detail: join_detail(detail(k, fact), counted.(fact["key"])),
+              label: Values.label(k, fact),
+              detail: Values.join_detail(Values.detail(k, fact), counted.(fact["key"])),
               kind: k.label,
               icon: kind_icon(m, kind),
               to: path({:item, kind, fact["key"]}),
@@ -3224,10 +3138,10 @@ defmodule AtlasControl.Pages do
           )
 
         back = if first?, do: nil, else: "/"
-        page(k.plural, back, [list])
+        Frame.page(k.plural, back, [list])
 
       %{"error" => _} = failed ->
-        unavailable(failed, "/")
+        Frame.unavailable(failed, "/")
     end
   end
 
@@ -3249,40 +3163,9 @@ defmodule AtlasControl.Pages do
     end
   end
 
-  # The view model of a page. A block without an id of its own is named by its type; a
-  # page holds at most one such block of each type. A list's title that only repeats the
-  # page's is not sent: the page's title says it.
-  defp page(title, back, content, markup \\ []) do
-    content =
-      Enum.map(content, fn
-        {id, block} -> {id, untitled(block, title)}
-        block -> {block["type"], untitled(block, title)}
-      end)
-
-    Map.merge(%{title: title, back: back}, Blocks.view_model(content, markup))
-  end
-
-  defp untitled(%{"type" => "list", "props" => %{"title" => title} = props} = block, title),
-    do: unshared(%{block | "props" => Map.delete(props, "title")})
-
-  defp untitled(block, _title), do: unshared(block)
-
-  # A list's rows (two or more) that all have the same detail do not each say it: the list
-  # says it (every to-do "Open"). Where they differ, each row keeps its own.
-  defp unshared(%{"type" => "list", "props" => %{"rows" => [_, _ | _] = rows} = props} = block) do
-    case Enum.uniq_by(rows, & &1["detail"]) do
-      [%{"detail" => detail}] when detail not in [nil, ""] ->
-        %{block | "props" => %{props | "rows" => Enum.map(rows, &Map.delete(&1, "detail"))}}
-
-      _ ->
-        block
-    end
-  end
-
-  defp unshared(block), do: block
-
   # A relation a route names that the model does not have: nothing to set or show.
-  defp missing_relation(relation),
+  @doc false
+  def missing_relation(relation),
     do: %{
       name: relation,
       label: relation,
@@ -3327,7 +3210,7 @@ defmodule AtlasControl.Pages do
       choices:
         [Blocks.choice(value: "", label: "— none")] ++
           for(
-            fact <- Enum.sort_by(facts, &key_order(&1["key"])),
+            fact <- Enum.sort_by(facts, &Values.key_order(&1["key"])),
             do: Blocks.choice(value: fact["key"], label: fact["key"])
           )
     )
@@ -3587,7 +3470,7 @@ defmodule AtlasControl.Pages do
 
   # A judged list (its owner decides on what is under it) says what each fact is about:
   # its label, then the first line of its first text of several lines. Each row says where
-  # it stands for the viewer `by` as far as the fact itself says (`status/4`).
+  # it stands for the viewer `by` as far as the fact itself says (`Values.status/4`).
   defp child_list(m, {_relation, from, r}, answer, judged, by) do
     from_k = kind(m, from) || unknown_kind(from)
     title = String.capitalize(r.inverse_label || from_k.plural)
@@ -3599,14 +3482,14 @@ defmodule AtlasControl.Pages do
       case answer do
         %{"facts" => facts} ->
           facts
-          |> sort_facts(from_k)
+          |> Values.sort_facts(from_k)
           |> Enum.map(fn fact ->
-            {tone, since} = status(fact, [fact], by)
+            {tone, since} = Values.status(fact, [fact], by)
 
             Blocks.row(
               id: fact["key"],
-              label: if(judged, do: about(from_k, fact), else: label(from_k, fact)),
-              detail: detail(from_k, fact),
+              label: if(judged, do: Values.about(from_k, fact), else: Values.label(from_k, fact)),
+              detail: Values.detail(from_k, fact),
               kind: from_k && from_k.label,
               icon: kind_icon(m, from),
               to: path({:item, from, fact["key"]}),
@@ -3630,11 +3513,12 @@ defmodule AtlasControl.Pages do
   end
 
   # A kind a relation names that the model does not have: named by its own name.
-  defp unknown_kind(kind),
+  @doc false
+  def unknown_kind(kind),
     do: %{
       name: kind,
-      label: humanize(kind),
-      plural: humanize(kind <> "s"),
+      label: Values.humanize(kind),
+      plural: Values.humanize(kind <> "s"),
       primary: nil,
       id: %{from: nil},
       fields: [],
@@ -3648,18 +3532,18 @@ defmodule AtlasControl.Pages do
   # with rows. They follow the related lists in the references part.
   defp cause_lists(m, key, answers, by) do
     for {{from, name, title}, %{"facts" => facts}} <- Enum.zip(cause_fields(m), answers),
-        naming = Enum.filter(facts, &(to_text(&1["values"][name]) == key)),
+        naming = Enum.filter(facts, &(Values.to_text(&1["values"][name]) == key)),
         naming != [] do
       from_k = kind(m, from)
 
       rows =
-        for fact <- sort_facts(naming, from_k) do
-          {tone, since} = status(fact, [fact], by)
+        for fact <- Values.sort_facts(naming, from_k) do
+          {tone, since} = Values.status(fact, [fact], by)
 
           Blocks.row(
             id: fact["key"],
-            label: label(from_k, fact),
-            detail: detail(from_k, fact),
+            label: Values.label(from_k, fact),
+            detail: Values.detail(from_k, fact),
             kind: from_k && from_k.label,
             icon: kind_icon(m, from),
             to: path({:item, from, fact["key"]}),
@@ -3887,7 +3771,7 @@ defmodule AtlasControl.Pages do
   end
 
   defp decision_read_page(m, k, fact, item, head, others, lists, sections) do
-    shown = shown_texts(head)
+    shown = Values.shown_texts(head)
 
     item =
       item
@@ -3895,8 +3779,8 @@ defmodule AtlasControl.Pages do
       |> update_in(["props", "fields"], fn fields ->
         Enum.reject(fields, fn pair ->
           pair["label"] == "Id" or
-            (is_nil(pair["origin"]) and normalize_text(pair["value"]) in ["", "—"]) or
-            normalize_text(pair["value"]) in shown
+            (is_nil(pair["origin"]) and Values.normalize_text(pair["value"]) in ["", "—"]) or
+            Values.normalize_text(pair["value"]) in shown
         end)
       end)
 
@@ -4100,7 +3984,7 @@ defmodule AtlasControl.Pages do
           is_binary(value) or is_number(value) or is_boolean(value),
           value not in [nil, ""] do
         field = Enum.find(k.fields, &(&1.name == name))
-        Blocks.pair(label: if(field, do: field.label, else: name), value: to_text(value))
+        Blocks.pair(label: if(field, do: field.label, else: name), value: Values.to_text(value))
       end
 
     links =
@@ -4150,7 +4034,7 @@ defmodule AtlasControl.Pages do
         do: [
           Blocks.pair(
             label: f.label,
-            value: show(f, value) <> late(k, fact, f.name),
+            value: Values.show(f, value) <> Values.late(k, fact, f.name),
             syntax: Map.get(f, :syntax)
           )
         ],
@@ -4276,13 +4160,13 @@ defmodule AtlasControl.Pages do
       for {label, property} <- [{"Rule", "rule"}, {"Consequences", "consequences"}],
           name = get_in(rule, ["adopt", property]),
           value = get_in(fact, ["values", name]),
-          normalize_text(to_text(value)) not in ["", "—"],
-          do: Blocks.pair(label: label, value: to_text(value))
+          Values.normalize_text(Values.to_text(value)) not in ["", "—"],
+          do: Blocks.pair(label: label, value: Values.to_text(value))
 
     context = get_in(fact, ["values", "context"])
 
-    [{"header", Blocks.header(eyebrow: "YOUR DECISION", key: key, title: label(k, fact))}] ++
-      if(normalize_text(to_text(context)) in ["", "—"],
+    [{"header", Blocks.header(eyebrow: "YOUR DECISION", key: key, title: Values.label(k, fact))}] ++
+      if(Values.normalize_text(Values.to_text(context)) in ["", "—"],
         do: [],
         else: [{"why", Blocks.text(text: context)}]
       ) ++
@@ -4313,7 +4197,7 @@ defmodule AtlasControl.Pages do
               do: decision_read_option(option, n, choice["recommended"], alone?)
 
       _ ->
-        [{"header", Blocks.header(key: key, title: label(k, fact))}] ++
+        [{"header", Blocks.header(key: key, title: Values.label(k, fact))}] ++
           decision_recorded_outcome(k, fact, rule)
     end
   end
@@ -4326,10 +4210,10 @@ defmodule AtlasControl.Pages do
         f = field(k, name),
         f != nil,
         value = get_in(fact, ["values", name]),
-        normalize_text(to_text(value)) not in ["", "—"],
+        Values.normalize_text(Values.to_text(value)) not in ["", "—"],
         do:
           {"decision-#{name}",
-           Blocks.text(label: f.label, text: to_text(value), syntax: Map.get(f, :syntax))}
+           Blocks.text(label: f.label, text: Values.to_text(value), syntax: Map.get(f, :syntax))}
   end
 
   defp decision_read_option(option, n, recommended, alone?) do
@@ -4497,30 +4381,6 @@ defmodule AtlasControl.Pages do
       todo
     )
   end
-
-  # Every text the page's main blocks show (`{id, block}`): their texts, titles and field
-  # values, whitespace-normalized, so details leave out what is already on the page.
-  defp shown_texts(blocks) do
-    blocks
-    |> Enum.flat_map(fn {_id, block} -> texts_in(block["props"]) end)
-    |> MapSet.new(&normalize_text/1)
-    |> MapSet.delete("")
-  end
-
-  defp texts_in(%{} = map),
-    do:
-      Enum.flat_map(map, fn
-        {k, v} when k in ["text", "title", "value"] and is_binary(v) -> [v]
-        {_k, v} -> texts_in(v)
-      end)
-
-  defp texts_in(list) when is_list(list), do: Enum.flat_map(list, &texts_in/1)
-  defp texts_in(_), do: []
-
-  defp normalize_text(text) when is_binary(text),
-    do: text |> String.replace(~r/\s+/u, " ") |> String.trim()
-
-  defp normalize_text(_), do: ""
 
   # A decision as a stack of simple blocks (D-0104): `intro` (its header, why, what went
   # wrong), then its adopt options as `option` blocks, the recommended one first (one an
@@ -4710,7 +4570,7 @@ defmodule AtlasControl.Pages do
     |> Enum.flat_map(fn {{_relation, from, _r}, answer} ->
       for fact <- answer["facts"] || [],
           Enum.all?(where, fn {field, value} ->
-            to_text(fact["values"][field]) in Enum.map(List.wrap(value), &to_text/1)
+            Values.to_text(fact["values"][field]) in Enum.map(List.wrap(value), &Values.to_text/1)
           end),
           do: {from, fact}
     end)
@@ -4741,7 +4601,7 @@ defmodule AtlasControl.Pages do
     facts =
       for({_id, from, facts} <- found, fact <- facts, do: {from, fact})
       |> Enum.sort_by(fn {_from, fact} ->
-        case Integer.parse(to_text(fact["values"][spec["order"]])) do
+        case Integer.parse(Values.to_text(fact["values"][spec["order"]])) do
           {n, ""} -> {0, n, natural(fact["key"])}
           _ -> {1, 0, natural(fact["key"])}
         end
@@ -4756,7 +4616,7 @@ defmodule AtlasControl.Pages do
 
         Blocks.panel_item(
           key: fact["key"],
-          label: label(item_k, fact),
+          label: Values.label(item_k, fact),
           to: path({:item, from, fact["key"]}),
           details: for(d <- spec["details"] || [], do: item_detail(d, fact, before))
         )
@@ -4774,10 +4634,10 @@ defmodule AtlasControl.Pages do
   # One detail of an item: the part of a field before or after a marker (all of it
   # without either), or (`earlier`) the items before it, which it builds on.
   defp item_detail(%{"earlier" => true} = d, _fact, before),
-    do: Blocks.pair(label: d["label"], value: dash(Enum.join(before, ", ")))
+    do: Blocks.pair(label: d["label"], value: Values.dash(Enum.join(before, ", ")))
 
   defp item_detail(d, fact, _before) do
-    text = to_text(fact["values"][d["field"]])
+    text = Values.to_text(fact["values"][d["field"]])
 
     value =
       case {d["before"], d["after"]} do
@@ -4786,11 +4646,8 @@ defmodule AtlasControl.Pages do
         _ -> text
       end
 
-    Blocks.pair(label: d["label"], value: dash(String.trim(value || "")))
+    Blocks.pair(label: d["label"], value: Values.dash(String.trim(value || "")))
   end
-
-  defp dash(""), do: "—"
-  defp dash(text), do: text
 
   # Each part of the byline that has its values; an `age` part says since when the work
   # has been its owner's.
@@ -4808,11 +4665,11 @@ defmodule AtlasControl.Pages do
 
   defp check(scope, c) do
     state = c["state"] || %{}
-    value = to_text(raw(scope, state["field"]))
+    value = Values.to_text(raw(scope, state["field"]))
 
     found =
       Enum.find(~w(success error pending), fn s ->
-        value != "" and value in Enum.map(List.wrap(state[s]), &to_text/1)
+        value != "" and value in Enum.map(List.wrap(state[s]), &Values.to_text/1)
       end)
 
     Blocks.check(
@@ -4825,9 +4682,9 @@ defmodule AtlasControl.Pages do
   defp panel_box(_scope, nil), do: nil
 
   defp panel_box(scope, box) do
-    text = String.trim(to_text(raw(scope, box["field"])))
-    text = if text in Enum.map(box["empty"] || [], &to_text/1), do: "", else: text
-    Blocks.box(title: box["title"], text: dash(text), tone: box["tone"])
+    text = String.trim(Values.to_text(raw(scope, box["field"])))
+    text = if text in Enum.map(box["empty"] || [], &Values.to_text/1), do: "", else: text
+    Blocks.box(title: box["title"], text: Values.dash(text), tone: box["tone"])
   end
 
   # The answers, as the page's actions of the same keys (`answer_actions/3`) give them.
@@ -4875,7 +4732,7 @@ defmodule AtlasControl.Pages do
 
   defp panel_links(scope, links) do
     for l <- links,
-        url = to_text(raw(scope, l["field"])),
+        url = Values.to_text(raw(scope, l["field"])),
         String.match?(url, ~r{^https?://\S+$}i),
         do: Blocks.link(label: l["label"], key: l["key"], url: url)
   end
@@ -4931,8 +4788,8 @@ defmodule AtlasControl.Pages do
 
     case Enum.find(k.fields, &(&1.name == name)) do
       _ when value in [nil, ""] -> nil
-      nil -> to_text(value)
-      f -> show(f, value)
+      nil -> Values.to_text(value)
+      f -> Values.show(f, value)
     end
   end
 
@@ -5285,7 +5142,7 @@ defmodule AtlasControl.Pages do
       end
 
       rows =
-        for key <- Enum.sort_by(keys, &key_order/1), to = kind_of.(key), to != nil do
+        for key <- Enum.sort_by(keys, &Values.key_order/1), to = kind_of.(key), to != nil do
           parent_row(m, to, key, related[{to, key}], by)
         end
 
@@ -5303,13 +5160,13 @@ defmodule AtlasControl.Pages do
   defp parent_row(m, to, key, target, by) do
     to_kind = kind(m, to) || unknown_kind(to)
     fact = if is_map(target), do: target["fact"]
-    {tone, since} = if is_map(fact), do: status(fact, [fact], by), else: {nil, nil}
+    {tone, since} = if is_map(fact), do: Values.status(fact, [fact], by), else: {nil, nil}
 
     Blocks.row(
       id: key,
-      label: if(is_map(fact), do: label(to_kind, fact), else: singular(m, to)),
+      label: if(is_map(fact), do: Values.label(to_kind, fact), else: Values.singular(m, to)),
       detail: parent_detail(to_kind, fact, target),
-      kind: singular(m, to),
+      kind: Values.singular(m, to),
       icon: kind_icon(m, to),
       to: path({:item, to, key}),
       tone: tone,
@@ -5318,7 +5175,7 @@ defmodule AtlasControl.Pages do
   end
 
   defp parent_detail(k, %{} = fact, target),
-    do: join_detail(detail(k, fact), if(is_map(target), do: target["work_error"]))
+    do: Values.join_detail(Values.detail(k, fact), if(is_map(target), do: target["work_error"]))
 
   defp parent_detail(_k, _fact, %{"error" => error}) when is_binary(error), do: error
   defp parent_detail(_k, _fact, %{"fact" => nil}), do: "Not found"
@@ -5343,30 +5200,6 @@ defmodule AtlasControl.Pages do
 
   defp parent_kind(m, {:new, _kind, {relation, _parent}}),
     do: (rel(m, relation) || missing_relation(relation)).to |> List.first()
-
-  defp missing(title, text, back),
-    do: page(title, back, [Blocks.confirm(title: title, text: text, cancel_to: back)])
-
-  # A read that failed, titled by what happened: Facts did not answer at all, rela could not
-  # be reached, or rela answered with an error (its own words, and what to do, are in the
-  # text). Never "not reachable" when rela answered.
-  defp unavailable(%{"error" => error} = failed, back) do
-    title =
-      case failed["error_kind"] do
-        "unreachable" -> "rela is not reachable"
-        "answered" -> "rela answered with an error"
-        _ -> "Facts did not answer"
-      end
-
-    page(title, back, [
-      Blocks.confirm(
-        title: title,
-        text: "#{error}. Showing nothing rather than something old.",
-        cancel_to: back,
-        code: failed["code"]
-      )
-    ])
-  end
 
   @doc "The relations whose facts point at `kind`, with the keys pointing at this fact."
   def children(m, kind, answer) do
@@ -5394,7 +5227,7 @@ defmodule AtlasControl.Pages do
   defp counted(held),
     do:
       Enum.map_join(held, " and ", fn {label, keys} ->
-        count(keys) <> " " <> String.downcase(label)
+        Values.count(keys) <> " " <> String.downcase(label)
       end)
 
   defp confirm_problem(:pick_up, m, route, answers, form),
@@ -5438,7 +5271,8 @@ defmodule AtlasControl.Pages do
     end
   end
 
-  defp field(k, name), do: Enum.find(k.fields, &(&1.name == name))
+  @doc false
+  def field(k, name), do: Enum.find(k.fields, &(&1.name == name))
 
   defp from_input(k, values) do
     case k.id.from do
@@ -5446,7 +5280,14 @@ defmodule AtlasControl.Pages do
         []
 
       name ->
-        [Blocks.input(name: name, label: humanize(name), kind: "readonly", value: values[name])]
+        [
+          Blocks.input(
+            name: name,
+            label: Values.humanize(name),
+            kind: "readonly",
+            value: values[name]
+          )
+        ]
     end
   end
 
@@ -5482,7 +5323,7 @@ defmodule AtlasControl.Pages do
 
       facts =
         case answer do
-          %{"facts" => facts} -> Enum.sort_by(facts, &key_order(&1["key"]))
+          %{"facts" => facts} -> Enum.sort_by(facts, &Values.key_order(&1["key"]))
           _ -> []
         end
 
@@ -5495,7 +5336,7 @@ defmodule AtlasControl.Pages do
           ) ++
           Enum.map(
             facts,
-            &Blocks.choice(value: &1["key"], label: "#{&1["key"]}: #{label(to_k, &1)}")
+            &Blocks.choice(value: &1["key"], label: "#{&1["key"]}: #{Values.label(to_k, &1)}")
           )
 
       Blocks.input(
@@ -5703,244 +5544,4 @@ defmodule AtlasControl.Pages do
   defp typed(_f, text), do: text
 
   # Showing values
-
-  @doc """
-  A fact's name: its primary value; while it is empty (a connector has not filled it yet),
-  the value the id is made from; else the key.
-  """
-  def label(nil, fact), do: fact["key"]
-
-  def label(k, fact) do
-    [k.primary, k.id.from]
-    |> Enum.map(&to_text((fact["values"] || %{})[&1]))
-    |> Enum.find(fact["key"], &(&1 != ""))
-  end
-
-  # When a connector last read a copy of an outside fact, and why its last read failed.
-  defp copy(%{"source" => source} = copy) do
-    read = copy["read_at"] && "#{moment(copy["read_at"])} from #{source}"
-
-    failed =
-      copy["failure"] &&
-        "the read at #{moment(copy["failed_at"])} failed: #{copy["failure"]}; it is tried again"
-
-    value =
-      case {read, failed} do
-        {nil, nil} -> nil
-        {read, nil} -> read
-        {nil, failed} -> "never from #{source}; #{failed}"
-        {read, failed} -> "#{read}; #{failed}"
-      end
-
-    if value, do: [Blocks.pair(label: "Last read", value: value)], else: []
-  end
-
-  defp copy(_none), do: []
-
-  defp moment(iso) do
-    case DateTime.from_iso8601(iso || "") do
-      {:ok, at, _} -> Calendar.strftime(at, "%Y-%m-%d %H:%M UTC")
-      _ -> to_text(iso)
-    end
-  end
-
-  @doc """
-  A moment in plain words, in this machine's local time: "3 Nov 17:14"; anything that is
-  no ISO 8601 time as it is.
-  """
-  def short_moment(iso) do
-    case DateTime.from_iso8601(iso || "") do
-      {:ok, at, _} ->
-        {{y, mo, d}, {h, mi, _}} =
-          at
-          |> DateTime.to_naive()
-          |> NaiveDateTime.to_erl()
-          |> :calendar.universal_time_to_local_time()
-
-        Calendar.strftime(NaiveDateTime.from_erl!({{y, mo, d}, {h, mi, 0}}), "%-d %b %H:%M")
-
-      _ ->
-        to_text(iso)
-    end
-  end
-
-  # A fact's label and what it is about: the first line of its first text of several
-  # lines that says something, without the marks of a heading.
-  defp about(k, fact) do
-    line =
-      Enum.find_value(k.fields, fn f ->
-        f.multiline &&
-          fact["values"][f.name]
-          |> to_text()
-          |> String.split("\n")
-          |> Enum.map(&(&1 |> String.trim() |> String.trim_leading("#") |> String.trim()))
-          |> Enum.find(&(&1 != ""))
-      end)
-
-    if line, do: "#{label(k, fact)} — #{line}", else: label(k, fact)
-  end
-
-  # A kind with a progress rule shows how far a fact is (Facts works it out from the facts
-  # under it) in place of its own field and the field that marks it done.
-  defp detail(nil, _fact), do: nil
-
-  defp detail(k, fact) do
-    hidden = if k.progress, do: k.progress.hidden, else: []
-
-    shown =
-      for f <- k.fields,
-          f.name != k.primary,
-          f.name not in hidden,
-          v = fact["values"][f.name],
-          v not in [nil, "", false] do
-        cond do
-          is_list(f.values) -> show(f, v)
-          f.type == "boolean" -> humanize(f.name) |> String.downcase()
-          true -> nil
-        end
-      end
-
-    progress = if k.progress, do: progress_text(fact["progress"]), else: nil
-    # The id is the row's own; the detail does not repeat it.
-    case Enum.reject([review_text(fact) | shown] ++ [progress, late_detail(k, fact)], &is_nil/1) do
-      [] -> nil
-      parts -> Enum.join(parts, " · ")
-    end
-  end
-
-  # For a key, its row's counts as text ("3 assigned"), from the answers to the reads
-  # `counts/2` adds: the facts of each kind that point at it through the relation, added up
-  # over those kinds. A count whose read failed is left out, never shown as 0.
-  defp counted(m, kind, answers) do
-    found =
-      m
-      |> counts(kind)
-      |> Enum.zip(answers)
-      |> Enum.group_by(fn {c, _} -> {c.relation, c.text} end, &elem(&1, 1))
-      |> Enum.flat_map(fn {{relation, text}, answers} ->
-        if Enum.all?(answers, &match?(%{"facts" => _}, &1)),
-          do: [{relation, text, Enum.flat_map(answers, & &1["facts"])}],
-          else: []
-      end)
-
-    fn key ->
-      texts =
-        for {relation, text, facts} <- found do
-          n = Enum.count(facts, &(key in (get_in(&1, ["links", relation]) || [])))
-          String.replace(text, "{count}", Integer.to_string(n))
-        end
-
-      if texts == [], do: nil, else: Enum.join(texts, " · ")
-    end
-  end
-
-  defp join_detail(nil, more), do: more
-  defp join_detail(detail, nil), do: detail
-  defp join_detail(detail, more), do: detail <> " · " <> more
-
-  # A kind with a late rule (`late`: after, label) shows the time in `after`, and its label
-  # while Facts says the fact is late (worked out on every read).
-  defp late(%{late: %{after: name} = rule}, %{"late" => true}, name),
-    do: " · " <> (rule.label || "late")
-
-  defp late(_k, _fact, _name), do: ""
-
-  # In a list, late comes first, so a narrow column never cuts it off, and the time is
-  # short: `Late · deadline 2026-11-04 17:00`.
-  defp late_detail(%{late: %{after: name} = rule} = k, fact) do
-    case fact["values"][name] do
-      value when value in [nil, ""] ->
-        nil
-
-      value ->
-        f = field(k, name) || %{label: humanize(name), type: nil, labels: %{}}
-        time = "#{f.label} #{String.trim_trailing(show(f, value), " UTC")}"
-
-        if fact["late"] == true,
-          do: String.capitalize(rule.label || "late") <> " · " <> String.downcase(time),
-          else: time
-    end
-  end
-
-  defp late_detail(_k, _fact), do: nil
-
-  # A fact Facts says is to be reviewed (`review`, worked out on every read) shows the rule's
-  # label and the fact that makes it so: first in a list, and as its own line on a page.
-  defp review_text(%{"review" => %{"label" => label} = why}),
-    do: Enum.join(Enum.reject([label, why["key"]], &(&1 in [nil, ""])), " · ")
-
-  defp review_text(_fact), do: nil
-
-  defp review_pair(%{"review" => %{"label" => label} = why}) do
-    value = Enum.join(Enum.reject([why["key"], why["value"]], &(&1 in [nil, ""])), " ")
-    [Blocks.pair(label: label, value: value)]
-  end
-
-  defp review_pair(_fact), do: []
-
-  defp progress_text(%{"label" => label, "count" => count, "of" => of}),
-    do: "#{label} · #{count}/#{of}"
-
-  defp progress_text(%{"label" => label}), do: label
-  defp progress_text(_), do: nil
-
-  # How far the fact is, and why it is completed when it is (Facts works both out):
-  # "Done · 12/12 · accepted by ada", with the fact that accepted it; "Done · PR-1 merged".
-  defp progress_pair(m, k, fact) do
-    text = progress_text(fact["progress"])
-
-    {why, origin} =
-      case fact["completion"] do
-        %{"by" => relation, "keys" => keys} ->
-          label = (rel(m, relation) || missing_relation(relation)).label
-          origin = get_in(fact, ["origins", relation])
-
-          {"#{label} #{Enum.join(keys, ", ")}",
-           origin &&
-             Blocks.origin(since: origin["since"], by: origin["by"], cause: origin["cause"])}
-
-        %{"key" => key, "value" => value} ->
-          {"#{key} #{value}", nil}
-
-        _ ->
-          # Not done, but showing something else while another fact holds.
-          case get_in(fact, ["progress", "while"]) do
-            %{"key" => key, "value" => value} -> {"#{key} #{value}", nil}
-            _ -> {nil, nil}
-          end
-      end
-
-    text =
-      cond do
-        text && why -> "#{text} · #{why}"
-        why -> "#{k.done_label || "Done"} · #{why}"
-        true -> text
-      end
-
-    # Its own field already says how far a fact without children is, until it is done.
-    shown? = why != nil or Map.has_key?(fact["progress"] || %{}, "count")
-
-    if text && shown? && k.shows_progress,
-      do: [Blocks.pair(label: "Progress", value: text, origin: origin)],
-      else: []
-  end
-
-  defp show(%{type: "boolean"}, value), do: if(value in [true, "true"], do: "yes", else: "no")
-  defp show(_f, value) when value in [nil, ""], do: "—"
-  defp show(%{type: "datetime"}, value), do: moment(value)
-  defp show(%{labels: labels}, value) when is_map(labels), do: labels[value] || to_text(value)
-  defp show(_f, value), do: to_text(value)
-
-  defp to_text(nil), do: ""
-  defp to_text(value) when is_binary(value), do: value
-  defp to_text(value), do: to_string(value)
-
-  defp count(keys), do: Integer.to_string(length(keys))
-
-  defp singular(m, kind), do: (kind(m, kind) || unknown_kind(kind)).label
-
-  defp humanize(name), do: name |> String.replace("_", " ") |> String.capitalize()
-
-  defp first_line(nil), do: nil
-  defp first_line(text), do: text |> String.split("\n") |> hd()
 end

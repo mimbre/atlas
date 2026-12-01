@@ -1630,7 +1630,7 @@ defmodule AtlasControl.Session do
     by_name =
       cond do
         by_kind == nil -> nil
-        fact != nil -> Pages.label(Pages.kind_view(state.model, by_kind), fact)
+        fact != nil -> Pages.Values.label(Pages.kind_view(state.model, by_kind), fact)
         by_kind == state.by_kind and state.by_name != nil -> state.by_name
         true -> state.by
       end
