@@ -1,6 +1,7 @@
 defmodule AtlasFlow.WorkSource.HandoffTest do
   # IS-Atlas-116/148: a new credential (B) replaces a Runtime's old one (A) only once a poll
-  # with B holds every lease A may still hold, so nothing is left that only A could settle.
+  # with B holds every lease A may still hold, so nothing is left that only A could settle,
+  # and the Bus has had no link with A's Bus credential for longer than a link reconnects.
   # Until then A is admitted by Flow, Code's Git endpoint and the Bus link, and its reports
   # land; the overlap's end (`previous_until`) refuses A only once it holds no live lease;
   # clearing the previous digests (`--revoke-old`) refuses it at once. Through the listener,
@@ -59,11 +60,11 @@ defmodule AtlasFlow.WorkSource.HandoffTest do
   end
 
   # The registered credentials as Flow keeps them, under the name Dispatch asks, read from
-  # FakeFacts through the Bus; a second call is a core restart.
-  defp registered(ctx) do
+  # FakeFacts through the Bus; a second call is a core restart. `opts`: Registered's.
+  defp registered(ctx, opts \\ []) do
     if ctx[:table], do: stop_supervised!(Registered)
     wall = fn -> Agent.get(ctx.wall, & &1) end
-    start_supervised!({Registered, ttl: 3_600_000, wall: wall})
+    start_supervised!({Registered, [ttl: 3_600_000, wall: wall] ++ opts})
     :ok = Registered.refresh()
     router = Router.init([])
 
@@ -266,5 +267,74 @@ defmodule AtlasFlow.WorkSource.HandoffTest do
     machinery(%{"credential_sha256" => sha(@new), "bus_credential_sha256" => @bus_new})
     :ok = Registered.refresh(ctx.table)
     assert_old_refused(ctx)
+  end
+
+  # Whether A's Bus link is gone, as the link server answers it (`presence`); each question is
+  # sent to the test.
+  defp with_presence(ctx, answer) do
+    test = self()
+
+    registered(ctx,
+      presence: fn machine, digests ->
+        send(test, {:presence, machine, digests})
+        answer.()
+      end
+    )
+  end
+
+  test "while A's Bus link is there, or was within its reconnect grace, no poll hands off",
+       ctx do
+    {:ok, gone} = Agent.start_link(fn -> false end)
+    ctx = with_presence(ctx, fn -> Agent.get(gone, & &1) end)
+    lease = held_by_a(ctx, "B-1")
+    rotate(ctx)
+    end_lease(ctx, @old, lease)
+
+    # A holds no lease, but its process may still report over its link: B's poll (from this
+    # machine or another) hands nothing off.
+    assert {200, _} = poll(ctx, @new, [])
+    assert_received {:presence, @runtime, [old_bus]}
+    assert old_bus == raw(@bus_old)
+    assert Registered.hand_off(ctx.table, @runtime, sha(@new)) == {:error, :old_link}
+    assert_old_admitted(ctx, [])
+    assert FakeFacts.get("machinery", @runtime)["values"]["handed_off_sha256"] == nil
+
+    # A's link gone past its grace: the next such poll hands off.
+    Agent.update(gone, fn _ -> true end)
+    assert {200, _} = poll(ctx, @new, [])
+    assert FakeFacts.get("machinery", @runtime)["values"]["handed_off_sha256"] == sha(@new)
+    assert_old_refused(ctx)
+  end
+
+  for {what, answer} <- [
+        raise: quote(do: fn -> raise "the link server is down" end),
+        exit: quote(do: fn -> exit(:noproc) end),
+        no_boolean: quote(do: fn -> :unknown end)
+      ] do
+    test "when the link server cannot tell (#{what}) nothing is handed off", ctx do
+      ctx = with_presence(ctx, unquote(answer))
+      rotate(ctx)
+      assert {200, _} = poll(ctx, @new, [])
+      assert_received {:presence, @runtime, _}
+      assert_old_admitted(ctx, [])
+      assert FakeFacts.get("machinery", @runtime)["values"]["handed_off_sha256"] == nil
+    end
+  end
+
+  test "without a replaced Bus credential there is no old link to wait for", ctx do
+    ctx = with_presence(ctx, fn -> false end)
+
+    machinery(%{
+      "credential_sha256" => sha(@new),
+      "bus_credential_sha256" => @bus_old,
+      "previous_credential_sha256" => sha(@old),
+      "previous_until" => @until
+    })
+
+    :ok = Registered.refresh(ctx.table)
+    assert {200, _} = poll(ctx, @new, [])
+    refute_received {:presence, _, _}
+    assert FakeFacts.get("machinery", @runtime)["values"]["handed_off_sha256"] == sha(@new)
+    assert {401, _} = poll(ctx, @old, [])
   end
 end

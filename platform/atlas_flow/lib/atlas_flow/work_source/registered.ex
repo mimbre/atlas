@@ -36,8 +36,8 @@ defmodule AtlasFlow.WorkSource.Registered do
   does not concern the Bus.
   Options of `start_link/1`: `name` (default this module), `ttl` and `max_age` (ms),
   `exclude` (Runtime ids), `read` (a `Talk.read/2`-like function, for tests), `clock` (ms,
-  default `System.monotonic_time(:millisecond)`, for tests), `wall` and `held` (below, for
-  tests) and `endpoint` (default `flow/registered`; nil attaches none, for tests).
+  default `System.monotonic_time(:millisecond)`, for tests), `wall`, `held` and `presence`
+  (below, for tests) and `endpoint` (default `flow/registered`; nil attaches none, for tests).
   `refresh/1` reads at once, for tests.
 
   **A new credential overlaps the old one** (`previous_credential_sha256`,
@@ -50,14 +50,24 @@ defmodule AtlasFlow.WorkSource.Registered do
   `AtlasFlow.Dispatch.granted_with/1`; while Dispatch cannot tell, every lease counts).
 
   The handoff is Dispatch's (`hand_off/3`), never a request's: a poll with the current
-  credential that holds every such lease, so nothing is left that only the replaced
-  credential could settle (the restarted Runtime took over the records of the one it
-  replaced). Another request, or a poll that leaves one out (a validation request, the new
-  credential on another machine), hands nothing off. The handoff is durable: this process
-  records the current digest as the machinery's `handed_off_sha256` (Flow's own field) in
-  Facts first, so a core restart never admits the replaced ones again; until that write is
-  stored nothing is handed off, and the next such poll tries again. Clearing the previous
-  digests (`--revoke-old`) ends the overlap at the next read, live leases or not.
+  credential that proves it holds every such lease (by each lease's capability, which only
+  the process it was granted to and its restarts have; `AtlasFlow.Dispatch`), so nothing is
+  left that only the replaced credential could settle. Another request, or a poll that
+  leaves one out (a validation request, the new credential on another machine), hands
+  nothing off. Nor does any poll while the process on the replaced credentials may still be
+  there: while the Bus has a link of the Runtime's machine admitted by the replaced Bus
+  credential, or had one within the link's reconnect grace, also after a core restart
+  (`presence`: a `{module, function}` or 2-arity function given the machine and `[raw
+  sha256]`, true once no such link is or was; default `config :atlas_flow,
+  :bus_link_presence`, `AtlasBus.Link.Server.gone?/2` where the core has a Bus link). That
+  process may report over its link what no lease shows (its native turns). Without a
+  replaced Bus credential, or without a Bus link server (`presence` nil), there is no such
+  link to wait for; while `presence` cannot answer, nothing is handed off. The handoff is
+  durable: this process records the current digest as the machinery's `handed_off_sha256`
+  (Flow's own field) in Facts first, so a core restart never admits the replaced ones
+  again; until that write is stored nothing is handed off, and the next such poll tries
+  again. Clearing the previous digests (`--revoke-old`) ends the overlap at the next read,
+  live leases or not.
   """
   use GenServer
   require Logger
@@ -89,6 +99,12 @@ defmodule AtlasFlow.WorkSource.Registered do
     clock = Keyword.get(opts, :clock, &now/0)
     wall = Keyword.get(opts, :wall, fn -> System.os_time(:millisecond) end)
     held = Keyword.get(opts, :held, &AtlasFlow.Dispatch.granted_with/1)
+
+    presence =
+      Keyword.get_lazy(opts, :presence, fn ->
+        Application.get_env(:atlas_flow, :bus_link_presence)
+      end)
+
     :ets.insert(table, {:settings, clock, Keyword.get(opts, :max_age, @max_age), wall, held})
 
     case Keyword.get(opts, :endpoint, @endpoint) do
@@ -101,6 +117,7 @@ defmodule AtlasFlow.WorkSource.Registered do
       read: Keyword.get(opts, :read, &Talk.read/2),
       ttl: Keyword.get(opts, :ttl, @ttl),
       clock: clock,
+      presence: presence,
       exclude: Keyword.get_lazy(opts, :exclude, &secret_ids/0)
     }
 
@@ -125,7 +142,8 @@ defmodule AtlasFlow.WorkSource.Registered do
   def handle_call(:refresh, _from, state), do: {:reply, :ok, read_now(state)}
 
   # One writer of handoffs: a second covering poll finds it recorded. Only to the credential
-  # that is current now: one replaced meanwhile is handed nothing.
+  # that is current now: one replaced meanwhile is handed nothing; and only once the replaced
+  # Bus credential's link is gone.
   def handle_call({:hand_off, runtime, sha}, _from, state) do
     cond do
       current(state.table, runtime) != sha ->
@@ -134,6 +152,9 @@ defmodule AtlasFlow.WorkSource.Registered do
       handed_off?(state.table, runtime) ->
         {:reply, :ok, state}
 
+      not old_link_gone?(state, runtime) ->
+        {:reply, {:error, :old_link}, state}
+
       write_hand_off(runtime, sha) == :ok ->
         :ets.insert(state.table, {{:handed_off, runtime}, sha})
         {:reply, :ok, state}
@@ -141,6 +162,32 @@ defmodule AtlasFlow.WorkSource.Registered do
       true ->
         {:reply, {:error, :unavailable}, state}
     end
+  end
+
+  # No link admitted by the replaced Bus credential, now or within the Bus's reconnect grace.
+  defp old_link_gone?(state, runtime) do
+    case fresh(state.table, :previous)[runtime] do
+      %{previous_bus_sha256: sha} when state.presence != nil ->
+        gone?(state.presence, runtime, raw([sha]))
+
+      _no_replaced_bus_credential_or_no_bus_link ->
+        true
+    end
+  end
+
+  # True only when the link server says so; nothing it raises or exits with hands off.
+  defp gone?(presence, machine, digests) do
+    answer =
+      case presence do
+        {module, function} -> apply(module, function, [machine, digests])
+        function when is_function(function, 2) -> function.(machine, digests)
+      end
+
+    answer == true
+  rescue
+    _ -> false
+  catch
+    _, _ -> false
   end
 
   # `handed_off_sha256` on the machinery, by Flow, through this process's Bus endpoint.
@@ -271,9 +318,10 @@ defmodule AtlasFlow.WorkSource.Registered do
 
   @doc """
   The handoff of `runtime` to its current credential, digest `sha` (Dispatch's, on a poll
-  with it that holds every live lease the replaced one may hold): recorded in Facts first,
-  then the replaced credentials are no longer admitted. `:ok`, or `{:error, why}` while it
-  is not recorded.
+  with it that holds every live lease the replaced one may hold): once the replaced Bus
+  credential's link is gone (`presence`), recorded in Facts first, then the replaced
+  credentials are no longer admitted. `:ok`, or `{:error, why}` while it is not recorded
+  (`:old_link` while that link may still be there).
   """
   @spec hand_off(atom(), String.t(), String.t()) :: :ok | {:error, term()}
   def hand_off(name \\ __MODULE__, runtime, sha) do

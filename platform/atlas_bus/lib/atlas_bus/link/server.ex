@@ -12,14 +12,51 @@ defmodule AtlasBus.Link.Server do
   checked again every `recheck_ms` (5 s): once its machine's digest is another, gone, or
   `registered` answers none (stale, or not running), it is told `revoked` and closed, so
   a cleared or replaced registration ends it within its source's refresh and this check.
+
+  **Presence** (`gone?/2`): this server knows which machine and token digest (sha256) each
+  link it admitted authenticated with, while it is connected, and when such a link last
+  went away (a public ETS table it owns, read in the caller's process). A machine's link
+  with a digest is gone once none is connected and none has been for `absent_ms` (90 s),
+  counted from its last disconnect or, after a restart of this server (a core restart),
+  from this server's start: longer than a Runtime's reconnect interval (`AtlasBus.Link.Client`
+  waits up to 30 s between tries, each up to 12 s), so a link that went away with the
+  connection had the chance to come back. While this server does not run nothing is gone.
+  Settings: `absent_ms`, and `clock` (a 0-arity function, ms; tests).
   """
   use GenServer
   alias AtlasBus.Link
 
   @recheck_ms 5_000
+  @absent_ms 90_000
+  @presence AtlasBus.Link.Presence
 
   def start_link(settings), do: GenServer.start_link(__MODULE__, settings, name: __MODULE__)
   def port, do: GenServer.call(__MODULE__, :port)
+
+  @doc """
+  Whether `machine` has no link admitted by a token whose sha256 is one of `digests` (raw),
+  had none within the last `absent_ms`, and this server has run at least that long (see
+  **Presence**). False while this server does not run.
+  """
+  @spec gone?(String.t(), [binary()]) :: boolean()
+  def gone?(machine, digests) when is_binary(machine) and is_list(digests) do
+    [{:settings, clock, absent_ms, since}] = :ets.lookup(@presence, :settings)
+    now = clock.()
+
+    Enum.all?(digests, fn digest ->
+      :ets.match_object(@presence, {{:link, :_}, machine, digest}) == [] and
+        now - last_seen(machine, digest, since) >= absent_ms
+    end)
+  rescue
+    ArgumentError -> false
+  end
+
+  defp last_seen(machine, digest, since) do
+    case :ets.lookup(@presence, {:gone, machine, digest}) do
+      [{_, at}] -> max(at, since)
+      [] -> since
+    end
+  end
 
   def init(settings) do
     Process.flag(:trap_exit, true)
@@ -40,11 +77,15 @@ defmodule AtlasBus.Link.Server do
       ])
 
     owner = self()
+    clock = settings["clock"] || fn -> System.monotonic_time(:millisecond) end
+    :ets.new(@presence, [:named_table, :public, read_concurrency: true])
+    :ets.insert(@presence, {:settings, clock, settings["absent_ms"] || @absent_ms, clock.()})
 
     {acceptor, ref} =
       :erlang.spawn_opt(fn -> accept(socket, settings, owner) end, [:link, :monitor])
 
-    {:ok, %{socket: socket, acceptor: acceptor, ref: ref, connections: MapSet.new()}}
+    {:ok,
+     %{socket: socket, acceptor: acceptor, ref: ref, connections: MapSet.new(), clock: clock}}
   end
 
   def handle_call(:port, _from, state), do: {:reply, elem(:inet.port(state.socket), 1), state}
@@ -57,8 +98,10 @@ defmodule AtlasBus.Link.Server do
   def handle_info({:DOWN, ref, :process, _pid, reason}, %{ref: ref} = state),
     do: {:stop, {:acceptor, reason}, state}
 
-  def handle_info({:DOWN, _, :process, pid, _}, state),
-    do: {:noreply, %{state | connections: MapSet.delete(state.connections, pid)}}
+  def handle_info({:DOWN, _, :process, pid, _}, state) do
+    departed(pid, state.clock)
+    {:noreply, %{state | connections: MapSet.delete(state.connections, pid)}}
+  end
 
   def handle_info({:EXIT, _pid, _reason}, state), do: {:noreply, state}
 
@@ -98,6 +141,8 @@ defmodule AtlasBus.Link.Server do
            true <- env == AtlasBus.environment(),
            true <- is_binary(machine) and Regex.match?(~r/^[a-zA-Z0-9_.-]+$/, machine),
            {:ok, check} <- admitted(settings, machine, token) do
+        # Known present before it is welcomed: nothing it sends precedes that.
+        :ets.insert(@presence, {{:link, self()}, machine, :crypto.hash(:sha256, token)})
         :ok = :gen_tcp.send(socket, Link.encode("welcome", %{}))
         :inet.setopts(socket, active: :once)
         recheck(check)
@@ -107,6 +152,14 @@ defmodule AtlasBus.Link.Server do
       end
     after
       :gen_tcp.close(socket)
+    end
+  end
+
+  # A connection gone: if it was an admitted link, when its machine's digest was last present.
+  defp departed(pid, clock) do
+    case :ets.take(@presence, {:link, pid}) do
+      [{_, machine, digest}] -> :ets.insert(@presence, {{:gone, machine, digest}, clock.()})
+      [] -> :ok
     end
   end
 
