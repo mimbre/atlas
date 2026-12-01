@@ -41,6 +41,14 @@ defmodule Model.Machinery do
   their execution records and receipts), so the link names no person. Clearing it ends
   the link within the Bus's recheck (`AtlasBus.Link.Server`).
 
+  A new credential (`atlas runtime install --new-credential`) keeps the ones it replaces
+  admitted (`previous_credential_sha256`, `previous_bus_credential_sha256`, at most until
+  `previous_until`) until the Runtime uses the new one, which Flow records
+  (`handed_off_sha256`). The six are guards: Control's change form shows them (the
+  handoff read-only) and Facts stores a change from it only while all six are as the form
+  showed them, so a rotation decided on what it read is never stored over a handoff or
+  another rotation made meanwhile, and a replaced credential is never admitted again.
+
   Its Runtime's configuration (IS-Atlas-27): a person sets `configuration` through
   Control (the Console or `atlas set`), the whole `policy.json` of the Runtime; Flow's
   work source serves it to the Runtime whose id is this fact's key, and writes back what
@@ -72,40 +80,46 @@ defmodule Model.Machinery do
       description:
         "The sha256 (64 lowercase hex) of the bearer token its Runtime is admitted with by " <>
           "Flow's work source and Code's Git endpoint; never the token. Only the supervisor " <>
-          "runs_for names sets it (`atlas runtime install`). Empty: none is admitted"
+          "runs_for names sets it (`atlas runtime install`). Empty: none is admitted",
+      guard: true
     )
 
     field(:bus_credential_sha256, :string,
       description:
         "The sha256 (64 lowercase hex) of the token its Runtime's Bus link is admitted with, " <>
           "as runtime@<id> only; never the token. Only the supervisor runs_for names sets it " <>
-          "(`atlas runtime install`). Empty: none is admitted"
+          "(`atlas runtime install`). Empty: none is admitted",
+      guard: true
     )
 
     field(:previous_credential_sha256, :string,
       description:
         "After a new credential: the sha256 of the one it replaced, still admitted until a " <>
           "poll with the new one holds every live lease it may hold, or previous_until has " <>
-          "passed with none left, so the Runtime on it settles its work. Empty: none"
+          "passed with none left, so the Runtime on it settles its work. Empty: none",
+      guard: true
     )
 
     field(:previous_bus_credential_sha256, :string,
       description:
         "After a new credential: the sha256 of the Bus token it replaced, admitted as long as " <>
-          "previous_credential_sha256. Empty: none"
+          "previous_credential_sha256. Empty: none",
+      guard: true
     )
 
     field(:previous_until, :string,
       description:
         "From when the previous credentials are refused once no live lease may be theirs " <>
-          "(ISO 8601, UTC). Empty: none"
+          "(ISO 8601, UTC). Empty: none",
+      guard: true
     )
 
     field(:handed_off_sha256, :string,
       description:
         "The credential_sha256 of the Runtime's poll that held every live lease the previous " <>
           "credentials may hold: from then on they are refused, also after a restart of the core",
-      set_by: [:flow]
+      set_by: [:flow],
+      guard: true
     )
 
     field(:configuration, :string,

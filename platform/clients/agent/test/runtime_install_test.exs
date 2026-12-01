@@ -54,10 +54,22 @@ defmodule AtlasAgent.RuntimeInstallTest do
       end
     end
 
+    # The change form as Control shows it: the supervisor's fields to fill in and Flow's
+    # handoff read-only (the machinery's guards), but those an older Control does not show
+    # (`not_shown`).
     def change_form(client, key) do
       fields = stored(Map.delete(client, :stored_meanwhile), key)
-      {:ok, %{"inputs" => for({name, value} <- fields, do: %{"name" => name, "value" => value})}}
+
+      inputs =
+        for {name, value} <- fields,
+            name not in (client[:not_shown] || []),
+            do: %{"name" => name, "kind" => kind(name), "value" => value}
+
+      {:ok, %{"inputs" => [%{"name" => "_key", "kind" => "readonly", "value" => key} | inputs]}}
     end
+
+    defp kind("handed_off_sha256"), do: "readonly"
+    defp kind(_name), do: "text"
 
     def set(client, key, values, cause), do: set(client, key, values, cause, %{})
 
@@ -343,6 +355,27 @@ defmodule AtlasAgent.RuntimeInstallTest do
 
       assert why =~ "changed meanwhile"
     end
+  end
+
+  test "a change form without the handoff (an older Control): never read as none, nothing written" do
+    used = %{
+      "credential_sha256" => "b",
+      "bus_credential_sha256" => "b-bus",
+      "previous_credential_sha256" => "a",
+      "previous_bus_credential_sha256" => "a-bus",
+      "previous_until" => "2026-12-02T12:00:00Z",
+      "handed_off_sha256" => "b"
+    }
+
+    assert {:error, why} =
+             install(
+               options(["--new-credential"]),
+               client(%{"new-mac" => used}, :ok, %{not_shown: ["handed_off_sha256"]})
+             )
+
+    assert why =~ "nothing written"
+    assert why =~ "handed_off_sha256"
+    refute_received {:set, _, _, _}
   end
 
   test "--revoke-old turns the old credentials away at once, and says what that costs" do

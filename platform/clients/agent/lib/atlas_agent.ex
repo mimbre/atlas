@@ -74,8 +74,9 @@ defmodule AtlasAgent do
   keys named (separated by commas); none removes them. `cause` says why.
 
   With `expect` (field name to text), the fields are written only while the change form
-  read after the links shows those values (an empty one for none): Control sends what
-  that form read, so Facts refuses the write when one changed meanwhile too.
+  read after the links shows those values (an empty one for none; a field it does not
+  show is no value it shows): Control sends what that form read, so Facts refuses the
+  write when one changed meanwhile too.
   """
   def set(client, key, values, cause \\ nil, expect \\ %{}) do
     with {:ok, form} <- change_form(client, key) do
@@ -106,7 +107,7 @@ defmodule AtlasAgent do
     shown =
       for input <- form["inputs"] || [], into: %{}, do: {input["name"], input["value"] || ""}
 
-    case for({name, value} <- expect, (shown[name] || "") != value, do: name) do
+    case for({name, value} <- expect, shown[name] != value, do: name) do
       [] ->
         :ok
 

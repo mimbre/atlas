@@ -1012,12 +1012,14 @@ defmodule AtlasControl.Session do
 
       # The links the form was read with go along as well: a change that decides gets
       # its writer as the one who decides from Facts (the model's rule), in the same
-      # change, and Facts compares that link with what the client read too.
+      # change, and Facts compares that link with what the client read too. So do the
+      # kind's guards (the model's `guard`), whatever the change sets: Facts stores it
+      # only while they are as the form showed them.
       linked = state.form[:links] || %{}
 
       seen =
         Map.merge(
-          Map.new(values, fn {name, _} -> {name, read[name]} end),
+          Map.new(Map.keys(values) ++ Pages.guards(k), &{&1, read[&1]}),
           Map.merge(
             Map.new(linked, fn {relation, keys} -> {relation, List.wrap(keys)} end),
             Map.new(links, fn {relation, _} -> {relation, List.wrap(was[relation])} end)

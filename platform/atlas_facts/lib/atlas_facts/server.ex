@@ -47,9 +47,11 @@ defmodule AtlasFacts.Server do
   association is set or removed; the hint then reaches every listener of its kind, on
   the old parent's page and the new one's. The cause and who sent it are kept with
   Facts' answer and go along with the hint. A change on an old version is refused only
-  when what it sets changed meanwhile: with `was` (the values and links the sender read)
-  and every field and relation it sets still as it was, it is applied on the current
-  version, so a write to other fields (Flow's, a connector's) never fails a user's save.
+  when what it sets, or another field its `was` names, changed meanwhile: with `was` (the
+  values and links the sender read) and every field and relation it sets, and every other
+  field `was` names (one the change is made over), still as it was, it is applied on the
+  current version, so a write to other fields (Flow's, a connector's) never fails a user's
+  save.
   """
   use GenServer
 
@@ -2115,7 +2117,7 @@ defmodule AtlasFacts.Server do
     else
       # The current rela has already stored the change; say so instead of hiding it.
       {:ok, warnings} -> {:refused, ["rela stored it with warnings: " | warnings]}
-      {:error, :version_mismatch} -> changed_meanwhile(rela, plural, key, values, targets, was)
+      {:error, :version_mismatch} -> changed_meanwhile(rela, spec, key, {values, targets, was})
       {:error, :not_found} -> {:refused, ["#{key} does not exist (any more)"]}
       error -> failure(error)
     end
@@ -2182,27 +2184,17 @@ defmodule AtlasFacts.Server do
   # A change on an old version: already applied (a resend) or a real conflict.
   # A change on an old version: already applied (a resend), applied now when only other
   # fields changed meanwhile, or a real conflict.
-  defp changed_meanwhile(rela, plural, key, values, targets, was, tries \\ 3) do
-    case Rela.get(rela, plural, key) do
+  defp changed_meanwhile(rela, spec, key, {values, targets, was} = change, tries \\ 3) do
+    case Rela.get(rela, spec["plural"], key) do
       {:ok, fact} ->
         cond do
           same?(fact, values) and same_links?(fact, targets) ->
             :stored
 
-          tries > 0 and untouched?(fact, values, targets, was) ->
-            case Rela.change(rela, plural, key, values, fact.version, targets) do
-              {:ok, []} ->
-                :stored
-
-              {:ok, warnings} ->
-                {:refused, ["rela stored it with warnings: " | warnings]}
-
-              {:error, :version_mismatch} ->
-                changed_meanwhile(rela, plural, key, values, targets, was, tries - 1)
-
-              error ->
-                failure(error)
-            end
+          tries > 0 and untouched?(fact, spec, values, targets, was) ->
+            rela
+            |> Rela.change(spec["plural"], key, values, fact.version, targets)
+            |> applied(rela, spec, key, change, tries)
 
           true ->
             {:refused, ["#{key} changed meanwhile; open it again"]}
@@ -2213,9 +2205,24 @@ defmodule AtlasFacts.Server do
     end
   end
 
-  # Every field and relation the change sets still has the value its sender read.
-  defp untouched?(fact, values, targets, was) when is_map(was) do
-    Enum.all?(values, fn {name, _} ->
+  # A change applied again on the current version; changed once more meanwhile, it is
+  # looked at again.
+  defp applied({:ok, []}, _rela, _spec, _key, _change, _tries), do: :stored
+
+  defp applied({:ok, warnings}, _rela, _spec, _key, _change, _tries),
+    do: {:refused, ["rela stored it with warnings: " | warnings]}
+
+  defp applied({:error, :version_mismatch}, rela, spec, key, change, tries),
+    do: changed_meanwhile(rela, spec, key, change, tries - 1)
+
+  defp applied(error, _rela, _spec, _key, _change, _tries), do: failure(error)
+
+  # Every field and relation the change sets, and every other field its sender names in
+  # `was` (a field the change is made over), still has the value its sender read.
+  defp untouched?(fact, spec, values, targets, was) when is_map(was) do
+    read = for {name, _} <- was, Map.has_key?(spec["properties"] || %{}, name), do: name
+
+    Enum.all?(Enum.uniq(Map.keys(values) ++ read), fn name ->
       Map.has_key?(was, name) and loose(fact.properties[name]) == loose(was[name])
     end) and
       Enum.all?(targets, fn {relation, _} ->
@@ -2224,7 +2231,7 @@ defmodule AtlasFacts.Server do
       end)
   end
 
-  defp untouched?(_fact, _values, _targets, _was), do: false
+  defp untouched?(_fact, _spec, _values, _targets, _was), do: false
 
   defp same_links?(fact, targets) do
     Enum.all?(targets, fn {relation, {_kind, keys}} ->

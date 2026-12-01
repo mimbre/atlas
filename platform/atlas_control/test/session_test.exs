@@ -1374,6 +1374,30 @@ defmodule AtlasControl.SessionTest do
     assert was == %{"title" => "One"}
   end
 
+  test "a change is made over the kind's guards: shown read-only, sent with was, never as values" do
+    port = gateway(Shop.Guarded)
+    FakeStore.put("W-1", %{"title" => "One", "stamp" => "s1"})
+    a = client(port)
+    next(a, "page")
+    put(a, %{"op" => "open", "to" => "/k/widget/W-1/edit"})
+    assert %{"blocks" => [%{"type" => "form", "props" => form}]} = next(a, "page")
+
+    assert %{"kind" => "readonly", "value" => "s1"} =
+             Enum.find(form["inputs"], &(&1["name"] == "stamp"))
+
+    # Its value goes back unchanged, as a client sends the inputs it was shown.
+    put(a, %{
+      "op" => "submit",
+      "to" => "/k/widget/W-1/edit",
+      "values" => %{"title" => "Uno", "stamp" => "s1"}
+    })
+
+    assert %{"reason" => "stored"} = next(a, "page")
+    assert %{"values" => values, "was" => was} = List.last(FakeStore.sent())
+    assert values == %{"title" => "Uno"}
+    assert was == %{"title" => "One", "stamp" => "s1"}
+  end
+
   # Who sets a link (`set_by`, `only_target`) is the model's rule, and Facts enforces it:
   # Control sends the link as the client, and shows what Facts says.
   test "a link only a migration sets is sent as the client; Facts refuses anyone else",

@@ -2865,11 +2865,13 @@ defmodule AtlasControl.Pages do
         form_block =
           Blocks.form(
             title: "#{verb(:update)} #{key}",
-            # The id is shown, never changed; nor is the field it was made from.
+            # The id is shown, never changed; nor is the field it was made from, nor a
+            # guard someone else sets, which the change is made over.
             inputs:
               [Blocks.input(name: "_key", label: "Id", kind: "readonly", value: key)] ++
                 from_input(k, values) ++
                 inputs(k, values, only: edit.ask) ++
+                guard_inputs(k, values) ++
                 parent_inputs(m, kind, values, parent_answers),
             submit_label: verb(:update),
             submit_to: call_to({:edit, kind, key}),
@@ -5333,6 +5335,19 @@ defmodule AtlasControl.Pages do
     end
   end
 
+  defp guard_inputs(k, values) do
+    for f <- k.fields,
+        f.guard and not f.settable,
+        do: Blocks.input(name: f.name, label: f.label, kind: "readonly", value: values[f.name])
+  end
+
+  @doc """
+  The fields a change from the form of the kind `k` is made over (the model's `guard`):
+  Facts stores it only while they still have the values the form was read with.
+  """
+  def guards(nil), do: []
+  def guards(k), do: for(f <- k.fields, f.guard, do: f.name)
+
   @doc "The parent a fact points at through each of its parent relations: `%{relation => key}`."
   def parent_values(m, kind, fact) do
     for relation <- parent_relations(m, kind),
@@ -5506,25 +5521,27 @@ defmodule AtlasControl.Pages do
   end
 
   defp field_text(f, asked?) do
-    what =
-      cond do
-        is_list(f.values) -> "one of " <> Enum.join(f.values, ", ")
-        f.type == "boolean" -> "true or false"
-        f.type == "integer" -> "a whole number"
-        f.type == "datetime" -> "a date and time in UTC, e.g. 2026-11-04 17:00"
-        f.multiline -> "text of several lines"
-        true -> "text"
-      end
-
     notes =
       [
         f.required && "required",
         asked? && "asked on create",
-        not f.settable && "set by a #{f.set_by}, never in a form"
+        not f.settable && "set by a #{f.set_by}, never in a form",
+        f.guard && "a change is stored only while it is as the form showed it"
       ]
       |> Enum.filter(& &1)
 
-    Enum.join([what | notes], "; ")
+    Enum.join([field_kind(f) | notes], "; ")
+  end
+
+  defp field_kind(f) do
+    cond do
+      is_list(f.values) -> "one of " <> Enum.join(f.values, ", ")
+      f.type == "boolean" -> "true or false"
+      f.type == "integer" -> "a whole number"
+      f.type == "datetime" -> "a date and time in UTC, e.g. 2026-11-04 17:00"
+      f.multiline -> "text of several lines"
+      true -> "text"
+    end
   end
 
   @doc """

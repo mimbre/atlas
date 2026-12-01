@@ -47,7 +47,11 @@ defmodule AtlasAgent.RuntimeInstall do
   with nothing written. A plain install never replaces a stored credential: it makes the
   machinery, then registers the digests only while the change form still shows none
   (Control sends what the form read, and Facts refuses the write when the digests changed
-  meanwhile). `--new-credential` writes over exactly the digests it read.
+  meanwhile). `--new-credential` decides on the digests, the overlap and the handoff as
+  the change form shows them (the handoff read-only: Flow sets it) and writes over exactly
+  those: Control sends what its form read of all of them, so Facts refuses the write when
+  any changed meanwhile, a handoff too. A change form that does not show them all (an
+  older Control) stops it with nothing written.
 
   Nothing is kept on disk. When an answer is lost after a write was sent, the command says
   so: the credentials it made may or may not be registered and are not shown again. Look
@@ -259,12 +263,12 @@ defmodule AtlasAgent.RuntimeInstall do
     end
   end
 
-  # New credentials over exactly the ones read (all of them: Facts refuses the write when
-  # any changed meanwhile). The previous ones are those the running Runtime still uses:
-  # while an overlap is pending (no handoff yet, before previous_until), the replaced ones
-  # it already had, kept with their deadline, so a second rotation or a recovery from a lost
-  # answer never cuts the running Runtime off; otherwise the current ones, for 24 h. With
-  # `revoke`, none.
+  # New credentials over exactly the ones read (all of them, the handoff too: Control's
+  # change form shows the six, and Facts refuses the write when any changed meanwhile). The
+  # previous ones are those the running Runtime still uses: while an overlap is pending (no
+  # handoff yet, before previous_until), the replaced ones it already had, kept with their
+  # deadline, so a second rotation or a recovery from a lost answer never cuts the running
+  # Runtime off; otherwise the current ones, for 24 h. With `revoke`, none.
   defp renew(options, client, api, register, cause, clock) do
     case api.change_form(client, options.machine) do
       {:ok, form} -> renew(options, client, api, register, cause, clock, form)
@@ -277,30 +281,39 @@ defmodule AtlasAgent.RuntimeInstall do
     shown =
       for input <- form["inputs"] || [], into: %{}, do: {input["name"], input["value"] || ""}
 
-    read = Map.new(@digests ++ @overlap, &{&1, shown[&1] || ""})
-    now = clock.()
+    # A field the form does not show is not known to be empty: never decided on.
+    case (@digests ++ @overlap) -- Map.keys(shown) do
+      [] ->
+        read = Map.take(shown, @digests ++ @overlap)
+        values = Map.merge(register, previous(read, options.revoke, clock.()))
+        client |> api.set(options.machine, values, cause, read) |> sent()
 
-    previous =
-      cond do
-        options.revoke or read["credential_sha256"] == "" ->
-          Map.new(@overlap -- ["handed_off_sha256"], &{&1, ""})
+      missing ->
+        {:error,
+         "cannot read #{options.machine}, nothing written: its change form does not show " <>
+           "#{Enum.join(missing, ", ")} (Control is older than this command)"}
+    end
+  end
 
-        pending?(read, now) ->
-          %{}
+  defp previous(read, revoke?, now) do
+    cond do
+      revoke? or read["credential_sha256"] == "" ->
+        Map.new(@overlap -- ["handed_off_sha256"], &{&1, ""})
 
-        true ->
-          %{
-            "previous_credential_sha256" => read["credential_sha256"],
-            "previous_bus_credential_sha256" => read["bus_credential_sha256"],
-            "previous_until" =>
-              now
-              |> DateTime.add(@overlap_hours * 3600)
-              |> DateTime.truncate(:second)
-              |> DateTime.to_iso8601()
-          }
-      end
+      pending?(read, now) ->
+        %{}
 
-    client |> api.set(options.machine, Map.merge(register, previous), cause, read) |> sent()
+      true ->
+        %{
+          "previous_credential_sha256" => read["credential_sha256"],
+          "previous_bus_credential_sha256" => read["bus_credential_sha256"],
+          "previous_until" =>
+            now
+            |> DateTime.add(@overlap_hours * 3600)
+            |> DateTime.truncate(:second)
+            |> DateTime.to_iso8601()
+        }
+    end
   end
 
   # An overlap whose Runtime has not used its current credentials yet, before its deadline.
