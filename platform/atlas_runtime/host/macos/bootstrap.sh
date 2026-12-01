@@ -289,7 +289,7 @@ fi
 # removed and machine.json is marked. What it cannot do, revoke the replaced ones where they
 # are admitted, it names. The new tokens go into its environment only.
 if [[ -n $LEGACY ]] && act "migrate the Runtime's credentials from $H into $C"; then
-  out=$(ATLAS_WORK_SOURCE_TOKEN=${ATLAS_WORK_SOURCE_TOKEN:-} ATLAS_BUS_TOKEN=${ATLAS_BUS_TOKEN:-} $BIN credentials migrate --runtime-home $H --source $SOURCE) || die "the credentials were not migrated (see above)"
+  out=$(ATLAS_WORK_SOURCE_TOKEN=${ATLAS_WORK_SOURCE_TOKEN:-} ATLAS_BUS_TOKEN=${ATLAS_BUS_TOKEN:-} $BIN credentials migrate --runtime-home $H --source $SOURCE ${REGISTERED:+--registered}) || die "the credentials were not migrated (see above)"
   for k in removed revoke; do
     for i in {0..19}; do
       r=$(print -r -- $out | /usr/bin/plutil -extract $k.$i raw -o - - 2>/dev/null) || break

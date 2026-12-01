@@ -143,13 +143,28 @@ defmodule AtlasRuntime.Sources.Credential do
     end
   end
 
+  @doc """
+  Whether the credential root's `machine.json` says the credentials are registered through
+  Control (`"bus": {"registered": true}`, which bootstrap writes for an install given a
+  registered Bus token). Only then does a puller poll as the machine name (`service.exs`).
+  """
+  @spec registered?() :: boolean()
+  def registered? do
+    match?({:ok, %{"bus" => %{"registered" => true}}}, read_machine())
+  end
+
   # The credential root's machine.json; none, or one that does not parse, says nothing.
   defp machine do
+    case read_machine() do
+      {:ok, machine} -> Map.filter(machine, fn {_key, value} -> is_binary(value) end)
+      _ -> %{}
+    end
+  end
+
+  defp read_machine do
     with {:ok, bytes} <- File.read(Path.join(root(), "machine.json")),
          {:ok, %{} = machine} <- JSON.decode(bytes) do
-      Map.filter(machine, fn {_key, value} -> is_binary(value) end)
-    else
-      _ -> %{}
+      {:ok, machine}
     end
   end
 

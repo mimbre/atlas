@@ -547,7 +547,7 @@ func main() {
 // (host.MigrateCredentials, IS-Atlas-116). Its new credentials come from the environment only, as
 // the install command gives them: ATLAS_WORK_SOURCE_TOKEN (for --source) and ATLAS_BUS_TOKEN.
 func credentials(args []string) (map[string]any, error) {
-	usage := errors.New("use credentials migrate [--runtime-home DIR] [--source NAME] [--dry-run] (ATLAS_WORK_SOURCE_TOKEN, ATLAS_BUS_TOKEN: the new credentials)")
+	usage := errors.New("use credentials migrate [--runtime-home DIR] [--source NAME] [--registered] [--dry-run] (ATLAS_WORK_SOURCE_TOKEN, ATLAS_BUS_TOKEN: the new credentials)")
 	if len(args) == 0 || args[0] != "migrate" {
 		return nil, usage
 	}
@@ -555,6 +555,7 @@ func credentials(args []string) (map[string]any, error) {
 	runtimeHome := flags.String("runtime-home", "", "the Runtime home (default: machine.json's runtime_home, else the default home)")
 	source := flags.String("source", "flow", "the work source ATLAS_WORK_SOURCE_TOKEN is the new credential of")
 	dryRun := flags.Bool("dry-run", false, "check and answer what it would do, changing nothing")
+	registered := flags.Bool("registered", false, "the install registers the credentials through Control (machine.json's bus.registered after it), so the Runtime then polls as its machine")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return nil, usage
 	}
@@ -563,7 +564,7 @@ func credentials(args []string) (map[string]any, error) {
 		return nil, err
 	}
 	return host.MigrateCredentials(host.Migration{User: user, Home: *runtimeHome, Source: *source,
-		SourceToken: os.Getenv("ATLAS_WORK_SOURCE_TOKEN"), BusToken: os.Getenv("ATLAS_BUS_TOKEN"), DryRun: *dryRun})
+		SourceToken: os.Getenv("ATLAS_WORK_SOURCE_TOKEN"), BusToken: os.Getenv("ATLAS_BUS_TOKEN"), Registered: *registered, DryRun: *dryRun})
 }
 
 // printHelp writes the CLI help.

@@ -171,4 +171,24 @@ defmodule AtlasRuntime.Sources.CredentialHomeTest do
       assert why =~ "must lie inside #{ctx.root}:"
     end
   end
+
+  describe "registered?/0: the credentials registered through Control (bus.registered)" do
+    test "only machine.json's bus.registered true says so", ctx do
+      path = Path.join(ctx.root, "machine.json")
+      refute Credential.registered?()
+
+      for {machine, expected} <- [
+            {%{"credentials" => "root", "bus" => %{"registered" => true}}, true},
+            {%{"credentials" => "root", "bus" => %{"host" => "core"}}, false},
+            {%{"credentials" => "root", "bus" => %{"registered" => "true"}}, false},
+            {%{"credentials" => "root"}, false}
+          ] do
+        File.write!(path, JSON.encode!(machine))
+        assert Credential.registered?() == expected, inspect(machine)
+      end
+
+      File.write!(path, "{not json")
+      refute Credential.registered?()
+    end
+  end
 end

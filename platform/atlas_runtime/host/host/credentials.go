@@ -48,22 +48,25 @@ import (
 const LaunchAgent = "com.mimbre.atlas-runtime"
 
 // Migration is one credential migration: the user home whose credential root it migrates to, the
-// Runtime home ("" for machine.json's runtime_home, else the default home) and the new credentials,
-// as the install command gives them (never as arguments).
+// Runtime home ("" for machine.json's runtime_home, else the default home), the new credentials,
+// as the install command gives them (never as arguments), and whether the install registers the
+// credentials through Control (bootstrap given a registered Bus token marks machine.json's
+// bus.registered after it), so that the Runtime then polls as its machine.
 type Migration struct {
 	User, Home          string
 	Source, SourceToken string
 	BusToken            string
-	DryRun              bool
+	Registered, DryRun  bool
 }
 
 // The migration's view of the Mac, replaced by tests: the processes, whether the launch agent is
-// loaded, the core secret's Bus token as secret.sh in the root reads it, and the host name.
+// loaded, the core secret's Bus token as secret.sh in the root reads it, the host name and the clock.
 var (
 	migrationProcesses  = processTable
 	launchAgentLoaded   = loadedLaunchAgent
 	coreSecretBusToken  = secretBusToken
 	hostName            = os.Hostname
+	migrationNow        = time.Now
 	credentialTokenText = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]+$`)
 	// A source's name as Sources.Credential takes it.
 	sourceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
@@ -99,7 +102,7 @@ func MigrateCredentials(migration Migration) (map[string]any, error) {
 	if marked && len(exposed) == 0 && len(leases) == 0 && migration.SourceToken == "" && migration.BusToken == "" {
 		return map[string]any{"credentials": "root", "runtime_home": home, "migrated": false}, nil
 	}
-	if err = unsettledUnderNewIdentity(home); err != nil {
+	if err = unsettledUnderNewIdentity(home, machine, migration.Registered); err != nil {
 		return nil, err
 	}
 	if err = validNewTokens(migration); err != nil {
@@ -111,7 +114,7 @@ func MigrateCredentials(migration Migration) (map[string]any, error) {
 	}
 	defer release()
 	// Again with nothing of a Runtime running: a lease taken between the check above and the quiesce.
-	if err = unsettledUnderNewIdentity(home); err != nil {
+	if err = unsettledUnderNewIdentity(home, machine, migration.Registered); err != nil {
 		return nil, err
 	}
 	leases, _ = filepath.Glob(filepath.Join(home, "sources", "*", "leases"))
@@ -589,41 +592,61 @@ func movedPaths(moves []capabilityMove) []string {
 	return paths
 }
 
-// unsettledUnderNewIdentity refuses while the home's puller still holds a lease and the migration
-// changes the runtime id it polls as: unmarked it polls as the host name (:inet.gethostname, the
-// name up to its first dot), marked as server.json's machine (service.exs), and Flow fences a
-// lease for any other runtime id than the one it was granted to, so the result would be lost. A
-// lease the puller holds is one whose capability it keeps (Capabilities, removed once the lease
-// is no longer live) or, with or without a capability (a lease granted before work_source 0.7.0
-// has none), one the Work store still holds unsettled (workHoldings); the operator resumes the
-// Runtime until they are gone, then migrates.
-func unsettledUnderNewIdentity(home string) error {
+// reportWindow is how long after its record was last written a settled lease may still be unreported
+// at Flow: a lease outlives its last renewal by at most lease_ttl (900 s) plus grace (120 s), so a
+// lease of a Runtime stopped longer ago is gone at Flow under any runtime id.
+const reportWindow = time.Hour
+
+// unsettledUnderNewIdentity refuses while the home's puller may still hold a lease and the migration
+// changes the runtime id it polls as (pollingAs): Flow fences a lease for any other runtime id than
+// the one it was granted to, so the result would be lost. A lease the puller holds is one whose
+// capability it keeps (Capabilities, removed once the lease is no longer live) or, with or without
+// a capability (a lease granted before work_source 0.7.0 has none), one the Work store still holds
+// unsettled (workHoldings). A settled one may not be reported yet: the store keeps no mark of the
+// report, so a work source's record written within reportWindow is refused too. The operator
+// resumes the Runtime until they are reported (or waits), then migrates.
+func unsettledUnderNewIdentity(home string, machine map[string]json.RawMessage, registered bool) error {
 	server, err := readMachine(filepath.Join(home, "server.json"))
 	if err != nil {
 		return err
-	}
-	var machine string
-	if raw, ok := server["machine"]; !ok || json.Unmarshal(raw, &machine) != nil || machine == "" {
-		return nil
 	}
 	host, err := hostName()
 	if err != nil {
 		return err
 	}
-	if host, _, _ = strings.Cut(host, "."); host == machine {
+	host, _, _ = strings.Cut(host, ".")
+	marked := string(machine["credentials"]) == `"root"`
+	before := pollingAs(server, host, marked && registeredBus(machine))
+	after := pollingAs(server, host, registered || registeredBus(machine))
+	if before == after {
 		return nil
 	}
 	held, _ := filepath.Glob(filepath.Join(home, "sources", "*", "leases", "*"))
 	held = slices.DeleteFunc(held, func(path string) bool { return strings.HasPrefix(filepath.Base(path), leasePartial) })
-	works, err := workHoldings(home)
+	works, err := workHoldings(home, migrationNow().Add(-reportWindow))
 	if err != nil {
 		return err
 	}
-	if held = append(held, works...); len(held) == 0 {
-		return nil
+	if held = append(held, works.unsettled...); len(held) > 0 {
+		return fmt.Errorf("the Runtime still holds %d lease(s) (%s) and polls as %q, after the migration as %q, for which Flow fences them: start it again on its current credentials (service start, then service drain) until they are reported (no capability file left, every attempt of these works ended), then stop it and migrate",
+			len(held), strings.Join(held, ", "), before, after)
 	}
-	return fmt.Errorf("the Runtime still holds %d lease(s) (%s) and polls as %q, after the migration as %q, for which Flow fences them: start it again on its current credentials (service start, then service drain) until they are reported (no capability file left, every attempt of these works ended), then stop it and migrate",
-		len(held), strings.Join(held, ", "), host, machine)
+	if len(works.recent) > 0 {
+		return fmt.Errorf("the Runtime polls as %q, after the migration as %q, for which Flow fences a lease granted before, and %d lease(s) ended within the last hour may not be reported yet (%s): start the Runtime on its current credentials until it reported them, or wait until %s",
+			before, after, len(works.recent), strings.Join(works.recent, ", "), works.last.Add(reportWindow).Format(time.RFC3339))
+	}
+	return nil
+}
+
+// pollingAs is the runtime id the Runtime polls as (service.exs): server.json's machine on a Mac
+// whose credentials are in the root and registered through Control (bus.registered), otherwise the
+// host name (:inet.gethostname, the name up to its first dot).
+func pollingAs(server map[string]json.RawMessage, host string, registered bool) string {
+	var machine string
+	if registered && json.Unmarshal(server["machine"], &machine) == nil && machine != "" {
+		return machine
+	}
+	return host
 }
 
 // workRecord is what the guard reads of a work record (work/<work_id>.json, AtlasRuntime.Work.Store,
@@ -649,51 +672,66 @@ func settledAttempt(state string, quiescent bool) bool {
 	return false
 }
 
+// holdings are a work store's leases: those unsettled, those settled whose record was written
+// since the cutoff, and the latest such write.
+type holdings struct {
+	unsettled, recent []string
+	last              time.Time
+}
+
 // workHoldings are the leases a work source other than local (the CLI's, polled under no runtime
-// id) still holds in the Work store under home, as Work.holdings names them and the puller adopts
-// them at its restart: a record whose client is "source:<name>" and whose client key is the lease
-// id, here only those with an attempt not yet settled. Each is named by its record and lease. A
-// record it cannot read is refused: the Runtime refuses to load it too (Store.load).
-func workHoldings(home string) ([]string, error) {
+// id) holds in the Work store under home, as Work.holdings names them and the puller adopts them at
+// its restart: a record whose client is "source:<name>" and whose client key is the lease id. Each
+// is named by its record and lease. A record it cannot read is refused: the Runtime refuses to load
+// it too (Store.load).
+func workHoldings(home string, cutoff time.Time) (holdings, error) {
+	found := holdings{}
 	paths, err := filepath.Glob(filepath.Join(home, "work", "*.json"))
 	if err != nil {
-		return nil, err
+		return found, err
 	}
-	held := []string{}
 	for _, path := range paths {
 		if filepath.Base(path) == "index.json" {
 			continue
 		}
-		holding, err := unsettledHolding(path)
-		if err != nil {
-			return nil, err
-		}
-		if holding != "" {
-			held = append(held, holding)
+		if err = found.add(path, cutoff); err != nil {
+			return found, err
 		}
 	}
-	return held, nil
+	return found, nil
 }
 
-// unsettledHolding names the lease the work record at path holds unsettled, or "" for none.
-func unsettledHolding(path string) (string, error) {
+// add files the lease the work record at path holds, if any.
+func (found *holdings) add(path string, cutoff time.Time) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", err
+		return err
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
 	}
 	var record workRecord
 	if err = json.Unmarshal(data, &record); err != nil || record.FormatVersion != 1 {
-		return "", fmt.Errorf("work record %s is unreadable (format_version 1 expected): fix it before migrating", path)
+		return fmt.Errorf("work record %s is unreadable (format_version 1 expected): fix it before migrating", path)
 	}
 	if !strings.HasPrefix(record.Client, "source:") || record.Client == "source:local" || record.ClientKey == nil || *record.ClientKey == "" {
-		return "", nil
+		return nil
 	}
+	name := fmt.Sprintf("%s (lease %s of %s)", path, *record.ClientKey, record.Client)
 	for _, attempt := range record.Attempts {
 		if !settledAttempt(attempt.State, attempt.Quiescent) {
-			return fmt.Sprintf("%s (lease %s of %s)", path, *record.ClientKey, record.Client), nil
+			found.unsettled = append(found.unsettled, name)
+			return nil
 		}
 	}
-	return "", nil
+	if written := info.ModTime(); written.After(cutoff) {
+		found.recent = append(found.recent, name)
+		if written.After(found.last) {
+			found.last = written
+		}
+	}
+	return nil
 }
 
 // listedProcess is one process of the ps listing.

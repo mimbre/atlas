@@ -136,7 +136,7 @@ func TestBootstrapAsksForTheTokensOnTheTerminal(t *testing.T) {
 		if err != nil {
 			t.Fatalf("bootstrap: %v %s", err, out)
 		}
-		if got := mac.read(filepath.Join(mac.logs, "migrate")); got != "credentials migrate --runtime-home "+mac.home+" --source flow source-token=given bus-token=given\n" {
+		if got := mac.read(filepath.Join(mac.logs, "migrate")); got != "credentials migrate --runtime-home "+mac.home+" --source flow --registered source-token=given bus-token=given\n" {
 			t.Errorf("credentials migrate ran as %q", got)
 		}
 		if strings.Contains(out, "NEW-") || !mac.marked() {
