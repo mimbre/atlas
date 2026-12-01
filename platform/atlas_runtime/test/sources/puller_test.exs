@@ -541,7 +541,6 @@ defmodule AtlasRuntime.Sources.PullerTest do
     write.(new)
     Agent.update(admitted, &%{&1 | token: new, seen: []})
     refute Puller.poll_now(puller) == :polled
-    refute :sys.get_state(puller).target == opened
     assert :polled = Puller.poll_now(puller)
     assert Agent.get(admitted, & &1.seen) == [old, new]
 

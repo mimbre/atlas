@@ -59,10 +59,11 @@ defmodule AtlasRuntime.Sources.Transport do
   One source name has one `:httpc` profile and one log filter, so each `open/3` supersedes
   the connection an earlier `open/3` of that name answered: the earlier one's profile is
   stopped and its filter replaced. A rotated credential (IS-Atlas-116) is not a re-open:
-  `rotate/2` puts the new one in the connection's filter, in place, so the profile, every
+  `reload/2` puts the new one in the connection's filter, in place, so the profile, every
   copy of the connection and every request in flight go on; each request after it bears the
-  new token. The filter redacts the new and the last earlier ones, and any `Bearer <token>`
-  whatever its token, so a header from before however many rotations is never logged. Each
+  new token. The filter redacts every token the connection ever sent, exactly (in any
+  binary or charlist, also split into iodata parts or on its own), until it is closed; and,
+  besides, any contiguous `Bearer <token>`. Each
   connection carries the tag of its own `open/3`, which its filter holds too. A superseded
   connection answers every request with `:not_open` (its token is no longer redacted), and
   `close/1` of it changes nothing, so closing an old connection never breaks a newer one.
@@ -75,8 +76,10 @@ defmodule AtlasRuntime.Sources.Transport do
   alias AtlasRuntime.Sources.Credential
 
   @poll_max 25_000
-  # The credentials a rotated connection's filter redacts: the newest and the earlier ones.
-  @kept_secrets 3
+  # The most credentials one connection takes by rotation: its filter redacts every one it
+  # ever sent, exactly, until it is closed; past this many, `reload/2` refuses, and a
+  # restart of the Runtime (a new connection) takes the credential on disk.
+  @max_secrets 32
   @timeout @poll_max + 10_000
   @connect_timeout 5_000
   @idle_timeout @timeout
@@ -145,32 +148,55 @@ defmodule AtlasRuntime.Sources.Transport do
   end
 
   @doc """
-  Rotates `conn`'s credential in place (IS-Atlas-116): `secret` (`Credential.load/3`) is
-  the one each request of this connection, and of every copy of it, bears from now on; the
-  log filter redacts it and the earlier ones (at most #{@kept_secrets} kept). Nothing is
-  stopped: requests in flight go on with the token they were sent with. `:ok`, or
-  `{:error, :not_open}` for a superseded or closed connection.
+  Takes the credential `load` answers (`Credential.load/3` of the source, IS-Atlas-116) into
+  `conn` in place, when it is another than the connection's newest. `load` runs inside the
+  filters' lock, so what is installed is always what the credential was when installed: a
+  caller that read the file earlier and waited can never put back an older one. Every copy
+  of the connection bears the new one from then on; requests in flight go on with the
+  token they were sent with. The filter redacts every credential the connection ever sent,
+  exactly, until the connection is closed (at most #{@max_secrets}). Answers `{:ok,
+  :rotated}`, `:unchanged`, `{:error, :not_open}` (superseded or closed), `{:error,
+  :too_many_rotations}` or `load`'s `{:error, reason}`.
   """
-  def rotate(%__MODULE__{filter: filter, tag: tag}, secret) when is_function(secret, 0) do
+  def reload(%__MODULE__{filter: filter, tag: tag}, load) when is_function(load, 0) do
     filters(fn filters ->
       case List.keyfind(filters, filter, 0) do
-        {^filter, {fun, {secrets, ^tag}}} ->
-          {:ok,
-           List.keyreplace(filters, filter, 0, {filter, {fun, {kept(secrets, secret), tag}}})}
-
-        _ ->
-          {{:error, :not_open}, filters}
+        {^filter, {fun, {secrets, ^tag}}} -> install(filters, filter, fun, tag, secrets, load)
+        _ -> {{:error, :not_open}, filters}
       end
     end)
   end
 
-  # The credentials a filter keeps after `secret`: it first, then the earlier ones; the same
-  # credential again (the poll's and an import's rotation both took it) changes nothing.
-  defp kept([newest | _] = secrets, secret) do
-    if newest.() == secret.(),
-      do: secrets,
-      else: Enum.take([secret | secrets], @kept_secrets)
+  # Inside the filters' lock: `load`'s credential in place of filter's newest, when another.
+  defp install(filters, filter, fun, tag, secrets, load) do
+    case taken(secrets, load.()) do
+      {:ok, secrets} ->
+        {{:ok, :rotated}, List.keyreplace(filters, filter, 0, {filter, {fun, {secrets, tag}}})}
+
+      other ->
+        {other, filters}
+    end
   end
+
+  @doc "`reload/2` of a credential already loaded: `:ok` once it is the connection's newest."
+  def rotate(%__MODULE__{} = conn, secret) when is_function(secret, 0) do
+    case reload(conn, fn -> {:ok, secret} end) do
+      {:ok, :rotated} -> :ok
+      :unchanged -> :ok
+      error -> error
+    end
+  end
+
+  # The credentials after `loaded`: it first, then every earlier one.
+  defp taken([newest | _] = secrets, {:ok, secret}) do
+    cond do
+      newest.() == secret.() -> :unchanged
+      length(secrets) >= @max_secrets -> {:error, :too_many_rotations}
+      true -> {:ok, [secret | secrets]}
+    end
+  end
+
+  defp taken(_secrets, {:error, _} = error), do: error
 
   # Whether conn is its source's latest open: the log filter of its name holds its tag.
   defp current?(conn), do: secrets(conn) != nil

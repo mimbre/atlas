@@ -8,6 +8,7 @@ defmodule AtlasRuntime.Sources.TransportTest do
   require Logger
 
   alias AtlasRuntime.Sources.Credential
+  alias AtlasRuntime.Sources.HttpTarget
   alias AtlasRuntime.Sources.Transport
   alias AtlasRuntime.TLSFixtures, as: F
 
@@ -752,7 +753,7 @@ defmodule AtlasRuntime.Sources.TransportTest do
       assert text =~ "[redacted]"
     end
 
-    test "a request held across more rotations than are kept: its token is in no crash report",
+    test "a request held across four rotations: its token is in no crash report",
          ctx do
       test = self()
 
@@ -831,7 +832,7 @@ defmodule AtlasRuntime.Sources.TransportTest do
       {:ok, b} = Credential.load(ctx.home, other)
 
       # Many rotations of both at once, each with a credential of its own.
-      secrets = fn base -> for i <- 1..50, do: fn -> "Bearer #{base}.#{i}" end end
+      secrets = fn base -> for i <- 1..20, do: fn -> "Bearer #{base}.#{i}" end end
 
       tasks =
         Enum.zip(secrets.("a"), secrets.("b"))
@@ -845,13 +846,13 @@ defmodule AtlasRuntime.Sources.TransportTest do
       assert Enum.all?(Task.await_many(tasks, 30_000), &(&1 == :ok))
       _ = {a, b}
 
-      # Both filters are there, each still its own connection's, each with 3 kept credentials.
+      # Both filters are there, each still its own connection's, each with every credential it took (20 and the first).
       filters = :logger.get_primary_config().filters
 
       for c <- [conn, second] do
         assert {_, {_fun, {kept, tag}}} = List.keyfind(filters, c.filter, 0)
         assert tag == c.tag
-        assert length(kept) == 3
+        assert length(kept) == 21
       end
 
       assert {:ok, %{status: 200}} = Transport.request(get(), conn: conn)
@@ -885,6 +886,82 @@ defmodule AtlasRuntime.Sources.TransportTest do
       true = :global.del_lock({{Transport, :filters}, self()}, [node()])
       assert :ok = Task.await(task)
       refute :logger.get_primary_config().filters == before
+    end
+
+    test "a reader that waited never puts back an older credential (B read, C installed meanwhile)",
+         ctx do
+      url =
+        "https://localhost:#{connect(ctx, ok_answer()).base |> URI.parse() |> Map.fetch!(:port)}"
+
+      assert {:ok, ref} = HttpTarget.open(@name, url, ctx.home, cacertfile: ctx.cacertfile)
+      on_exit(fn -> HttpTarget.close(ref) end)
+
+      # B on disk; an import's rotation begins while another caller holds the filters' lock.
+      {_b, _} = new_secret(ctx)
+      assert :global.set_lock({{Transport, :filters}, self()}, [node()], 0)
+      import_rotation = Task.async(fn -> HttpTarget.rotate(ref) end)
+
+      Stream.repeatedly(fn -> Process.info(import_rotation.pid, :current_stacktrace) end)
+      |> Enum.find(fn
+        nil ->
+          true
+
+        {:current_stacktrace, stack} ->
+          Enum.any?(stack, &match?({:global, :random_sleep, _, _}, &1))
+      end)
+
+      # C lands while it waits; then it goes on.
+      {c, _} = new_secret(ctx)
+      true = :global.del_lock({{Transport, :filters}, self()}, [node()])
+      assert {:ok, _} = Task.await(import_rotation)
+
+      # The poll's rotation finds C there already; requests bear C.
+      assert :unchanged = HttpTarget.rotate(ref)
+      assert {:ok, %{status: 200}} = Transport.request(get(), conn: ref.conn)
+      assert_received {:served, "GET", "/v1/poll", headers, ""}
+      assert {"authorization", "Bearer " <> c} in headers
+    end
+
+    test "every earlier token stays redacted after more rotations, split into iodata or on its own",
+         ctx do
+      conn = connect(ctx, ok_answer())
+      rotated = for _ <- 1..5, do: new_secret(ctx)
+      for {_token, secret} <- rotated, do: assert(:ok = Transport.rotate(conn, secret))
+      tokens = [ctx.token | Enum.map(rotated, &elem(&1, 0))]
+
+      {text, events} =
+        raw_log(fn ->
+          for token <- tokens do
+            :logger.error(%{
+              iodata: ["Bearer ", token],
+              charlists: [~c"Bearer ", String.to_charlist(token)],
+              only: token,
+              nested: {:request, [{~c"authorization", [~c"Bearer ", String.to_charlist(token)]}]}
+            })
+          end
+        end)
+
+      assert length(events) == length(tokens)
+
+      for token <- tokens do
+        refute text =~ token
+        refute full(events) =~ token
+      end
+    end
+
+    test "past the most rotations a connection takes, it refuses one and still redacts all",
+         ctx do
+      conn = connect(ctx, ok_answer())
+      secrets = for i <- 1..31, do: "t0k.r#{i}"
+      for token <- secrets, do: assert(:ok = Transport.rotate(conn, fn -> "Bearer " <> token end))
+
+      assert {:error, :too_many_rotations} =
+               Transport.rotate(conn, fn -> "Bearer t0k.one-too-many" end)
+
+      {text, _events} =
+        raw_log(fn -> for token <- [ctx.token | secrets], do: Logger.error("only #{token}") end)
+
+      for token <- [ctx.token | secrets], do: refute(text =~ token)
     end
 
     test "a connection no longer open is not rotated", ctx do

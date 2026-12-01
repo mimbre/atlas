@@ -56,8 +56,13 @@ listener_check.()
 # The work sources' pullers (M2): one per entry of the policy's `sources`, `local` included,
 # after the work core they feed. No such entry (`sources: []`): none starts, and no work
 # reaches the core (M2 A7: there is no direct submit).
-# Unlinked, so a puller's failure never ends the service.
-case AtlasRuntime.Sources.Supervisor.start_link(dir) do
+# Unlinked, so a puller's failure never ends the service. With a Bus link, a puller polls as
+# its machine (`server.json`'s, the name the Runtime was installed and registered under,
+# IS-Atlas-116), which a work source admits only for that machine's credential; without
+# one, as this host's name.
+pullers = if server, do: [puller: [runtime_id: server.machine]], else: []
+
+case AtlasRuntime.Sources.Supervisor.start_link(dir, pullers) do
   {:ok, pid} ->
     Process.unlink(pid)
 

@@ -7,7 +7,7 @@ defmodule AtlasRuntime.Sources.HttpTarget do
   (`AtlasRuntime.Sources.Credential`, `<home>/sources/<name>/token`).
 
   The ref is `%{conn: conn, credential: ...}`, `conn` from `open/3`, with where its credential
-  came from and a digest of it (`rotate/1`); the puller closes it with `close/1`.
+  comes from (`rotate/1`); the puller closes it with `close/1`.
 
   It implements the puller's seam (`AtlasRuntime.Sources.Puller.Target`) and `Upload`'s
   (`AtlasRuntime.Sources.Upload`, with the ref and the lease's report revision):
@@ -44,7 +44,7 @@ defmodule AtlasRuntime.Sources.HttpTarget do
         {:ok,
          %{
            conn: conn,
-           credential: {home, name, Keyword.take(opts, [:uid]), stamp(conn.secret)},
+           credential: {home, name, Keyword.take(opts, [:uid])},
            auth_retry: Keyword.get(opts, :auth_retry, @auth_retry)
          }}
 
@@ -54,29 +54,23 @@ defmodule AtlasRuntime.Sources.HttpTarget do
   end
 
   @doc """
-  Takes a rotated credential (IS-Atlas-116): when the credential on disk
-  (`AtlasRuntime.Sources.Credential.load/3`) is another than the ref's, it is put in the
-  ref's connection in place (`Transport.rotate/2`), so every copy of the ref, and the
-  requests in flight, go on with the same connection. `{:ok, ref}` with the new digest,
-  `:unchanged`, or `{:error, reason}` (an unreadable credential, a superseded connection).
-  Only a digest of a credential is kept.
+  Takes a rotated credential (IS-Atlas-116): the credential on disk
+  (`AtlasRuntime.Sources.Credential.load/3`), read and compared with the connection's newest
+  inside its lock (`Transport.reload/2`), is put in the ref's connection in place when it is
+  another, so every copy of the ref, and the requests in flight, go on with the same
+  connection. `{:ok, ref}`, `:unchanged`, or `{:error, reason}` (an unreadable credential, a
+  superseded connection, too many rotations).
   """
   @impl AtlasRuntime.Sources.Puller.Target
-  def rotate(%{conn: conn, credential: {home, name, opts, stamp}} = ref) do
-    with {:ok, secret} <- Credential.load(home, name, opts),
-         new when new != stamp <- stamp(secret),
-         :ok <- Transport.rotate(conn, secret) do
-      {:ok, %{ref | credential: {home, name, opts, new}}}
-    else
-      ^stamp -> :unchanged
+  def rotate(%{conn: conn, credential: {home, name, opts}} = ref) do
+    case Transport.reload(conn, fn -> Credential.load(home, name, opts) end) do
+      {:ok, :rotated} -> {:ok, ref}
+      :unchanged -> :unchanged
       {:error, _} = error -> error
     end
   end
 
   def rotate(_ref), do: :unchanged
-
-  # A digest of the header value, never the token.
-  defp stamp(secret), do: :crypto.hash(:sha256, secret.())
 
   @doc """
   `open/4` trusting only the CAs of the source's own `ca_file` (pull-e2e D5): the checked

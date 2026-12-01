@@ -150,9 +150,9 @@ defmodule AtlasRuntime.Sources.Puller do
   `LeaseClock.check_interval_ms/0`) or `:manual` (only `check_now/1`); `polling:` `:auto`
   (default) or `:manual` (only `poll_now/1`); `retry_ms:` the wait after a failed poll
   (5 s); `min_poll_ms:` the least time between two polls without news (1 s);
-  `accept_deadline_ms:` (30 s); `runtime_id:` (default the machine's name); `upload:` options
-  for `Upload.run/5`; `import:` options for `Import.base/5` (`max_base_bytes`,
-  `max_base_entries`, `timeout_ms`); `import_timeout_ms:` (default and most: the grace
+  `accept_deadline_ms:` (30 s); `runtime_id:` (default the host's name; `host/service.exs`
+  gives the Bus link's machine); `upload:` options for `Upload.run/5`; `import:` options
+  for `Import.base/5` (`max_base_bytes`, `max_base_entries`, `timeout_ms`); `import_timeout_ms:` (default and most: the grace
   bound, `lease_ttl` + 2 min less two check intervals); `report_timeout_ms:` (35 s);
   `upload_timeout_ms:` (10 min); `register:` a name to register the puller under (the local
   source's puller, which that source nudges when work is added: a `:poll` message polls at
