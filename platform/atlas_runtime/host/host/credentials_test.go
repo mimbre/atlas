@@ -460,6 +460,57 @@ func TestCheckIdentityOnAMarkedMac(t *testing.T) {
 	}
 }
 
+// TestCheckIdentityFollowsTheInstallsRegistration: the id after follows the registration the
+// install gives (Registered), never machine.json's flag now, which it may rewrite. A marked,
+// registered Mac polls as mini; installed again unregistered (its Bus token lost, the core secret's
+// instead) it polls as its host name, so a legacy capability-less holding refuses that, and
+// registered still it goes on. The id before is the Runtime's own: as the host name when
+// machine.json registers another home, or is not marked.
+func TestCheckIdentityFollowsTheInstallsRegistration(t *testing.T) {
+	registered := `, "credentials": "root", "bus": {"registered": true}`
+	cases := []struct {
+		name, machineFields string
+		registered, refused bool
+	}{
+		{name: "marked, registered, installed unregistered", machineFields: registered, refused: true},
+		{name: "marked, registered, installed registered", machineFields: registered, registered: true},
+		{name: "registered but not marked, installed unregistered", machineFields: `, "bus": {"registered": true}`},
+		{name: "not marked, installed registered", machineFields: `, "infisical": {}`, registered: true, refused: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			user, root, home := legacyMac(t, c.machineFields)
+			legacy := filepath.Join(home, "work", "w-legacy.json")
+			writeSentinels(t, map[string]string{legacy: legacyRunningRecord})
+			quietMac(t, nil, "NEW-CORE-BUS")
+			hostName = func() (string, error) { return "mac-mini.local", nil }
+			before := snapshotTree(t, root, home)
+			result, err := CheckIdentity(Migration{User: user, Machine: "mini", Registered: c.registered})
+			switch {
+			case c.refused && (err == nil || !strings.Contains(err.Error(), legacy)):
+				t.Errorf("not refused naming the holding: %v %v", result, err)
+			case !c.refused && (err != nil || result["changes"] != false):
+				t.Errorf("the id changes: %v %v", result, err)
+			}
+			if after := snapshotTree(t, root, home); !mapsEqual(before, after) {
+				t.Errorf("the check changed files")
+			}
+		})
+	}
+
+	t.Run("machine.json registers another home", func(t *testing.T) {
+		user, _, home := legacyMac(t, registered)
+		other := filepath.Join(filepath.Dir(home), "other")
+		writeSentinels(t, map[string]string{filepath.Join(other, "server.json"): `{"machine":"mini"}`})
+		quietMac(t, nil, "NEW-CORE-BUS")
+		hostName = func() (string, error) { return "mac-mini.local", nil }
+		result, err := CheckIdentity(Migration{User: user, Home: other, Machine: "mini", Registered: false})
+		if err != nil || result["polls_as"] != "mac-mini" || result["changes"] != false {
+			t.Errorf("another home polls as the host name: %v %v", result, err)
+		}
+	})
+}
+
 // TestMigrationWithARegisteredBusTokenWritesItIntoTheRoot: a Bus token registered through Control
 // (bus.registered) found in the home under any name server.json gives it is exposed: the new one given
 // to the run goes into the root, the old file leaves the home.

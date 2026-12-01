@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -547,15 +548,23 @@ func main() {
 // (host.MigrateCredentials, IS-Atlas-116). Its new credentials come from the environment only, as
 // the install command gives them: ATLAS_WORK_SOURCE_TOKEN (for --source) and ATLAS_BUS_TOKEN. And
 // `credentials check-identity`: its identity guard alone (host.CheckIdentity), which the install
-// command runs on any other Mac before it rewrites machine.json; it changes nothing.
+// command runs on any other Mac before it rewrites machine.json; it changes nothing. Both need
+// --registered=true|false, whether the credentials are registered through Control once the install
+// is done: the runtime id after it follows that, never machine.json's flag now, which the install
+// may rewrite.
 func credentials(args []string) (map[string]any, error) {
-	usage := errors.New("use credentials migrate [--runtime-home DIR] [--source NAME] [--machine NAME] [--registered] [--dry-run] (ATLAS_WORK_SOURCE_TOKEN, ATLAS_BUS_TOKEN: the new credentials), or credentials check-identity [--runtime-home DIR] [--machine NAME] [--registered]")
+	usage := errors.New("use credentials migrate [--runtime-home DIR] [--source NAME] [--machine NAME] --registered=true|false [--dry-run] (ATLAS_WORK_SOURCE_TOKEN, ATLAS_BUS_TOKEN: the new credentials), or credentials check-identity [--runtime-home DIR] [--machine NAME] --registered=true|false")
 	if len(args) == 0 || (args[0] != "migrate" && args[0] != "check-identity") {
 		return nil, usage
 	}
 	flags := flag.NewFlagSet("credentials "+args[0], flag.ContinueOnError)
 	runtimeHome := flags.String("runtime-home", "", "the Runtime home (default: machine.json's runtime_home, else the default home)")
-	registered := flags.Bool("registered", false, "the install registers the credentials through Control (machine.json's bus.registered after it), so the Runtime then polls as its machine")
+	var registered, registeredGiven bool
+	flags.Func("registered", "true|false: the credentials are registered through Control once the install is done (machine.json's bus.registered then), so the Runtime polls as its machine", func(value string) (err error) {
+		registered, err = strconv.ParseBool(value)
+		registeredGiven = err == nil
+		return err
+	})
 	machine := flags.String("machine", "", "the machine the install writes into machine.json and server.json after it (default: server.json's)")
 	var source *string
 	var dryRun *bool
@@ -563,7 +572,7 @@ func credentials(args []string) (map[string]any, error) {
 		source = flags.String("source", "flow", "the work source ATLAS_WORK_SOURCE_TOKEN is the new credential of")
 		dryRun = flags.Bool("dry-run", false, "check and answer what it would do, changing nothing")
 	}
-	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
+	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 || !registeredGiven {
 		return nil, usage
 	}
 	user, err := os.UserHomeDir()
@@ -571,10 +580,10 @@ func credentials(args []string) (map[string]any, error) {
 		return nil, err
 	}
 	if args[0] == "check-identity" {
-		return host.CheckIdentity(host.Migration{User: user, Home: *runtimeHome, Machine: *machine, Registered: *registered})
+		return host.CheckIdentity(host.Migration{User: user, Home: *runtimeHome, Machine: *machine, Registered: registered})
 	}
 	return host.MigrateCredentials(host.Migration{User: user, Home: *runtimeHome, Source: *source, Machine: *machine,
-		SourceToken: os.Getenv("ATLAS_WORK_SOURCE_TOKEN"), BusToken: os.Getenv("ATLAS_BUS_TOKEN"), Registered: *registered, DryRun: *dryRun})
+		SourceToken: os.Getenv("ATLAS_WORK_SOURCE_TOKEN"), BusToken: os.Getenv("ATLAS_BUS_TOKEN"), Registered: registered, DryRun: *dryRun})
 }
 
 // printHelp writes the CLI help.

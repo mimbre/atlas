@@ -233,6 +233,35 @@ ask() {
 ask ATLAS_WORK_SOURCE_TOKEN "the work source token"
 # A registered Bus token goes only over TLS: no Bus token to ask for without it.
 [[ -z $BUS_TLS ]] || ask ATLAS_BUS_TOKEN "the Bus token"
+# The credentials this install keeps, decided before anything is written (written below, once
+# the runtime id is checked). The work source's, given or kept in the root.
+if [[ -n ${ATLAS_WORK_SOURCE_TOKEN:-} ]]; then
+  [[ $ATLAS_WORK_SOURCE_TOKEN =~ '^[A-Za-z0-9._~+/=-]+$' ]] || die "ATLAS_WORK_SOURCE_TOKEN holds characters a token does not"
+elif [[ -f $H/$TOKEN_FILE ]]; then
+  die "a new work source token is needed ($H/$TOKEN_FILE could be read by workers of other Runtime homes: the migration takes no credential from the home): paste it at the --ask-tokens prompt (automation sets ATLAS_WORK_SOURCE_TOKEN)"
+elif [[ ! -f $C/$TOKEN_FILE ]]; then
+  [[ -n $DRY ]] && note "would need the work source token: no $C/$TOKEN_FILE yet" || die "the work source token is needed (no $C/$TOKEN_FILE yet): paste it at the --ask-tokens prompt (automation sets ATLAS_WORK_SOURCE_TOKEN)"
+fi
+# The Bus token registered through Control, kept as the source credential is; without one
+# (nor kept from an earlier install), the core secret's, which start.sh takes from Infisical.
+# It is kept in the credential root (~/.config/atlas-runtime), which every worker profile of
+# every Runtime home denies, and it only ever goes over TLS: never to a Fly proxy on loopback,
+# where whatever listens first would get it. REGISTERED is what machine.json says below
+# (bus.registered), so whether the Runtime polls as its machine after this install.
+REGISTERED=
+BUS_TOKEN=$C/bus.token
+if [[ -n ${ATLAS_BUS_TOKEN:-} ]]; then
+  [[ $ATLAS_BUS_TOKEN =~ '^[A-Za-z0-9._~+/=-]+$' ]] || die "ATLAS_BUS_TOKEN holds characters a token does not"
+  [[ -n $BUS_TLS ]] || die "a registered Bus token goes only over TLS: --bus-host the core's TLS edge (its tailnet name), no --fly-app"
+  REGISTERED=1
+elif [[ -f $BUS_TOKEN && $(/usr/bin/plutil -extract bus.registered raw -o - $C/machine.json 2>/dev/null) == true ]]; then
+  [[ -n $BUS_TLS ]] || die "a registered Bus token goes only over TLS: --bus-host the core's TLS edge (its tailnet name), no --fly-app"
+  REGISTERED=1
+elif [[ -z $INFISICAL ]]; then
+  [[ -n $DRY ]] && note "would need the Bus token: no $BUS_TOKEN yet" || die "the Bus token is needed (no $BUS_TOKEN yet, and no Infisical for the core secret's): paste it at the --ask-tokens prompt (automation sets ATLAS_BUS_TOKEN)"
+fi
+# Given to the CLI as it is: the runtime id after this install follows it, not machine.json now.
+[[ -n $REGISTERED ]] && REGISTERED_ARG=--registered=true || REGISTERED_ARG=--registered=false
 # The runtime id the Runtime polls as: this install may change it (another --machine, or its
 # credentials registered through Control or no longer), and Flow fences every lease granted to
 # the old one. On any Mac but one installed before (whose migration checks the same), the
@@ -241,12 +270,8 @@ ask ATLAS_WORK_SOURCE_TOKEN "the work source token"
 # be stopped first: it took its leases under the old id. A dry run reports either; before the
 # build is installed it cannot ask its CLI.
 if [[ -z $LEGACY ]]; then
-  reg=
-  if [[ -n ${ATLAS_BUS_TOKEN:-} ]] || [[ -f $C/bus.token && $(/usr/bin/plutil -extract bus.registered raw -o - $C/machine.json 2>/dev/null) == true ]]; then
-    reg=1
-  fi
   if [[ $(readlink $BIN 2>/dev/null) == $RELEASE/bin/atlas-runtime ]]; then
-    if ! ids=$($BIN credentials check-identity --runtime-home $H --machine $MACHINE ${reg:+--registered}); then
+    if ! ids=$($BIN credentials check-identity --runtime-home $H --machine $MACHINE $REGISTERED_ARG); then
       # The CLI answers its refusal on its output: shown here.
       print -u2 -r -- "$ids"
       why="this install would change the runtime id the Runtime polls as while it may still hold a lease (see above): its credentials, machine.json and server.json are unchanged"
@@ -264,8 +289,8 @@ if [[ -z $LEGACY ]]; then
     note "would check the runtime id the Runtime polls as with build $B's CLI once it is installed"
   fi
 fi
+# The new credentials: into the root, or on a Mac installed before to its migration below.
 if [[ -n ${ATLAS_WORK_SOURCE_TOKEN:-} ]]; then
-  [[ $ATLAS_WORK_SOURCE_TOKEN =~ '^[A-Za-z0-9._~+/=-]+$' ]] || die "ATLAS_WORK_SOURCE_TOKEN holds characters a token does not"
   if [[ -n $LEGACY ]]; then
     NEW_CREDENTIAL=1
   elif [[ ! -f $C/$TOKEN_FILE || $(<$C/$TOKEN_FILE) != $ATLAS_WORK_SOURCE_TOKEN ]] && act "write $C/$TOKEN_FILE"; then
@@ -274,22 +299,8 @@ if [[ -n ${ATLAS_WORK_SOURCE_TOKEN:-} ]]; then
     # A running Runtime keeps the credential it started with: a new one needs a restart.
     NEW_CREDENTIAL=1
   fi
-elif [[ -f $H/$TOKEN_FILE ]]; then
-  die "a new work source token is needed ($H/$TOKEN_FILE could be read by workers of other Runtime homes: the migration takes no credential from the home): paste it at the --ask-tokens prompt (automation sets ATLAS_WORK_SOURCE_TOKEN)"
-elif [[ ! -f $C/$TOKEN_FILE ]]; then
-  [[ -n $DRY ]] && note "would need the work source token: no $C/$TOKEN_FILE yet" || die "the work source token is needed (no $C/$TOKEN_FILE yet): paste it at the --ask-tokens prompt (automation sets ATLAS_WORK_SOURCE_TOKEN)"
 fi
-# The Bus token registered through Control, kept as the source credential is; without one
-# (nor kept from an earlier install), the core secret's, which start.sh takes from Infisical.
-# It is kept in the credential root (~/.config/atlas-runtime), which every worker profile of
-# every Runtime home denies, and it only ever goes over TLS: never to a Fly proxy on loopback,
-# where whatever listens first would get it.
-REGISTERED=
-BUS_TOKEN=$C/bus.token
 if [[ -n ${ATLAS_BUS_TOKEN:-} ]]; then
-  [[ $ATLAS_BUS_TOKEN =~ '^[A-Za-z0-9._~+/=-]+$' ]] || die "ATLAS_BUS_TOKEN holds characters a token does not"
-  [[ -n $BUS_TLS ]] || die "a registered Bus token goes only over TLS: --bus-host the core's TLS edge (its tailnet name), no --fly-app"
-  REGISTERED=1
   if [[ -n $LEGACY ]]; then
     NEW_CREDENTIAL=1
   elif [[ ! -f $BUS_TOKEN || $(<$BUS_TOKEN) != $ATLAS_BUS_TOKEN ]] && act "write $BUS_TOKEN"; then
@@ -297,11 +308,6 @@ if [[ -n ${ATLAS_BUS_TOKEN:-} ]]; then
     (umask 077; print -rn -- $ATLAS_BUS_TOKEN > $BUS_TOKEN.tmp); mv $BUS_TOKEN.tmp $BUS_TOKEN
     NEW_CREDENTIAL=1
   fi
-elif [[ -f $BUS_TOKEN && $(/usr/bin/plutil -extract bus.registered raw -o - $C/machine.json 2>/dev/null) == true ]]; then
-  [[ -n $BUS_TLS ]] || die "a registered Bus token goes only over TLS: --bus-host the core's TLS edge (its tailnet name), no --fly-app"
-  REGISTERED=1
-elif [[ -z $INFISICAL ]]; then
-  [[ -n $DRY ]] && note "would need the Bus token: no $BUS_TOKEN yet" || die "the Bus token is needed (no $BUS_TOKEN yet, and no Infisical for the core secret's): paste it at the --ask-tokens prompt (automation sets ATLAS_BUS_TOKEN)"
 fi
 json_list() { local out= w; for w in "$@"; do out+="${out:+,}\"$w\""; done; print -r -- "[$out]" }
 if [[ ! -f $H/policy.json ]] && act "write the first policy.json (version 1, source $SOURCE; Control's configuration replaces it)"; then
@@ -323,7 +329,7 @@ fi
 # revoke the replaced ones where they are admitted, it names. The new tokens go into its
 # environment only.
 if [[ -n $LEGACY ]] && act "migrate the Runtime's credentials from $H into $C"; then
-  out=$(ATLAS_WORK_SOURCE_TOKEN=${ATLAS_WORK_SOURCE_TOKEN:-} ATLAS_BUS_TOKEN=${ATLAS_BUS_TOKEN:-} $BIN credentials migrate --runtime-home $H --source $SOURCE --machine $MACHINE ${REGISTERED:+--registered}) ||
+  out=$(ATLAS_WORK_SOURCE_TOKEN=${ATLAS_WORK_SOURCE_TOKEN:-} ATLAS_BUS_TOKEN=${ATLAS_BUS_TOKEN:-} $BIN credentials migrate --runtime-home $H --source $SOURCE --machine $MACHINE $REGISTERED_ARG) ||
     { print -u2 -r -- "$out"; die "the credentials were not migrated (see above)" }
   for k in removed revoke; do
     for i in {0..19}; do

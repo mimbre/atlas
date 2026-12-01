@@ -175,7 +175,7 @@ func TestBootstrapMigratesAMacInstalledBeforeOnlyThroughTheMigration(t *testing.
 		if err != nil {
 			t.Fatalf("bootstrap: %v %s", err, out)
 		}
-		if got := mac.read(filepath.Join(mac.logs, "migrate")); got != "credentials migrate --runtime-home "+mac.home+" --source flow --machine mini --registered source-token=given bus-token=given\n" {
+		if got := mac.read(filepath.Join(mac.logs, "migrate")); got != "credentials migrate --runtime-home "+mac.home+" --source flow --machine mini --registered=true source-token=given bus-token=given\n" {
 			t.Errorf("credentials migrate ran as %q", got)
 		}
 		for _, path := range []string{filepath.Join(mac.root, "sources", "flow", "token"), filepath.Join(mac.root, "bus.token")} {
@@ -261,8 +261,40 @@ func TestBootstrapChecksTheRuntimeIdOnAMarkedMac(t *testing.T) {
 		if err != nil || mac.read(filepath.Join(mac.logs, "install")) != "ran\n" {
 			t.Fatalf("bootstrap: %v %s", err, out)
 		}
-		if got := mac.read(filepath.Join(mac.logs, "check")); got != "credentials check-identity --runtime-home "+mac.home+" --machine mini --registered\n" {
+		if got := mac.read(filepath.Join(mac.logs, "check")); got != "credentials check-identity --runtime-home "+mac.home+" --machine mini --registered=true\n" {
 			t.Errorf("check-identity ran as %q", got)
+		}
+	})
+
+	// Its Bus token lost, installed with the core secret's (Infisical) instead: machine.json will not
+	// say registered, so the Runtime polls as the host name, not mini, whatever machine.json says now.
+	t.Run("as the same machine no longer registered", func(t *testing.T) {
+		mac := newBootstrapMac(t)
+		mac.markedRegistered()
+		if err := os.Remove(filepath.Join(mac.root, "bus.token")); err != nil {
+			t.Fatal(err)
+		}
+		mac.realCLI()
+		tools := filepath.Join(filepath.Dir(mac.logs), "tools")
+		// The keychain and the Infisical CLI, stubbed: the Mac's own are not touched.
+		for _, name := range []string{"security", "infisical"} {
+			mac.write(filepath.Join(tools, name), "#!/bin/sh\nexit 0\n")
+			if err := os.Chmod(filepath.Join(tools, name), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		machine := mac.read(filepath.Join(mac.root, "machine.json"))
+		out, err := mac.command([]string{"--infisical-project-id", "p1", "--infisical-domain", "https://infisical.example.test"},
+			"PATH="+tools+":/usr/bin:/bin:/usr/sbin:/sbin").CombinedOutput()
+		if err == nil || !strings.Contains(string(out), filepath.Join(mac.home, "work", "w-legacy.json")) ||
+			!strings.Contains(string(out), `polls as \"mini\", after the migration as \"`) {
+			t.Fatalf("not refused naming the holding: %v %s", err, out)
+		}
+		if got := mac.read(filepath.Join(mac.logs, "check")); got != "credentials check-identity --runtime-home "+mac.home+" --machine mini --registered=false\n" {
+			t.Errorf("check-identity ran as %q", got)
+		}
+		if mac.read(filepath.Join(mac.root, "machine.json")) != machine || mac.read(filepath.Join(mac.logs, "install")) != "" {
+			t.Errorf("a refusal changed something: %s", out)
 		}
 	})
 }

@@ -600,10 +600,14 @@ const reportWindow = time.Hour
 
 // unsettledUnderNewIdentity refuses while the home's puller may still hold a lease and the migration
 // changes the runtime id it polls as: Flow fences a lease for any other runtime id than the one it
-// was granted to, so the result would be lost. The id before is the one the Runtime polls as now
-// (pollingAs: server.json's machine on a marked, registered Mac, else the host name); the id after
-// is the one it polls as once the install is done: the target machine (migration.Machine, else
-// server.json's) when the credentials are registered then, else the host name. A lease the puller
+// was granted to, so the result would be lost. The id before is the one the Runtime polls as now,
+// as service.exs decides it: server.json's machine when the credentials are in the root for this
+// home (machine.json marked, naming this home: Credential.place is :root) and registered through
+// Control (machine.json's bus.registered: Credential.registered?), else the host name, also
+// without a server.json. The id after is the one it polls as once the install is done: the target
+// machine (migration.Machine, else server.json's) when migration.Registered says the credentials
+// are registered then, else the host name; never machine.json's flag now, which the install may
+// rewrite. A lease the puller
 // holds is one whose capability it keeps (Capabilities, removed once the lease is no longer live)
 // or, with or without a capability (a lease granted before work_source 0.7.0 has none), one the
 // Work store still holds unsettled (workHoldings). A settled one may not be reported yet: the
@@ -633,12 +637,14 @@ func runtimeIDs(home string, machine map[string]json.RawMessage, migration Migra
 	if json.Unmarshal(server["machine"], &current) != nil {
 		current = ""
 	}
-	marked := string(machine["credentials"]) == `"root"`
+	var registeredHome string
+	json.Unmarshal(machine["runtime_home"], &registeredHome)
+	root := string(machine["credentials"]) == `"root"` && registeredHome != "" && filepath.Clean(registeredHome) == filepath.Clean(home)
 	target := migration.Machine
 	if target == "" {
 		target = current
 	}
-	return pollingAs(current, host, marked && registeredBus(machine)), pollingAs(target, host, migration.Registered || registeredBus(machine)), nil
+	return pollingAs(current, host, root && registeredBus(machine)), pollingAs(target, host, migration.Registered), nil
 }
 
 // leasesHeld refuses while the Runtime in home may still hold a lease, which the change of its
