@@ -88,15 +88,22 @@ func startWaitOf(release string) time.Duration {
 	return restartWait
 }
 
-// agentRun is the launch agent's state as launchctl print shows it (the job's own lines, one tab
-// in): how often it ran, whether it runs now and the exit code of its last run ("" before it
-// first exited). A variable for tests.
+// agentRun is the launch agent's state as launchctl print shows it (agentState). A variable for
+// tests.
 var agentRun = func() (runs int, running bool, exit string, err error) {
 	out, err := exec.Command("launchctl", "print", "gui/"+strconv.Itoa(os.Getuid())+"/"+launchAgent).Output()
 	if err != nil {
 		return 0, false, "", err
 	}
-	for _, line := range strings.Split(string(out), "\n") {
+	runs, running, exit = agentState(string(out))
+	return runs, running, exit, nil
+}
+
+// agentState reads launchctl print's lines of the job itself (one tab in; deeper ones are its
+// endpoints and the like): how often it ran, whether it runs now and the exit code of its last
+// run ("" before it first exited).
+func agentState(printed string) (runs int, running bool, exit string) {
+	for _, line := range strings.Split(printed, "\n") {
 		if !strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "\t\t") {
 			continue
 		}
@@ -112,7 +119,7 @@ var agentRun = func() (runs int, running bool, exit string, err error) {
 			}
 		}
 	}
-	return runs, running, exit, nil
+	return runs, running, exit
 }
 
 // updatePoll is how often update reads service status while it waits. A variable for tests.

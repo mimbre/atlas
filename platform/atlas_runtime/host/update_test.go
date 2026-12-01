@@ -366,3 +366,17 @@ func TestAwaitStartFailsAtOnceWhenTheLaunchAgentsStartExitsNonZero(t *testing.T)
 		t.Fatalf("err: %v", err)
 	}
 }
+
+// launchctl print, as macOS shows a job: only its own lines (one tab in) count, not its
+// endpoints' "state = active".
+func TestAgentStateReadsTheJobsOwnLines(t *testing.T) {
+	printed := "gui/501/com.mimbre.atlas-runtime = {\n\tactive count = 0\n\tstate = not running\n\n\truns = 7\n" +
+		"\tlast exit code = 1: Operation not permitted\n\n\tendpoints = {\n\t\t\"x\" = {\n\t\t\tport = 0\n\t\t\tactive = 0\n" +
+		"\t\t\tmanaged = 1\n\t\t}\n\t\tstate = active\n\t}\n}\n"
+	if runs, running, exit := agentState(printed); runs != 7 || running || exit != "1" {
+		t.Fatalf("agentState = %d, %v, %q", runs, running, exit)
+	}
+	if runs, running, exit := agentState("x = {\n\tstate = running\n\truns = 1\n\tlast exit code = (never exited)\n}\n"); runs != 1 || !running || exit != "" {
+		t.Fatalf("agentState = %d, %v, %q", runs, running, exit)
+	}
+}
