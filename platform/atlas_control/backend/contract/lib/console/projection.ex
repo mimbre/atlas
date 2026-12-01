@@ -1,6 +1,7 @@
 defmodule AtlasBFFContract.Console.Projection do
   @moduledoc "Validated current-projection index. Bindings and legends retain the same action blocks."
   alias AtlasBFFContract.Console
+  alias AtlasControl.Backend.Markup
   defstruct [:path, :revision, actions: [], groups: [], ids: []]
 
   def compile(page) when is_map(page) do
@@ -14,7 +15,7 @@ defmodule AtlasBFFContract.Console.Projection do
          true <- Enum.all?(markup, &markup_shape?/1),
          true <- byte_size(JSON.encode!(page)) <= 3_000_000,
          ids = Enum.map(blocks, & &1["id"]),
-         :ok <- AtlasBFF.Markup.check(ids, markup),
+         :ok <- Markup.check(ids, markup),
          actions = Enum.filter(blocks, &(&1["type"] == "console_action")),
          native = Enum.reject(blocks, &(&1["type"] == "console_action")),
          groups = Enum.filter(markup, &(&1["kind"] == "legend")),

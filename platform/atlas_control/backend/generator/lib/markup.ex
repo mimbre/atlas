@@ -1,4 +1,4 @@
-defmodule AtlasBFF.Markup do
+defmodule AtlasControl.Backend.Markup do
   @moduledoc """
   The rules of markup, as functions: part of the format, so of the generator, not of a
   contract. The server target refuses bad markup with them; the client target leaves it

@@ -1,10 +1,10 @@
-defmodule AtlasBFF.Targets.Server do
+defmodule AtlasControl.Backend.Targets.Server do
   @moduledoc """
   A compile-time target: builders for the view model a server sends, made from a
   contract's `__schema__/0` when the module that uses it compiles. No file is written.
 
       defmodule MyServer.Blocks do
-        use AtlasBFF.Targets.Server, contract: MyContract
+        use AtlasControl.Backend.Targets.Server, contract: MyContract
       end
 
   It defines in that module:
@@ -16,17 +16,18 @@ defmodule AtlasBFF.Targets.Server do
     the block is built. Callers `require` the module.
   - `view_model(content, markup \\\\ [])`: `content` as `[{id, block}]` in order. Gives each
     block its id, and raises when an id is used twice or the markup does not nest
-    (`AtlasBFF.Markup.check/2`).
+    (`AtlasControl.Backend.Markup.check/2`).
   - `version/0`: the contract's version.
   - `pages/0`, `match/1` and `path/2`: the pages the contract lists, the page a path is,
-    and the path of a page (`AtlasBFF.Paths`). A server serves exactly these.
+    and the path of a page (`AtlasControl.Backend.Paths`). A server serves exactly these.
 
   A block is `%{"type" => name, "props" => props}`, a model a plain map, a markup entry
   `%{"kind" => name, "start" => id, "end" => id, "props" => props}`. An optional prop
   without a value is left out.
   """
 
-  alias AtlasBFF.Names
+  alias AtlasControl.Backend.{Markup, Names, Paths}
+  alias AtlasControl.Backend.Targets.Server
 
   @markup Names.markup()
 
@@ -43,7 +44,7 @@ defmodule AtlasBFF.Targets.Server do
           @doc unquote("Build a `#{name}` #{kind}. Fields: #{field_list(entry)}.")
           defmacro unquote(entry.name)(props),
             do:
-              AtlasBFF.Targets.Server.call(
+              Server.call(
                 @fields,
                 unquote(kind),
                 unquote(name),
@@ -66,7 +67,7 @@ defmodule AtlasBFF.Targets.Server do
                )
           defmacro unquote(entry.name)(first, last, props \\ []),
             do:
-              AtlasBFF.Targets.Server.call(
+              Server.call(
                 @fields,
                 unquote(@markup),
                 unquote(name),
@@ -91,12 +92,12 @@ defmodule AtlasBFF.Targets.Server do
 
       @doc """
       The page the contract has for `path`: `{:ok, name, %{param => value}}`, or `:error`
-      for a path that is no page (`AtlasBFF.Paths.match/2`).
+      for a path that is no page (`AtlasControl.Backend.Paths.match/2`).
       """
-      def match(path), do: AtlasBFF.Paths.match(@pages, path)
+      def match(path), do: Paths.match(@pages, path)
 
-      @doc "The path of page `name` with `params` (`AtlasBFF.Paths.build/3`)."
-      def path(name, params \\ %{}), do: AtlasBFF.Paths.build(@pages, name, params)
+      @doc "The path of page `name` with `params` (`AtlasControl.Backend.Paths.build/3`)."
+      def path(name, params \\ %{}), do: Paths.build(@pages, name, params)
 
       @endpoints unquote(Macro.escape(schema.endpoints))
 
@@ -108,10 +109,10 @@ defmodule AtlasBFF.Targets.Server do
 
       @doc """
       The endpoint of `call` (such as `:submit`) that `path` is: `{:ok, name, params}`, or
-      `:error` for a path that is no such endpoint (`AtlasBFF.Paths.match/2`).
+      `:error` for a path that is no such endpoint (`AtlasControl.Backend.Paths.match/2`).
       """
       def endpoint(call, path),
-        do: AtlasBFF.Paths.match(Enum.filter(@endpoints, &(&1.call == call and &1.path)), path)
+        do: Paths.match(Enum.filter(@endpoints, &(&1.call == call and &1.path)), path)
 
       @doc """
       The path of endpoint `name` of `call` with `params`; nil for an endpoint without a
@@ -121,7 +122,7 @@ defmodule AtlasBFF.Targets.Server do
         case Enum.find(@endpoints, &(&1.call == call and &1.name == name)) do
           nil -> raise ArgumentError, "no endpoint #{inspect(name)} (#{call})"
           %{path: nil} -> nil
-          endpoint -> AtlasBFF.Paths.build([endpoint], name, params)
+          endpoint -> Paths.build([endpoint], name, params)
         end
       end
 
@@ -129,15 +130,15 @@ defmodule AtlasBFF.Targets.Server do
 
       @doc false
       def __build__(kind, name, props, range),
-        do: AtlasBFF.Targets.Server.build(@fields, kind, name, props, range)
+        do: Server.build(@fields, kind, name, props, range)
 
       @doc """
       The #{unquote(Names.view_model())}: `content` as `[{id, block}]` in order, and its
       #{unquote(@markup)}. Raises when an id is used twice or the #{unquote(@markup)} does
-      not nest (`AtlasBFF.Markup.check/2`).
+      not nest (`AtlasControl.Backend.Markup.check/2`).
       """
       def unquote(Names.view_model_fun())(content, markup \\ []),
-        do: AtlasBFF.Targets.Server.view_model(content, markup)
+        do: Server.view_model(content, markup)
     end
   end
 
@@ -243,7 +244,7 @@ defmodule AtlasBFF.Targets.Server do
   def view_model(content, markup) do
     ids = Enum.map(content, &elem(&1, 0))
 
-    case AtlasBFF.Markup.check(ids, markup) do
+    case Markup.check(ids, markup) do
       :ok ->
         %{
           :blocks => Enum.map(content, fn {id, block} -> Map.put(block, "id", id) end),

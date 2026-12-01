@@ -1,6 +1,6 @@
 defmodule AtlasBFFContract.Wire.Control.Session do
   @moduledoc "Control page/session and agent wire operations."
-  use AtlasBFF.Schema
+  use AtlasControl.Backend.Schema
   version "0.51.0"
 
   models_from(AtlasBFFContract.Models.Presentation)
@@ -340,7 +340,7 @@ defmodule AtlasBFFContract.Wire.Control.Session do
 end
 
 defmodule AtlasBFFContract.Wire.Control.Session.Protocol do
-  use AtlasBFF.Targets.Protocol,
+  use AtlasControl.Backend.Targets.Protocol,
     contract: AtlasBFFContract.Wire.Control.Session,
     channel: :control
 end

@@ -13,7 +13,7 @@ means. Every rule below is about blocks, markup, pages and messages.
 ## 1. What exists: the generated package (slice 0)
 
 `platform/atlas_control/backend/targets/swift/` is the Swift package `AtlasControlKit`, a file target of the contract
-(`AtlasBFF.Targets.Swift`, written by `bin/generate atlas`). It is build output, not kept in
+(`AtlasControl.Backend.Targets.Swift`, written by `bin/generate atlas`). It is build output, not kept in
 git, except the fixtures it tests on (`Tests/Fixtures`, kept by hand). Platforms `.macOS(.v14)` and `.iOS(.v17)`, Swift 6 language mode,
 Foundation only (no AppKit, UIKit, SwiftUI or Network), so one package serves both apps.
 
@@ -70,7 +70,7 @@ What it gives an app:
   `BootShellMessage.tabs: [ShellTabModel]`, `PlanMessage.block: Block`,
   `RunRequest.steps: [RunStepModel]`. `WireLine` reads and writes one message per line.
 - **Pages.** `Page.match("/k/x/y")` and `Page.item.path(["kind": …, "key": …])`, by the
-  rules of `AtlasBFF.Paths` (percent-encoding, a literal beats a parameter). A client
+  rules of `AtlasControl.Backend.Paths` (percent-encoding, a literal beats a parameter). A client
   uses them only to recognise a page mode (a worker page), never to make up a path.
 
 Its tests (77) run in `swift test`. A channel's fixtures must be there (a missing file
@@ -97,8 +97,8 @@ it, builds, tests and builds it for the iOS Simulator. The hand-written
    vocabulary (contexts, key tokens, operation names) as data in the Swift package and
    port the projection's checks by hand to the shared app package, with parity tests on
    pages captured from Control and the projection's results captured from the Elixir module.
-3. **Markup rules.** A client drops markup that does not nest (`AtlasBFF.Markup.check/2`)
-   and renders `tree/2`. These are format rules of the generator, so `AtlasBFF.Targets.Swift`
+3. **Markup rules.** A client drops markup that does not nest (`AtlasControl.Backend.Markup.check/2`)
+   and renders `tree/2`. These are format rules of the generator, so `AtlasControl.Backend.Targets.Swift`
    should emit them (like the path rules) in the renderer slice.
 
 ## 2. Shared and platform code

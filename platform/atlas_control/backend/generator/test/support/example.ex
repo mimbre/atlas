@@ -1,7 +1,7 @@
-defmodule AtlasBFF.Example do
+defmodule AtlasControl.Backend.Example do
   @moduledoc false
   # A neutral contract for the generator's tests: none of Atlas's blocks.
-  use AtlasBFF.Schema
+  use AtlasControl.Backend.Schema
 
   version "1.0.0"
 
@@ -48,12 +48,12 @@ defmodule AtlasBFF.Example do
   defendpoint :greet, call: :greet, takes: :greeting, replies: [hi: :greeting, page: :view_model]
 end
 
-defmodule AtlasBFF.Example.Server do
+defmodule AtlasControl.Backend.Example.Server do
   @moduledoc false
-  use AtlasBFF.Targets.Server, contract: AtlasBFF.Example
+  use AtlasControl.Backend.Targets.Server, contract: AtlasControl.Backend.Example
 end
 
-defmodule AtlasBFF.Example.Client do
+defmodule AtlasControl.Backend.Example.Client do
   @moduledoc false
-  use AtlasBFF.Targets.Client, contract: AtlasBFF.Example
+  use AtlasControl.Backend.Targets.Client, contract: AtlasControl.Backend.Example
 end

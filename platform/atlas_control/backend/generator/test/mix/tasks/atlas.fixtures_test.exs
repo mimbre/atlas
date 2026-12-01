@@ -4,7 +4,7 @@ defmodule Mix.Tasks.Atlas.FixturesTest do
 
   setup do
     previous = Application.get_env(:atlas_bff, :contract)
-    Application.put_env(:atlas_bff, :contract, AtlasBFF.Example)
+    Application.put_env(:atlas_bff, :contract, AtlasControl.Backend.Example)
 
     on_exit(fn ->
       if previous,

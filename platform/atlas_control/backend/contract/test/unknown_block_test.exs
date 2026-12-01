@@ -1,5 +1,5 @@
 defmodule AtlasBFFContract.UnknownBlockTest.Server do
-  use AtlasBFF.Targets.Server, contract: AtlasBFFContract.Contract
+  use AtlasControl.Backend.Targets.Server, contract: AtlasBFFContract.Contract
 end
 
 defmodule AtlasBFFContract.UnknownBlockTest do

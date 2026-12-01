@@ -1,4 +1,4 @@
-defmodule AtlasBFF.Targets.Fixtures.Combinations do
+defmodule AtlasControl.Backend.Targets.Fixtures.Combinations do
   @moduledoc """
   Lazy Cartesian combinations of the schema's field presence and finite representative
   values, including independently varied nested models and collection members. Lists and
@@ -6,7 +6,7 @@ defmodule AtlasBFF.Targets.Fixtures.Combinations do
   be requested again at a larger depth. No semantic domains are inferred from strings.
   """
 
-  alias AtlasBFF.Targets.Fixtures.Variants, as: FixtureVariants
+  alias AtlasControl.Backend.Targets.Fixtures.Variants, as: FixtureVariants
 
   @doc """
   Stream block, markup, or model specimens from a schema. `max_depth` bounds nested model

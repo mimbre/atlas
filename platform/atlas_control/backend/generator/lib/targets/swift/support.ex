@@ -1,8 +1,8 @@
-defmodule AtlasBFF.Targets.Swift.Support do
+defmodule AtlasControl.Backend.Targets.Swift.Support do
   @moduledoc """
   The Swift package's code that no contract changes: rules of the format (any JSON value,
-  the fallback, the paths of `AtlasBFF.Paths`, one message per line), the same for every
-  contract. `AtlasBFF.Targets.Swift` writes it next to the contract's own types.
+  the fallback, the paths of `AtlasControl.Backend.Paths`, one message per line), the same for every
+  contract. `AtlasControl.Backend.Targets.Swift` writes it next to the contract's own types.
   Foundation only, so it builds for macOS and iOS.
   """
 
@@ -212,7 +212,7 @@ defmodule AtlasBFF.Targets.Swift.Support do
         case missing(page: Page, param: String)
     }
 
-    /// The rules of a page's path (as `AtlasBFF.Paths` has them): segments separated by `/`,
+    /// The rules of a page's path (as `AtlasControl.Backend.Paths` has them): segments separated by `/`,
     /// a literal or a parameter `:name` that takes any one nonempty segment. A value in a
     /// path is percent-encoded (all but `A-Z a-z 0-9 - . _ ~`) and decoded when matched.
     enum PathRules {

@@ -437,7 +437,7 @@ defmodule AtlasAgent do
   defp more(page) do
     for %{"type" => type} = block <- page["blocks"] || [],
         is_binary(type) and not Map.has_key?(@blocks, type),
-        {title, lines} = AtlasBFF.Targets.Client.plain(block["props"]),
+        {title, lines} = AtlasControl.Backend.Targets.Client.plain(block["props"]),
         title != nil or lines != [],
         do: %{"title" => title, "lines" => lines}
   end

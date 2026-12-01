@@ -1,12 +1,12 @@
 defmodule AtlasBFFContract.Contract do
   @moduledoc """
   The contract, the single source of the spec, written in the generator's DSL
-  (`AtlasBFF.Schema`). Control and the TUI read it at compile time
+  (`AtlasControl.Backend.Schema`). Control and the TUI read it at compile time
   (`AtlasControl.Blocks`, `AtlasTui.Blocks`); `mix atlas.gen` here writes
   `platform/atlas_control/backend/targets/json/blocks.json` for clients in other languages and `platform/atlas_control/backend/targets/swift/`,
   the Swift package `AtlasControlKit`, for clients on Apple's platforms.
   """
-  use AtlasBFF.Schema
+  use AtlasControl.Backend.Schema
   models_from(AtlasBFFContract.Models.Presentation)
   protocol_from(AtlasBFFContract.Wire.Control.Discovery)
   protocol_from(AtlasBFFContract.Wire.Runtime)

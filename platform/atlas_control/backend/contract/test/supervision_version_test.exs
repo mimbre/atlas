@@ -8,8 +8,8 @@ defmodule AtlasBFFContract.SupervisionVersionTest do
   """
   use ExUnit.Case, async: true
 
-  alias AtlasBFF.Paths
   alias AtlasBFFContract.Contract
+  alias AtlasControl.Backend.Paths
 
   @schema Contract.__schema__()
   @screens [:open_for_you, :supervised_by_you]

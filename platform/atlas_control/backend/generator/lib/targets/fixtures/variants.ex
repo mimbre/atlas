@@ -1,4 +1,4 @@
-defmodule AtlasBFF.Targets.Fixtures.Variants do
+defmodule AtlasControl.Backend.Targets.Fixtures.Variants do
   @moduledoc """
   Bounded structural samples plus lazy combinations of each entry's optional fields.
   Every mask is available without writing the exponential cross-product to JSON.

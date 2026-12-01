@@ -1,12 +1,12 @@
-defmodule AtlasBFF.Targets.Swift.Tests do
+defmodule AtlasControl.Backend.Targets.Swift.Tests do
   @moduledoc """
   The Swift package's tests, made from the contract: each block, kind of markup, page and
   message on samples of its fields (required only, and all), the fallbacks, and the
   message lines a server sent, kept in `Tests/Fixtures/<channel>/{sent,received}.jsonl`.
   """
 
-  import AtlasBFF.Targets.Swift, only: [member: 1, type_name: 1, model_type: 1]
-  alias AtlasBFF.Names
+  import AtlasControl.Backend.Targets.Swift, only: [member: 1, type_name: 1, model_type: 1]
+  alias AtlasControl.Backend.{Names, Samples}
 
   @doc "`ContractTests.swift`."
   def contract(schema, channels, package) do
@@ -476,9 +476,9 @@ defmodule AtlasBFF.Targets.Swift.Tests do
 
   # --- Samples -------------------------------------------------------------------------
 
-  defp block_json(block, ctx, which), do: AtlasBFF.Samples.block(block, ctx, which)
-  defp markup_json(kind, ctx, which), do: AtlasBFF.Samples.markup(kind, ctx, which)
-  defp message_json(message, ctx), do: AtlasBFF.Samples.message(message, ctx)
+  defp block_json(block, ctx, which), do: Samples.block(block, ctx, which)
+  defp markup_json(kind, ctx, which), do: Samples.markup(kind, ctx, which)
+  defp message_json(message, ctx), do: Samples.message(message, ctx)
 
   # A value of another type than `type`.
   defp wrong(:string), do: 1

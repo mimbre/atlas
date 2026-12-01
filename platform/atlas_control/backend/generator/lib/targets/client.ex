@@ -1,10 +1,10 @@
-defmodule AtlasBFF.Targets.Client do
+defmodule AtlasControl.Backend.Targets.Client do
   @moduledoc """
   A compile-time target: an Elixir client's decoder, made from a contract's
   `__schema__/0` when the module that uses it compiles. No file is written.
 
       defmodule MyClient.Blocks do
-        use AtlasBFF.Targets.Client, contract: MyContract
+        use AtlasControl.Backend.Targets.Client, contract: MyContract
       end
 
   It defines in that module:
@@ -19,12 +19,13 @@ defmodule AtlasBFF.Targets.Client do
     words (`plain/1`), and the rest of the page still renders. Unknown keys are ignored.
   - `view_model/1`: a page's `{blocks, ids, markup}`. Each markup entry keeps its wire
     form and gets its props decoded as `"value"`, as tolerantly. Markup of an unknown kind
-    is left out; when the rest does not nest (`AtlasBFF.Markup.check/2`) all
+    is left out; when the rest does not nest (`AtlasControl.Backend.Markup.check/2`) all
     of it is left out. The blocks always render.
   - `version/0`: the contract's version.
   """
 
-  alias AtlasBFF.Names
+  alias AtlasControl.Backend.{Markup, Names, Paths}
+  alias AtlasControl.Backend.Targets.Client
 
   defmacro __using__(opts) do
     schema = Macro.expand(opts[:contract], __CALLER__).__schema__()
@@ -64,12 +65,12 @@ defmodule AtlasBFF.Targets.Client do
 
       @doc """
       The page the contract has for `path`: `{:ok, name, %{param => value}}`, or `:error`
-      for a path that is no page (`AtlasBFF.Paths.match/2`).
+      for a path that is no page (`AtlasControl.Backend.Paths.match/2`).
       """
-      def match(path), do: AtlasBFF.Paths.match(@pages, path)
+      def match(path), do: Paths.match(@pages, path)
 
-      @doc "The path of page `name` with `params` (`AtlasBFF.Paths.build/3`)."
-      def path(name, params \\ %{}), do: AtlasBFF.Paths.build(@pages, name, params)
+      @doc "The path of page `name` with `params` (`AtlasControl.Backend.Paths.build/3`)."
+      def path(name, params \\ %{}), do: Paths.build(@pages, name, params)
 
       @endpoints unquote(Macro.escape(schema.endpoints))
 
@@ -81,10 +82,10 @@ defmodule AtlasBFF.Targets.Client do
 
       @doc """
       The endpoint of `call` (such as `:submit`) that `path` is: `{:ok, name, params}`, or
-      `:error` for a path that is no such endpoint (`AtlasBFF.Paths.match/2`).
+      `:error` for a path that is no such endpoint (`AtlasControl.Backend.Paths.match/2`).
       """
       def endpoint(call, path),
-        do: AtlasBFF.Paths.match(Enum.filter(@endpoints, &(&1.call == call and &1.path)), path)
+        do: Paths.match(Enum.filter(@endpoints, &(&1.call == call and &1.path)), path)
 
       @doc """
       The path of endpoint `name` of `call` with `params`; nil for an endpoint without a
@@ -94,7 +95,7 @@ defmodule AtlasBFF.Targets.Client do
         case Enum.find(@endpoints, &(&1.call == call and &1.name == name)) do
           nil -> raise ArgumentError, "no endpoint #{inspect(name)} (#{call})"
           %{path: nil} -> nil
-          endpoint -> AtlasBFF.Paths.build([endpoint], name, params)
+          endpoint -> Paths.build([endpoint], name, params)
         end
       end
 
@@ -108,15 +109,15 @@ defmodule AtlasBFF.Targets.Client do
 
       @doc "Decode one block from its JSON map; a `Fallback` when it cannot be shown."
       def decode(block),
-        do: AtlasBFF.Targets.Client.decode(@table, @blocks, __MODULE__.Fallback, block)
+        do: Client.decode(@table, @blocks, __MODULE__.Fallback, block)
 
       @doc "What a block's props say, in plain words: `{title, lines}`."
-      def plain(props), do: AtlasBFF.Targets.Client.plain(props)
+      def plain(props), do: Client.plain(props)
 
       @doc "A page's #{unquote(Names.view_model())}: `{blocks, ids, #{unquote(Names.markup())}}`."
       def unquote(Names.view_model_fun())(page),
         do:
-          AtlasBFF.Targets.Client.view_model(
+          Client.view_model(
             @table,
             @blocks,
             @markup_kinds,
@@ -143,7 +144,7 @@ defmodule AtlasBFF.Targets.Client do
           kind in kinds,
           do: Map.put(entry, "value", decode_model(table, kind, Map.get(entry, "props")))
 
-    markup = if AtlasBFF.Markup.check(ids, markup) == :ok, do: markup, else: []
+    markup = if Markup.check(ids, markup) == :ok, do: markup, else: []
     {Enum.map(raw, &decode(table, blocks, fallback, &1)), ids, markup}
   end
 

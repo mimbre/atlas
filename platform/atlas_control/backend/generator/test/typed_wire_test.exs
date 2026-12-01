@@ -1,5 +1,7 @@
-defmodule AtlasBFF.TypedWireTest do
+defmodule AtlasControl.Backend.TypedWireTest do
   use ExUnit.Case, async: true
+
+  alias AtlasControl.Backend.Wire
 
   defp schema do
     %{
@@ -25,16 +27,16 @@ defmodule AtlasBFF.TypedWireTest do
   end
 
   test "wire envelopes reference shared nested models instead of opaque maps" do
-    assert :ok = AtlasBFF.Wire.validate!(schema())
+    assert :ok = Wire.validate!(schema())
     wires = schema().protocol
     models = Map.new(schema().models, &{&1.name, &1.fields})
     message = %{"op" => "inspect", "target" => %{"key" => "one"}}
 
     assert {:ok, :inspect_one, ^message} =
-             AtlasBFF.Wire.decode_request(wires, :sample, message, models)
+             Wire.decode_request(wires, :sample, message, models)
 
     assert {:invalid, _} =
-             AtlasBFF.Wire.decode_request(
+             Wire.decode_request(
                wires,
                :sample,
                put_in(message, ["target", "key"], 1),
@@ -42,7 +44,7 @@ defmodule AtlasBFF.TypedWireTest do
              )
 
     assert {:invalid, _} =
-             AtlasBFF.Wire.decode_request(
+             Wire.decode_request(
                wires,
                :sample,
                put_in(message, ["target", "extra"], true),
@@ -55,7 +57,7 @@ defmodule AtlasBFF.TypedWireTest do
     other = %{wire | name: :other}
 
     assert_raise ArgumentError, ~r/overlapping/, fn ->
-      AtlasBFF.Wire.validate!(%{schema() | protocol: [wire, other]})
+      Wire.validate!(%{schema() | protocol: [wire, other]})
     end
 
     wire = Map.put(wire, :cli, ["inspect"])
@@ -64,7 +66,7 @@ defmodule AtlasBFF.TypedWireTest do
       other |> Map.put(:request, %{select: %{"op" => "other"}}) |> Map.put(:cli, ["inspect"])
 
     assert_raise ArgumentError, ~r/duplicate CLI/, fn ->
-      AtlasBFF.Wire.validate!(%{schema() | protocol: [wire, other]})
+      Wire.validate!(%{schema() | protocol: [wire, other]})
     end
   end
 
@@ -82,7 +84,7 @@ defmodule AtlasBFF.TypedWireTest do
     models = Map.new(schema().models, &{&1.name, &1.fields})
 
     message =
-      AtlasBFF.Wire.encode!(
+      Wire.encode!(
         wire,
         %{
           target: [key: "one"],
@@ -98,7 +100,7 @@ defmodule AtlasBFF.TypedWireTest do
     assert message["other"] == %{"key" => "four"}
 
     assert {:ok, :inspect_one, ^message} =
-             AtlasBFF.Wire.decode_request(
+             Wire.decode_request(
                [wire],
                :sample,
                JSON.decode!(JSON.encode!(message)),
@@ -106,7 +108,7 @@ defmodule AtlasBFF.TypedWireTest do
              )
 
     assert {:invalid, _} =
-             AtlasBFF.Wire.decode_request(
+             Wire.decode_request(
                [wire],
                :sample,
                %{message | "items" => [["key", "two"]]},
@@ -114,7 +116,7 @@ defmodule AtlasBFF.TypedWireTest do
              )
 
     assert_raise ArgumentError, fn ->
-      AtlasBFF.Wire.encode!(wire, %{target: [key: "one"], tags: %{tag: "value"}}, models)
+      Wire.encode!(wire, %{target: [key: "one"], tags: %{tag: "value"}}, models)
     end
   end
 end

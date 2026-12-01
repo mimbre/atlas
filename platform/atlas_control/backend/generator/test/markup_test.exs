@@ -1,7 +1,7 @@
-defmodule AtlasBFF.MarkupTest do
+defmodule AtlasControl.Backend.MarkupTest do
   use ExUnit.Case, async: true
 
-  alias AtlasBFF.Markup
+  alias AtlasControl.Backend.Markup
 
   @ids ~w(a b c d e)
 

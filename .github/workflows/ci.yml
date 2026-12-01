@@ -101,7 +101,7 @@ jobs:
           elixir-version: "1.18.6"
       - name: The generator holds none of Atlas's values
         run: |
-          if grep -rniE 'AtlasBFFContract|AtlasControl|AtlasTui|AtlasAgent|scene|use_case|turn_outcome|submit_to|cancel_to|confirm_to|\.\./contract|backend/contract|"0\.2\.0"' lib test mix.exs; then
+          if grep -rniP 'AtlasBFFContract|AtlasControl(?!\.Backend\b)|AtlasTui|AtlasAgent|scene|use_case|turn_outcome|submit_to|cancel_to|confirm_to|\.\./contract|backend/contract|"0\.2\.0"' lib test mix.exs; then
             echo "::error::platform/atlas_control/backend/generator mentions Atlas's contract. Keep Atlas's values in platform/atlas_control/backend/contract."
             exit 1
           fi

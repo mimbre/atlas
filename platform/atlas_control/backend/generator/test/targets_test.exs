@@ -1,8 +1,10 @@
-defmodule AtlasBFF.TargetsTest do
+defmodule AtlasControl.Backend.TargetsTest do
   use ExUnit.Case, async: true
 
-  require AtlasBFF.Example.Server, as: Server
-  alias AtlasBFF.Example.Client
+  require AtlasControl.Backend.Example.Server, as: Server
+  alias AtlasControl.Backend.Example
+  alias AtlasControl.Backend.Example.Client
+  alias AtlasControl.Backend.Targets.Json
 
   describe "server (compile time)" do
     test "builders check blocks and models; an optional prop without a value is left out" do
@@ -167,7 +169,7 @@ defmodule AtlasBFF.TargetsTest do
   describe "json (a file target)" do
     defp blocks_json do
       assert [{"blocks.json", body}] =
-               AtlasBFF.Targets.Json.files(AtlasBFF.Example.__schema__())
+               Json.files(Example.__schema__())
 
       body
     end
@@ -179,7 +181,7 @@ defmodule AtlasBFF.TargetsTest do
 
     test "the version, the wire notes and every model, block and kind of markup with its typed fields" do
       json = JSON.decode!(blocks_json())
-      schema = AtlasBFF.Example.__schema__()
+      schema = Example.__schema__()
 
       assert json["version"] == schema.version
       assert json["protocol"] == []
@@ -295,7 +297,7 @@ defmodule AtlasBFF.TargetsTest do
   defp compile(call) do
     Code.compile_string("""
     defmodule Caller#{System.unique_integer([:positive])} do
-      require AtlasBFF.Example.Server, as: Server
+      require AtlasControl.Backend.Example.Server, as: Server
       def page, do: #{call}
     end
     """)

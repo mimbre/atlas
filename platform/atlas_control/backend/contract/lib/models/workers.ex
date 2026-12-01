@@ -1,6 +1,6 @@
 defmodule AtlasBFFContract.Models.Workers do
   @moduledoc "Worker read, guidance and receipt data shared by Control clients."
-  use AtlasBFF.Schema
+  use AtlasControl.Backend.Schema
   version "0.1.0"
   models_from(AtlasBFFContract.Models.Runtime)
 

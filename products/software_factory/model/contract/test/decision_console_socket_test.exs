@@ -2,6 +2,7 @@ defmodule Model.DecisionConsoleSocketTest do
   use ExUnit.Case, async: false
 
   alias AtlasBFFContract.Console
+  alias AtlasControl.Backend.Markup
   alias AtlasFacts.FakeRela
 
   @moduletag :tmp_dir
@@ -88,7 +89,7 @@ defmodule Model.DecisionConsoleSocketTest do
     send_message(socket, %{"op" => "open", "to" => path})
     page = read_message(socket)
     assert %{"op" => "page", "path" => ^path} = page
-    assert :ok = AtlasBFF.Markup.check(Enum.map(page["blocks"], & &1["id"]), page["markup"])
+    assert :ok = Markup.check(Enum.map(page["blocks"], & &1["id"]), page["markup"])
     assert {:ok, _} = Console.compile(page)
     page
   end

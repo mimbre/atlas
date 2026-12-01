@@ -1,4 +1,4 @@
-defmodule AtlasBFF.Paths do
+defmodule AtlasControl.Backend.Paths do
   @moduledoc """
   The rules of a contract's pages, as functions: part of the format, so of the generator.
   The targets give a server and a client `match/1` and `path/2` on these, with the

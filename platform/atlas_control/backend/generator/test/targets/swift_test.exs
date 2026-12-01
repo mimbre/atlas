@@ -1,8 +1,8 @@
-defmodule AtlasBFF.Targets.SwiftTest do
+defmodule AtlasControl.Backend.Targets.SwiftTest do
   use ExUnit.Case, async: true
 
-  alias AtlasBFF.Header
-  alias AtlasBFF.Targets.Swift
+  alias AtlasControl.Backend.Header
+  alias AtlasControl.Backend.Targets.Swift
 
   # A plain-data contract, not the DSL: the target reads only `__schema__/0`'s data. Two
   # channels; a request that takes a model, a reply with a view model, one that carries a
@@ -297,7 +297,7 @@ defmodule AtlasBFF.Targets.SwiftTest do
     assert_raise ArgumentError, ~r/named fallback/, fn -> Swift.files(named) end
   end
 
-  test "pages build and match their paths by the rules of AtlasBFF.Paths" do
+  test "pages build and match their paths by the rules of AtlasControl.Backend.Paths" do
     pages = file("Sources/MyKit/Pages.swift")
     assert pages =~ "    case home\n    case card\n    case newCard = \"new_card\"\n"
     assert pages =~ ~s|case .card: "/cards/:id"|

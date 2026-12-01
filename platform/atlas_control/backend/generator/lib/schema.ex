@@ -1,10 +1,10 @@
-defmodule AtlasBFF.Schema do
+defmodule AtlasControl.Backend.Schema do
   @moduledoc """
   The schema of Control's spec, written as a DSL. Inspired by mica-bff's spec format
   (inspiration only, d-0009: nothing is shared with it).
 
       defmodule MyBlocks do
-        use AtlasBFF.Schema
+        use AtlasControl.Backend.Schema
 
         version "0.1.0"
 
@@ -34,7 +34,7 @@ defmodule AtlasBFF.Schema do
   - `defmodel`: a value a block field holds (an action, a row, an input).
   - `defmarkup`: a kind of markup. A view model sends content (its blocks, each with an
     id) and markup: entries of a kind that cover the blocks from one id to another, with
-    the kind's fields as props. All markup nests (`AtlasBFF.Markup` has the rules).
+    the kind's fields as props. All markup nests (`AtlasControl.Backend.Markup` has the rules).
   - `field`: a snake_case name, a type and `required: true | false` (default `false`).
     `required` binds the server, which must send it; a client reads every field as
     optional (D-0105). `deprecated: "why"` marks a field that is going away: a contract
@@ -52,10 +52,10 @@ defmodule AtlasBFF.Schema do
     parameter (a string); the others are literal. A page always returns a view model; it
     is fetched, never sent to. Where two pages could match one path, the one with a
     literal segment first wins (`/k/:kind/new` over `/k/:kind/:key`), so the order they are
-    written in does not matter (`AtlasBFF.Paths`). Each page is also an endpoint: the call
+    written in does not matter (`AtlasControl.Backend.Paths`). Each page is also an endpoint: the call
     that fetches it, so a client has one list of what it can call.
   - `defoperation`: a named wire descriptor with explicit channel, direction, envelopes
-    and reply selectors as plain data (`AtlasBFF.Wire`). When present, every endpoint
+    and reply selectors as plain data (`AtlasControl.Backend.Wire`). When present, every endpoint
     must name its `wire:` descriptor; pages use `:open`.
   - `protocol_from`: import wire descriptors from a compiled contract, in order.
   - `defendpoint`: any other call, by name, an optional path and options: `call:` (the
@@ -92,11 +92,13 @@ defmodule AtlasBFF.Schema do
   `defendpoint`.
   """
 
+  alias AtlasControl.Backend.{Paths, Schema, Wire}
+
   @primitives [:string, :integer, :boolean]
 
   defmacro __using__(_opts) do
     quote do
-      import AtlasBFF.Schema,
+      import Schema,
         only: [
           version: 1,
           defoperation: 2,
@@ -115,7 +117,7 @@ defmodule AtlasBFF.Schema do
 
       Module.register_attribute(__MODULE__, :spec_entries, accumulate: true)
       Module.register_attribute(__MODULE__, :spec_protocol, accumulate: true)
-      @before_compile AtlasBFF.Schema
+      @before_compile Schema
     end
   end
 
@@ -123,7 +125,7 @@ defmodule AtlasBFF.Schema do
     quote do: @spec_version(unquote(version))
   end
 
-  @doc "Declare a named wire descriptor as plain data; see `AtlasBFF.Wire`."
+  @doc "Declare a named wire descriptor as plain data; see `AtlasControl.Backend.Wire`."
   defmacro defoperation(name, descriptor) do
     file = __CALLER__.file
     line = __CALLER__.line
@@ -131,7 +133,7 @@ defmodule AtlasBFF.Schema do
     quote do
       @spec_protocol %{
         descriptor:
-          AtlasBFF.Schema.__operation__(
+          Schema.__operation__(
             unquote(name),
             unquote(descriptor),
             unquote(file),
@@ -201,7 +203,7 @@ defmodule AtlasBFF.Schema do
 
     quote do
       if open = Module.get_attribute(__MODULE__, :spec_open) do
-        AtlasBFF.Schema.__fail__(
+        Schema.__fail__(
           unquote(file),
           unquote(line),
           "page #{inspect(unquote(name))} inside #{inspect(open)}"
@@ -226,7 +228,7 @@ defmodule AtlasBFF.Schema do
   defp endpoint_entry(name, path, opts, %{file: file, line: line}) do
     quote do
       if open = Module.get_attribute(__MODULE__, :spec_open) do
-        AtlasBFF.Schema.__fail__(
+        Schema.__fail__(
           unquote(file),
           unquote(line),
           "endpoint #{inspect(unquote(name))} inside #{inspect(open)}"
@@ -247,7 +249,7 @@ defmodule AtlasBFF.Schema do
   defp entry(type, name, body, %{file: file, line: line}) do
     quote do
       if open = Module.get_attribute(__MODULE__, :spec_open) do
-        AtlasBFF.Schema.__fail__(
+        Schema.__fail__(
           unquote(file),
           unquote(line),
           "#{inspect(unquote(name))} inside #{inspect(open)}"
@@ -258,7 +260,7 @@ defmodule AtlasBFF.Schema do
       Module.register_attribute(__MODULE__, :spec_fields, accumulate: true)
       unquote(body)
 
-      @spec_entries AtlasBFF.Schema.__deprecated__(
+      @spec_entries Schema.__deprecated__(
                       %{
                         type: unquote(type),
                         name: unquote(name),
@@ -296,7 +298,7 @@ defmodule AtlasBFF.Schema do
 
     quote do
       unless Module.get_attribute(__MODULE__, :spec_open) do
-        AtlasBFF.Schema.__fail__(
+        Schema.__fail__(
           unquote(file),
           unquote(line),
           "field #{inspect(unquote(name))} outside a block, model or markup"
@@ -310,9 +312,9 @@ defmodule AtlasBFF.Schema do
                      file: unquote(file),
                      line: unquote(line)
                    }
-                   |> AtlasBFF.Schema.__deprecated__(unquote(opts[:deprecated]))
-                   |> AtlasBFF.Schema.__metadata__(:intent, unquote(opts[:intent]))
-                   |> AtlasBFF.Schema.__metadata__(:syntax, unquote(opts[:syntax]))
+                   |> Schema.__deprecated__(unquote(opts[:deprecated]))
+                   |> Schema.__metadata__(:intent, unquote(opts[:intent]))
+                   |> Schema.__metadata__(:syntax, unquote(opts[:syntax]))
     end
   end
 
@@ -323,7 +325,7 @@ defmodule AtlasBFF.Schema do
 
     quote do
       unless Module.get_attribute(__MODULE__, :spec_open) do
-        AtlasBFF.Schema.__fail__(
+        Schema.__fail__(
           unquote(file),
           unquote(line),
           "deprecated outside a block, model or markup"
@@ -420,10 +422,10 @@ defmodule AtlasBFF.Schema do
         ) ++ validated_endpoints
     }
 
-    AtlasBFF.Wire.validate!(spec, %{wires: wire_sources, endpoints: endpoint_sources})
+    Wire.validate!(spec, %{wires: wire_sources, endpoints: endpoint_sources})
 
     quote do
-      @doc "The schema as plain data, for the targets (see `AtlasBFF.Schema`)."
+      @doc "The schema as plain data, for the targets (see `AtlasControl.Backend.Schema`)."
       def __schema__, do: unquote(Macro.escape(spec))
     end
   end
@@ -509,14 +511,14 @@ defmodule AtlasBFF.Schema do
         end
 
         segments =
-          case endpoint.path && AtlasBFF.Paths.parse(endpoint.path) do
+          case endpoint.path && Paths.parse(endpoint.path) do
             nil -> []
             {:ok, segments} -> segments
             {:error, why} -> fail.("endpoint #{inspect(name)}: #{why}")
           end
 
         # Endpoints without a path never clash by their paths; their names keep them apart.
-        shape = {call, if(endpoint.path, do: AtlasBFF.Paths.shape(segments), else: name)}
+        shape = {call, if(endpoint.path, do: Paths.shape(segments), else: name)}
 
         cond do
           Map.has_key?(seen, {call, name}) ->
@@ -557,12 +559,12 @@ defmodule AtlasBFF.Schema do
         if Map.has_key?(seen, page.name), do: fail.("page #{inspect(page.name)} is defined twice")
 
         segments =
-          case AtlasBFF.Paths.parse(page.path) do
+          case Paths.parse(page.path) do
             {:ok, segments} -> segments
             {:error, why} -> fail.("page #{inspect(page.name)}: #{why}")
           end
 
-        shape = AtlasBFF.Paths.shape(segments)
+        shape = Paths.shape(segments)
 
         case Enum.find(seen, fn {_name, other} -> other == shape end) do
           {other, _} ->

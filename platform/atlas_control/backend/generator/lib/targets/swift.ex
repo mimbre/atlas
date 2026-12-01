@@ -1,4 +1,4 @@
-defmodule AtlasBFF.Targets.Swift do
+defmodule AtlasControl.Backend.Targets.Swift do
   @moduledoc """
   A file target: a Swift package of the contract, for clients on Apple's platforms. It
   reads only `__schema__/0`, and holds Foundation code only (no AppKit, UIKit or other
@@ -21,7 +21,7 @@ defmodule AtlasBFF.Targets.Swift do
     compare) and the JSON it came as, so a newer server never breaks an older
     client and the rest of the page still decodes. Unknown keys are ignored.
   - `Pages.swift`: `Page`, a case per page, with `path(_:)` and `Page.match(_:)` by the
-    rules of `AtlasBFF.Paths`.
+    rules of `AtlasControl.Backend.Paths`.
   - `Messages.swift`: for each channel of the wire descriptors the endpoints name, the
     messages a client sends (`<Channel>Request`, a case per request) and receives
     (`<Channel>Message`, a case per reply and push; `unknown` for one it does not know,
@@ -38,9 +38,9 @@ defmodule AtlasBFF.Targets.Swift do
     `Tests/Fixtures/generated.json` is generated from the same schema for model decoding.
   """
 
-  alias AtlasBFF.Names
-  alias AtlasBFF.Targets.Fixtures
-  alias AtlasBFF.Targets.Swift.{Support, Tests}
+  alias AtlasControl.Backend.Names
+  alias AtlasControl.Backend.Targets.Fixtures
+  alias AtlasControl.Backend.Targets.Swift.{Support, Tests}
 
   @platforms ".macOS(.v14), .iOS(.v17)"
 

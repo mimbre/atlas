@@ -13,19 +13,19 @@ The BFF is in three parts, as in prism (ADR [0001](../../../docs/adr/0001-genera
 
 | Part | Where | What |
 |---|---|---|
-| Generator | `platform/atlas_control/backend/generator/` (Mix app `atlas_bff`) | The DSL (`AtlasBFF.Schema`: `version`, `defblock`, `defmodel`, `defmarkup`, `defpage`, `defendpoint`, `defoperation`, `field`) and its compile-time checks; markup/page rules; targets and `mix atlas.gen`. No Atlas values: it is tested independently on neutral contracts. |
+| Generator | `platform/atlas_control/backend/generator/` (Mix app `atlas_bff`) | The DSL (`AtlasControl.Backend.Schema`: `version`, `defblock`, `defmodel`, `defmarkup`, `defpage`, `defendpoint`, `defoperation`, `field`) and its compile-time checks; markup/page rules; targets and `mix atlas.gen`. No Atlas values: it is tested independently on neutral contracts. |
 | Contract | `platform/atlas_control/backend/contract/` (Mix app `atlas_bff_contract`) | `lib/contract.ex`, `AtlasBFFContract.Contract`, composes presentation declarations, payload models and explicit Control/Runtime wire APIs. Edit the owning declaration file, not generated output. |
 | Targets | see below | What the contract becomes, for each consumer. |
 
-A contract compiles to one function, `__schema__/0`: plain data, documented in `AtlasBFF.Schema`. Every target reads only that (a test refuses a target that calls into the DSL).
+A contract compiles to one function, `__schema__/0`: plain data, documented in `AtlasControl.Backend.Schema`. Every target reads only that (a test refuses a target that calls into the DSL).
 
 | Target | Kind | Gives |
 |---|---|---|
-| `AtlasBFF.Targets.Server` | compile time | `AtlasControl.Blocks` (`use AtlasBFF.Targets.Server, contract: AtlasBFFContract.Contract`): a builder macro per block, model and kind of markup, and `view_model/2`. |
-| `AtlasBFF.Targets.Client` | compile time | `AtlasTui.Blocks`: a struct per block, model and kind of markup, `decode/1` with a fallback, and `view_model/1`. |
-| `AtlasBFF.Targets.Json` | file | `platform/atlas_control/backend/targets/json/blocks.json`, the contract as data for clients in other languages. Never edit it. |
-| `AtlasBFF.Targets.Fixtures` | file | `platform/atlas_control/backend/targets/fixtures/fixtures.json`: schema-derived block, markup, model and wire specimens, including bounded nested presence/value examples. These exercise structural decoding, not semantic rendering or business behavior. See [coverage boundaries and operational replay](../../../README.md#shared-control-fixtures). |
-| `AtlasBFF.Targets.Swift` | file | `platform/atlas_control/backend/targets/swift/`, the Swift package `AtlasControlKit` (macOS 14 and iOS 17, Foundation only, Swift 6): a `Codable`, `Sendable`, `Equatable` type per model, block and kind of markup; `Block` and `MarkupEntry` with a `Fallback` for what it cannot show (its `Fallback.Reason` a case and a path, not text); `Page` with `path(_:)` and `match(_:)`; the messages of each channel the endpoints name (`ControlRequest`, `ControlMessage`, `SteerRequest`, `SteerMessage`), keyed on `op`, a received one `unknown` or `undecodable` rather than a throw; `Contract.version`; and its tests. Never edit it; only `Tests/Fixtures/` is kept by hand. |
+| `AtlasControl.Backend.Targets.Server` | compile time | `AtlasControl.Blocks` (`use AtlasControl.Backend.Targets.Server, contract: AtlasBFFContract.Contract`): a builder macro per block, model and kind of markup, and `view_model/2`. |
+| `AtlasControl.Backend.Targets.Client` | compile time | `AtlasTui.Blocks`: a struct per block, model and kind of markup, `decode/1` with a fallback, and `view_model/1`. |
+| `AtlasControl.Backend.Targets.Json` | file | `platform/atlas_control/backend/targets/json/blocks.json`, the contract as data for clients in other languages. Never edit it. |
+| `AtlasControl.Backend.Targets.Fixtures` | file | `platform/atlas_control/backend/targets/fixtures/fixtures.json`: schema-derived block, markup, model and wire specimens, including bounded nested presence/value examples. These exercise structural decoding, not semantic rendering or business behavior. See [coverage boundaries and operational replay](../../../README.md#shared-control-fixtures). |
+| `AtlasControl.Backend.Targets.Swift` | file | `platform/atlas_control/backend/targets/swift/`, the Swift package `AtlasControlKit` (macOS 14 and iOS 17, Foundation only, Swift 6): a `Codable`, `Sendable`, `Equatable` type per model, block and kind of markup; `Block` and `MarkupEntry` with a `Fallback` for what it cannot show (its `Fallback.Reason` a case and a path, not text); `Page` with `path(_:)` and `match(_:)`; the messages of each channel the endpoints name (`ControlRequest`, `ControlMessage`, `SteerRequest`, `SteerMessage`), keyed on `op`, a received one `unknown` or `undecodable` rather than a throw; `Contract.version`; and its tests. Never edit it; only `Tests/Fixtures/` is kept by hand. |
 
 Control and the TUI depend on the contract by path, and read it when they compile: changing the contract recompiles them, and no Elixir code is generated into files. Clients on Apple's platforms use the Swift package: `mix atlas.gen` writes it with `blocks.json`, CI builds and tests it on macOS (`swift build`, `swift test`) and builds it for iOS, and a release publishes it to github.com/mimbre/atlas-swift, tagged with the contract's version, which the Apple clients depend on. It holds generated code only, plus the message lines in `Tests/Fixtures/<channel>/{sent,received}.jsonl` that its tests decode and round-trip: lines a Control test session sent and received, on the neutral model of Control's tests. Those fixtures are the only files of `targets/` kept in git. A transport and the apps are hand-written and live elsewhere ([Apple clients](../../../docs/design/apple-clients.md)).
 
@@ -135,7 +135,7 @@ Markup says what a stretch of blocks means, never how it looks. Each client turn
 
 On the wire an entry is `{"kind": "section", "start": "<block id>", "end": "<block id>", "props": {...}}`, covering `start` to `end`, both included, with `"group"` on the pieces of split markup.
 
-All markup nests, of every kind, as in XML: two entries share no block, or one covers all of the other. Entries over the same stretch nest in list order, the first outermost. So a view model's markup is one well-formed tree, which a client renders top down. Markup that would cross (a highlight over the end of one section and the start of the next) is placed as pieces that each nest and share a group id. The rules, as functions with tests, are `AtlasBFF.Markup` in the generator (`platform/atlas_control/backend/generator/lib/atlas_bff/markup.ex`):
+All markup nests, of every kind, as in XML: two entries share no block, or one covers all of the other. Entries over the same stretch nest in list order, the first outermost. So a view model's markup is one well-formed tree, which a client renders top down. Markup that would cross (a highlight over the end of one section and the start of the next) is placed as pieces that each nest and share a group id. The rules, as functions with tests, are `AtlasControl.Backend.Markup` in the generator (`platform/atlas_control/backend/generator/lib/markup.ex`):
 
 - `check/2`: refuses crossing markup, an unknown block id, an end before its start, an id used twice. Control's `Blocks.view_model/2` raises on it, so Control never sends bad markup; a client leaves out markup that fails it and shows the blocks flat.
 - `tree/2`: the tree a client renders.
@@ -223,7 +223,7 @@ through indexed relation and exact-key reads, all in the same snapshot. A missin
 timestamp stays absent; no unrelated event is used as its age.
 The Mac uses the same compact row card in related and overview lists.
 
-The names (view model, markup) live in one place: `AtlasBFF.Names`, plus the `defmarkup` macro and the module name `AtlasBFF.Markup`.
+The names (view model, markup) live in one place: `AtlasControl.Backend.Names`, plus the `defmarkup` macro and the module name `AtlasControl.Backend.Markup`.
 
 ## Protocol
 
@@ -252,7 +252,7 @@ Control to client:
 
 Every message here is an endpoint of the contract (`defendpoint`, its call the message's `op`; ADR 0002), with what it takes and what it replies, and `blocks.json` lists them: hello, refresh, the pages' `open`, the submits, what Control sends unasked (`page` by hint, `notice`, `bye`), the agent's `ask`, `run`, `cancel` and `stop`, and the worker pages' messages (below, [Worker Control contract](#worker-control-contract)). Unasked pages are the pushes `hint` and `pending`.
 
-Paths are the contract's pages (`defpage`, ADR [0002](../../../docs/adr/0002-pages-and-endpoints.md)): `/`, `/_kinds`, `/_open`, `/_supervised`, `/k/:kind`, `/k/:kind/new`, `/k/:kind/new/:relation/:parent`, `/k/:kind/:key` and its `/edit`, `/delete`, `/links/:relation`, `/set/:relation`, `/answer/:answer`, `/remove/:relation`, `/pick_up/:run`, `/hand_over/:run`, `/retry/:run`, `/remove_item/:run`; in the test environment only, the failure pages `/faults`, `/k/:kind/:key/faults`, `/fault/:fault` and `/k/:kind/:key/fault/:fault` (IS-Atlas-23: what can be made to fail there, and the confirm that causes it). Control serves those and nothing else (a path outside them gets "No such page"); `blocks.json` lists them, and the targets give every Elixir consumer `pages/0`, `match/1` and `path/2` (`AtlasBFF.Paths`). A client with a screen only follows them.
+Paths are the contract's pages (`defpage`, ADR [0002](../../../docs/adr/0002-pages-and-endpoints.md)): `/`, `/_kinds`, `/_open`, `/_supervised`, `/k/:kind`, `/k/:kind/new`, `/k/:kind/new/:relation/:parent`, `/k/:kind/:key` and its `/edit`, `/delete`, `/links/:relation`, `/set/:relation`, `/answer/:answer`, `/remove/:relation`, `/pick_up/:run`, `/hand_over/:run`, `/retry/:run`, `/remove_item/:run`; in the test environment only, the failure pages `/faults`, `/k/:kind/:key/faults`, `/fault/:fault` and `/k/:kind/:key/fault/:fault` (IS-Atlas-23: what can be made to fail there, and the confirm that causes it). Control serves those and nothing else (a path outside them gets "No such page"); `blocks.json` lists them, and the targets give every Elixir consumer `pages/0`, `match/1` and `path/2` (`AtlasControl.Backend.Paths`). A client with a screen only follows them.
 
 A client without a screen, such as the agents' command line (`platform/clients/agent`), knows only codes. Three paths are for such a client, and Control works out the rest from the model:
 
@@ -284,7 +284,7 @@ A plan block comes, for now, from the agent the TUI starts (`atlas steer`), not 
 
 ### Compile-time protocol payloads
 
-`use AtlasBFF.Targets.Protocol, contract: MyContract, channel: :my_channel` exposes `version/0`,
+`use AtlasControl.Backend.Targets.Protocol, contract: MyContract, channel: :my_channel` exposes `version/0`,
 `pages/0`, `endpoints/0`, `path/2`, `match/1` and `endpoint_path/3` from
 `__schema__/0`. `payload(call, name, props)` validates an endpoint's `takes`
 and returns JSON-ready string keys, including nested models, lists and maps.
@@ -366,7 +366,7 @@ client) before advancing Control.
 
 0.32.0 is a bump of the same kind: a decision as a stack of simple blocks, one `option` block per option (its number, text, badge, Rule and Then or a decline's Details, and its own answer) and a `text` block's `role` (error: what went wrong), in place of the `single_choice` block (and its `choice_option`) and a panel's `choose` (and a `panel_answer`'s `recommended` and `detail`). Control on 0.32.0 refuses older clients at hello; release the TUI and the Mac app with it.
 
-0.33.0 (D-0105) ends such bumps. Clients are tolerant readers: they skip markup they do not know, read every block property as optional (`required` binds Control, which must send it; a missing or mistyped property is left out, never a crash) and show a block of a type they do not know plainly (its title or label and its texts). Control welcomes a client of any version and says its own; a difference is a warning in the client's status line ("prod speaks 0.34, this TUI 0.33 · updating"; the Mac app: "prod is newer (0.34 vs 0.33); some parts may look plain"). What clients send stays checked by Control exactly as before. So a contract change is additive: a new block, model, kind of markup or field is safe; one is removed or retyped only after a published version marked it `deprecated` (AtlasBFF.Schema). CI warns on a pull request whose contract is not additive to master's (`platform/ops/contract-additive.py`; D-0103: it warns, never blocks). `bye`'s `reason` and `spec` are deprecated.
+0.33.0 (D-0105) ends such bumps. Clients are tolerant readers: they skip markup they do not know, read every block property as optional (`required` binds Control, which must send it; a missing or mistyped property is left out, never a crash) and show a block of a type they do not know plainly (its title or label and its texts). Control welcomes a client of any version and says its own; a difference is a warning in the client's status line ("prod speaks 0.34, this TUI 0.33 · updating"; the Mac app: "prod is newer (0.34 vs 0.33); some parts may look plain"). What clients send stays checked by Control exactly as before. So a contract change is additive: a new block, model, kind of markup or field is safe; one is removed or retyped only after a published version marked it `deprecated` (AtlasControl.Backend.Schema). CI warns on a pull request whose contract is not additive to master's (`platform/ops/contract-additive.py`; D-0103: it warns, never blocks). `bye`'s `reason` and `spec` are deprecated.
 
 
 ### Worker Control contract

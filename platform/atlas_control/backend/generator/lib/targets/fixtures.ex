@@ -1,14 +1,14 @@
-defmodule AtlasBFF.Targets.Fixtures do
+defmodule AtlasControl.Backend.Targets.Fixtures do
   @moduledoc """
   Deterministic, bounded structural specimens derived from the contract. Values
   exercise decoding; the schema cannot infer application semantics or state.
   """
 
-  alias AtlasBFF.Samples
-  alias AtlasBFF.Targets.Fixtures.Coverage, as: FixtureCoverage
-  alias AtlasBFF.Targets.Fixtures.Variants, as: FixtureVariants
-  alias AtlasBFF.Targets.Json
-  alias AtlasBFF.Targets.Swift
+  alias AtlasControl.Backend.Samples
+  alias AtlasControl.Backend.Targets.Fixtures.Coverage, as: FixtureCoverage
+  alias AtlasControl.Backend.Targets.Fixtures.Variants, as: FixtureVariants
+  alias AtlasControl.Backend.Targets.Json
+  alias AtlasControl.Backend.Targets.Swift
 
   def files(schema, _opts \\ []) do
     ctx = Samples.context(schema)
