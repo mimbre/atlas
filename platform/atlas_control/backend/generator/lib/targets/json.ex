@@ -1,10 +1,10 @@
-defmodule AtlasBFF.Targets.Json do
+defmodule AtlasControl.Backend.Targets.Json do
   @moduledoc """
   A file target: the contract as one JSON file, `blocks.json`, for clients in languages
   other than Elixir. Keys are sorted and indented by two, so diffs stay small.
   """
 
-  alias AtlasBFF.Names
+  alias AtlasControl.Backend.Names
 
   @doc "`[{path, body}]`, paths relative to the target's folder; it takes no options."
   def files(schema, _opts \\ []) do

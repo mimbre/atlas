@@ -1,8 +1,8 @@
-defmodule AtlasBFF.Targets.Swift.Support do
+defmodule AtlasControl.Backend.Targets.Swift.Support do
   @moduledoc """
   The Swift package's code that no contract changes: rules of the format (any JSON value,
-  the fallback, the paths of `AtlasBFF.Paths`, one message per line), the same for every
-  contract. `AtlasBFF.Targets.Swift` writes it next to the contract's own types.
+  the fallback, the paths of `AtlasControl.Backend.Paths`, one message per line), the same for every
+  contract. `AtlasControl.Backend.Targets.Swift` writes it next to the contract's own types.
   Foundation only, so it builds for macOS and iOS.
   """
 

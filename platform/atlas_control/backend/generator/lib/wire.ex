@@ -1,4 +1,4 @@
-defmodule AtlasBFF.Wire do
+defmodule AtlasControl.Backend.Wire do
   @moduledoc """
   Data-only wire descriptors, shared by compile-time validation and protocol targets.
 
@@ -10,6 +10,8 @@ defmodule AtlasBFF.Wire do
   Streaming exchanges require an explicit adapter; they have no inferred completion.
   No predicate, permission, replay or workflow policy is executable here.
   """
+
+  alias AtlasControl.Backend.Targets.Protocol, as: BackendProtocol
 
   def validate!(schema, sources \\ %{}) do
     wires = Map.get(schema, :protocol, [])
@@ -293,7 +295,7 @@ defmodule AtlasBFF.Wire do
     do: Enum.map(values, &normalize!(&1, type, models))
 
   defp normalize!(value, type, models) when is_map_key(models, type),
-    do: AtlasBFF.Targets.Protocol.value!(models, type, value)
+    do: BackendProtocol.value!(models, type, value)
 
   # Existing primitives and opaque/primitive-map fields keep their wire semantics;
   # check! validates them below, including the original string-key requirement.
@@ -355,7 +357,7 @@ defmodule AtlasBFF.Wire do
     do: is_list(v) and Enum.all?(v, &typed?(&1, type, models))
 
   defp typed?(v, type, models) do
-    AtlasBFF.Targets.Protocol.validate_value!(models, type, v)
+    BackendProtocol.validate_value!(models, type, v)
     true
   rescue
     ArgumentError -> false

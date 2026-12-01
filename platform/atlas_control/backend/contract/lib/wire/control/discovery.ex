@@ -1,6 +1,6 @@
 defmodule AtlasBFFContract.Wire.Control.Discovery do
   @moduledoc "Exact-machine discovery over Control, separate from Runtime lifecycle operations."
-  use AtlasBFF.Schema
+  use AtlasControl.Backend.Schema
   version "0.1.0"
   models_from(AtlasBFFContract.Models.Runtime)
 
@@ -47,7 +47,7 @@ end
 
 defmodule AtlasBFFContract.Wire.Control.DiscoveryProtocol do
   @moduledoc "Generated exact-machine read capability over the existing Control protocol."
-  use AtlasBFF.Targets.Protocol,
+  use AtlasControl.Backend.Targets.Protocol,
     contract: AtlasBFFContract.Wire.Control.Discovery,
     channel: :control
 end

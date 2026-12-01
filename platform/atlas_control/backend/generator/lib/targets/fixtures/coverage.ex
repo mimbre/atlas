@@ -1,4 +1,4 @@
-defmodule AtlasBFF.Targets.Fixtures.Coverage do
+defmodule AtlasControl.Backend.Targets.Fixtures.Coverage do
   @moduledoc """
   Deterministic bounded nested examples for client decoders. Direct nested
   models use required/full and their text, syntax and collection examples.
@@ -6,7 +6,7 @@ defmodule AtlasBFF.Targets.Fixtures.Coverage do
   expansion of nested models through every ancestor are not enumerated.
   """
 
-  alias AtlasBFF.Targets.Fixtures.Variants, as: FixtureVariants
+  alias AtlasControl.Backend.Targets.Fixtures.Variants, as: FixtureVariants
 
   def stream(schema, kind, name, opts \\ []) when kind in [:block, :markup, :model] do
     entries = Map.fetch!(schema, %{block: :blocks, markup: :markup, model: :models}[kind])

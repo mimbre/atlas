@@ -1,6 +1,6 @@
-defmodule AtlasBFF.WireTest do
+defmodule AtlasControl.Backend.WireTest do
   use ExUnit.Case, async: true
-  alias AtlasBFF.Wire
+  alias AtlasControl.Backend.Wire
 
   defmodule Contract do
     def __schema__ do
@@ -53,7 +53,7 @@ defmodule AtlasBFF.WireTest do
   end
 
   defmodule Protocol do
-    use AtlasBFF.Targets.Protocol, contract: Contract, channel: :remote
+    use AtlasControl.Backend.Targets.Protocol, contract: Contract, channel: :remote
   end
 
   test "plain schema alone supplies new envelopes and classification without target edits" do
@@ -151,7 +151,7 @@ defmodule AtlasBFF.WireTest do
     Code.compile_quoted(
       quote do
         defmodule unquote(module) do
-          use AtlasBFF.Schema
+          use AtlasControl.Backend.Schema
           version "1"
           protocol_from(Contract)
           defendpoint :probe, call: :probe, wire: :probe, replies: [done: :view_model]
@@ -276,7 +276,7 @@ defmodule AtlasBFF.WireTest do
     Code.compile_string(
       """
       defmodule #{inspect(module)} do
-        use AtlasBFF.Schema
+        use AtlasControl.Backend.Schema
         version "1"
         #{body}
       end

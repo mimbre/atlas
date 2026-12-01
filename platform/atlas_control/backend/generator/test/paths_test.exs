@@ -1,13 +1,14 @@
-defmodule AtlasBFF.PathsTest do
+defmodule AtlasControl.Backend.PathsTest do
   use ExUnit.Case, async: true
 
-  alias AtlasBFF.Example.{Client, Server}
-  alias AtlasBFF.Paths
+  alias AtlasControl.Backend.Example
+  alias AtlasControl.Backend.Example.{Client, Server}
+  alias AtlasControl.Backend.Paths
 
-  @pages AtlasBFF.Example.__schema__().pages
+  @pages Example.__schema__().pages
 
   test "a contract lists its pages, and each page is the endpoint that fetches it" do
-    schema = AtlasBFF.Example.__schema__()
+    schema = Example.__schema__()
 
     assert [
              %{name: :card, path: "/cards/:id", params: [:id]},
@@ -91,7 +92,7 @@ defmodule AtlasBFF.PathsTest do
 
   test "a map holds a primitive, by name: built by the server, decoded by the client" do
     assert %{"name" => "N", "tags" => %{"a" => "1"}} =
-             AtlasBFF.Example.Server.__build__(
+             Server.__build__(
                "model",
                "greeting",
                [name: "N", tags: %{a: "1"}],
@@ -99,10 +100,10 @@ defmodule AtlasBFF.PathsTest do
              )
 
     assert_raise ArgumentError, ~r/greeting.tags.a must be "string"/, fn ->
-      AtlasBFF.Example.Server.__build__("model", "greeting", [name: "N", tags: %{a: 1}], [])
+      Server.__build__("model", "greeting", [name: "N", tags: %{a: 1}], [])
     end
 
-    greeting = Enum.find(AtlasBFF.Example.__schema__().models, &(&1.name == :greeting))
+    greeting = Enum.find(Example.__schema__().models, &(&1.name == :greeting))
     assert %{name: :tags, type: {:map, :string}} = List.last(greeting.fields)
   end
 
@@ -193,11 +194,11 @@ defmodule AtlasBFF.PathsTest do
   end
 
   defp spec(body) do
-    name = "AtlasBFF.PathsTest.Spec#{System.unique_integer([:positive])}"
+    name = "AtlasControl.Backend.PathsTest.Spec#{System.unique_integer([:positive])}"
 
     Code.compile_string("""
     defmodule #{name} do
-      use AtlasBFF.Schema
+      use AtlasControl.Backend.Schema
       version "0.0.1"
       #{body}
     end

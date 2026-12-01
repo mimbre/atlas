@@ -11,7 +11,7 @@ defmodule AtlasBFFContract.Markup do
       end
 
       # Markup: kinds that cover a stretch of a view model's blocks. All markup nests, of
-      # every kind; see AtlasBFF.Markup in the generator. Markup says what a stretch means,
+      # every kind; see AtlasControl.Backend.Markup in the generator. Markup says what a stretch means,
       # never how it looks: each client decides the layout (boxes, columns, tabs) itself.
       # Ask of every new kind: does it name a meaning, or an appearance?
 

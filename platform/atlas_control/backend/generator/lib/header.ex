@@ -1,4 +1,4 @@
-defmodule AtlasBFF.Header do
+defmodule AtlasControl.Backend.Header do
   @moduledoc """
   The header of every generated file: it says the file is generated, by which command,
   and which contract file to change instead. `mix atlas.gen` writes it, never overwrites

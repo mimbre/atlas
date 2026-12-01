@@ -10,32 +10,33 @@ defmodule Mix.Tasks.Atlas.Gen do
         targets: [json: "../targets/json", swift: {"../targets/swift", package: "MyKit"}],
         root: "../.."
 
-  `contract` uses `AtlasBFF.Schema`; `targets` maps each file target to its folder, or to
+  `contract` uses `AtlasControl.Backend.Schema`; `targets` maps each file target to its folder, or to
   `{folder, options}` for a target that takes options;
   `root` (optional, default the project's folder) is what the header's path to the
   contract file is relative to.
-  The file targets are `json` (`AtlasBFF.Targets.Json`), `fixtures`
-  (`AtlasBFF.Targets.Fixtures`, structural samples), and `swift`
-  (`AtlasBFF.Targets.Swift`, option `package:`). Compile-time targets
-  (`AtlasBFF.Targets.Server`, `AtlasBFF.Targets.Client`) write no files.
+  The file targets are `json` (`AtlasControl.Backend.Targets.Json`), `fixtures`
+  (`AtlasControl.Backend.Targets.Fixtures`, structural samples), and `swift`
+  (`AtlasControl.Backend.Targets.Swift`, option `package:`). Compile-time targets
+  (`AtlasControl.Backend.Targets.Server`, `AtlasControl.Backend.Targets.Client`) write no files.
 
-  Every file starts with an `AtlasBFF.Header`. A file without exactly that header is
+  Every file starts with an `AtlasControl.Backend.Header`. A file without exactly that header is
   hand-written and never overwritten. A file with it, in a target's folder, that no
   target writes any more (a renamed or removed one) is left over: the task removes it.
   The files are build output: they are not kept in git.
   """
   use Mix.Task
 
-  alias AtlasBFF.Header
+  alias AtlasControl.Backend.Header
+  alias AtlasControl.Backend.Targets.{Fixtures, Json, Swift}
 
   @requirements ["compile"]
 
   # Every file target has `files/2`: a contract's `__schema__/0` and the target's options
   # to `[{path, body}]`, paths relative to the target's folder.
   @targets %{
-    json: AtlasBFF.Targets.Json,
-    swift: AtlasBFF.Targets.Swift,
-    fixtures: AtlasBFF.Targets.Fixtures
+    json: Json,
+    swift: Swift,
+    fixtures: Fixtures
   }
 
   @impl true

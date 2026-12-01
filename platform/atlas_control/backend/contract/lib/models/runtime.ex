@@ -6,7 +6,7 @@ defmodule AtlasBFFContract.Models.Runtime do
   A viewer attachment does not start or stop a worker. Conversation and harness output
   are not control messages. Guidance/evidence remain the existing adapter contracts.
   """
-  use AtlasBFF.Schema
+  use AtlasControl.Backend.Schema
   version "0.1.0"
 
   # Node lifecycle is machine-scoped; it never invents a worker identity.

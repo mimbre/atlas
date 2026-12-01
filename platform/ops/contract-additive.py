@@ -6,7 +6,7 @@ Compares the contract this tree generates (platform/atlas_control/backend/target
 blocks.json) with the last published one (prod's, on master). Clients are tolerant readers:
 a new block, model, kind of markup or field never breaks one. What does: a block, model,
 kind of markup or field that is gone, or a field of another type, unless the published
-version marked it deprecated first (`deprecated` in the contract; AtlasBFF.Schema). Each
+version marked it deprecated first (`deprecated` in the contract; AtlasControl.Backend.Schema). Each
 such change is a GitHub warning annotation and a line in the job summary; the exit status
 is 0 whatever it finds: it warns in the PR, it never blocks.
 """

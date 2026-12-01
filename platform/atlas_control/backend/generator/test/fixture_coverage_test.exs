@@ -1,7 +1,7 @@
-defmodule AtlasBFF.FixtureCoverageTest do
+defmodule AtlasControl.Backend.FixtureCoverageTest do
   use ExUnit.Case, async: true
 
-  alias AtlasBFF.Targets.Fixtures.Coverage, as: FixtureCoverage
+  alias AtlasControl.Backend.Targets.Fixtures.Coverage, as: FixtureCoverage
 
   test "nested presence and representatives reach collection members" do
     field = fn name, type, required, options ->

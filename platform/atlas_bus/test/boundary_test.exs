@@ -5,9 +5,9 @@ defmodule AtlasBus.BoundaryTest do
 
   1. Layers talk only over the Bus: no layer depends on, calls or names another layer.
      Checked three ways: the umbrella dependencies in each layer's mix.exs, the remote
-     calls in each layer's compiled code, and the module names in its source. The one
-     exception is a facade (`@boundary_facades`): a layer may call another's boundary
-     facade in the same BEAM (ADR 0006), from its adapter only.
+     calls in each layer's compiled code, and the module names in its source. The
+     exceptions are a facade (`@boundary_facades`), callable from its adapter only in the
+     same BEAM (ADR 0006), and Control's shared backend generator namespace.
   2. Nothing outside rela's description knows an entity: no source of the Bus, Facts,
      Control or a client (the TUI, the agents' command line) names one. Entities live in
      `products/software_factory/model/targets/rela/schema.yaml` only.
@@ -69,6 +69,9 @@ defmodule AtlasBus.BoundaryTest do
   # Names of the entities rela describes today. Extend it when rela describes more.
   @entities ~r/\b(scenes?|use[ _-]?cases?|issues?|pull[ _-]?requests?|pr[ _-]?(reviews?|tests?)|persons?|people)\b/i
 
+  # Control's backend generator is shared by clients, not a running layer dependency.
+  @backend_namespace ~r/\bAtlasControl\.Backend\b(?:\.[A-Z][A-Za-z0-9_]*)*/
+
   # GitHub's own words in Runtime's coordinator handoff protocol, not rela's entities: the
   # fixed handoff kind `pull_request` declares a GitHub pull request URL for a worker's branch,
   # and a GitHub issues URL is refused as one (platform/atlas_runtime/host/README.md, "Explicit completion
@@ -94,9 +97,12 @@ defmodule AtlasBus.BoundaryTest do
   def foreign_names(source, own) do
     allowed = [own, "AtlasBus"]
 
+    code =
+      Regex.replace(@backend_namespace, code_only(source), "")
+
     for {_app, namespace} <- @layers,
         namespace not in allowed,
-        Regex.match?(~r/\b#{namespace}\b/, code_only(source)),
+        Regex.match?(~r/\b#{namespace}\b/, code),
         do: namespace
   end
 
@@ -284,6 +290,9 @@ defmodule AtlasBus.BoundaryTest do
              ]
 
       assert foreign_names("AtlasBus.send(envelope, content)", "AtlasFacts") == []
+      assert foreign_names("AtlasControl.Backend.Targets.Client", "AtlasTui") == []
+      assert foreign_names("AtlasControl.Session", "AtlasTui") == ["AtlasControl"]
+      assert foreign_names("AtlasControl.BackendWorker", "AtlasTui") == ["AtlasControl"]
       assert foreign_names("# Generated from AtlasControl.Spec", "AtlasTui") == []
     end
 

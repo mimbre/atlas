@@ -2,10 +2,12 @@ defmodule Mix.Tasks.Atlas.GenTest do
   # Sets the application's config, so not async.
   use ExUnit.Case
 
+  alias AtlasControl.Backend.Example
+
   @moduletag :tmp_dir
 
   setup %{tmp_dir: dir} do
-    Application.put_env(:atlas_bff, :contract, AtlasBFF.Example)
+    Application.put_env(:atlas_bff, :contract, Example)
     Application.put_env(:atlas_bff, :targets, json: dir)
     Mix.shell(Mix.Shell.Process)
 
@@ -73,7 +75,7 @@ defmodule Mix.Tasks.Atlas.GenTest do
     gen()
     document = dir |> Path.join("fixtures.json") |> File.read!() |> JSON.decode!()
     fixtures = document["fixtures"]
-    schema = AtlasBFF.Example.__schema__()
+    schema = Example.__schema__()
     assert fixtures["version"] == schema.version
 
     assert Enum.map(fixtures["blocks"], & &1["name"]) ==
@@ -109,6 +111,8 @@ defmodule Mix.Tasks.Atlas.GenTest do
     end
 
     assert File.exists?(Path.join(swift, "Sources/NeutralKit/Blocks.swift"))
+    pages = File.read!(Path.join(swift, "Sources/NeutralKit/Pages.swift"))
+    assert pages =~ "/// The rules of a page's path (as `AtlasBFF.Paths` has them):"
     gen()
     assert_received {:mix_shell, :info, ["generated files are up to date"]}
 
@@ -133,9 +137,15 @@ defmodule Mix.Tasks.Atlas.GenTest do
   end
 
   test "the targets read only a contract's data, not the schema's internals" do
-    for path <- Path.wildcard("lib/**/*.ex") -- ["lib/atlas_bff/schema.ex"] do
+    schema_call = ~r/\bSchema\./
+    assert "Schema.example()" =~ schema_call
+    assert "AtlasControl.Backend.Schema.example()" =~ schema_call
+
+    for path <- Path.wildcard("lib/**/*.ex") -- ["lib/schema.ex"] do
       code = path |> File.read!() |> String.replace(~r/@(module)?doc\s+"""(?s:.*?)"""/, "")
-      refute code =~ "AtlasBFF.Schema.", "#{path} calls into AtlasBFF.Schema"
+
+      refute code =~ schema_call,
+             "#{path} calls into AtlasControl.Backend.Schema"
     end
   end
 end

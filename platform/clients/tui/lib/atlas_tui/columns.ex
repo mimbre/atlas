@@ -25,6 +25,7 @@ defmodule AtlasTui.Columns do
   page that is open. Pure.
   """
 
+  alias AtlasControl.Backend.Markup
   alias AtlasTui.{Blocks, Console, ConsoleView, Interactions, Model, PageCache, Selection}
   alias AtlasTui.Blocks.Part
 
@@ -173,7 +174,7 @@ defmodule AtlasTui.Columns do
 
   def details_ids(model) do
     model.ids
-    |> AtlasBFF.Markup.tree(model.markup)
+    |> Markup.tree(model.markup)
     |> Enum.flat_map(fn
       {:markup, %{"value" => %Part{role: role}}, children} when role in @details_roles ->
         Enum.flat_map(children, &ids_in/1)

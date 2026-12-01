@@ -1,4 +1,4 @@
-defmodule AtlasBFF.Targets.Protocol do
+defmodule AtlasControl.Backend.Targets.Protocol do
   @moduledoc """
   Compile-time payload and path target consuming only `__schema__/0`.
 
@@ -8,10 +8,13 @@ defmodule AtlasBFF.Targets.Protocol do
   selectors to `request/3` and `classify/3`. Sockets, deadlines, adapters and
   permissions remain the caller's responsibility.
   """
+
+  alias AtlasControl.Backend.{Paths, Wire}
+
   defmacro __using__(opts) do
     schema = Macro.expand(opts[:contract], __CALLER__).__schema__()
 
-    AtlasBFF.Wire.validate!(schema)
+    Wire.validate!(schema)
 
     message =
       if Map.get(schema, :protocol, []) == [] do
@@ -28,41 +31,85 @@ defmodule AtlasBFF.Targets.Protocol do
       def version, do: unquote(schema.version)
       def pages, do: @protocol_pages
       def endpoints, do: @protocol_endpoints
-      def path(name, params \\ %{}), do: AtlasBFF.Paths.build(@protocol_pages, name, params)
-      def match(path), do: AtlasBFF.Paths.match(@protocol_pages, path)
+
+      def path(name, params \\ %{}),
+        do: unquote(Paths).build(@protocol_pages, name, params)
+
+      def match(path), do: unquote(Paths).match(@protocol_pages, path)
 
       def wires, do: @protocol_wires
 
       def request(name, props \\ %{}, channel \\ unquote(opts[:channel])) do
-        wire = AtlasBFF.Wire.descriptor!(@protocol_wires, name, channel)
-        AtlasBFF.Wire.encode!(wire, props, @protocol_models)
+        wire = unquote(Wire).descriptor!(@protocol_wires, name, channel)
+        unquote(Wire).encode!(wire, props, @protocol_models)
       end
 
       def classify(name, message, channel \\ unquote(opts[:channel])),
-        do: AtlasBFF.Wire.classify(@protocol_wires, name, channel, message, @protocol_models)
+        do:
+          unquote(Wire).classify(
+            @protocol_wires,
+            name,
+            channel,
+            message,
+            @protocol_models
+          )
 
       def models, do: @protocol_models
 
       def model(name, props),
-        do: AtlasBFF.Targets.Protocol.payload!(@protocol_models, name, props)
+        do: unquote(__MODULE__).payload!(@protocol_models, name, props)
 
       def options(model, argv),
-        do: AtlasBFF.Targets.Protocol.options(@protocol_models, model, argv)
+        do: unquote(__MODULE__).options(@protocol_models, model, argv)
 
       def decode_request(message, channel \\ unquote(opts[:channel])),
-        do: AtlasBFF.Wire.decode_request(@protocol_wires, channel, message, @protocol_models)
+        do:
+          unquote(Wire).decode_request(
+            @protocol_wires,
+            channel,
+            message,
+            @protocol_models
+          )
 
       def decode_event(message, channel \\ unquote(opts[:channel])),
-        do: AtlasBFF.Wire.decode_event(@protocol_wires, channel, message, @protocol_models)
+        do:
+          unquote(Wire).decode_event(
+            @protocol_wires,
+            channel,
+            message,
+            @protocol_models
+          )
 
       def decode_reply(name, message, channel \\ unquote(opts[:channel])),
-        do: AtlasBFF.Wire.decode_reply(@protocol_wires, name, channel, message, @protocol_models)
+        do:
+          unquote(Wire).decode_reply(
+            @protocol_wires,
+            name,
+            channel,
+            message,
+            @protocol_models
+          )
 
       def reply(name, variant, props, channel \\ unquote(opts[:channel])),
-        do: AtlasBFF.Wire.reply!(@protocol_wires, name, variant, props, channel, @protocol_models)
+        do:
+          unquote(Wire).reply!(
+            @protocol_wires,
+            name,
+            variant,
+            props,
+            channel,
+            @protocol_models
+          )
 
       def event(name, props, channel \\ unquote(opts[:channel])),
-        do: AtlasBFF.Wire.event!(@protocol_wires, name, props, channel, @protocol_models)
+        do:
+          unquote(Wire).event!(
+            @protocol_wires,
+            name,
+            props,
+            channel,
+            @protocol_models
+          )
 
       def commands(channel \\ unquote(opts[:channel])),
         do:
@@ -70,7 +117,7 @@ defmodule AtlasBFF.Targets.Protocol do
           |> Enum.map(&%{name: &1.name, words: &1.cli})
 
       def cli(words, props, channel \\ unquote(opts[:channel])),
-        do: AtlasBFF.Wire.cli(@protocol_wires, channel, words, props, @protocol_models)
+        do: unquote(Wire).cli(@protocol_wires, channel, words, props, @protocol_models)
 
       def encode_request(name, props, channel \\ unquote(opts[:channel])),
         do: request(name, props, channel) |> JSON.encode!()
@@ -103,17 +150,23 @@ defmodule AtlasBFF.Targets.Protocol do
       end
 
       def endpoint_path(call, name, params \\ %{}) do
-        endpoint = AtlasBFF.Targets.Protocol.endpoint!(@protocol_endpoints, call, name)
-        if endpoint.path, do: AtlasBFF.Paths.build([endpoint], name, params)
+        endpoint =
+          unquote(__MODULE__).endpoint!(@protocol_endpoints, call, name)
+
+        if endpoint.path, do: unquote(Paths).build([endpoint], name, params)
       end
 
       def payload(call, name, props \\ %{}) do
-        endpoint = AtlasBFF.Targets.Protocol.endpoint!(@protocol_endpoints, call, name)
-        AtlasBFF.Targets.Protocol.payload!(@protocol_models, endpoint.takes, props)
+        endpoint =
+          unquote(__MODULE__).endpoint!(@protocol_endpoints, call, name)
+
+        unquote(__MODULE__).payload!(@protocol_models, endpoint.takes, props)
       end
 
       def message(call, name, props \\ %{}) do
-        endpoint = AtlasBFF.Targets.Protocol.endpoint!(@protocol_endpoints, call, name)
+        endpoint =
+          unquote(__MODULE__).endpoint!(@protocol_endpoints, call, name)
+
         if endpoint.path, do: raise(ArgumentError, "path endpoint requires a transport envelope")
 
         unquote(message)

@@ -1,4 +1,4 @@
-defmodule AtlasBFF.ProtocolTest do
+defmodule AtlasControl.Backend.ProtocolTest do
   use ExUnit.Case, async: true
 
   # A plain-data contract proves the target has no dependency on the DSL or its catalogue.
@@ -39,7 +39,7 @@ defmodule AtlasBFF.ProtocolTest do
   end
 
   defmodule Protocol do
-    use AtlasBFF.Targets.Protocol, contract: Contract
+    use AtlasControl.Backend.Targets.Protocol, contract: Contract
   end
 
   test "CLI option parsing is generated from primitive model fields" do

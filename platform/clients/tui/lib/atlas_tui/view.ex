@@ -4,6 +4,8 @@ defmodule AtlasTui.View do
   the screen. Each line is a list of `{style, text}` segments; `to_ansi/1` adds colour.
   """
 
+  alias AtlasControl.Backend.Markup
+
   alias AtlasTui.Blocks.{
     Actions,
     Answers,
@@ -266,7 +268,7 @@ defmodule AtlasTui.View do
     by_id = Map.new(with_offsets(model), fn {id, block, at} -> {id, {block, at}} end)
 
     model.ids
-    |> AtlasBFF.Markup.tree(model.markup)
+    |> Markup.tree(model.markup)
     |> blocks_in(by_id)
   end
 

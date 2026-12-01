@@ -127,10 +127,10 @@ For every block, markup and model it includes required-only and all-present spec
 each optional field present alone and absent alone, and per-field representative values
 against the all-present specimen: short/normal/long intent-bearing strings, empty/one/
 three-member lists and maps, both booleans and zero/one integers. The JSON also records
-each entry's optional field names. `AtlasBFF.Targets.Fixtures.Variants.combinations(entry)`
+each entry's optional field names. `AtlasControl.Backend.Targets.Fixtures.Variants.combinations(entry)`
 lazily enumerates all $2^n$ local presence masks; `combine(entry, present, overrides)`
 constructs one mask and can select generated value cases for several fields at once.
-For nested interactions, `AtlasBFF.Targets.Fixtures.Combinations.stream(schema, kind, name)`
+For nested interactions, `AtlasControl.Backend.Targets.Fixtures.Combinations.stream(schema, kind, name)`
 lazily combines optional fields and finite value choices recursively, including each
 member of a 0/1/3-element list or map independently. In the contract project, for example,
 `mix atlas.fixtures --kind block --name item --offset 0 --limit 20` emits JSON lines; kinds

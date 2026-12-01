@@ -1,7 +1,7 @@
 defmodule AtlasRuntimeBackend.Generator.Paths do
   @moduledoc """
   The rules of a resource's path, as functions: part of the format, so of the generator.
-  Copied from Control's generator (`AtlasBFF.Paths`); a client in another language
+  Copied from Control's generator (`AtlasControl.Backend.Paths`); a client in another language
   implements the same rules.
 
   A path is segments separated by `/`: a literal (`v1`, `books`, `_kinds`) or a parameter

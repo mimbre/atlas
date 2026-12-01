@@ -1,7 +1,7 @@
-defmodule AtlasBFF.Names do
+defmodule AtlasControl.Backend.Names do
   @moduledoc """
   The names of a view model's parts, in one place: renaming one is changing it here
-  (plus the `defmarkup` macro in `AtlasBFF.Schema` and the module `AtlasBFF.Markup`).
+  (plus the `defmarkup` macro in `AtlasControl.Backend.Schema` and the module `AtlasControl.Backend.Markup`).
   """
 
   @doc "What Control sends a client: content and markup (d-0020)."

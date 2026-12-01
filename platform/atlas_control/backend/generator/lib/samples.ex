@@ -1,4 +1,4 @@
-defmodule AtlasBFF.Samples do
+defmodule AtlasControl.Backend.Samples do
   @moduledoc """
   Deterministic structural samples of contract fields. The schema gives types, not
   domain semantics; these values are for exercising decoders, not business examples.
