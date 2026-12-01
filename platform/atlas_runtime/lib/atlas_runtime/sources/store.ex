@@ -216,7 +216,7 @@ defmodule AtlasRuntime.Sources.Store do
       if count > size do
         {:halt, {:error, :too_long}}
       else
-        case IO.binwrite(io, chunk) do
+        case :file.write(io, chunk) do
           :ok -> {:cont, {:crypto.hash_update(hash, chunk), count}}
           {:error, reason} -> {:halt, {:error, {:io, reason}}}
         end

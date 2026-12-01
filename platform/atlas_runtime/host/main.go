@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -66,7 +67,7 @@ func absent(err error) bool {
 
 func environment(dir string) []string {
 	result := []string{}
-	for _, item := range os.Environ() {
+	for _, item := range outsideRelease(os.Environ()) {
 		if !strings.HasPrefix(item, "ATLAS_") && !strings.HasPrefix(item, "MIX_ENV=") &&
 			!strings.HasPrefix(item, "MIX_BUILD_PATH=") && !strings.HasPrefix(item, "ELIXIR_ERL_OPTIONS=") {
 			result = append(result, item)
@@ -75,19 +76,68 @@ func environment(dir string) []string {
 	return append(result, "MIX_ENV=test", "MIX_BUILD_PATH="+filepath.Join(dir, "build"), "ELIXIR_ERL_OPTIONS=+S 2:2")
 }
 
-// serviceCommands builds the Runtime service and runs platform/atlas_runtime/host/service.exs for the home
-// dir, with executable as the native host. Both run in the products/software_factory umbrella, the project whose
-// deps hold the model the service is wired to with server.json (products/software_factory/mix.exs, D-0083): atlas_runtime's own project has the model neither compiled nor on its code
-// path, and no platform app depends on it. The build first fetches the umbrella's Hex dependencies
-// as products/software_factory/mix.lock pins them (Plug and Bandit, for the backend); when they are
-// all present it changes nothing. The service itself runs without Mix, on the build's ebin paths with
-// the configuration host/boot.exs loads: `mix run` starts Mix's PubSub, a loopback TCP listener, and an
-// agent machine runs no network listener. elixir expands the ebin wildcard itself.
+// outsideRelease is env without what a compiled release (#837) put there for its own VM: its
+// variables (RELEASE_*, ROOTDIR, BINDIR, EMU, PROGNAME) and the PATH entries inside it. A CLI
+// that a Runtime started (an update) passes it on, and the release it then starts, or a
+// toolchain a child runs, would boot with the old release's boot script and configuration.
+func outsideRelease(env []string) []string {
+	roots := []string{}
+	for _, item := range env {
+		if name, value, _ := strings.Cut(item, "="); (name == "RELEASE_ROOT" || name == "ROOTDIR") && value != "" {
+			roots = append(roots, value)
+		}
+	}
+	result := []string{}
+	for _, item := range env {
+		name, value, _ := strings.Cut(item, "=")
+		switch {
+		case strings.HasPrefix(name, "RELEASE_") || slices.Contains([]string{"ROOTDIR", "BINDIR", "EMU", "PROGNAME"}, name):
+		case name == "PATH" && len(roots) > 0:
+			entries := slices.DeleteFunc(strings.Split(value, ":"), func(entry string) bool {
+				return slices.ContainsFunc(roots, func(root string) bool { return entry == root || strings.HasPrefix(entry, root+"/") })
+			})
+			result = append(result, "PATH="+strings.Join(entries, ":"))
+		default:
+			result = append(result, item)
+		}
+	}
+	return result
+}
+
+// serviceRelease is the Runtime service's compiled OTP release in a Runtime release, with its own
+// ERTS (products/software_factory/mix.exs, host/release.sh, #837).
+const serviceRelease = "service/bin/atlas_runtime_service"
+
+// serviceEval is what the compiled release evaluates: host/service.exs for the home dir, as the
+// checkout's elixir runs it. Both paths are in the VM's command line, as they are in the checkout's,
+// so the credential migration knows the VM for a Runtime's (host/credentials.go, runtimeProcesses).
+func serviceEval(script, dir string) string {
+	return fmt.Sprintf("System.argv([%q]); Code.eval_file(%q)", dir, script)
+}
+
+// serviceCommands runs platform/atlas_runtime/host/service.exs for the home dir, with executable as the
+// native host. In a release (atlasRoot, IS-Atlas-26) it runs on the release's compiled service
+// (serviceRelease): nothing is built, and no Mix, Elixir or Erlang of the machine is used; the release's
+// build goes to the Runtime as ATLAS_RUNTIME_BUILD, its runtime_build. build is then nil.
 //
-// The tree is the checkout the CLI was built with, or the release it is part of (atlasRoot,
-// IS-Atlas-26); a release's build goes to the Runtime as ATLAS_RUNTIME_BUILD, its runtime_build.
+// From a checkout the CLI was built with, it builds the service first and runs it in the
+// products/software_factory umbrella, the project whose deps hold the model the service is wired to with
+// server.json (products/software_factory/mix.exs, D-0083): atlas_runtime's own project has the model
+// neither compiled nor on its code path, and no platform app depends on it. The build first fetches the
+// umbrella's Hex dependencies as products/software_factory/mix.lock pins them (Plug and Bandit, for the
+// backend); when they are all present it changes nothing. The service itself runs without Mix, on the
+// build's ebin paths with the configuration host/boot.exs loads: `mix run` starts Mix's PubSub, a
+// loopback TCP listener, and an agent machine runs no network listener. elixir expands the ebin wildcard
+// itself.
 func serviceCommands(dir, executable string) (build, run *exec.Cmd) {
 	repoRoot, release := atlasRoot()
+	script := filepath.Join(repoRoot, "platform/atlas_runtime/host/service.exs")
+	if release != "" {
+		run = exec.Command(filepath.Join(repoRoot, serviceRelease), "eval", serviceEval(script, dir))
+		run.Dir = repoRoot
+		run.Env = append(environment(dir), "ATLAS_RUNTIME_EXECUTABLE="+executable, "ATLAS_RUNTIME_BUILD="+release)
+		return nil, run
+	}
 	project := filepath.Join(repoRoot, "products/software_factory")
 	build = exec.Command("mix", "do", "deps.get", "+", "compile", "--warnings-as-errors")
 	build.Dir = project
@@ -95,13 +145,9 @@ func serviceCommands(dir, executable string) (build, run *exec.Cmd) {
 	output := filepath.Join(dir, "build")
 	run = exec.Command("elixir",
 		"-pz", filepath.Join(output, "lib", "*", "ebin"), "-pa", filepath.Join(output, "consolidated"),
-		"-r", filepath.Join(repoRoot, "platform/atlas_runtime/host/boot.exs"),
-		filepath.Join(repoRoot, "platform/atlas_runtime/host/service.exs"), dir)
+		"-r", filepath.Join(repoRoot, "platform/atlas_runtime/host/boot.exs"), script, dir)
 	run.Dir = project
 	run.Env = append(environment(dir), "ATLAS_RUNTIME_EXECUTABLE="+executable)
-	if release != "" {
-		run.Env = append(run.Env, "ATLAS_RUNTIME_BUILD="+release)
-	}
 	return build, run
 }
 

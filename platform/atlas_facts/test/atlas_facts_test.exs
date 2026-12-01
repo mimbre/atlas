@@ -3,6 +3,84 @@ defmodule AtlasFactsTest do
 
   alias AtlasBus.Envelope
   alias AtlasFacts.FakeRela
+  alias AtlasFacts.TestModel
+  alias AtlasFacts.Workshop.Description
+  alias AtlasFacts.Workshops.Asked
+
+  defmodule ReplayIdentity do
+    use TestModel,
+      description:
+        Description.with(%{
+          "entities" => %{
+            "widget" => %{
+              "create" => %{"replay_identity" => "proposal_id"},
+              "properties" => %{"proposal_id" => %{"type" => "string"}}
+            }
+          }
+        })
+
+    def __rela__(:description) do
+      %{
+        extension: %{
+          "entities" => %{"widget" => %{"create" => %{"replay_identity" => "proposal_id"}}}
+        }
+      }
+    end
+  end
+
+  defmodule ConditionalTagged do
+    use TestModel,
+      description:
+        Description.with(%{
+          "entities" => %{
+            "widget" => %{
+              "create" => %{"replay_identity" => "proposal_id"},
+              "properties" => %{"proposal_id" => %{"type" => "string"}}
+            },
+            "tag" => %{"plural" => "tags", "properties" => %{"title" => %{"type" => "string"}}}
+          },
+          "relations" => %{
+            "tagged" => %{
+              "from" => ["widget"],
+              "to" => ["tag"],
+              "max_outgoing" => 1,
+              "component" => %{"key" => "T-{key}", "values" => %{"title" => "{key}"}}
+            }
+          }
+        })
+
+    def __rela__(:description) do
+      %{
+        extension: %{
+          "entities" => %{"widget" => %{"create" => %{"replay_identity" => "proposal_id"}}}
+        }
+      }
+    end
+  end
+
+  defmodule UniquePreflight do
+    @behaviour AtlasFacts.Rela
+    defdelegate description(pid), to: AtlasFacts.FakeRela
+    defdelegate list(pid, plural), to: AtlasFacts.FakeRela
+    defdelegate get(pid, plural, key), to: AtlasFacts.FakeRela
+    defdelegate incoming(pid, plural, key, relation), to: AtlasFacts.FakeRela
+    defdelegate create(pid, plural, key, values, links), to: AtlasFacts.FakeRela
+    defdelegate change(pid, plural, key, values, version, links), to: AtlasFacts.FakeRela
+    defdelegate delete(pid, plural, key, version), to: AtlasFacts.FakeRela
+
+    def check_create(pid, plural, key, values, links) do
+      identity = values["proposal_id"]
+
+      if is_binary(identity) and
+           Enum.any?(AtlasFacts.FakeRela.facts(pid), fn {_, {props, _}} ->
+             props["proposal_id"] == identity
+           end) do
+        {:ok, ["proposal_id must be unique"]}
+      else
+        AtlasFacts.FakeRela.check_create(pid, plural, key, values, links)
+      end
+    end
+  end
 
   @moduletag :tmp_dir
 
@@ -55,6 +133,113 @@ defmodule AtlasFactsTest do
 
     assert {"stored", _, 2} = fact("create", "W-2", %{"title" => "Two"})
     assert %{"W-1" => {%{"title" => "One", "shade" => "dark"}, _}} = FakeRela.facts(rela)
+  end
+
+  test "identity-protected creates distinguish recorded replay, ambiguous equality and collision",
+       %{
+         rela: rela,
+         dir: dir
+       } do
+    restart(rela, dir, ReplayIdentity)
+    request = Envelope.new("fact", "widget")
+    content = %{"op" => "create", "key" => "W-1", "values" => %{"title" => "Legacy"}}
+
+    assert {"stored", _, _} = stored = send_and_wait(request, content)
+    assert send_and_wait(request, content) == stored
+    restart(rela, dir, ReplayIdentity)
+    assert send_and_wait(request, content) == stored
+
+    assert {"refused", %{"code" => "identity_unproven"}, nil} =
+             send_and_wait(Envelope.new("fact", "widget"), content)
+
+    assert {"refused", %{"code" => "identity_unproven"}, nil} =
+             send_and_wait(
+               Envelope.new("fact", "widget"),
+               put_in(content, ["values", "title"], "Other")
+             )
+
+    assert {%{"title" => "Legacy"}, _} = FakeRela.facts(rela)["W-1"]
+  end
+
+  test "a create committed before its ledger answer needs a matching identity to replay", %{
+    rela: rela,
+    dir: dir
+  } do
+    FakeRela.serve(rela, ReplayIdentity)
+    assert {:ok, []} = FakeRela.create(rela, "widgets", "W-1", %{"title" => "Legacy"}, %{})
+
+    assert {:ok, []} =
+             FakeRela.create(
+               rela,
+               "widgets",
+               "W-2",
+               %{"title" => "New", "proposal_id" => "P-1"},
+               %{}
+             )
+
+    restart(rela, dir, ReplayIdentity)
+
+    assert {"refused", %{"code" => "identity_unproven"}, nil} =
+             fact("create", "W-1", %{"title" => "Legacy"})
+
+    assert {"stored", _, _} = fact("create", "W-2", %{"title" => "New", "proposal_id" => "P-1"})
+
+    assert {"refused", %{"code" => "exists"}, nil} =
+             fact("create", "W-2", %{"title" => "New", "proposal_id" => "P-2"})
+  end
+
+  test "a committed create replay recognizes its identity after its values and parent change", %{
+    rela: rela,
+    dir: dir
+  } do
+    FakeRela.serve(rela, ReplayIdentity)
+    assert {:ok, []} = FakeRela.create(rela, "makers", "M-1", %{"title" => "One"}, %{})
+    assert {:ok, []} = FakeRela.create(rela, "makers", "M-2", %{"title" => "Two"}, %{})
+
+    assert {:ok, []} =
+             FakeRela.create(
+               rela,
+               "widgets",
+               "W-1",
+               %{"title" => "Original", "proposal_id" => "P-1"},
+               %{"made_by" => {"maker", ["M-1"]}}
+             )
+
+    assert {:ok, []} =
+             FakeRela.change(rela, "widgets", "W-1", %{"title" => "Edited"}, nil, %{
+               "made_by" => {"maker", ["M-2"]}
+             })
+
+    stop_supervised!(AtlasFacts.Server)
+
+    start_supervised!(
+      {AtlasFacts.Server, rela: {UniquePreflight, rela}, data_dir: dir, model: ReplayIdentity}
+    )
+
+    original = %{
+      "op" => "create",
+      "key" => "W-1",
+      "values" => %{"title" => "Original", "proposal_id" => "P-1"},
+      "links" => %{"made_by" => ["M-1"]}
+    }
+
+    assert {:ok, [_]} =
+             UniquePreflight.check_create(rela, "widgets", "W-1", original["values"], %{})
+
+    assert {"stored", _, _} = send_and_wait(Envelope.new("fact", "widget"), original)
+
+    assert {"refused", %{"code" => "exists"}, nil} =
+             send_and_wait(
+               Envelope.new("fact", "widget"),
+               put_in(original, ["values", "proposal_id"], "P-2")
+             )
+
+    assert {"refused", %{"reasons" => ["proposal_id must be unique"]}, nil} =
+             send_and_wait(Envelope.new("fact", "widget"), Map.put(original, "key", "W-2"))
+
+    assert {:ok, fact} = FakeRela.get(rela, "widgets", "W-1")
+    assert fact.properties["title"] == "Edited"
+    assert fact.links["made_by"] == ["M-2"]
   end
 
   test "model-derived complete offer history is stored with the edit and refuses rewriting", %{
@@ -199,6 +384,61 @@ defmodule AtlasFactsTest do
              fact("change", "W-1", %{"title" => "Three"}, version: version)
 
     assert {%{"title" => "Two"}, _} = FakeRela.facts(rela)["W-1"]
+  end
+
+  test "strict changes replay only the same request and refuse an identical independent write", %{
+    rela: rela
+  } do
+    assert {"stored", _, _} = fact("create", "W-1", %{"title" => "One"})
+    %{"fact" => %{"version" => version}} = read("widget", %{"key" => "W-1"})
+    request = Envelope.new("fact", "widget")
+
+    content = %{
+      "op" => "change",
+      "key" => "W-1",
+      "values" => %{"title" => "One\nSuggested: A"},
+      "version" => version,
+      "strict_version" => true
+    }
+
+    assert {"stored", _, _} = first = send_and_wait(request, content)
+    after_first = FakeRela.facts(rela)["W-1"]
+    assert send_and_wait(request, content) == first
+    assert FakeRela.facts(rela)["W-1"] == after_first
+
+    assert {"refused", %{"reasons" => ["W-1 changed meanwhile; open it again"]}, nil} =
+             send_and_wait(Envelope.new("fact", "widget"), content)
+
+    assert FakeRela.facts(rela)["W-1"] == after_first
+  end
+
+  test "a strict change requires a version and refuses even an unrelated intervening write", %{
+    rela: rela
+  } do
+    assert {"stored", _, _} =
+             fact("create", "W-1", %{"title" => "One", "shade" => "light"})
+
+    %{"fact" => %{"version" => version}} = read("widget", %{"key" => "W-1"})
+
+    content = %{
+      "op" => "change",
+      "key" => "W-1",
+      "values" => %{"title" => "One\nSuggested: A"},
+      "was" => %{"title" => "One"},
+      "version" => version,
+      "strict_version" => true
+    }
+
+    assert {"refused", %{"reasons" => [_ | _]}, nil} =
+             send_and_wait(Envelope.new("fact", "widget"), Map.delete(content, "version"))
+
+    assert {"stored", _, _} = fact("change", "W-1", %{"shade" => "dark"})
+    before = FakeRela.facts(rela)["W-1"]
+
+    assert {"refused", %{"reasons" => ["W-1 changed meanwhile; open it again"]}, nil} =
+             send_and_wait(Envelope.new("fact", "widget"), content)
+
+    assert FakeRela.facts(rela)["W-1"] == before
   end
 
   # IS-Atlas-84: rela lists no versions, so a fact Facts loaded at start had none, and an
@@ -385,10 +625,10 @@ defmodule AtlasFactsTest do
     rela: rela,
     dir: dir
   } do
-    restart(rela, dir, AtlasFacts.Workshops.Asked)
+    restart(rela, dir, Asked)
 
     %{"description" => description} = read("_description")
-    assert description == AtlasFacts.Workshops.Asked.rela_schema()
+    assert description == Asked.rela_schema()
     refute Map.has_key?(description["entities"]["widget"], "create")
     assert description["entities"]["widget"]["plural"] == "widgets"
     refute Map.has_key?(description, "_about")
@@ -483,6 +723,55 @@ defmodule AtlasFactsTest do
 
     assert {"stored", _, _} = fact("delete", "W-1")
     assert FakeRela.facts(rela) == %{}
+  end
+
+  test "conditional deletion checks stable identity and original parent before deleting components",
+       %{
+         rela: rela,
+         dir: dir
+       } do
+    assert {:ok, []} = FakeRela.create(rela, "makers", "M-1", %{"title" => "One"}, %{})
+    assert {:ok, []} = FakeRela.create(rela, "makers", "M-2", %{"title" => "Two"}, %{})
+    restart(rela, dir, ConditionalTagged)
+
+    assert {"stored", _, _} =
+             fact("create", "W-1", %{"title" => "Original", "proposal_id" => "P-1"},
+               links: %{"made_by" => ["M-1"]}
+             )
+
+    condition = %{"values" => %{"proposal_id" => "P-1"}, "links" => %{"made_by" => ["M-1"]}}
+    delete = %{"op" => "delete", "key" => "W-1", "delete_if" => condition}
+
+    assert {"stored", _, _} =
+             send_and_wait(
+               Envelope.new("fact", "widget"),
+               put_in(delete, ["delete_if", "values", "proposal_id"], "P-2")
+             )
+
+    assert {"stored", _, _} =
+             send_and_wait(
+               Envelope.new("fact", "widget"),
+               put_in(delete, ["delete_if", "links", "made_by"], ["M-2"])
+             )
+
+    assert Map.has_key?(FakeRela.facts(rela), "W-1")
+    assert Map.has_key?(FakeRela.facts(rela), "T-W-1")
+
+    assert {:ok, []} =
+             FakeRela.change(rela, "widgets", "W-1", %{}, nil, %{"made_by" => {"maker", ["M-2"]}})
+
+    assert {"stored", _, _} = send_and_wait(Envelope.new("fact", "widget"), delete)
+    assert Map.has_key?(FakeRela.facts(rela), "W-1")
+    assert Map.has_key?(FakeRela.facts(rela), "T-W-1")
+
+    assert {:ok, []} =
+             FakeRela.change(rela, "widgets", "W-1", %{}, nil, %{"made_by" => {"maker", ["M-1"]}})
+
+    assert {:ok, []} = FakeRela.change(rela, "widgets", "W-1", %{"title" => "Edited"}, nil, %{})
+    assert {"stored", _, _} = send_and_wait(Envelope.new("fact", "widget"), delete)
+    refute Map.has_key?(FakeRela.facts(rela), "W-1")
+    refute Map.has_key?(FakeRela.facts(rela), "T-W-1")
+    assert {"stored", _, _} = send_and_wait(Envelope.new("fact", "widget"), delete)
   end
 
   test "a kind rela does not describe says so; never 'not reachable'", _ do

@@ -57,6 +57,9 @@ defmodule AtlasFacts.Cache do
 
   def loaded?({__MODULE__, c}), do: :ets.member(c.table, :relations)
 
+  @doc "Read the current fact directly from rela, bypassing the published copy."
+  def fresh({__MODULE__, c}, plural, key), do: Rela.get(c.backend, plural, key)
+
   # Facts' process only: what it put since it last published (`{plural, key} => fact or
   # :gone`), whether readers are told the copy is changing, what it published last.
   defp staged_key(c), do: {__MODULE__, c.table, :staged}

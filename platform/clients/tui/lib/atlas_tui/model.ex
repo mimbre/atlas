@@ -668,7 +668,7 @@ defmodule AtlasTui.Model do
 
   # Editing a step retains its draft until the declared save or cancel action.
   defp edit_step(model, step) do
-    values = Map.new(step.inputs || [], &{&1.name, &1.value || ""})
+    values = Map.new(step.inputs, &{&1.name, &1.value || ""})
     values = Map.merge(values, model.steps.values[step.n] || %{})
     model = %{model | values: values, focus: 0, cursor: nil}
     {advance_mode(put_in(model.steps.editing, step.n)), []}

@@ -35,6 +35,34 @@ defmodule AtlasRuntimeBackend.Generator.Targets.OpenapiTest do
              ~w(book book_changed books branch busy counts deposit found lent refused restart shelf tick)
   end
 
+  defmodule RecursiveBoundary do
+    def __schema__ do
+      boundary = AtlasRuntimeBackend.Generator.Example.Boundary.__schema__()
+
+      models =
+        Enum.map(boundary.models, fn
+          %{name: :book} = model ->
+            Map.update!(
+              model,
+              :fields,
+              &(&1 ++ [%{name: :related, type: :book, required: false}])
+            )
+
+          model ->
+            model
+        end)
+
+      %{boundary | models: models}
+    end
+  end
+
+  test "recursive model references are emitted once" do
+    schema = %{Api.__schema__() | boundary: RecursiveBoundary}
+    schemas = doc(schema)["components"]["schemas"]
+
+    assert schemas["book"]["properties"]["related"] == %{"$ref" => "#/components/schemas/book"}
+  end
+
   test "OpenAPI 3.1, no servers: the host is configuration" do
     for schema <- [Api.__schema__(), Extended.__schema__()], opts <- [@opts, []] do
       doc = doc(schema, opts)

@@ -49,6 +49,7 @@ defmodule AtlasTui.CLI do
 
   defp run(env, settings, to), do: AtlasTui.App.run(env, settings, to: to)
 
+  @spec fail(String.t()) :: no_return()
   defp fail(text) do
     IO.puts(:stderr, text)
     System.halt(1)

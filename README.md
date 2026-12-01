@@ -93,6 +93,22 @@ bin/atlas-dev e2e --env test                               # the end-to-end test
 node --test platform/ops/ci/tested-tree.test.mjs           # CI's tested-tree record (Node 18+)
 ```
 
+Git-agent pre-push can run `ruby platform/ops/dialyzer/check.rb` after `bin/generate`.
+It analyzes tracked Mix projects in the dev environment, with the platform apps
+analyzed together in the software factory umbrella. The dependency-only Credo tool is
+skipped while it has no application source. Dialyxir and its dependencies are
+locked separately under `platform/ops/dialyzer`; project dependencies must be available
+from Hex (or its offline cache). Install the Erlang/OTP and Elixir versions in
+`.tool-versions`, including Erlang's Dialyzer application, and provide writable Mix home
+and project build directories. Dialyxir keeps core PLTs in Mix home and per-project PLTs
+in the build directories; the first run takes longer. Pass tracked Mix project paths after
+`check.rb` to analyze only those projects.
+
+The per-project `.dialyzer_ignore.exs` files record only specific recursive `MapSet`
+opaque-type false positives ([upstream issue](https://github.com/elixir-lang/elixir/issues/15673)).
+Unlisted findings and unused ignore entries fail the check. This does not change Runtime's
+`bin/check` or install a Git hook.
+
 ### Shared Control fixtures
 
 For offline client presentation work, run the read-only JSON-lines Control endpoint from

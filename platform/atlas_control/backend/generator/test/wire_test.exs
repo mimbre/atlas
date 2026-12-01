@@ -8,7 +8,7 @@ defmodule AtlasControl.Backend.WireTest do
         version: "1",
         models: [],
         pages: [],
-        endpoints: [%{name: :probe, call: :probe, wire: :probe, path: nil, takes: nil}],
+        endpoints: [%{name: :probe, call: :probe, wire: :probe, path: nil, takes: :values}],
         protocol: [
           %{
             name: :probe,
@@ -53,10 +53,11 @@ defmodule AtlasControl.Backend.WireTest do
   end
 
   defmodule Protocol do
-    use AtlasControl.Backend.Targets.Protocol, contract: Contract
+    use AtlasControl.Backend.Targets.Protocol, contract: Contract, channel: :remote
   end
 
   test "plain schema alone supplies new envelopes and classification without target edits" do
+    assert Protocol.message(:probe, :probe, tag: "α") == %{"op" => "probe", "tag" => "α"}
     assert Protocol.request(:probe, [tag: "α"], :remote) == %{"op" => "probe", "tag" => "α"}
 
     assert {:reply, %{name: :done, effect: :complete, requires: [:ready]}} =

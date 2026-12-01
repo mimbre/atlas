@@ -100,6 +100,12 @@ defmodule AtlasRuntimeBackend.Generator.Targets.RestTest do
       # A header from a field of the outcome.
       assert get_resp_header(conn, "retry-after") == ["5"]
     end
+
+    test "a capability without input still enforces rights" do
+      conn = request("GET", "/v1/count", "", [], {"ann", []})
+      assert conn.status == 403
+      assert json(conn)["type"] == "not-permitted"
+    end
   end
 
   describe "strict decoding: every failure is 400 invalid, as problem+json" do

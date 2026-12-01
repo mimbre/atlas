@@ -578,7 +578,6 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
       {:stored, _answer, _position} -> :ok
       {:refused, refusal} -> {:error, refusal_text(refusal)}
       {:error, :no_answer} -> {:error, "Facts did not answer"}
-      other -> {:error, inspect(other)}
     end
   catch
     class, why -> {:error, Exception.format_banner(class, why)}

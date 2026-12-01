@@ -16,6 +16,13 @@ defmodule AtlasControl.Backend.Targets.Protocol do
 
     Wire.validate!(schema)
 
+    message =
+      if Map.get(schema, :protocol, []) == [] do
+        quote do: Map.put(payload(call, name, props), "op", Atom.to_string(endpoint.call))
+      else
+        quote do: request(endpoint.wire, payload(call, name, props))
+      end
+
     quote do
       @protocol_wires unquote(Macro.escape(Map.get(schema, :protocol, [])))
       @protocol_models unquote(Macro.escape(Map.new(schema.models, &{&1.name, &1.fields})))
@@ -162,11 +169,7 @@ defmodule AtlasControl.Backend.Targets.Protocol do
 
         if endpoint.path, do: raise(ArgumentError, "path endpoint requires a transport envelope")
 
-        if @protocol_wires == [] do
-          Map.put(payload(call, name, props), "op", Atom.to_string(endpoint.call))
-        else
-          request(endpoint.wire, payload(call, name, props))
-        end
+        unquote(message)
       end
     end
   end
@@ -203,6 +206,10 @@ defmodule AtlasControl.Backend.Targets.Protocol do
 
   @doc false
   def payload!(models, nil, props), do: model!(models, "payload", [], props)
+
+  def payload!(models, :values, props) when is_list(props),
+    do: value!(models, {:map, :string}, Map.new(props))
+
   def payload!(models, :values, props), do: value!(models, {:map, :string}, props)
   def payload!(models, name, props), do: model!(models, name, Map.fetch!(models, name), props)
 
