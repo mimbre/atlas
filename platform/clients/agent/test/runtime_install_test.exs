@@ -195,7 +195,7 @@ defmodule AtlasAgent.RuntimeInstallTest do
     refute_received {:set, _, _, _}
 
     assert {:runtime_install, made} =
-             install(options(["--new-credential"]), client(%{"new-mac" => "old"}))
+             install(options(~w(--new-credential --quiesced)), client(%{"new-mac" => "old"}))
 
     refute_received {:put, _, _, _}
     # An explicit rotation: over whatever is stored.
@@ -205,7 +205,7 @@ defmodule AtlasAgent.RuntimeInstallTest do
   end
 
   test "Control or Facts not answering the read: nothing written, and it says so" do
-    for extra <- [[], ["--new-credential"]] do
+    for extra <- [[], ~w(--new-credential --quiesced)] do
       assert {:error, "cannot read new-mac, nothing written" <> _} =
                install(options(extra), client(%{"new-mac" => :unavailable}))
     end
@@ -218,19 +218,58 @@ defmodule AtlasAgent.RuntimeInstallTest do
     for {extra, existing, answer} <- [
           {[], %{}, {:lost_on, :put}},
           {[], %{}, {:lost_on, :set}},
-          {["--new-credential"], %{"new-mac" => "old"}, :lost}
+          {~w(--new-credential --quiesced), %{"new-mac" => "old"}, :lost}
         ] do
       assert {:error, why} = install(options(extra), client(existing, answer))
       assert why =~ "was lost"
       assert why =~ "may or may not have been registered, and this one is not shown again"
-      assert why =~ "--new-credential"
+      # The recovery says to quiesce the Runtime first: a new credential revokes its own.
+      assert why =~ "--new-credential --quiesced"
+      assert why =~ "atlas-runtime service drain"
       refute why =~ ~r/[A-Za-z0-9_-]{43}/
     end
 
     # Run again without --new-credential: the machinery is there, so it is refused: never an
     # implicit rotation.
     assert {:refused, [refusal]} = install(options(), client(%{"new-mac" => ""}))
-    assert refusal =~ "--new-credential"
+    assert refusal =~ "--new-credential --quiesced"
+    assert refusal =~ "atlas-runtime service drain"
+  end
+
+  test "a new credential only for a Runtime quiesced first: refused before anything is read or written" do
+    assert {:error, why} =
+             with_as(nil, fn -> RuntimeInstall.options(@args ++ ["--new-credential"]) end)
+
+    assert why =~ "--new-credential needs --quiesced; nothing read or written"
+    assert why =~ "atlas-runtime service drain"
+    assert why =~ "until no slot is busy"
+    refute_received {:exists, _}
+    refute_received {:set, _, _, _}
+
+    assert {:error, "--quiesced goes only with --new-credential"} =
+             with_as(nil, fn -> RuntimeInstall.options(@args ++ ["--quiesced"]) end)
+
+    assert RuntimeInstall.usage() =~ "--new-credential --quiesced"
+    assert RuntimeInstall.usage() =~ "atlas-runtime service drain"
+  end
+
+  test "after a new credential it says how to restart, check and resume the Runtime" do
+    assert {:runtime_install, made} =
+             install(options(~w(--new-credential --quiesced)), client(%{"new-mac" => "old"}))
+
+    text = RuntimeInstall.text(made)
+    assert text =~ "given a new credential"
+    assert text =~ "atlas-runtime service stop"
+    assert text =~ "launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime"
+    assert text =~ "atlas get new-mac"
+    assert text =~ "runtime_incarnation"
+    assert text =~ "atlas-runtime service resume"
+    assert text =~ "one that was drained before stays so"
+
+    # A first install says nothing of a restart.
+    assert {:runtime_install, first} = install(options(), client())
+    refute RuntimeInstall.text(first) =~ "service resume"
+    assert RuntimeInstall.text(first) =~ "atlas set new-mac configuration=@policy.json"
   end
 
   test "each command has its own credential" do

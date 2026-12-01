@@ -25,11 +25,16 @@ defmodule AtlasAgent.RuntimeInstall do
 
   The credential is shown once. For a machinery that is there already the command is
   refused, unless `--new-credential` replaces its credential (the old one is turned away
-  within 10 s) and prints the command with the new one. A running Runtime keeps the
-  credential it started with until it is restarted: quiesce it first (`atlas-runtime
-  service drain` on the Mac, until `service status` shows no busy slot), then run the new
-  command there and restart it (`atlas-runtime service stop`, then `launchctl kickstart
-  gui/$(id -u)/com.mimbre.atlas-runtime`).
+  within 10 s) and prints the command with the new one. That revokes the running
+  Runtime's credential, and only its supervisor can tell whether it holds work (its slots
+  are on the Mac), so `--new-credential` is refused, before anything is read or written,
+  unless `--quiesced` says the Runtime was quiesced first (`atlas-runtime service drain`
+  when it was open, until `service status` shows no busy slot). The running Runtime keeps
+  the old credential until it is restarted: run the new command on the Mac, restart it
+  (`atlas-runtime service stop`, then `launchctl kickstart
+  gui/$(id -u)/com.mimbre.atlas-runtime`), check that Control's `runtime_incarnation` is
+  the one `service status` shows (only an admitted poll records it), and resume it when it
+  was drained for this (a drain lasts across a restart).
 
   It first reads whether the machinery exists. Control or Facts not answering stops it
   with nothing written. A plain install never replaces a stored credential: it makes the
@@ -40,7 +45,7 @@ defmodule AtlasAgent.RuntimeInstall do
   Nothing is kept on disk. When an answer is lost after a write was sent, the command says
   so: the credential it made may or may not be registered and is not shown again. Look
   with `atlas get <machine>`, and give it a new one with `--new-credential`; that is the
-  way to recover. Two `--new-credential` runs that overlap: the one whose form is older is
+  way to recover (after quiescing its Runtime, if one runs). Two `--new-credential` runs that overlap: the one whose form is older is
   refused ("changed meanwhile"); one after another, the last one wins.
   """
 
@@ -55,7 +60,24 @@ defmodule AtlasAgent.RuntimeInstall do
   atlas runtime install --machine <name> --workers <w1,w2> --for <you> --build <build>
                         --source <work source https URL> --infisical-project-id <id>
                         [--git <Code Git https URL>] [--fly-app <app> --fly-remote-port <port>]
-                        [--releases <URL>] [--new-credential]
+                        [--releases <URL>] [--new-credential --quiesced]
+
+  --new-credential turns the running Runtime's credential away within 10 s, so it goes only
+  with --quiesced, after quiescing that Runtime on the Mac: `atlas-runtime service drain`
+  when its mode is open, until `atlas-runtime service status` shows no busy slot.
+  """
+
+  @quiesce """
+  A new credential turns the running Runtime's credential away within 10 s: a lease it
+  holds then can no longer be renewed or reported. So first quiesce that Runtime. On the
+  Mac:
+
+    atlas-runtime service status   # note its mode
+    atlas-runtime service drain    # only when the mode is open; you then resume it later
+    atlas-runtime service status   # again, until no slot is busy
+
+  Then run this again with --new-credential --quiesced. Without a Runtime on that Mac yet
+  (the first install's answer was lost), there is nothing to quiesce.
   """
 
   @known ~w(machine workers for build source git infisical-project-id fly-app fly-remote-port releases)
@@ -65,8 +87,10 @@ defmodule AtlasAgent.RuntimeInstall do
   @doc "The options of `atlas runtime install ARGS`: `{:ok, options}` or `{:error, why}`."
   def options(args) do
     {renew?, args} = {"--new-credential" in args, List.delete(args, "--new-credential")}
+    {quiesced?, args} = {"--quiesced" in args, List.delete(args, "--quiesced")}
 
     with :ok <- as_supervisor(),
+         :ok <- quiesced(renew?, quiesced?),
          {:ok, flags} <- flags(args, %{}),
          [] <- Map.keys(flags) -- @known,
          {:ok, machine} <-
@@ -124,6 +148,16 @@ defmodule AtlasAgent.RuntimeInstall do
         error
     end
   end
+
+  # A new credential only for a Runtime its supervisor quiesced first: the CLI cannot see
+  # the Runtime's slots (they are on the Mac), so it asks before anything is read or written.
+  defp quiesced(true, true), do: :ok
+  defp quiesced(false, false), do: :ok
+
+  defp quiesced(true, false),
+    do: {:error, "--new-credential needs --quiesced; nothing read or written.\n\n" <> @quiesce}
+
+  defp quiesced(false, true), do: {:error, "--quiesced goes only with --new-credential"}
 
   # Only its supervisor registers a Runtime's credential, as themselves: an agent cannot.
   defp as_supervisor do
@@ -205,7 +239,8 @@ defmodule AtlasAgent.RuntimeInstall do
           {:refused,
            [
              "#{options.machine} is there already; its credential cannot be shown again. " <>
-               "Give it a new one with --new-credential"
+               "Give it a new one with --new-credential --quiesced, after quiescing its " <>
+               "Runtime:\n\n" <> @quiesce
            ]}
 
         {:error, why} ->
@@ -218,14 +253,16 @@ defmodule AtlasAgent.RuntimeInstall do
          %{
            "machinery" => key,
            "for" => options.for,
-           "command" => command(options, client.env, credential)
+           "command" => command(options, client.env, credential),
+           "renew" => options.renew
          }}
 
       {:lost, why} ->
         {:error,
          "the answer about #{options.machine} was lost (#{why}): its credential may or may " <>
            "not have been registered, and this one is not shown again. Look with `atlas get " <>
-           "#{options.machine}`; give it a new one with --new-credential"}
+           "#{options.machine}`, and give it a new one with --new-credential --quiesced, " <>
+           "after quiescing its Runtime if one runs.\n\n" <> @quiesce}
 
       other ->
         other
@@ -244,10 +281,10 @@ defmodule AtlasAgent.RuntimeInstall do
   defp made(answer, _key, _holder), do: answer
 
   @doc "What `atlas runtime install` prints."
-  def text(%{"machinery" => key, "for" => holder, "command" => command}) do
+  def text(%{"machinery" => key, "for" => holder, "command" => command} = made) do
     """
-    Machinery #{key} is made for #{holder}. Control keeps only the sha256 of its credential,
-    which is in the command below and shown only now.
+    Machinery #{key} is #{if made["renew"], do: "given a new credential", else: "made"} for #{holder}. Control keeps only the sha256
+    of its credential, which is in the command below and shown only now.
 
     On the Mac, logged in as the user that runs the Runtime, with the Mac's Infisical
     identity exported (INFISICAL_UNIVERSAL_AUTH_CLIENT_ID and _SECRET; not needed once its
@@ -255,23 +292,35 @@ defmodule AtlasAgent.RuntimeInstall do
 
      #{command}
 
-    It installs the released Runtime and Code and loads their launch agents; running it again
-    changes nothing. The credential is in the installer's environment, never in a process's
-    arguments; the command starts with a space, so a shell with HIST_IGNORE_SPACE keeps it
-    out of its history.
+    The credential is in the installer's environment, never in a process's arguments; the
+    command starts with a space, so a shell with HIST_IGNORE_SPACE keeps it out of its
+    history. #{if made["renew"], do: renewed(key), else: installed(key)}
+    """
+  end
 
-    A new credential (--new-credential) for a Mac whose Runtime runs already: the old one is
-    refused from now on, and the running Runtime keeps using it until it is restarted. Its
-    work should have been quiesced before (atlas-runtime service drain, until service status
-    shows no busy slot). On that Mac, run the command above with the build it runs (only the
-    newest command: an older one holds a revoked credential), then restart the Runtime:
+  defp installed(key) do
+    """
+    It installs the released Runtime and Code and loads their launch agents; running it
+    again changes nothing. Then give the Runtime its configuration through Control:
+
+      atlas set #{key} configuration=@policy.json
+    """
+  end
+
+  # After a new credential: the running Runtime still holds the old one, refused from now on.
+  defp renewed(key) do
+    """
+    Its old credential is refused from now on; the running Runtime keeps it until it is
+    restarted. On that Mac, run the command above with the build it runs (only the newest
+    command: an older one holds a revoked credential), then restart the Runtime:
 
       atlas-runtime service stop
       launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime
 
-    Then give the Runtime its configuration through Control:
-
-      atlas set #{key} configuration=@policy.json
+    It is admitted with the new credential once Control shows the incarnation the Runtime
+    has now: compare `atlas get #{key}` (runtime_incarnation) with `atlas-runtime service
+    status` (incarnation). A drain lasts across the restart: when you drained it for this,
+    resume it then (`atlas-runtime service resume`); one that was drained before stays so.
     """
   end
 

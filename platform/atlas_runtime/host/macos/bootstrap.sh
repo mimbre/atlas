@@ -200,7 +200,7 @@ if ! grep -q 'ATLAS_RUNTIME_HOME' $HOME/.zshenv 2>/dev/null && act "add ATLAS_RU
 fi
 
 if [[ -n ${NEW_CREDENTIAL:-} ]] && ATLAS_RUNTIME_HOME=$H $BIN service status >/dev/null 2>&1; then
-  note "the running Runtime keeps its old credential until it is restarted: atlas-runtime service stop, then launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime"
+  note "the running Runtime keeps its old credential until it is restarted: atlas-runtime service stop, then launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime; once Control's runtime_incarnation (atlas get ${O[machine]}) is the one atlas-runtime service status shows, atlas-runtime service resume if you drained it for this (a drain lasts across a restart)"
 fi
 
 # 4. The launch agents, from the release's install.sh.
