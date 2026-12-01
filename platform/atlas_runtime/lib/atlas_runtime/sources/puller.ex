@@ -167,6 +167,8 @@ defmodule AtlasRuntime.Sources.Puller do
   and a lease whose renewal waits past its ttl expires as always. A 401 with the same
   credential on disk is a failed poll as before; every later 401 asks again, so a credential
   that could not be read at the first one is taken at a later one.
+  An import whose blob is refused first takes the rotated credential itself (`HttpTarget`
+  `get_blob`, a bounded retry inside the import's deadline).
   """
   use GenServer
   require Logger

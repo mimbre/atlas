@@ -61,7 +61,8 @@ defmodule AtlasRuntime.Sources.Transport do
   stopped and its filter replaced. A rotated credential (IS-Atlas-116) is not a re-open:
   `rotate/2` puts the new one in the connection's filter, in place, so the profile, every
   copy of the connection and every request in flight go on; each request after it bears the
-  new token, and the filter redacts the new and the earlier ones. Each
+  new token. The filter redacts the new and the last earlier ones, and any `Bearer <token>`
+  whatever its token, so a header from before however many rotations is never logged. Each
   connection carries the tag of its own `open/3`, which its filter holds too. A superseded
   connection answers every request with `:not_open` (its token is no longer redacted), and
   `close/1` of it changes nothing, so closing an old connection never breaks a newer one.
@@ -130,13 +131,17 @@ defmodule AtlasRuntime.Sources.Transport do
   `open/3` of the same source has superseded it (then those are the later connection's, and
   are left alone).
   """
-  def close(%__MODULE__{} = conn) do
-    if current?(conn) do
-      _ = :inets.stop(:httpc, conn.profile)
-      _ = :logger.remove_primary_filter(conn.filter)
-    end
+  def close(%__MODULE__{filter: filter, tag: tag} = conn) do
+    filters(fn filters ->
+      case List.keyfind(filters, filter, 0) do
+        {^filter, {_fun, {_secrets, ^tag}}} ->
+          _ = :inets.stop(:httpc, conn.profile)
+          {:ok, List.keydelete(filters, filter, 0)}
 
-    :ok
+        _ ->
+          {:ok, filters}
+      end
+    end)
   end
 
   @doc """
@@ -150,13 +155,21 @@ defmodule AtlasRuntime.Sources.Transport do
     filters(fn filters ->
       case List.keyfind(filters, filter, 0) do
         {^filter, {fun, {secrets, ^tag}}} ->
-          kept = Enum.take([secret | secrets], @kept_secrets)
-          {:ok, List.keyreplace(filters, filter, 0, {filter, {fun, {kept, tag}}})}
+          {:ok,
+           List.keyreplace(filters, filter, 0, {filter, {fun, {kept(secrets, secret), tag}}})}
 
         _ ->
           {{:error, :not_open}, filters}
       end
     end)
+  end
+
+  # The credentials a filter keeps after `secret`: it first, then the earlier ones; the same
+  # credential again (the poll's and an import's rotation both took it) changes nothing.
+  defp kept([newest | _] = secrets, secret) do
+    if newest.() == secret.(),
+      do: secrets,
+      else: Enum.take([secret | secrets], @kept_secrets)
   end
 
   # Whether conn is its source's latest open: the log filter of its name holds its tag.
@@ -502,10 +515,12 @@ defmodule AtlasRuntime.Sources.Transport do
     end)
   end
 
-  # A change of the primary filters, one at a time across the node (an open, a rotation):
-  # `fun` gets the filters and answers {result, filters}.
+  # A change of the primary filters, one at a time across the node (an open, a rotation, a
+  # close): `fun` gets the filters and answers {result, filters}. The lock's requester is the
+  # caller (`:global` lets one requester hold a lock any number of times at once), so two
+  # callers never both hold it.
   defp filters(fun) do
-    :global.trans({__MODULE__, :filters}, fn ->
+    :global.trans({{__MODULE__, :filters}, self()}, fn ->
       {result, filters} = fun.(:logger.get_primary_config().filters)
       :ok = :logger.set_primary_config(:filters, filters)
       result
@@ -517,15 +532,24 @@ defmodule AtlasRuntime.Sources.Transport do
   # raises (logger would drop a raising filter, and with it the redaction): when the
   # redaction fails, the event is replaced by a notice.
   def log_filter(%{msg: _, meta: _} = event, {secrets, _tag}) do
-    Enum.reduce(secrets, event, fn secret, event ->
-      "Bearer " <> token = secret.()
+    event =
+      Enum.reduce(secrets, event, fn secret, event ->
+        "Bearer " <> token = secret.()
 
-      %{
-        event
-        | msg: Credential.redact(event.msg, token),
-          meta: Credential.redact(event.meta, token)
-      }
-    end)
+        %{
+          event
+          | msg: Credential.redact(event.msg, token),
+            meta: Credential.redact(event.meta, token)
+        }
+      end)
+
+    # Any `Bearer <token>` too: a request's header from before more rotations than are kept
+    # (a long stream) stays redacted in its handler's crash report.
+    %{
+      event
+      | msg: Credential.redact_bearer(event.msg),
+        meta: Credential.redact_bearer(event.meta)
+    }
   catch
     _kind, _reason ->
       %{

@@ -752,6 +752,141 @@ defmodule AtlasRuntime.Sources.TransportTest do
       assert text =~ "[redacted]"
     end
 
+    test "a request held across more rotations than are kept: its token is in no crash report",
+         ctx do
+      test = self()
+
+      conn =
+        connect(ctx, fn c ->
+          send(test, {:holding, self()})
+
+          receive do
+            :release -> json(c, 200, %{})
+          after
+            5_000 -> json(c, 200, %{})
+          end
+        end)
+
+      {text, events} =
+        raw_log(fn ->
+          {:ok, _caller} =
+            Task.start(fn -> send(test, {:answer, Transport.request(get(), conn: conn)}) end)
+
+          assert_receive {:holding, server}, 5_000
+
+          # Four rotations while the first token's request is held: more than the filter keeps.
+          rotated = for _ <- 1..4, do: new_secret(ctx)
+          for {_token, secret} <- rotated, do: assert(:ok = Transport.rotate(conn, secret))
+          send(test, {:rotated, Enum.map(rotated, &elem(&1, 0))})
+
+          manager = Process.whereis(:"httpc_#{conn.profile}")
+
+          assert [handler] =
+                   for(
+                     {_, pid, _, _} <- Supervisor.which_children(:httpc_handler_sup),
+                     is_pid(pid),
+                     {:links, links} = Process.info(pid, :links),
+                     manager in links or
+                       match?({:https, ~c"localhost", _}, :proc_lib.get_label(pid)) or
+                       match?({:https, "localhost", _}, :proc_lib.get_label(pid)),
+                     do: pid
+                   )
+
+          :ok = :sys.terminate(handler, {:forced_crash, :mid_request})
+          send(test, {:crashed, handler})
+          assert_receive {:answer, {:error, _}}, 5_000
+          send(server, :release)
+        end)
+
+      assert_received {:rotated, tokens}
+      assert_received {:crashed, handler}
+
+      assert [crash] =
+               Enum.filter(
+                 events,
+                 &match?(%{meta: %{crash_reason: _, domain: [:otp | _], pid: ^handler}}, &1)
+               )
+
+      assert full(crash) =~ "Bearer [redacted]"
+
+      for token <- [ctx.token | tokens] do
+        refute text =~ token
+        refute full(events) =~ token
+      end
+    end
+
+    test "filter changes of two sources at once are never lost", ctx do
+      other = "flow-other"
+      File.mkdir_p!(Path.join([ctx.home, "sources", other]))
+      File.write!(Credential.path(ctx.home, other), "t0k.other\n")
+      File.chmod!(Credential.path(ctx.home, other), 0o600)
+      conn = connect(ctx, ok_answer())
+      url = "https://localhost:#{conn.base |> URI.parse() |> Map.fetch!(:port)}"
+
+      assert {:ok, second} =
+               Transport.open(other, url, home: ctx.home, cacertfile: ctx.cacertfile)
+
+      on_exit(fn -> Transport.close(second) end)
+      {:ok, a} = Credential.load(ctx.home, @name)
+      {:ok, b} = Credential.load(ctx.home, other)
+
+      # Many rotations of both at once, each with a credential of its own.
+      secrets = fn base -> for i <- 1..50, do: fn -> "Bearer #{base}.#{i}" end end
+
+      tasks =
+        Enum.zip(secrets.("a"), secrets.("b"))
+        |> Enum.flat_map(fn {sa, sb} ->
+          [
+            Task.async(fn -> Transport.rotate(conn, sa) end),
+            Task.async(fn -> Transport.rotate(second, sb) end)
+          ]
+        end)
+
+      assert Enum.all?(Task.await_many(tasks, 30_000), &(&1 == :ok))
+      _ = {a, b}
+
+      # Both filters are there, each still its own connection's, each with 3 kept credentials.
+      filters = :logger.get_primary_config().filters
+
+      for c <- [conn, second] do
+        assert {_, {_fun, {kept, tag}}} = List.keyfind(filters, c.filter, 0)
+        assert tag == c.tag
+        assert length(kept) == 3
+      end
+
+      assert {:ok, %{status: 200}} = Transport.request(get(), conn: conn)
+      assert {:ok, %{status: 200}} = Transport.request(get(), conn: second)
+    end
+
+    test "a filter change waits while another caller changes the filters", ctx do
+      conn = connect(ctx, ok_answer())
+      {_new_token, secret} = new_secret(ctx)
+      before = :logger.get_primary_config().filters
+
+      # Another caller holds the filters' lock, as an open or a rotation of another source does.
+      assert :global.set_lock({{Transport, :filters}, self()}, [node()], 0)
+      task = Task.async(fn -> Transport.rotate(conn, secret) end)
+
+      # The rotation waits for it (in :global's wait for a held lock), and has changed nothing
+      # meanwhile. Without the wait it would finish instead (nil: no such process).
+      waiting =
+        Stream.repeatedly(fn -> Process.info(task.pid, :current_stacktrace) end)
+        |> Enum.find(fn
+          nil ->
+            true
+
+          {:current_stacktrace, stack} ->
+            Enum.any?(stack, &match?({:global, :random_sleep, _, _}, &1))
+        end)
+
+      assert {:current_stacktrace, _} = waiting
+      assert :logger.get_primary_config().filters == before
+
+      true = :global.del_lock({{Transport, :filters}, self()}, [node()])
+      assert :ok = Task.await(task)
+      refute :logger.get_primary_config().filters == before
+    end
+
     test "a connection no longer open is not rotated", ctx do
       conn = connect(ctx, ok_answer())
       {_new_token, secret} = new_secret(ctx)

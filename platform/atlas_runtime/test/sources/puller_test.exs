@@ -638,6 +638,90 @@ defmodule AtlasRuntime.Sources.PullerTest do
     assert rotated != [] and Enum.all?(rotated, fn {_, token} -> token == new end)
   end
 
+  for on_disk <- [:already, :later] do
+    test "the source refuses an import's blob before any poll did (rotated, new credential on disk #{on_disk}): the import takes it and goes on (IS-Atlas-116)",
+         ctx do
+      on_disk = unquote(on_disk)
+      path = Credential.path(ctx.bench.dir, @name)
+
+      write = fn token ->
+        File.write!(path <> ".tmp", token <> "\n")
+        File.chmod!(path <> ".tmp", 0o600)
+        File.rename!(path <> ".tmp", path)
+      end
+
+      old = "a2." <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
+      new = "a2." <> Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
+      File.mkdir_p!(Path.join([ctx.bench.dir, "sources", @name]))
+      File.chmod!(Path.join(ctx.bench.dir, "sources"), 0o700)
+      write.(old)
+
+      test = self()
+      {:ok, admitted} = Agent.start_link(fn -> %{token: old, seen: []} end)
+      pki = TLSFixtures.pki("localhost")
+      source = ctx.source
+
+      # The source switches to the new token when the import asks its first blob: after the
+      # poll that leased it, before any later poll.
+      handler = fn conn ->
+        Source.use(source)
+        ["Bearer " <> given] = Plug.Conn.get_req_header(conn, "authorization")
+        blob? = String.contains?(conn.request_path, "/blobs/")
+
+        valid =
+          Agent.get_and_update(admitted, fn a ->
+            token = if blob?, do: new, else: a.token
+            {token, %{a | token: token, seen: a.seen ++ [{blob?, given}]}}
+          end)
+
+        if given == valid do
+          conn
+          |> Plug.Conn.assign(:client, {"mini", [:lease]})
+          |> WorkSourceRest.call(WorkSourceRest.init([]))
+        else
+          if blob?, do: send(test, :blob_refused)
+          WorkSourceRest.__problem__(:unauthenticated, conn)
+        end
+      end
+
+      server = start_supervised!(TLSFixtures.serve_spec(handler, pki))
+      url = "https://localhost:#{TLSFixtures.port(server)}"
+      ca = TLSFixtures.cacertfile(pki, ctx.bench.dir)
+      add(ctx, "task-1", "complete", :"read-only")
+
+      puller =
+        puller!(ctx,
+          target: nil,
+          open:
+            {HttpTarget, :open,
+             [@name, url, ctx.bench.dir, [cacertfile: ca, auth_retry: {500, 10}]]}
+        )
+
+      # The install wrote the new token after the puller opened the old one, before the
+      # import asks (already), or only after the source refused the import's blob (later).
+      if on_disk == :already, do: write.(new)
+      first = Task.async(fn -> Puller.poll_now(puller) end)
+      assert_receive :blob_refused
+      if on_disk == :later, do: write.(new)
+      assert :polled = Task.await(first, 60_000)
+
+      work_id = only_work().work_id
+      await_work(work_id, &(&1.state == :completed and hd(&1.attempts).quiescent), @client)
+      assert :ok = Puller.check_now(puller)
+
+      assert [%S.Accepted{}, %S.Started{}, %S.Ended{result: %{kind: :completed}}] =
+               reports(source, "task-1")
+
+      # The first blob request bore the old token and was refused; the import's retry bore
+      # the new one, as did everything after.
+      seen = Agent.get(admitted, & &1.seen)
+      assert [{true, ^old} | after_refusal] = Enum.drop_while(seen, &(not elem(&1, 0)))
+      assert Enum.any?(after_refusal, &match?({true, ^new}, &1))
+      assert Enum.all?(after_refusal, fn {_, token} -> token in [old, new] end)
+      assert List.last(seen) |> elem(1) == new
+    end
+  end
+
   test "a credential unreadable at the first refused poll is taken at a later one", ctx do
     path = Credential.path(ctx.bench.dir, @name)
 

@@ -24,6 +24,9 @@ defmodule AtlasRuntime.Sources.HttpTarget do
 
   alias AtlasRuntime.Sources.{Credential, InBeamTarget, Transport}
 
+  # A blob refused as :unauthenticated is asked again this often, this far apart.
+  @auth_retry {30, 2_000}
+
   defmodule Client do
     @moduledoc "The `work_source` HTTP client target on W3's transport."
     use AtlasRuntimeBackend.Generator.Targets.Client,
@@ -39,7 +42,11 @@ defmodule AtlasRuntime.Sources.HttpTarget do
     case Transport.open(name, url, Keyword.put(opts, :home, home)) do
       {:ok, conn} ->
         {:ok,
-         %{conn: conn, credential: {home, name, Keyword.take(opts, [:uid]), stamp(conn.secret)}}}
+         %{
+           conn: conn,
+           credential: {home, name, Keyword.take(opts, [:uid]), stamp(conn.secret)},
+           auth_retry: Keyword.get(opts, :auth_retry, @auth_retry)
+         }}
 
       {:error, _} = error ->
         error
@@ -110,11 +117,37 @@ defmodule AtlasRuntime.Sources.HttpTarget do
 
   # M2 A3: one blob of the lease's input, as the client streams it (the import counts and
   # checks it as it reads).
+  #
+  # A blob refused as :unauthenticated (401) may be a rotation the source saw before this
+  # Runtime's next poll did (IS-Atlas-116): the import takes the credential on disk when it
+  # is another (`rotate/1`) and asks again at once; while it is the same, it asks again
+  # after a pause. At most `auth_retry` {tries, ms} (default 30 tries, 2 s apart): a refusal
+  # past that fails the import as before, well inside its deadline (the lease's ttl and
+  # grace), so the lease's fencing is unchanged.
   @impl AtlasRuntime.Sources.Puller.Target
-  def get_blob(%{conn: conn}, lease_id, sha256) do
+  def get_blob(ref, lease_id, sha256),
+    do: get_blob(ref, lease_id, sha256, Map.get(ref, :auth_retry, @auth_retry))
+
+  defp get_blob(%{conn: conn} = ref, lease_id, sha256, {tries, ms}) do
     case Client.get_blob(%{lease_id: lease_id, sha256: sha256}, transport: [conn: conn]) do
-      {:blob, %{sha256: _, size: _, content: _} = blob} -> {:ok, blob}
-      other -> {:not_served, name(other)}
+      {:blob, %{sha256: _, size: _, content: _} = blob} ->
+        {:ok, blob}
+
+      {:error, :unauthenticated} when tries > 0 ->
+        ref =
+          case rotate(ref) do
+            {:ok, rotated} ->
+              rotated
+
+            _unchanged_or_unreadable ->
+              Process.sleep(ms)
+              ref
+          end
+
+        get_blob(ref, lease_id, sha256, {tries - 1, ms})
+
+      other ->
+        {:not_served, name(other)}
     end
   end
 
