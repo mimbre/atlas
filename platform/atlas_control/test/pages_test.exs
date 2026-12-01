@@ -1184,12 +1184,12 @@ defmodule AtlasControl.PagesTest do
     assert %{"name" => "to", "value" => "ada"} = Enum.at(form["inputs"], 1)
     assert %{"name" => "title", "value" => "One"} = Enum.at(form["inputs"], 2)
 
-    change = Pages.change_action(@handed, "checked_by")
-    assert Pages.change_cause(change, ["bob"], "melle", "") == "handed to bob by melle"
-    assert Pages.change_cause(change, [], "melle", "") == "handed to nobody by melle"
+    change = Pages.Links.change_action(@handed, "checked_by")
+    assert Pages.Links.change_cause(change, ["bob"], "melle", "") == "handed to bob by melle"
+    assert Pages.Links.change_cause(change, [], "melle", "") == "handed to nobody by melle"
     # A note says why in its own words.
-    assert Pages.change_cause(change, ["bob"], "melle", "Bob builds it") == "Bob builds it"
-    assert Pages.change_action(@d, "checked_by") == nil
+    assert Pages.Links.change_cause(change, ["bob"], "melle", "Bob builds it") == "Bob builds it"
+    assert Pages.Links.change_action(@d, "checked_by") == nil
   end
 
   test "a kind made by no key: its page has no actions, its entries no add" do
@@ -2616,8 +2616,8 @@ defmodule AtlasControl.PagesTest do
       assert Pages.submit_call(form["submit_to"]) ==
                {:ok, :link, %{kind: "widget", key: "W-1", relation: "checked_by"}}
 
-      assert Pages.link_keys("ada, bob ada") == ["ada", "bob"]
-      assert Pages.link_keys("") == []
+      assert Pages.Links.link_keys("ada, bob ada") == ["ada", "bob"]
+      assert Pages.Links.link_keys("") == []
     end
 
     test "a link a migration sets, or a parent, is never set through a form" do
@@ -2710,8 +2710,10 @@ defmodule AtlasControl.PagesTest do
       assert no["text"] =~ "only a member approves"
       refute no["confirm_to"]
 
-      assert Pages.set_problem(@d, route, [widget(%{"approved_by" => ["ada"]})]) =~ "already"
-      assert Pages.set_problem(@d, route, [widget(%{})]) == nil
+      assert Pages.Links.set_problem(@d, route, [widget(%{"approved_by" => ["ada"]})]) =~
+               "already"
+
+      assert Pages.Links.set_problem(@d, route, [widget(%{})]) == nil
     end
 
     test "withdraw asks for a note; an agent cannot" do
@@ -2740,9 +2742,9 @@ defmodule AtlasControl.PagesTest do
 
       assert no["text"] == "Approved by is not set here: only a member approves."
       # What the page offers; who may set it to what, Facts checks (only_target).
-      assert Pages.may_link?(@d, "approved_by", "ada", "member")
-      assert Pages.may_link?(@d, "approved_by", "migration", nil)
-      refute Pages.may_link?(@d, "approved_by", "agent", nil)
+      assert Pages.Links.may_link?(@d, "approved_by", "ada", "member")
+      assert Pages.Links.may_link?(@d, "approved_by", "migration", nil)
+      refute Pages.Links.may_link?(@d, "approved_by", "agent", nil)
     end
 
     test "approved by shows only once approved, with who did it; progress then says so" do

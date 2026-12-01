@@ -1070,12 +1070,12 @@ defmodule AtlasControl.Session do
   defp submit({:links, kind, key, relation} = route, raw, state) do
     state = %{state | route: route, form: Map.put(state.form, :values, raw)}
 
-    keys = Pages.link_keys(raw["to"])
+    keys = Pages.Links.link_keys(raw["to"])
     note = String.trim(raw["note"] || "")
-    change = Pages.change_action(state.model, relation)
+    change = Pages.Links.change_action(state.model, relation)
 
     state =
-      case Pages.change_cause(change || %{}, keys, state.by, note) do
+      case Pages.Links.change_cause(change || %{}, keys, state.by, note) do
         nil -> state
         cause -> %{state | cause: cause}
       end
@@ -1138,12 +1138,12 @@ defmodule AtlasControl.Session do
   defp submit({:set, kind, key, relation} = route, _raw, state) do
     answers = page_answers(route, state.model)
 
-    case Pages.set_problem(state.model, route, answers) do
+    case Pages.Links.set_problem(state.model, route, answers) do
       nil ->
         # In a state whose answer sets it, as that answer does: the run moves as when the
         # owner answers (Accept writes its verdict with the link).
         content =
-          case Pages.self_answer(state.model, kind, relation, answers) do
+          case Pages.Links.self_answer(state.model, kind, relation, answers) do
             nil ->
               link(key, relation, [state.by])
 
@@ -1300,8 +1300,8 @@ defmodule AtlasControl.Session do
         answer(route, kind, key, name, item, viewer, raw, state)
 
       {:link, part_kind, part_key, relation, whom} ->
-        change = Pages.change_action(state.model, relation)
-        cause = Pages.change_cause(change || %{}, [whom], state.by, "")
+        change = Pages.Links.change_action(state.model, relation)
+        cause = Pages.Links.change_cause(change || %{}, [whom], state.by, "")
         state = if cause, do: %{state | cause: cause}, else: state
         put_fact(state, part_kind, link(part_key, relation, [whom]), {:item, kind, key})
 

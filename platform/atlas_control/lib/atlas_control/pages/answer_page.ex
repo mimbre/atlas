@@ -5,6 +5,7 @@ defmodule AtlasControl.Pages.AnswerPage do
 
   alias AtlasControl.Pages.Frame
   alias AtlasControl.Pages.Kinds
+  alias AtlasControl.Pages.Links
   alias AtlasControl.Pages.Values
 
   @doc false
@@ -210,7 +211,7 @@ defmodule AtlasControl.Pages.AnswerPage do
                                                                         _made} ->
         Enum.find_value(Kinds.associations(m, part_kind), fn r ->
           if r.change != nil and
-               AtlasControl.Pages.may_link?(m, r.name, form[:by], form[:by_kind]),
+               Links.may_link?(m, r.name, form[:by], form[:by_kind]),
              do: {part_kind, part["key"], r.name}
         end)
       end)
