@@ -1567,15 +1567,17 @@ defmodule AtlasControl.PagesTest do
              %{"id" => "W-1", "label" => "One", "to" => "/k/widget/W-1", "detail" => "open"}
            ] = list["rows"]
 
-    assert Pages.assigned_count(@carded_start, [cards, widgets]) == "1 held"
+    assert Pages.WorkScreens.assigned_count(@carded_start, [cards, widgets]) == "1 held"
 
     selected_widgets = %{"facts" => Enum.take(widgets["facts"], 2)}
 
     assert render_run({:assigned, "ada"}, @carded_start, "open", [cards, widgets]) ==
              render_run({:assigned, "ada"}, @carded_start, "open", [cards, selected_widgets])
 
-    assert Pages.assigned_facts(@carded_start, [%{"facts" => []}, widgets]) == []
-    assert Pages.assigned_count(@carded_start, [%{"facts" => []}, widgets]) == "0 held"
+    assert Pages.WorkScreens.assigned_facts(@carded_start, [%{"facts" => []}, widgets]) == []
+
+    assert Pages.WorkScreens.assigned_count(@carded_start, [%{"facts" => []}, widgets]) ==
+             "0 held"
   end
 
   test "a row this session answered stays, pending, until Flow settles; then it leaves" do
@@ -1613,7 +1615,7 @@ defmodule AtlasControl.PagesTest do
     assert Enum.map(rows, & &1["key"]) == ["W-1", "W-2"]
     assert Enum.find(rows, &(&1["key"] == "W-2"))["pending"] == true
     assert flagged == ["W-2"]
-    assert Pages.assigned_count(@carded_start, answers, Map.keys(marks)) == "2 held"
+    assert Pages.WorkScreens.assigned_count(@carded_start, answers, Map.keys(marks)) == "2 held"
     # The pending row counts.
     assert length(rows) == 2
 
@@ -1623,7 +1625,7 @@ defmodule AtlasControl.PagesTest do
     rows = by_id(%{blocks: AtlasControl.Freshness.RowKey.put(page.blocks)})["list"]["rows"]
     assert Enum.map(rows, & &1["key"]) == ["W-1"]
     refute Enum.any?(rows, &Map.has_key?(&1, "pending"))
-    assert Pages.assigned_count(@carded_start, answers, Map.keys(marks)) == "1 held"
+    assert Pages.WorkScreens.assigned_count(@carded_start, answers, Map.keys(marks)) == "1 held"
   end
 
   test "what is assigned shows the work its presentation has open, and an owner set by hand" do
@@ -1857,9 +1859,9 @@ defmodule AtlasControl.PagesTest do
   end
 
   test "open work: the same rows for everyone, with who holds each; late first" do
-    assert Pages.open_work?(@open, "card")
-    refute Pages.open_work?(@open, "widget")
-    refute Pages.open_work?(@carded_start, "card")
+    assert Pages.WorkScreens.open_work?(@open, "card")
+    refute Pages.WorkScreens.open_work?(@open, "widget")
+    refute Pages.WorkScreens.open_work?(@carded_start, "card")
 
     assert Pages.reads({:list, "card"}, @open) == [
              {"card", %{"presentation" => true}},
@@ -2400,9 +2402,9 @@ defmodule AtlasControl.PagesTest do
   end
 
   test "a client of a kind the start's relation points at opens on what points at it" do
-    assert Pages.assigned_start?(@assigning, "keeper")
-    refute Pages.assigned_start?(@assigning, nil)
-    refute Pages.assigned_start?(@d, "keeper")
+    assert Pages.WorkScreens.assigned_start?(@assigning, "keeper")
+    refute Pages.WorkScreens.assigned_start?(@assigning, nil)
+    refute Pages.WorkScreens.assigned_start?(@d, "keeper")
 
     assert Pages.reads({:assigned, "K-1"}, @assigning) == [
              {"widget", %{"linked" => %{"kept_by" => "K-1"}, "presentation" => true}},
@@ -2431,7 +2433,7 @@ defmodule AtlasControl.PagesTest do
     assert [%{"to" => "/k/widget/W-1"} = older, %{"to" => "/k/part/P-1"}] = list["rows"]
     assert older["detail"] == "open"
     assert [%{"key" => "s", "label" => "Widgets", "to" => "/k/widget"}] = list["actions"]
-    assert Pages.assigned_count(@assigning, answers) == "2 kept by you"
+    assert Pages.WorkScreens.assigned_count(@assigning, answers) == "2 kept by you"
 
     # Its groups: all, then one per kind it may hold, each its own page with only those.
     groups = for g <- by_id(page)["groups"]["groups"], do: {g["to"], g["count"], g["active"]}

@@ -1,6 +1,8 @@
 defmodule AtlasControl.ShellTest do
   use ExUnit.Case, async: false
   alias AtlasControl.{FakeStore, Shell, Shop}
+
+  alias AtlasControl.Pages.WorkScreens
   # The contract version Control speaks, as its contract says it.
   @version AtlasControl.Blocks.version()
 
@@ -461,7 +463,7 @@ defmodule AtlasControl.ShellTest do
           {:open_for_you, "/_open"},
           {:supervised_by_you, "/_supervised"}
         ] do
-      assert [{key, _} | _] = AtlasControl.Pages.groups(d, screen)
+      assert [{key, _} | _] = WorkScreens.groups(d, screen)
       to = AtlasControl.Pages.path({:group, screen, key, nil})
       assert {:ok, shell} = Shell.boot(d, "member", to)
       assert shell["initial_to"] == to
@@ -469,7 +471,7 @@ defmodule AtlasControl.ShellTest do
       assert Enum.all?(shell["tabs"], &(not Map.has_key?(&1, "groups")))
     end
 
-    assert [{key, _} | _] = AtlasControl.Pages.groups(d, :assigned)
+    assert [{key, _} | _] = WorkScreens.groups(d, :assigned)
     to = AtlasControl.Pages.path({:group, :assigned, key, nil})
     assert {:ok, shell} = Shell.boot(d, nil, to)
     assert shell["initial_to"] == to

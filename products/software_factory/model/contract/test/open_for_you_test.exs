@@ -103,7 +103,7 @@ defmodule Model.OpenForYouTest do
 
   test "an open issue is open for a person, who picks it up, then supervises it", c do
     m = c.m
-    span = Enum.find(Pages.open_for_you_rule(m).spans, &(&1.subflow == "issue"))
+    span = Enum.find(Pages.WorkScreens.open_for_you_rule(m).spans, &(&1.subflow == "issue"))
     list = "list"
     to = Pages.path({:item, "issue", @issue})
 
@@ -145,7 +145,7 @@ defmodule Model.OpenForYouTest do
     # run to ada, it is no longer open, and it is ada's to supervise.
     values = %{"run" => run, "request_id" => Envelope.new("fact", "flow_input").id}
     put(Pages.Supervision.inputs_kind(m), %{"op" => "pickup", "values" => values, "by" => "ada"})
-    relation = Pages.open_for_you_rule(m).relation
+    relation = Pages.WorkScreens.open_for_you_rule(m).relation
     await(c.runs, fn -> read(c.runs, %{"key" => run})["fact"]["links"][relation] == ["ada"] end)
 
     assert tos(rows(render({:open_for_you, "ada"}, m), list)) == []
@@ -158,7 +158,7 @@ defmodule Model.OpenForYouTest do
     assert Pages.Supervision.hand_over_problem(m, hand, answers(hand, m), @ada) == nil
 
     # (5) Open work still lists the issue's Assignment: what is expected of it is written.
-    [from] = m.relations[Pages.assigned_rule(m).relation].from
+    [from] = m.relations[Pages.WorkScreens.assigned_rule(m).relation].from
     assert to in tos(rows(render({:list, from}, m), "list"))
   end
 

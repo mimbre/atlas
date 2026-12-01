@@ -7,6 +7,7 @@ defmodule AtlasControl.Pages.Supervision do
   alias AtlasControl.Pages.Frame
   alias AtlasControl.Pages.Kinds
   alias AtlasControl.Pages.Values
+  alias AtlasControl.Pages.WorkScreens
   # Supervision's two generic verbs and their keys (M3b plan Q9): supervision is the
   # platform's, so they sit beside the operations. `h` is not free: a model's change
   # action may take it on the same page (an Assignment's Hand to…), so Hand over… is `v`.
@@ -31,10 +32,10 @@ defmodule AtlasControl.Pages.Supervision do
 
   # Either entry names the relation and the inputs' kind; the spans are Open for you's.
   defp supervision(m),
-    do: AtlasControl.Pages.open_for_you_rule(m) || AtlasControl.Pages.supervised_rule(m)
+    do: WorkScreens.open_for_you_rule(m) || WorkScreens.supervised_rule(m)
 
   @doc false
-  def spans(m), do: (AtlasControl.Pages.open_for_you_rule(m) || %{spans: []}).spans
+  def spans(m), do: (WorkScreens.open_for_you_rule(m) || %{spans: []}).spans
 
   # The span subjects the model has, each once, in the spans' order.
   @doc false
@@ -64,7 +65,7 @@ defmodule AtlasControl.Pages.Supervision do
   # The work in each span, joined to its subject: `[{span, [{kind, subject, work}]}]`, from
   # the answers to `span_reads/1`'s rows and lookups. `work` is the fact the work is
   # written on (Facts presents it); `subject` the span subject's fact it is a component of,
-  # joined as what is assigned joins them (`AtlasControl.Pages.by_component/2`), or the work itself when it
+  # joined as what is assigned joins them (`WorkScreens.by_component/2`), or the work itself when it
   # is written on the subject. Work whose subject was not answered is left out.
   @doc false
   def span_work(m, rows_answers, lookup_answers) do
@@ -80,10 +81,10 @@ defmodule AtlasControl.Pages.Supervision do
         {s, Enum.sort_by(for(work <- facts, do: {s.subject, work, work}), &item_key/1)}
       else
         owners =
-          for {_, owner} = o <- AtlasControl.Pages.owner_kinds(m, [on]), owner == s.subject, do: o
+          for {_, owner} = o <- WorkScreens.owner_kinds(m, [on]), owner == s.subject, do: o
 
         whose =
-          AtlasControl.Pages.by_component(
+          WorkScreens.by_component(
             owners,
             List.duplicate(subjects[s.subject], length(owners))
           )
@@ -175,7 +176,7 @@ defmodule AtlasControl.Pages.Supervision do
   # The client's running work: the facts of the work's kind done for it (`for`).
   @doc false
   def work_reads(m, by) do
-    case AtlasControl.Pages.supervised_rule(m) do
+    case WorkScreens.supervised_rule(m) do
       %{work: %{kind: kind, for: for_}} when is_binary(by) ->
         if Kinds.kind?(m, kind), do: [{kind, %{"linked" => %{for_ => by}}}], else: []
 
@@ -213,7 +214,7 @@ defmodule AtlasControl.Pages.Supervision do
     {with_answers, work_answers} = answers |> Enum.drop(item) |> Enum.split(withs)
     of = [key | for(%{"facts" => facts} <- with_answers, f <- facts, do: f["key"])]
 
-    case {AtlasControl.Pages.supervised_rule(m)[:work], work_answers} do
+    case {WorkScreens.supervised_rule(m)[:work], work_answers} do
       {%{} = w, [%{"facts" => facts}]} ->
         for t <- facts,
             running?(w, t),
@@ -375,7 +376,7 @@ defmodule AtlasControl.Pages.Supervision do
 
   @doc "The work Flow made for the fact, from its read, as `[{kind, key}]`: what Remove deletes first."
   def work_of(m, answer) do
-    case AtlasControl.Pages.supervised_rule(m)[:work] do
+    case WorkScreens.supervised_rule(m)[:work] do
       %{kind: kind, of: of} -> for key <- get_in(answer, ["incoming", of]) || [], do: {kind, key}
       _ -> []
     end
@@ -394,7 +395,7 @@ defmodule AtlasControl.Pages.Supervision do
         do: {from, key}
   end
 
-  defp work_relation(m), do: (AtlasControl.Pages.supervised_rule(m)[:work] || %{})[:of]
+  defp work_relation(m), do: (WorkScreens.supervised_rule(m)[:work] || %{})[:of]
 
   # Whom the client acts for as a supervisor: itself, at the TUI, as one who may supervise;
   # an agent, whom it assists (IS-Atlas-47); nil for anyone else.
@@ -594,7 +595,7 @@ defmodule AtlasControl.Pages.Supervision do
           nil ->
             to = choice_input(m, others(m, kind, answers, form[:by]), form)
             stopping = stopping_tasks(m, route, answers)
-            work = AtlasControl.Pages.supervised_rule(m)[:work]
+            work = WorkScreens.supervised_rule(m)[:work]
             work_k = work && (Kinds.kind(m, work.kind) || Kinds.unknown_kind(work.kind))
 
             stops =

@@ -4,6 +4,7 @@ defmodule AtlasControl.Pages.Values do
   require AtlasControl.Blocks, as: Blocks
 
   alias AtlasControl.Pages.Kinds
+  alias AtlasControl.Pages.WorkScreens
 
   # Where a row's work stands for the viewer `by`, with one meaning on every list (a row's
   # `tone` and `since`, platform/atlas_control/backend/README.md): `{tone, since}`, both nil
@@ -34,7 +35,7 @@ defmodule AtlasControl.Pages.Values do
     since = shown["since"] || opts[:since]
 
     cond do
-      AtlasControl.Pages.completed?(fact) and shown["status"] not in ["active", "blocked"] ->
+      WorkScreens.completed?(fact) and shown["status"] not in ["active", "blocked"] ->
         {"done", completed_since(fact) || shown["since"]}
 
       shown["status"] == "completed" and shown["reopened"] != true ->
