@@ -445,7 +445,7 @@ these keys (`tls` and `ca_file` optional), or the service refuses to start:
 | `environment` | `test` or `prod` |
 | `host`, `port` | The core's Bus listener this service connects to. It never retargets on its own, for example from the Mac to Fly |
 | `machine` | This service's own dedicated machine name, never one another Bus client uses |
-| `token_file` | A regular file inside the Runtime home, owned by the home's owner, mode `0600` or stricter, no symbolic link, at most 4 KiB, holding this machine's Bus token |
+| `token_file` | The absolute path of a regular file in the credential root `~/.config/atlas-runtime` (`bus.token`, as the install writes it); on a Mac installed before and not yet migrated, also `server.token` in its default or registered Runtime home. Owned by its folder's owner, mode `0600` or stricter, no symbolic link, at most 4 KiB, holding this machine's Bus token |
 | `workers` | Nonempty list of distinct local worker IDs whose turns are reported. Each must be a Server agent. Other workers run without any Facts write |
 | `tls` | Optional, `true`: connect over TLS, the core verified by the system's CAs and `host`'s name before the token is sent (the tailnet route). Without it, `host` must be this machine's loopback (a Fly proxy) |
 | `ca_file` | Optional, with `tls`: a PEM file in the Runtime home with the CAs to verify the core by, instead of the system's (a private CA) |
