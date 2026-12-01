@@ -77,18 +77,30 @@ func runtimeInfoWith(build, incarnation, mode string, busy bool) map[string]any 
 }
 
 // publish writes the release BUILD as Atlas publishes it, into releases/atlas-runtime-BUILD/:
-// a CLI that says its build and, for service start, leaves a mark in the Runtime home.
+// a CLI that says its build and, for service start, leaves a mark in the Runtime home (or fails,
+// while the home holds fail-BUILD).
 func publish(t *testing.T, releases, build string, extra ...*tar.Header) {
 	t.Helper()
+	publishFiles(t, releases, build, nil, extra...)
+}
+
+// publishFiles is publish with more files, path → script (mode 0755).
+func publishFiles(t *testing.T, releases, build string, more map[string]string, extra ...*tar.Header) {
+	t.Helper()
 	script := "#!/bin/sh\ncase \"$1\" in\n  version) echo '{\"build\":\"" + build + "\",\"root\":\"release\"}' ;;\n" +
-		"  service) touch \"$ATLAS_RUNTIME_HOME/started\" ;;\nesac\n"
+		"  service) [ -e \"$ATLAS_RUNTIME_HOME/fail-" + build + "\" ] && { echo 'build " + build + " fails' >&2; exit 1; }\n" +
+		"    touch \"$ATLAS_RUNTIME_HOME/started\" ;;\nesac\n"
 	var archive bytes.Buffer
 	gz := gzip.NewWriter(&archive)
 	writer := tar.NewWriter(gz)
-	files := []struct {
+	type file struct {
 		name, content string
 		mode          int64
-	}{{"BUILD", build + "\n", 0644}, {"bin/atlas-runtime", script, 0755}, {"platform/README", "tree\n", 0644}}
+	}
+	files := []file{{"BUILD", build + "\n", 0644}, {"bin/atlas-runtime", script, 0755}, {"platform/README", "tree\n", 0644}}
+	for name, content := range more {
+		files = append(files, file{name, content, 0755})
+	}
 	for _, file := range files {
 		writer.WriteHeader(&tar.Header{Name: file.name, Mode: file.mode, Size: int64(len(file.content)), Typeflag: tar.TypeReg})
 		writer.Write([]byte(file.content))
@@ -123,9 +135,9 @@ func updateBench(t *testing.T) (dir, releases, install string) {
 	t.Setenv("XDG_DATA_HOME", filepath.Join(other, "data"))
 	releases = filepath.Join(other, "releases")
 	install = filepath.Join(other, "bin", "atlas-runtime")
-	saved, savedPoll := restartWait, updatePoll
-	restartWait, updatePoll = 10*time.Second, 20*time.Millisecond
-	t.Cleanup(func() { restartWait, updatePoll = saved, savedPoll })
+	saved, savedPoll, savedCompile, savedCheck := restartWait, updatePoll, compileWait, checkWait
+	restartWait, updatePoll, compileWait, checkWait = 10*time.Second, 20*time.Millisecond, 10*time.Second, 10*time.Second
+	t.Cleanup(func() { restartWait, updatePoll, compileWait, checkWait = saved, savedPoll, savedCompile, savedCheck })
 	return dir, releases, install
 }
 
@@ -265,5 +277,92 @@ func TestUpdateNeedsABuild(t *testing.T) {
 		if _, err := execute(args); err == nil || err.Error() != updateUsage {
 			t.Fatalf("%q: %v", args, err)
 		}
+	}
+}
+
+// #836: a release whose compiled Runtime does not start is refused before anything stops.
+func TestUpdateRefusesARuntimeThatDoesNotStartBeforeItStopsAnything(t *testing.T) {
+	dir, releases, install := updateBench(t)
+	publishFiles(t, releases, "b2", map[string]string{serviceRelease: "#!/bin/sh\necho 'atlas_runtime not loaded' >&2\nexit 1\n"})
+	fake := startFakeRuntime(t, dir, runtimeInfoWith("b1", "inc-1", "open", false))
+
+	_, err := execute([]string{"service", "update", "--build", "b2", "--releases", releases, "--install", install, "--restart", "direct"})
+	var failure *updateFailure
+	if !errors.As(err, &failure) || failure.state != "failed" || failure.step != "update" ||
+		err.Error() != "the Runtime of build b2 does not start: exit status 1: atlas_runtime not loaded" {
+		t.Fatalf("err: %v", err)
+	}
+	if got := strings.Join(fake.seen(), ","); strings.Contains(got, "/v1/control/stop") || !strings.HasSuffix(got, "POST /v1/control/resume") {
+		t.Fatalf("the running Runtime is paused and opened again, never stopped: %s", got)
+	}
+	if _, err := os.Lstat(install); !os.IsNotExist(err) {
+		t.Fatalf("nothing is installed: %v", err)
+	}
+}
+
+// #836: a start of the new build that fails puts the previous build back, starts it, and records
+// the update failed; the Runtime runs again.
+func TestUpdateRollsBackAStartThatFails(t *testing.T) {
+	dir, releases, install := updateBench(t)
+	publish(t, releases, "b1")
+	publish(t, releases, "b2")
+	if _, err := execute([]string{"service", "update", "--build", "b1", "--releases", releases, "--install", install}); err != nil {
+		t.Fatal(err)
+	}
+	startFakeRuntime(t, dir, runtimeInfoWith("b1", "inc-1", "open", false))
+	if err := os.WriteFile(filepath.Join(dir, "fail-b2"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// The previous build's service start: b1 again, in a new incarnation, still paused.
+	var after *fakeRuntime
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(filepath.Join(dir, "started")); err == nil {
+				after = startFakeRuntime(t, dir, runtimeInfoWith("b1", "inc-2", "paused", false))
+				return
+			}
+		}
+	}()
+
+	_, err := execute([]string{"service", "update", "--build", "b2", "--upgrade", "RU-02",
+		"--releases", releases, "--install", install, "--restart", "direct"})
+	<-done
+	var failure *updateFailure
+	if !errors.As(err, &failure) || failure.state != "failed" || failure.step != "restart" ||
+		!strings.HasPrefix(err.Error(), "start by direct: exit status 1") || !strings.HasSuffix(err.Error(), "rolled back to build b1, which runs again") {
+		t.Fatalf("err: %v", err)
+	}
+	if target, err := os.Readlink(install); err != nil || target != filepath.Join(dataDir(), "releases", "b1", "bin", "atlas-runtime") {
+		t.Fatalf("install points at %q (%v), want b1 again", target, err)
+	}
+	if after == nil {
+		t.Fatal("the previous build was not started again")
+	}
+	if got := after.seen(); got[len(got)-1] != "POST /v1/control/resume" {
+		t.Fatalf("the previous build is opened again: %v", got)
+	}
+	if record := readRecord(t, dir); record.State != "failed" || record.Build != "b2" || record.FromBuild != "b1" || !strings.Contains(record.Reason, "rolled back to build b1") {
+		t.Fatalf("record: %#v", record)
+	}
+}
+
+// A launch agent run after the restart's that exits non-zero fails the wait at once; an earlier
+// run does not count.
+func TestAwaitStartFailsAtOnceWhenTheLaunchAgentsStartExitsNonZero(t *testing.T) {
+	dir, _, _ := updateBench(t)
+	saved := agentRun
+	t.Cleanup(func() { agentRun = saved })
+	agentRun = func() (int, bool, string, error) { return 4, false, "1", nil }
+
+	started := time.Now()
+	if _, err := awaitStart(dir, "inc-1", "b2", "launchd", 3, time.Minute); err == nil ||
+		!strings.HasPrefix(err.Error(), "the launch agent's start of build b2 exited with code 1") || time.Since(started) > 10*time.Second {
+		t.Fatalf("err: %v after %s", err, time.Since(started))
+	}
+	if _, err := awaitStart(dir, "inc-1", "b2", "launchd", 4, 100*time.Millisecond); err == nil ||
+		!strings.HasPrefix(err.Error(), "the Runtime did not come back on build b2 within 100ms") {
+		t.Fatalf("err: %v", err)
 	}
 }

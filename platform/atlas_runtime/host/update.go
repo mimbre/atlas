@@ -11,26 +11,33 @@ package main
 //  3. downloads the release (atlas-runtime-BUILD-GOOS-GOARCH.tar.gz of the GitHub release
 //     atlas-runtime-BUILD, and its .sha256), checks its SHA-256, and unpacks it into
 //     releases/BUILD of the data folder (~/.local/share/atlas-runtime);
-//  4. checks that its CLI says it is BUILD (atlas-runtime version), and points the install
+//  4. checks that its CLI says it is BUILD (atlas-runtime version) and that its compiled
+//     Runtime service starts and loads the Runtime (checkStart), and points the install
 //     path (~/.local/bin/atlas-runtime) at it, a symbolic link swapped in one rename;
+//     nothing is stopped before that;
 //  5. stops the Runtime (graceful: no slot is busy) and starts it again through its launch
 //     agent (com.mimbre.atlas-runtime, as at login), or with the new CLI's service start when
 //     there is none; a Runtime that was stopped stays stopped;
 //  6. waits until service status shows BUILD in a new incarnation, and opens it again when
 //     it paused it in 2. A Runtime that was draining stays draining: whoever drained it
-//     (the supervised upgrade) resumes it.
+//     (the supervised upgrade) resumes it. A start that fails (its launch agent run exits
+//     non-zero, or service start fails) or does not answer within restartWait is rolled
+//     back (#836): the install path points at the previous build again, which is started,
+//     and the update is recorded failed with the reason. The Runtime is never left stopped.
 //
 // Every step is recorded in update.json in the home ({upgrade, build, state, step, reason}),
 // which the Runtime reports to the work source that ordered the upgrade, also after its restart.
 //
 // A release is a folder: BUILD (the build's name), bin/atlas-runtime (this CLI, built
-// without a checkout location) and the Atlas tree at the release's revision with its
-// dependencies. Its CLI finds its tree from its own path (atlasRoot), and gives the Runtime
-// ATLAS_RUNTIME_BUILD, which service status shows as runtime_build.
+// without a checkout location), service/ (the Runtime service's compiled OTP release, with
+// its ERTS: serviceRelease), code/ (the atlas_code release) and the Atlas tree at the
+// release's revision. Its CLI finds its tree from its own path (atlasRoot), and gives the
+// Runtime ATLAS_RUNTIME_BUILD, which service status shows as runtime_build.
 
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -38,6 +45,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -61,9 +69,51 @@ const launchAgent = "com.mimbre.atlas-runtime"
 // release of the release the installed CLI points at, so an update restarts it too.
 const codeAgent = "com.mimbre.atlas-code"
 
-// restartWait bounds how long update waits for the Runtime to answer on the new build: the
-// first start on a release compiles it. A variable for tests.
-var restartWait = 20 * time.Minute
+// restartWait bounds how long update waits for the Runtime to answer on a build: a compiled
+// release starts in seconds. A variable for tests.
+var restartWait = 2 * time.Minute
+
+// compileWait is that bound for a release without a compiled service (one from before #837),
+// which compiles itself on its first start. A variable for tests.
+var compileWait = 20 * time.Minute
+
+// checkWait bounds checkStart. A variable for tests.
+var checkWait = time.Minute
+
+// startWaitOf is how long the Runtime of the release in folder release may take to answer.
+func startWaitOf(release string) time.Duration {
+	if _, err := os.Stat(filepath.Join(release, serviceRelease)); err != nil {
+		return compileWait
+	}
+	return restartWait
+}
+
+// agentRun is the launch agent's state as launchctl print shows it (the job's own lines, one tab
+// in): how often it ran, whether it runs now and the exit code of its last run ("" before it
+// first exited). A variable for tests.
+var agentRun = func() (runs int, running bool, exit string, err error) {
+	out, err := exec.Command("launchctl", "print", "gui/"+strconv.Itoa(os.Getuid())+"/"+launchAgent).Output()
+	if err != nil {
+		return 0, false, "", err
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if !strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "\t\t") {
+			continue
+		}
+		key, value, _ := strings.Cut(strings.TrimSpace(line), " = ")
+		switch key {
+		case "runs":
+			runs, _ = strconv.Atoi(value)
+		case "state":
+			running = value == "running"
+		case "last exit code":
+			if value != "(never exited)" {
+				exit, _, _ = strings.Cut(value, ":")
+			}
+		}
+	}
+	return runs, running, exit, nil
+}
 
 // updatePoll is how often update reads service status while it waits. A variable for tests.
 var updatePoll = time.Second
@@ -323,6 +373,10 @@ func runUpdate(dir string, lock *os.File, options updateOptions) (map[string]any
 		reopen()
 		return fail("failed", "update", fmt.Sprintf("the release's CLI does not say it is build %s: %s", options.build, strings.TrimSpace(string(out))))
 	}
+	if err = checkStart(release); err != nil {
+		reopen()
+		return fail("failed", "update", fmt.Sprintf("the Runtime of build %s does not start: %v", options.build, err))
+	}
 	if previous, err := os.Readlink(options.install); err == nil {
 		record.Previous = previous
 	}
@@ -343,23 +397,41 @@ func runUpdate(dir string, lock *os.File, options updateOptions) (map[string]any
 	if _, err = service(dir, []string{"stop"}); err != nil {
 		return fail("failed", "restart", "service stop: "+err.Error())
 	}
-	how, err := restart(dir, options)
+	// A start that failed is rolled back: the previous build again, started, and the update
+	// recorded failed with why. The Runtime is not left stopped.
+	rollback := func(reason string) (map[string]any, error) {
+		if record.Previous == "" {
+			return fail("failed", "restart", reason+"; there is no previous build to go back to")
+		}
+		if _, err := runtimeInfo(dir); err == nil {
+			service(dir, []string{"stop"})
+		}
+		if err := pointAt(options.install, record.Previous); err != nil {
+			return fail("failed", "restart", reason+"; going back to "+record.Previous+": "+err.Error())
+		}
+		how, runs, err := restart(dir, options, true)
+		if err == nil {
+			previous := filepath.Dir(filepath.Dir(record.Previous))
+			_, err = awaitStart(dir, incarnation, record.FromBuild, how, runs, startWaitOf(previous))
+		}
+		if err != nil {
+			return fail("failed", "restart", reason+"; the previous build did not start again either: "+err.Error())
+		}
+		reopen()
+		return fail("failed", "restart", reason+"; rolled back to build "+record.FromBuild+", which runs again")
+	}
+	how, runs, err := restart(dir, options, false)
 	if err != nil {
-		return fail("failed", "restart", err.Error())
+		return rollback(err.Error())
 	}
 
 	// 6. Back on the release, in a new incarnation.
-	for deadline := time.Now().Add(restartWait); ; time.Sleep(updatePoll) {
-		info, err = runtimeInfo(dir)
-		if err == nil && info["incarnation"] != incarnation && info["incarnation"] != "stopped" {
-			if info["runtime_build"] != options.build {
-				return fail("failed", "restart", fmt.Sprintf("the Runtime came back on build %v, not %s", info["runtime_build"], options.build))
-			}
-			break
-		}
-		if !time.Now().Before(deadline) {
-			return fail("failed", "restart", fmt.Sprintf("the Runtime did not come back on build %s within %s (started by %s); see service.log in the Runtime home", options.build, restartWait, how))
-		}
+	info, err = awaitStart(dir, incarnation, options.build, how, runs, startWaitOf(release))
+	if err != nil && info == nil {
+		return rollback(err.Error())
+	}
+	if err != nil {
+		return fail("failed", "restart", err.Error())
 	}
 	if paused {
 		if info, err = callBackend(dir, workCall{method: http.MethodPost, path: "/v1/control/resume"}); err != nil {
@@ -370,6 +442,54 @@ func runUpdate(dir string, lock *os.File, options updateOptions) (map[string]any
 	writeRecord(dir, record)
 	return map[string]any{"update": "installed", "build": options.build, "release": release, "started_by": how,
 		"from_build": record.FromBuild, "incarnation": info["incarnation"], "mode": info["mode"]}, nil
+}
+
+// checkStart runs the release's compiled Runtime service once, before anything is stopped: its VM
+// starts and loads the Runtime's applications (#836). A release without one (from before #837)
+// is not checked here.
+func checkStart(release string) error {
+	service := filepath.Join(release, serviceRelease)
+	if _, err := os.Stat(service); err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), checkWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, service, "eval",
+		`for app <- [:atlas_runtime, :atlas_bus, :model], do: :ok = Application.ensure_loaded(app)`)
+	cmd.Dir = release
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return fmt.Errorf("its check did not end within %s", checkWait)
+	}
+	if err != nil {
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		return fmt.Errorf("%v: %s", err, lines[len(lines)-1])
+	}
+	return nil
+}
+
+// awaitStart waits until service status answers in an incarnation other than incarnation, on build
+// (any build when ""), within bound. It fails at once when a run of the launch agent after runs
+// exited non-zero. On another build it answers that build's info with the error.
+func awaitStart(dir, incarnation, build, how string, runs int, bound time.Duration) (map[string]any, error) {
+	for deadline := time.Now().Add(bound); ; time.Sleep(updatePoll) {
+		info, err := runtimeInfo(dir)
+		if err == nil && info["incarnation"] != incarnation && info["incarnation"] != "stopped" {
+			if build != "" && info["runtime_build"] != build {
+				return info, fmt.Errorf("the Runtime came back on build %v, not %s", info["runtime_build"], build)
+			}
+			return info, nil
+		}
+		if how == "launchd" {
+			if now, running, exit, err := agentRun(); err == nil && now > runs && !running && exit != "" && exit != "0" {
+				return nil, fmt.Errorf("the launch agent's start of build %s exited with code %s; see "+
+					"~/Library/Logs/atlas-runtime-start.log and service.log in the Runtime home", build, exit)
+			}
+		}
+		if !time.Now().Before(deadline) {
+			return nil, fmt.Errorf("the Runtime did not come back on build %s within %s (started by %s); see service.log in the Runtime home", build, bound, how)
+		}
+	}
 }
 
 func busySlots(info map[string]any) []string {
@@ -404,11 +524,12 @@ func pointAt(path, target string) error {
 }
 
 // restart starts the stopped Runtime again: through its launch agent, as at login, or with
-// the installed (new) CLI's service start.
-func restart(dir string, options updateOptions) (string, error) {
-	how := options.restart
+// the installed CLI's service start. again (a rollback) stops a run of the launch agent that is
+// still going first (kickstart -k). runs is how often the launch agent ran before (awaitStart).
+func restart(dir string, options updateOptions, again bool) (how string, runs int, err error) {
+	how, runs = options.restart, math.MaxInt
 	if how == "none" {
-		return how, nil
+		return how, runs, nil
 	}
 	user, _ := os.UserHomeDir()
 	plist := filepath.Join(user, "Library", "LaunchAgents", launchAgent+".plist")
@@ -420,24 +541,31 @@ func restart(dir string, options updateOptions) (string, error) {
 	}
 	var cmd *exec.Cmd
 	if how == "launchd" {
-		// Code first, on the new release (-k: stop the running one), then the Runtime.
+		// Code first, on the installed release (-k: stop the running one), then the Runtime.
 		if _, err := os.Stat(filepath.Join(user, "Library", "LaunchAgents", codeAgent+".plist")); err == nil {
 			code := exec.Command("launchctl", "kickstart", "-k", "gui/"+strconv.Itoa(os.Getuid())+"/"+codeAgent)
 			code.Stdout, code.Stderr = os.Stderr, os.Stderr
 			if err := code.Run(); err != nil {
-				return how, fmt.Errorf("restart Code by launchd: %w", err)
+				return how, runs, fmt.Errorf("restart Code by launchd: %w", err)
 			}
 		}
-		cmd = exec.Command("launchctl", "kickstart", "gui/"+strconv.Itoa(os.Getuid())+"/"+launchAgent)
+		if before, _, _, err := agentRun(); err == nil {
+			runs = before
+		}
+		args := []string{"kickstart", "gui/" + strconv.Itoa(os.Getuid()) + "/" + launchAgent}
+		if again {
+			args = []string{"kickstart", "-k", args[1]}
+		}
+		cmd = exec.Command("launchctl", args...)
 	} else {
 		cmd = exec.Command(options.install, "service", "start")
 		cmd.Env = append(os.Environ(), "ATLAS_RUNTIME_HOME="+dir)
 	}
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {
-		return how, fmt.Errorf("start by %s: %w", how, err)
+		return how, runs, fmt.Errorf("start by %s: %w", how, err)
 	}
-	return how, nil
+	return how, runs, nil
 }
 
 // dataDir is where releases are unpacked.
