@@ -20,21 +20,37 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
   replay or crash reconciliation: an unconfirmed write stays unconfirmed, and a turn left
   running by a daemon that died keeps a lease that runs out.
 
-  `server.json` is `{"environment", "machine", "host", "port", "token_file", "workers"}`:
+  `server.json` is `{"environment", "machine", "host", "port", "token_file", "workers"}`,
+  and optionally `"tls": true` with `"ca_file"`. The token leaves this machine only over
+  TLS (`tls`): its peer verified by the system's CAs (or the PEM `ca_file` in the Runtime
+  home, for a private CA) and by `host`'s name before the token is sent, as over the core's
+  tailnet edge; without `tls`, `host` must be this machine's loopback, where a private
+  tunnel (a Fly proxy) listens (`AtlasBus.Link.Client`).
   `machine` is this service's own dedicated machine name, never one another Bus client uses;
   `workers` lists the local worker IDs that are reported (each must be a Server agent), and
-  other workers run as before without any Facts write. `token_file` names a regular file in
-  the Runtime home, owned by the home's owner and readable by nobody else. The token goes
+  other workers run as before without any Facts write. `token_file` names (absolute) a
+  regular file in the Runtime's credential root `~/.config/atlas-runtime`
+  (`:credential_root`), which every worker profile of every Runtime home denies; or, on a
+  Mac whose `machine.json` does not keep credentials in the root (installed before, not
+  migrated: `atlas-runtime credentials migrate`), the Runtime home's `server.token`, the one
+  file the older `start.sh` writes, for the default or the registered home only
+  (`AtlasRuntime.Sources.Credential.place/1`), which a worker of another home launched
+  before the home was registered, or by an older build, does not deny: the service logs a
+  warning then. Owned by its folder's owner and readable by nobody else. The token goes
   only to the Bus link: never to native agents, status, history or this module's messages.
   """
   use GenServer
 
   alias AtlasRuntime.Settings
+  alias AtlasRuntime.Sources.Credential
   alias AtlasRuntime.Talk
   import AtlasRuntime.Execution.Identity
   import Bitwise
+  require Logger
 
   @keys ~w(environment host machine port token_file workers)
+  @optional ~w(tls ca_file)
+  @loopback ["127.0.0.1", "::1", "localhost"]
   @machine ~r/\A[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}\z/
   @names ~w(kind by state running ended machine lease activity why ended_at attempt)
 
@@ -57,77 +73,133 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
           invalid!("cannot read #{path}: #{:file.format_error(reason)}")
       end
 
-    if config do
-      if Enum.sort(Map.keys(config)) != @keys,
-        do: invalid!("#{path} must have exactly #{Enum.join(@keys, ", ")}")
-
-      %{"environment" => env, "machine" => machine, "host" => host, "port" => port} = config
-      workers = config["workers"]
-      if env not in ["test", "prod"], do: invalid!("environment must be test or prod")
-
-      if not (is_binary(machine) and Regex.match?(@machine, machine)),
-        do: invalid!("machine must be an explicit name of letters, digits, _, . or -")
-
-      if not (is_binary(host) and host != "" and String.trim(host) == host),
-        do: invalid!("host must be a host name or address")
-
-      if not (is_integer(port) and port in 1..65_535), do: invalid!("port must be 1..65535")
-
-      if not (is_list(workers) and workers != [] and Enum.all?(workers, &valid_worker_id?/1) and
-                Enum.uniq(workers) == workers),
-         do: invalid!("workers must be a nonempty list of distinct worker IDs")
-
-      %{
-        environment: env,
-        machine: machine,
-        host: host,
-        port: port,
-        workers: workers,
-        token: token!(dir, config["token_file"])
-      }
-    end
+    if config, do: config!(dir, path, config)
   end
 
-  # Inside the home, no symbolic link on the way, a regular file only its owner can read.
+  defp config!(dir, path, config) do
+    if @keys -- Map.keys(config) != [] or Map.keys(config) -- (@keys ++ @optional) != [],
+      do:
+        invalid!(
+          "#{path} must have exactly #{Enum.join(@keys, ", ")}, and may have #{Enum.join(@optional, ", ")}"
+        )
+
+    %{"environment" => env, "machine" => machine, "host" => host, "port" => port} = config
+    workers = config["workers"]
+
+    for {false, why} <- [
+          {env in ["test", "prod"], "environment must be test or prod"},
+          {machine?(machine), "machine must be an explicit name of letters, digits, _, . or -"},
+          {host?(host), "host must be a host name or address"},
+          {is_integer(port) and port in 1..65_535, "port must be 1..65535"},
+          {workers?(workers), "workers must be a nonempty list of distinct worker IDs"}
+        ],
+        do: invalid!(why)
+
+    tls = route!(host, config)
+
+    %{
+      environment: env,
+      machine: machine,
+      host: host,
+      port: port,
+      workers: workers,
+      tls: tls,
+      cacerts: if(file = config["ca_file"], do: cacerts!(dir, file)),
+      token: token!(dir, config["token_file"])
+    }
+  end
+
+  defp machine?(machine), do: is_binary(machine) and Regex.match?(@machine, machine)
+  defp host?(host), do: is_binary(host) and host != "" and String.trim(host) == host
+
+  defp workers?(workers),
+    do:
+      is_list(workers) and workers != [] and Enum.all?(workers, &valid_worker_id?/1) and
+        Enum.uniq(workers) == workers
+
+  # TLS, or this machine's loopback: the token never goes elsewhere in the clear.
+  defp route!(host, config) do
+    tls = Map.get(config, "tls", false)
+    if not is_boolean(tls), do: invalid!("tls must be true or false")
+
+    if not tls and host not in @loopback,
+      do:
+        invalid!(
+          "host #{host} is not this machine's loopback: the token goes elsewhere only over TLS (\"tls\": true)"
+        )
+
+    if config["ca_file"] && not tls, do: invalid!("ca_file goes only with tls")
+    tls
+  end
+
+  # Inside the credential root (or, where `Credential.place/1` says so, the home), no
+  # symbolic link on the way, a regular file only its owner can read.
   defp token!(dir, file) do
-    home = Path.expand(dir)
-
     if not is_binary(file) or file == "",
-      do: invalid!("token_file must name a file in the Runtime home")
+      do: invalid!("token_file must name a file in #{credential_root()}")
 
+    home = token_base!(dir, file)
     path = Path.expand(file, home)
     relative = Path.relative_to(path, home)
 
     if relative == path or relative == "." or String.starts_with?(relative, "../"),
-      do: invalid!("token_file must lie inside the Runtime home")
+      do: invalid!("token_file must lie inside the Runtime home or #{credential_root()}")
 
-    owner =
-      case File.stat(home) do
-        {:ok, %File.Stat{uid: uid}} ->
-          uid
-
-        {:error, reason} ->
-          invalid!("cannot read the Runtime home: #{:file.format_error(reason)}")
-      end
-
+    owner = owner!(home)
     steps = Enum.scan(Path.split(relative), home, &Path.join(&2, &1))
+    for step <- steps, do: step!(step, step == path, owner)
+    read_token!(path)
+  end
 
-    for {step, last?} <- Enum.zip(steps, Enum.map(steps, &(&1 == path))) do
-      case File.lstat(step) do
-        {:ok, %File.Stat{type: :directory}} when not last? ->
-          :ok
+  # A Mac installed before keeps the Bus token as its home's server.token, the name the older
+  # start.sh writes; no other file of the home is taken for one.
+  defp token_base!(dir, file) do
+    root = credential_root()
 
-        {:ok, %File.Stat{type: :regular} = stat} when last? ->
-          owner_only!(stat, owner)
+    cond do
+      Path.type(file) == :absolute and inside?(Path.expand(file), root) ->
+        root
 
-        {:ok, _} ->
-          invalid!("token_file must be a regular file, with no symbolic link on its path")
+      Credential.place(dir) != :home ->
+        invalid!(
+          "token_file must lie inside #{root}: no worker of any Runtime home reads it there " <>
+            "(a Runtime home keeps one only on a Mac installed before, for its default or registered home)"
+        )
 
-        {:error, reason} ->
-          invalid!("cannot read token_file: #{:file.format_error(reason)}")
-      end
+      Path.expand(file, dir) != Path.join(Path.expand(dir), "server.token") ->
+        invalid!(
+          "token_file must lie inside the Runtime home as server.token, or inside #{root} " <>
+            "(on a Mac installed before, the Runtime home keeps only server.token)"
+        )
+
+      true ->
+        Logger.warning(
+          "Atlas Server lifecycle: the Bus token is read from the Runtime home (a Mac installed " <>
+            "before), which workers of other Runtime homes may not deny: migrate its credentials " <>
+            "into #{root} (atlas-runtime credentials migrate)"
+        )
+
+        Path.expand(dir)
     end
+  end
 
+  defp owner!(home) do
+    case File.stat(home) do
+      {:ok, %File.Stat{uid: uid}} -> uid
+      {:error, reason} -> invalid!("cannot read the Runtime home: #{:file.format_error(reason)}")
+    end
+  end
+
+  defp step!(step, last?, owner) do
+    case File.lstat(step) do
+      {:ok, %File.Stat{type: :directory}} when not last? -> :ok
+      {:ok, %File.Stat{type: :regular} = stat} when last? -> owner_only!(stat, owner)
+      {:ok, _} -> invalid!("token_file must be a regular file, with no symbolic link on its path")
+      {:error, reason} -> invalid!("cannot read token_file: #{:file.format_error(reason)}")
+    end
+  end
+
+  defp read_token!(path) do
     token =
       case File.read(path) do
         {:ok, bytes} -> String.trim(bytes)
@@ -137,6 +209,11 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
     if token == "", do: invalid!("token_file is empty")
     token
   end
+
+  @doc "The Runtime's credential root, which every worker profile denies (~/.config/atlas-runtime)."
+  def credential_root, do: Credential.root()
+
+  defp inside?(path, root), do: String.starts_with?(path, Path.expand(root) <> "/")
 
   defp owner_only!(%File.Stat{uid: uid, mode: mode, size: size}, owner) do
     if uid != owner, do: invalid!("token_file must belong to the Runtime home's owner")
@@ -153,8 +230,27 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
       "host" => config.host,
       "port" => config.port,
       "machine" => config.machine,
-      "token" => config.token
+      "token" => config.token,
+      "tls" => Map.get(config, :tls, false)
     }
+    |> then(&if(certs = config[:cacerts], do: Map.put(&1, "cacerts", certs), else: &1))
+  end
+
+  # The CAs of a PEM file in the Runtime home (DER), for a TLS peer under a private CA.
+  defp cacerts!(dir, file) do
+    path = Path.expand(file, dir)
+
+    if not (is_binary(file) and Path.type(file) == :relative and
+              String.starts_with?(path, Path.expand(dir) <> "/")),
+       do: invalid!("ca_file must name a file in the Runtime home")
+
+    certs =
+      case File.read(path) do
+        {:ok, pem} -> for {:Certificate, der, _} <- :public_key.pem_decode(pem), do: der
+        {:error, reason} -> invalid!("cannot read ca_file: #{:file.format_error(reason)}")
+      end
+
+    if certs == [], do: invalid!("ca_file holds no certificate"), else: certs
   end
 
   @doc """

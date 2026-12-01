@@ -84,7 +84,7 @@ defmodule Model.Delivery do
   The span `build` holds until the pull request is merged; the runs of pull requests linked
   to it (`pull_request`, through `in_issue`) belong to it: a person item of theirs goes to
   its supervisor (rule S3). Its result travels over Git only: each task's Runtime pushes its
-  result commit to `refs/atlas/results/<task>` in Code.
+  result commit to its lease's own ref in Code.
 
   Someone else pushing onto its pull request moves its head past Code's: rela's GitHub sync
   then takes the pull's head as `pr_head` (as it does for a pull request opened before Code

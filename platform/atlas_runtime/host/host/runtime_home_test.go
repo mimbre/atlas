@@ -38,7 +38,7 @@ func quoted(path string) string { body, _ := json.Marshal(path); return string(b
 func TestCodexRepositoryAndPlainProfilesDenyTheRuntimeHome(t *testing.T) {
 	user := isolatedHome(t)
 	home, token := runtimeHomeWithToken(t, user)
-	denied := quoted(home) + `="none",` + quoted(token) + `="none",` + quoted(filepath.Dir(token)) + `="none"` + socketNone(home)
+	denied := quoted(home) + `="none",` + quoted(token) + `="none",` + quoted(filepath.Dir(token)) + `="none"` + socketNone(home) + otherRuntimeNone(user)
 	// A managed repository below the home: TestCodexManagedRepositoryDeniesTheRuntimeHomeBesideItsAncestors.
 	for _, root := range []string{filepath.Join(user, "repo")} {
 		args, err := permissionArguments(map[string]any{"profile": "dedicated-repository", "root": root}, "", "", home)
@@ -85,9 +85,9 @@ func TestCodexRepositoryAndPlainProfilesDenyTheRuntimeHome(t *testing.T) {
 		strings.Contains(args[3], quoted(filepath.Dir(token))+`="none"`) {
 		t.Fatalf("repository inside the token directory: %q %v", args, err)
 	}
-	// Without a Code configuration only the home is denied.
+	// Without a Code configuration only the home and the other Runtimes' credentials are denied.
 	bare := filepath.Join(user, "bare-runtime")
-	if args, err := sandboxArguments("read-only", workspace, bare); err != nil || !strings.Contains(args[3], `filesystem={`+quoted(bare)+`="none"`+socketNone(bare)+`}`) {
+	if args, err := sandboxArguments("read-only", workspace, bare); err != nil || !strings.Contains(args[3], `filesystem={`+quoted(bare)+`="none"`+socketNone(bare)+otherRuntimeNone(user)+`}`) {
 		t.Fatalf("home without code.json: %q %v", args, err)
 	}
 	for _, refused := range []struct{ root, home, message string }{
@@ -129,10 +129,10 @@ func TestCodexManagedRepositoryDeniesTheRuntimeHomeBesideItsAncestors(t *testing
 		var paths []string
 		for _, name := range []string{"runtime.sock", "backend.sock", "turns", "code.json", "server.json", "backends.json", "policy.json", "availability.json", "service.log",
 			"service.lock", "passes", "snapshots", "materializations", "scratch", "work", "admissions", "preparations", "packets", "submissions", "rebinds",
-			"frozen", "execution-events.json", "mode.json", "clients.json", "sources", "local-source", "bases", "update.json", "update.lock", "update.log",
+			"frozen", "execution-events.json", "mode.json", "clients.json", "sources", "local-source", "bases", "update.json", "update.lock", "update.log", "server.token",
 			"code.json.tmp", "server.json.tmp", "backends.json.tmp", "policy.json.tmp",
 			"availability.json.tmp", "execution-events.json.tmp", "mode.json.tmp", "clients.json.tmp",
-			"update.json.tmp", "update.lock.tmp", "update.log.tmp"} {
+			"update.json.tmp", "update.lock.tmp", "update.log.tmp", "server.token.tmp"} {
 			if !slices.Contains(skip, name) {
 				paths = append(paths, filepath.Join(home, name))
 			}
@@ -161,10 +161,12 @@ func TestCodexManagedRepositoryDeniesTheRuntimeHomeBesideItsAncestors(t *testing
 		t.Fatal(err)
 	}
 	// Existing home entries beside workers, workers beside w1 and w1 beside the repository, then the
-	// token and its directory, then the sensitive names not already listed, then the sibling worker globs.
+	// token and its directory, then the sensitive names not already listed, then the sibling worker globs,
+	// then the other Runtimes' credential root and default home.
 	want := project(managed) + none(slices.Concat([]string{filepath.Join(home, "code.json"), filepath.Join(home, "extra.sock"), filepath.Join(home, "notes.txt"),
 		filepath.Join(home, "turns"), filepath.Join(workers, "w2"), filepath.Join(workers, "w1", "admission-latch.json"), token, filepath.Dir(token)},
-		socketPaths(home), sensitive("turns", "code.json", "runtime.sock", "read.sock", "backend.sock"), globs("[!w]*", "w[!1]*", "[w]", "w1[!/]*"))...)
+		socketPaths(home), sensitive("turns", "code.json", "runtime.sock", "read.sock", "backend.sock"), globs("[!w]*", "w[!1]*", "[w]", "w1[!/]*"),
+		otherRuntimePaths(user))...)
 	if got := filesystem(args); got != want {
 		t.Fatalf("managed repository:\ngot  %s\nwant %s", got, want)
 	}
@@ -178,7 +180,8 @@ func TestCodexManagedRepositoryDeniesTheRuntimeHomeBesideItsAncestors(t *testing
 	args, err = repositoryArguments(map[string]any{"root": fresh}, home)
 	want = project(fresh) + none(append([]string{filepath.Join(home, "code.json"), filepath.Join(home, "extra.sock"), filepath.Join(home, "notes.txt"),
 		filepath.Join(home, "turns"), filepath.Join(workers, "w1"), filepath.Join(workers, "w2"), token, filepath.Dir(token)},
-		slices.Concat(socketPaths(home), sensitive("turns", "code.json", "runtime.sock", "read.sock", "backend.sock"), globs("[!w]*", "w[!9]*", "[w]", "w9[!/]*"))...)...)
+		slices.Concat(socketPaths(home), sensitive("turns", "code.json", "runtime.sock", "read.sock", "backend.sock"), globs("[!w]*", "w[!9]*", "[w]", "w9[!/]*"),
+			otherRuntimePaths(user))...)...)
 	if err != nil || filesystem(args) != want {
 		t.Fatalf("repository to prepare: %v\ngot  %s\nwant %s", err, filesystem(args), want)
 	}
@@ -205,10 +208,11 @@ func TestCodexManagedRepositoryDeniesTheRuntimeHomeBesideItsAncestors(t *testing
 	// stay out of reach
 	// when the service, freeze, submit or rebind creates them after launch. So are the atomic-write
 	// siblings (<file>.tmp, renamed over <file>) of the outbox, the availability and the other home files,
-	// which hold the whole new content until the rename.
+	// which hold the whole new content until the rename, and a Bus token server.token (and its
+	// server.token.tmp) that an install writes into the home after launch.
 	for _, name := range []string{"backend.sock", "work", "admissions", "preparations", "packets", "submissions", "rebinds",
 		"execution-events.json", "mode.json", "clients.json", "sources", "local-source", "bases", "execution-events.json.tmp", "availability.json.tmp",
-		"mode.json.tmp", "clients.json.tmp", "code.json.tmp", "server.json.tmp", "backends.json.tmp", "policy.json.tmp"} {
+		"mode.json.tmp", "clients.json.tmp", "code.json.tmp", "server.json.tmp", "backends.json.tmp", "policy.json.tmp", "server.token", "server.token.tmp"} {
 		path := filepath.Join(home, name)
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			t.Fatalf("%s exists before launch, so this row does not test an absent entry: %v", path, err)
@@ -247,7 +251,8 @@ func TestClaudeRepositoryAndReadOnlySettingsDenyTheRuntimeHome(t *testing.T) {
 	temporary := "/u/.ac-12345678"
 	q := func(values ...string) string { body, _ := json.Marshal(values); return string(body) }
 	settings := func(root string, denyWrite, allowRead, rules []string) string {
-		filesystem := `{"allowWrite":` + q(root, temporary) + `,"denyWrite":` + q(denyWrite...) + `,"denyRead":` + q(append([]string{home, token, filepath.Dir(token)}, socketPaths(home)...)...)
+		filesystem := `{"allowWrite":` + q(root, temporary) + `,"denyWrite":` + q(denyWrite...) + `,"denyRead":` +
+			q(slices.Concat([]string{home, token, filepath.Dir(token)}, socketPaths(home), otherRuntimePaths(user))...)
 		if allowRead != nil {
 			filesystem += `,"allowRead":` + q(allowRead...)
 		}
@@ -262,10 +267,11 @@ func TestClaudeRepositoryAndReadOnlySettingsDenyTheRuntimeHome(t *testing.T) {
 		return append(slices.Clone(roots), paths...)
 	}
 	tokenRules := append([]string{"Read(/" + token + ")", "Read(/" + filepath.Dir(token) + ")"}, socketRules(home)...)
+	tokenRules = append(tokenRules, otherRuntimeRules(user)...)
 	// An independent repository: the home and the token are denied to Bash reads and writes and to Read.
 	independent := filepath.Join(user, "repo")
 	encoded, err := claudeRepositorySettings(testScope(independent), temporary, home)
-	if want := settings(independent, append(append(protected(independent), home, token, filepath.Dir(token)), socketPaths(home)...), nil,
+	if want := settings(independent, slices.Concat(protected(independent), []string{home, token, filepath.Dir(token)}, socketPaths(home), otherRuntimePaths(user)), nil,
 		append([]string{"Read(/" + home + ")"}, tokenRules...)); err != nil || encoded != want {
 		t.Fatalf("independent repository: %v\ngot  %s\nwant %s", err, encoded, want)
 	}
@@ -273,7 +279,7 @@ func TestClaudeRepositoryAndReadOnlySettingsDenyTheRuntimeHome(t *testing.T) {
 	// deny on the home would win over the repository's own allow.
 	managed := filepath.Join(home, "workers", "w1", "repo")
 	encoded, err = claudeRepositorySettings(testScope(managed), temporary, home)
-	if want := settings(managed, append(append(protected(managed), token, filepath.Dir(token)), socketPaths(home)...), []string{managed}, tokenRules); err != nil || encoded != want {
+	if want := settings(managed, slices.Concat(protected(managed), []string{token, filepath.Dir(token)}, socketPaths(home), otherRuntimePaths(user)), []string{managed}, tokenRules); err != nil || encoded != want {
 		t.Fatalf("managed repository: %v\ngot  %s\nwant %s", err, encoded, want)
 	}
 	if _, err = claudeRepositorySettings(testScope(home), temporary, home); err == nil || err.Error() != "Workspace "+home+" is the Runtime home" {
@@ -306,6 +312,8 @@ func TestHostDeniesThePassedRuntimeHomeAndKeepsItFromNativeChildren(t *testing.T
 		t.Fatal(err)
 	}
 	repository, scope := dedicatedRepository(t)
+	// dedicatedRepository isolates HOME, whose credential root and default home the Claude turn denies too.
+	user := os.Getenv("HOME")
 	for _, test := range []struct {
 		name, backend string
 		scoped        bool
@@ -313,7 +321,7 @@ func TestHostDeniesThePassedRuntimeHomeAndKeepsItFromNativeChildren(t *testing.T
 	}{
 		{"codex read-only", "codex", false, `default_permissions="atlas_read_only"`},
 		{"codex dedicated-repository", "codex", true, `default_permissions="atlas_repository"`},
-		{"claude read-only", "claude", false, `"permissions":{"deny":["Read(/` + resolved + `)","` + strings.Join(socketRules(resolved), `","`) + `"]}`},
+		{"claude read-only", "claude", false, `"permissions":{"deny":["Read(/` + resolved + `)","` + strings.Join(append(socketRules(resolved), otherRuntimeRules(user)...), `","`) + `"]}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			folder := t.TempDir()
@@ -358,7 +366,8 @@ printf '%s\n' '{"type":"result","result":"done"}'
 }
 
 // TestManagedPreparationDeniesThePassedRuntimeHome prepares a managed repository with a non-default
-// ATLAS_RUNTIME_HOME: the Codex sandbox that runs the preparation's Git denies that home, not the default.
+// ATLAS_RUNTIME_HOME: the Codex sandbox that runs the preparation's Git denies that home, and the default
+// home as another Runtime's (runtimeCredentialEntries).
 func TestManagedPreparationDeniesThePassedRuntimeHome(t *testing.T) {
 	user := isolatedHome(t)
 	runtimeHome := filepath.Join(user, "passed-runtime-home")
@@ -412,8 +421,8 @@ printf '%s\n' '{"type":"thread.started","thread_id":"native-session"}' '{"type":
 	if !strings.Contains(string(argv), quoted(runtimeHome)+`="none"`) {
 		t.Fatalf("preparation does not deny the passed Runtime home %s: %s", runtimeHome, argv)
 	}
-	if defaultHome := filepath.Join(user, ".local", "state", "atlas-runtime"); strings.Contains(string(argv), quoted(defaultHome)) {
-		t.Fatalf("preparation denies the default Runtime home %s instead: %s", defaultHome, argv)
+	if defaultHome := filepath.Join(user, ".local", "state", "atlas-runtime"); !strings.Contains(string(argv), quoted(defaultHome)+`="none"`) {
+		t.Fatalf("preparation does not deny the default Runtime home %s as another Runtime's: %s", defaultHome, argv)
 	}
 }
 

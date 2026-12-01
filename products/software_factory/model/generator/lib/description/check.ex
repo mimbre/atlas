@@ -556,7 +556,7 @@ defmodule RelaDSL.Description.Check do
       create(ctx, kind, spec["create"], at.("create")) ++
       Enum.flat_map(spec["properties"] || %{}, fn {name, note} ->
         field(ctx, kind, name, at.("properties")) ++
-          keys(note, ~w(set_by multiline label cause syntax), at.("properties") ++ [name])
+          property_notes(kind, name, note, at.("properties") ++ [name])
       end) ++
       late(ctx, kind, spec["late"], at.("late")) ++
       Enum.flat_map(List.wrap(spec["counts"]), fn c ->
@@ -589,6 +589,15 @@ defmodule RelaDSL.Description.Check do
       frozen(ctx, kind, spec["frozen"], at.("frozen")) ++
       sealed(ctx, kind, spec["sealed"], at.("sealed")) ++
       replaces(ctx, kind, spec["replaces"], at.("replaces"))
+  end
+
+  # A field's notes; `guard` is `true` or absent.
+  defp property_notes(kind, name, note, path) do
+    keys(note, ~w(set_by multiline label cause syntax guard), path) ++
+      if(is_map(note) and note["guard"] not in [nil, true],
+        do: p(path, :guard, [kind, name], "#{kind}.#{name}.guard: expected true"),
+        else: []
+      )
   end
 
   # A kind's panels, per state of its work: their keys and texts. The relations they read
@@ -1106,7 +1115,8 @@ defmodule RelaDSL.Description.Check do
   defp only_target(_ctx, _spec, nil, _path), do: []
 
   defp only_target(ctx, spec, only, path) do
-    keys(only, ~w(error also delegated), path) ++
+    keys(only, ~w(error also delegated fields fields_error senders sender_error), path) ++
+      target_fields(ctx, spec, only, path ++ ["fields"]) ++
       case is_map(only) && only["delegated"] do
         nil ->
           []
@@ -1136,6 +1146,16 @@ defmodule RelaDSL.Description.Check do
           )
       end
   end
+
+  # The fields only the target sets are fields of the kinds the relation starts at.
+  defp target_fields(ctx, spec, %{"fields" => fields}, path) do
+    for name <- List.wrap(fields),
+        kind <- spec["from"] || [],
+        problem <- field(ctx, kind, name, path),
+        do: problem
+  end
+
+  defp target_fields(_ctx, _spec, _only, _path), do: []
 
   defp actions(ctx, spec, actions, path) do
     keys(actions, ~w(set remove change), path) ++

@@ -58,6 +58,9 @@ defmodule AtlasCode.Service do
   @ustar_size 0o77777777777
   # The largest chunk of a blob's stream (`get_blob/3`).
   @chunk_bytes 64 * 1024
+  # A lease's result ref, its own or a legacy one; and the settled ref Code pins it into.
+  @result_ref ~r"\Arefs/atlas/(?:results/[A-Za-z0-9][A-Za-z0-9._-]*|attempts/[A-Za-z0-9][A-Za-z0-9._-]*/[1-9][0-9]*-[A-Za-z0-9_-]{22})\z"
+  @settled_ref ~r"\Arefs/atlas/settled/[A-Za-z0-9][A-Za-z0-9._-]*/[1-9][0-9]*-[A-Za-z0-9_-]{22}\z"
 
   @typedoc "The settings of a started Code (see `AtlasCode.start/2`)."
   @type settings :: %{
@@ -83,7 +86,10 @@ defmodule AtlasCode.Service do
 
   @doc """
   `POST /v1/references/resolve`: the revision handle of a branch's current commit, of a
-  subject's result (`refs/atlas/results/<task>`, the commit a Runtime pushed to Code's copy of
+  subject's result (`refs/atlas/settled/<task>/<n>-<random>`, the commit Code pinned when
+  Flow recorded that lease's `ended`, `settle_result/4`; an earlier record's
+  `refs/atlas/attempts/<task>/<n>-<random>`, a lease's own, or legacy
+  `refs/atlas/results/<task>`: the commit a Runtime pushed to Code's copy of
   the repository), which a review then gets as its base, or of an update of an open pull
   (`refs/atlas/updates/<number>/<base>`): `base` merged into the pull's head, a merge commit
   Code makes in its copy (`update/4`), whose conflicting files hold Git's conflict markers
@@ -284,30 +290,122 @@ defmodule AtlasCode.Service do
   end
 
   @doc """
-  The result commit a Runtime pushed to `ref` (`refs/atlas/results/<task>`, through Code's Git
-  endpoint) in the cache repository of `repository`, where its base was served from:
-  `{:ok, %{"dir" => git_dir, "commit" => commit}}`, or `:error` when there is no such commit.
-  For Code's publication of a subject's result (`AtlasCode.Effects`); clients never see either.
+  The result commit at `ref` in the cache repository of `repository`, where its base was
+  served from: a settled one (`refs/atlas/settled/<task>/<n>-<random>`, `settle_result/4`),
+  or, for a result recorded before results were settled, the one a Runtime pushed to its
+  lease's own `refs/atlas/attempts/<task>/<n>-<random>` or a legacy
+  `refs/atlas/results/<task>`: `{:ok, %{"dir" => git_dir, "commit" => commit}}`, or `:error`
+  when there is no such commit. For Code's publication of a subject's result
+  (`AtlasCode.Effects`); clients never see either.
   """
   @spec result(settings(), String.t(), String.t()) ::
           {:ok, %{String.t() => String.t()}} | :error
-  def result(settings, repository, "refs/atlas/results/" <> _ = ref) do
+  def result(settings, repository, "refs/atlas/settled/" <> _ = ref),
+    do: result_commit(settings, repository, ref)
+
+  def result(settings, repository, "refs/atlas/results/" <> _ = ref),
+    do: result_commit(settings, repository, ref)
+
+  def result(settings, repository, "refs/atlas/attempts/" <> _ = ref),
+    do: result_commit(settings, repository, ref)
+
+  def result(_settings, _repository, _ref), do: :error
+
+  defp result_commit(settings, repository, ref) do
     with %{^repository => url} <- settings.repositories,
          dir = cache(settings.home, repository, url),
          true <- File.dir?(dir),
-         {out, 0} <-
-           System.cmd(
-             "git",
-             ["--git-dir", dir, "rev-parse", "--verify", "--quiet", ref <> "^{commit}"],
-             stderr_to_stdout: true
-           ) do
-      {:ok, %{"dir" => dir, "commit" => String.trim(out)}}
+         {:ok, commit} <- commit_at(dir, ref) do
+      {:ok, %{"dir" => dir, "commit" => commit}}
     else
       _ -> :error
     end
   end
 
-  def result(_settings, _repository, _ref), do: :error
+  @doc """
+  Pins a lease's result (PR #580 review) in the cache repository of base `base_id`
+  (`code-<hex>`), where Runtimes push it, into `settled`
+  (`refs/atlas/settled/<task>/<n>-<random>`), created once: `expected`, the commit the
+  lease's `ended` names, when `ref` (its result ref, `refs/atlas/attempts/<task>/<n>-<random>`
+  or a legacy `refs/atlas/results/<task>`) holds it (it, or a commit on it); without one,
+  the commit `ref` holds now. No Runtime writes a settled ref (`AtlasCode.Git`), so it keeps
+  that commit whatever is pushed to `ref` later. Answers `{:ok, commit}`, the commit
+  `settled` holds (the first pin's when it was pinned before: a settlement is never moved),
+  `:none` when `ref` holds no commit, `:mismatch` when it does not hold `expected` (or the
+  first pin is another commit), or `:error` for any other ref, base or name.
+  """
+  @spec settle_result(settings(), String.t(), String.t(), String.t(), String.t() | nil) ::
+          {:ok, String.t()} | :none | :mismatch | :error
+  def settle_result(settings, base_id, ref, settled, expected \\ nil)
+
+  def settle_result(settings, "code-" <> hex, ref, settled, expected) do
+    with true <- Regex.match?(@result_ref, ref) and Regex.match?(@settled_ref, settled),
+         true <- is_nil(expected) or sha?(expected),
+         {:ok, _id, %{"repositories" => [%{"repository" => repository}]}} <-
+           manifest(settings.home, "sha256:" <> hex),
+         %{^repository => url} <- settings.repositories,
+         dir = cache(settings.home, repository, url),
+         true <- File.dir?(dir) do
+      pin(dir, ref, settled, expected)
+    else
+      _ -> :error
+    end
+  end
+
+  def settle_result(_settings, _base_id, _ref, _settled, _expected), do: :error
+
+  defp pin(dir, ref, settled, expected) do
+    case commit_at(dir, settled) do
+      {:ok, pinned} when expected in [nil, pinned] -> {:ok, pinned}
+      {:ok, _other} -> :mismatch
+      :none -> pin_new(dir, ref, settled, expected)
+    end
+  end
+
+  defp pin_new(dir, ref, settled, expected) do
+    with {:ok, tip} <- commit_at(dir, ref),
+         {:ok, commit} <- held(dir, tip, expected) do
+      # An empty old value: `settled` must not exist yet, so a pin made meanwhile stands.
+      case System.cmd("git", ["--git-dir", dir, "update-ref", settled, commit, ""],
+             stderr_to_stdout: true
+           ) do
+        {_, 0} -> {:ok, commit}
+        _ -> with(:none <- commit_at(dir, settled), do: :error) |> pinned(expected)
+      end
+    end
+  end
+
+  # The commit to pin: the ref's own, or `expected` when the ref's commit is it or holds it.
+  defp held(_dir, tip, nil), do: {:ok, tip}
+  defp held(_dir, tip, tip), do: {:ok, tip}
+
+  defp held(dir, tip, expected) do
+    with {:ok, ^expected} <- commit_at(dir, expected),
+         {_, 0} <-
+           System.cmd("git", ["--git-dir", dir, "merge-base", "--is-ancestor", expected, tip],
+             stderr_to_stdout: true
+           ) do
+      {:ok, expected}
+    else
+      _ -> :mismatch
+    end
+  end
+
+  # A pin another settle made meanwhile, as `pin/4` answers it; `:error` when there is none.
+  defp pinned({:ok, pinned}, expected) when expected in [nil, pinned], do: {:ok, pinned}
+  defp pinned({:ok, _other}, _expected), do: :mismatch
+  defp pinned(:error, _expected), do: :error
+
+  defp commit_at(dir, ref) do
+    case System.cmd(
+           "git",
+           ["--git-dir", dir, "rev-parse", "--verify", "--quiet", ref <> "^{commit}"],
+           stderr_to_stdout: true
+         ) do
+      {out, 0} -> {:ok, String.trim(out)}
+      _ -> :none
+    end
+  end
 
   @doc "`POST /v1/changes`."
   @spec create_change(settings(), term()) :: response()
@@ -428,7 +526,22 @@ defmodule AtlasCode.Service do
     end
   end
 
-  defp resolve(settings, repository, "refs/atlas/results/" <> _ = reference) do
+  defp resolve(settings, repository, "refs/atlas/settled/" <> _ = reference),
+    do: resolve_result(settings, repository, reference)
+
+  defp resolve(settings, repository, "refs/atlas/results/" <> _ = reference),
+    do: resolve_result(settings, repository, reference)
+
+  defp resolve(settings, repository, "refs/atlas/attempts/" <> _ = reference),
+    do: resolve_result(settings, repository, reference)
+
+  defp resolve(settings, repository, "refs/atlas/updates/" <> rest = reference),
+    do: resolve_update(settings, repository, rest, reference)
+
+  defp resolve(settings, repository, reference),
+    do: resolve_branch(settings, repository, reference)
+
+  defp resolve_result(settings, repository, reference) do
     case result(settings, repository, reference) do
       {:ok, %{"commit" => commit}} ->
         {200,
@@ -446,7 +559,7 @@ defmodule AtlasCode.Service do
     end
   end
 
-  defp resolve(settings, repository, "refs/atlas/updates/" <> rest = reference) do
+  defp resolve_update(settings, repository, rest, reference) do
     with [_, number, base] <- Regex.run(~r{\A([1-9][0-9]*)/(.+)\z}, rest),
          {:ok, commit} <- update(settings, repository, number, base) do
       {200,
@@ -464,7 +577,7 @@ defmodule AtlasCode.Service do
     end
   end
 
-  defp resolve(settings, repository, reference) do
+  defp resolve_branch(settings, repository, reference) do
     case ls_remote(
            read_config(settings, repository),
            [],

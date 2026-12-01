@@ -10,7 +10,9 @@ defmodule Model.Task do
   it; branches read the run's own task results.
 
   Its result travels over Git (IS-Atlas-100): a writable task's Runtime pushes its result
-  commit to `refs/atlas/results/<key>` in Code, which `result_ref` names once it ended. No
+  commit to its lease's own ref in Code (IS-Atlas-116), with the lease's capability, whose
+  digest only is kept here (`lease_proof`); when the lease ends Code pins that commit into
+  a settled ref no Runtime writes, which `result_ref` names. No
   change set, published revision or Code review is kept on it: the review → fix ladder,
   Flow's Landing and its per-file upload were retired with the package kind.
   """
@@ -180,9 +182,16 @@ defmodule Model.Task do
       label: "Lease report"
     )
 
+    field(:lease_proof, :string,
+      description:
+        "The sha256 of the current lease's capability, which only its holder was sent; none for a lease granted without one",
+      set_by: [:flow],
+      label: "Lease proof"
+    )
+
     field(:result_ref, :string,
       description:
-        "The Git ref its result commit was pushed to in Code's repository (a job's task)",
+        "The Git ref its result commit was settled in, in Code's repository, when its lease ended (a job's task)",
       set_by: [:flow],
       label: "Result ref"
     )

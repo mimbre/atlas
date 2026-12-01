@@ -633,7 +633,9 @@ defmodule AtlasFlow.FakeFacts.Leasing do
   @doc """
   Starts FakeFacts, the clock, Dispatch and Delivery (Delivery casts to the test process as
   its Engine). Options go to Dispatch (`poll_wait` 0, no sweep or resync timer by
-  default). `dir` is the test's own folder, given back; Flow keeps no result store.
+  default; a lease's capability `capability/1` of its id). Delivery settles a result with
+  `settle/5`, which tells the test process `{:settled, base_id, ref, settled, commit}`.
+  `dir` is the test's own folder, given back; Flow keeps no result store.
   """
   def start(dir, opts \\ []) do
     Application.put_env(:atlas_bus, :store, "lease-#{System.unique_integer([:positive])}")
@@ -641,7 +643,12 @@ defmodule AtlasFlow.FakeFacts.Leasing do
     {:ok, clock} = ManualClock.start_link(@epoch)
     clock = {ManualClock, clock}
     start_dispatch(clock, opts)
-    start_supervised!({Delivery, model: Model, clock: clock, engine: self()})
+    test = self()
+
+    start_supervised!(
+      {Delivery, model: Model, clock: clock, engine: test, settle: &settle(test, &1, &2, &3, &4)}
+    )
+
     %{clock: clock, dir: dir}
   end
 
@@ -649,12 +656,34 @@ defmodule AtlasFlow.FakeFacts.Leasing do
   def start_dispatch(clock, opts \\ []) do
     opts =
       Keyword.merge(
-        [model: Model, clock: clock, poll_wait: 0, sweep_ms: nil, resync_ms: nil],
+        [
+          model: Model,
+          clock: clock,
+          poll_wait: 0,
+          sweep_ms: nil,
+          resync_ms: nil,
+          capability: &capability/1
+        ],
         opts
       )
 
     start_supervised!(Supervisor.child_spec({Dispatch, opts}, id: Dispatch))
   end
+
+  @doc "The capability Dispatch grants lease `lease_id` with here: fixed by the lease id."
+  def capability(lease_id), do: Base.url_encode64(:crypto.hash(:sha256, "cap " <> lease_id))
+
+  @doc """
+  Code's settlement as these tests have it: `commit` when given, else the ref's own commit
+  (`result_commit/1`, as if a Runtime pushed it); the test process is told.
+  """
+  def settle(test, base_id, ref, settled, commit) do
+    send(test, {:settled, base_id, ref, settled, commit})
+    {:ok, commit || result_commit(ref)}
+  end
+
+  @doc "The commit a result ref holds in these tests."
+  def result_commit(ref), do: sha256("commit " <> ref) |> binary_part(0, 40)
 
   @doc "Moves the manual clock on by `seconds`."
   def advance(%{clock: {ManualClock, clock}}, seconds),
@@ -810,7 +839,12 @@ defmodule AtlasFlow.FakeFacts.Leasing do
   @doc "The task fact's values."
   def values(task), do: FakeFacts.get("task", task)["values"]
 
-  @doc "A poll input from Runtime `runtime_id`."
+  @doc """
+  A poll input from Runtime `runtime_id`. A holding given as a lease id presents that lease's
+  capability (`capability/1`; Dispatch ignores it for a lease granted without one); one given
+  as a map is sent as it is (a holding without its capability). The body only: a poll takes
+  capabilities with its `Lease-Capabilities` header, or here `capable: true` (`poll_input/4`).
+  """
   def poll_input(runtime_id, holdings \\ [], offer \\ %{"deep_coding" => 1}) do
     %{
       runtime_id: runtime_id,
@@ -818,9 +852,18 @@ defmodule AtlasFlow.FakeFacts.Leasing do
       build: "test",
       policy_version: 1,
       offer: offer,
-      holdings: for(h <- holdings, do: %{lease_id: h, state: :running})
+      holdings: Enum.map(holdings, &holding/1)
     }
   end
+
+  @doc "`poll_input/3` of a Runtime that takes capabilities (`capable: true`)."
+  def poll_input(runtime_id, holdings, offer, capable: true),
+    do: Map.put(poll_input(runtime_id, holdings, offer), :capabilities, true)
+
+  defp holding(id) when is_binary(id),
+    do: %{lease_id: id, state: :running, capability: capability(id)}
+
+  defp holding(holding), do: holding
 
   @doc """
   A change set over `files` (`[{path, bytes}]`) on `base_id`, with each root's `csf_` as

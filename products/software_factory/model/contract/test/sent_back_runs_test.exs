@@ -67,7 +67,12 @@ defmodule Model.SentBackRunsTest do
     )
 
     start_supervised!(
-      {Delivery, model: Model.AtlasEyra, actors: @actors, clock: clock, engine: self()}
+      {Delivery,
+       model: Model.AtlasEyra,
+       actors: @actors,
+       clock: clock,
+       engine: self(),
+       settle: FakeCode.settler(code)}
     )
 
     %{runner: runner, clock: clock, code: code}
@@ -539,12 +544,13 @@ defmodule Model.SentBackRunsTest do
   # The task's lease worked to its end, its result commit holding its proposal (or the
   # files given).
   defp work(c, _p, task, files) when is_map(files) do
-    {lease, _work} = lease!()
+    {lease, work} = lease!()
+    assert work.work_key == task
 
     FakeCode.put(
       c.code,
       @repository,
-      "refs/atlas/results/" <> task,
+      work.input.result_ref,
       "rev_#{task}",
       Map.put(files, "README.md", "# Atlas\n")
     )

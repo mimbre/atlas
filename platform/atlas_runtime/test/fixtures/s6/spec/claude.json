@@ -29,7 +29,7 @@
               "--permission-prompts",
               "none"
             ],
-            "settings": "{\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\"]}}"
+            "settings": "{\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.local/state/atlas-runtime)\"]}}"
           }
         },
         "spec": {
@@ -45,7 +45,9 @@
                 "deny": [
                   "Read(/{home})",
                   "Read(/{home}/runtime.sock)",
-                  "Read(/{home}/backend.sock)"
+                  "Read(/{home}/backend.sock)",
+                  "Read(/{user}/.config/atlas-runtime)",
+                  "Read(/{user}/.local/state/atlas-runtime)"
                 ]
               }
             },
@@ -102,7 +104,7 @@
               "--permission-prompts",
               "none"
             ],
-            "settings": "{\"permissions\":{\"deny\":[\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\"]}}"
+            "settings": "{\"permissions\":{\"deny\":[\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.local/state/atlas-runtime)\"]}}"
           }
         },
         "spec": {
@@ -117,7 +119,9 @@
               "permissions": {
                 "deny": [
                   "Read(/{home}/runtime.sock)",
-                  "Read(/{home}/backend.sock)"
+                  "Read(/{home}/backend.sock)",
+                  "Read(/{user}/.config/atlas-runtime)",
+                  "Read(/{user}/.local/state/atlas-runtime)"
                 ]
               }
             },
@@ -181,7 +185,7 @@
               "--permission-prompts",
               "none"
             ],
-            "settings": "{\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{tmp}/code-home/runtime.token)\",\"Read(/{tmp}/code-home)\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\"]}}"
+            "settings": "{\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{tmp}/code-home/runtime.token)\",\"Read(/{tmp}/code-home)\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.local/state/atlas-runtime)\"]}}"
           }
         },
         "spec": {
@@ -199,7 +203,9 @@
                   "Read(/{tmp}/code-home/runtime.token)",
                   "Read(/{tmp}/code-home)",
                   "Read(/{home}/runtime.sock)",
-                  "Read(/{home}/backend.sock)"
+                  "Read(/{home}/backend.sock)",
+                  "Read(/{user}/.config/atlas-runtime)",
+                  "Read(/{user}/.local/state/atlas-runtime)"
                 ]
               }
             },
@@ -330,7 +336,7 @@
               "--permission-prompts",
               "none"
             ],
-            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/dest\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{tmp}/code-home/runtime.token\",\"{tmp}/code-home\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{tmp}/code-home/runtime.token\",\"{tmp}/code-home\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{user}/.claude/shell-snapshots\",\"{user}/.claude/session-env\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{tmp}/code-home/runtime.token)\",\"Read(/{tmp}/code-home)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\"]}}"
+            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/dest\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{tmp}/code-home/runtime.token\",\"{tmp}/code-home\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{tmp}/code-home/runtime.token\",\"{tmp}/code-home\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{user}/.claude/shell-snapshots\",\"{user}/.claude/session-env\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{tmp}/code-home/runtime.token)\",\"Read(/{tmp}/code-home)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\"]}}"
           }
         },
         "spec": {
@@ -363,6 +369,7 @@
                   "Read(/{user}/.netrc)",
                   "Read(/{user}/.claude.json)",
                   "Read(/{user}/.local/state/atlas-runtime)",
+                  "Read(/{user}/.config/atlas-runtime)",
                   "Read(/{user}/.gitconfig)",
                   "Read(/{user}/.erlang.cookie)"
                 ]
@@ -413,6 +420,7 @@
                     "{user}/.netrc",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie"
                   ],
@@ -438,6 +446,7 @@
                     "{user}/.netrc",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie",
                     "{home}/materializations/m1.json",
@@ -576,7 +585,7 @@
               "--permission-prompt-tool",
               "stdio"
             ],
-            "settings": "{\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\"]}}"
+            "settings": "{\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.local/state/atlas-runtime)\"]}}"
           }
         },
         "spec": {
@@ -592,7 +601,9 @@
                 "deny": [
                   "Read(/{home})",
                   "Read(/{home}/runtime.sock)",
-                  "Read(/{home}/backend.sock)"
+                  "Read(/{home}/backend.sock)",
+                  "Read(/{user}/.config/atlas-runtime)",
+                  "Read(/{user}/.local/state/atlas-runtime)"
                 ]
               }
             },
@@ -659,7 +670,7 @@
               "--permission-prompts",
               "none"
             ],
-            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/proj\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{tmp}/proj/.agents\",\"{tmp}/proj/.codex\",\"{tmp}/proj/.aws\",\"{tmp}/proj/.claude\",\"{tmp}/proj/.git/config\",\"{tmp}/proj/.git/hooks\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\"],\"denyRead\":[\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\"]},\"network\":{\"allowedDomains\":[\"github.com\",\"api.github.com\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":false,\"allowMachLookup\":[\"com.apple.trustd.agent\"]}},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\"]}}"
+            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/proj\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{tmp}/proj/.agents\",\"{tmp}/proj/.codex\",\"{tmp}/proj/.aws\",\"{tmp}/proj/.claude\",\"{tmp}/proj/.git/config\",\"{tmp}/proj/.git/hooks\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{user}/.config/atlas-runtime\",\"{user}/.local/state/atlas-runtime\"],\"denyRead\":[\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{user}/.config/atlas-runtime\",\"{user}/.local/state/atlas-runtime\"]},\"network\":{\"allowedDomains\":[\"github.com\",\"api.github.com\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":false,\"allowMachLookup\":[\"com.apple.trustd.agent\"]}},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.local/state/atlas-runtime)\"]}}"
           }
         },
         "spec": {
@@ -676,7 +687,9 @@
                 "deny": [
                   "Read(/{home})",
                   "Read(/{home}/runtime.sock)",
-                  "Read(/{home}/backend.sock)"
+                  "Read(/{home}/backend.sock)",
+                  "Read(/{user}/.config/atlas-runtime)",
+                  "Read(/{user}/.local/state/atlas-runtime)"
                 ]
               },
               "sandbox": {
@@ -692,7 +705,9 @@
                   "denyRead": [
                     "{home}",
                     "{home}/runtime.sock",
-                    "{home}/backend.sock"
+                    "{home}/backend.sock",
+                    "{user}/.config/atlas-runtime",
+                    "{user}/.local/state/atlas-runtime"
                   ],
                   "denyWrite": [
                     "{tmp}/systmp",
@@ -706,7 +721,9 @@
                     "{tmp}/proj/.git/hooks",
                     "{home}",
                     "{home}/runtime.sock",
-                    "{home}/backend.sock"
+                    "{home}/backend.sock",
+                    "{user}/.config/atlas-runtime",
+                    "{user}/.local/state/atlas-runtime"
                   ]
                 },
                 "network": {
@@ -793,7 +810,7 @@
               "--permission-prompts",
               "none"
             ],
-            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/proj\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{tmp}/proj/.agents\",\"{tmp}/proj/.codex\",\"{tmp}/proj/.aws\",\"{tmp}/proj/.claude\",\"{tmp}/proj/.git/config\",\"{tmp}/proj/.git/hooks\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\"],\"denyRead\":[\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\"]},\"network\":{\"allowedDomains\":[\"github.com\",\"api.github.com\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":false}},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\"]}}"
+            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/proj\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{tmp}/proj/.agents\",\"{tmp}/proj/.codex\",\"{tmp}/proj/.aws\",\"{tmp}/proj/.claude\",\"{tmp}/proj/.git/config\",\"{tmp}/proj/.git/hooks\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{user}/.config/atlas-runtime\",\"{user}/.local/state/atlas-runtime\"],\"denyRead\":[\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{user}/.config/atlas-runtime\",\"{user}/.local/state/atlas-runtime\"]},\"network\":{\"allowedDomains\":[\"github.com\",\"api.github.com\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":false}},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.local/state/atlas-runtime)\"]}}"
           }
         },
         "spec": {
@@ -810,7 +827,9 @@
                 "deny": [
                   "Read(/{home})",
                   "Read(/{home}/runtime.sock)",
-                  "Read(/{home}/backend.sock)"
+                  "Read(/{home}/backend.sock)",
+                  "Read(/{user}/.config/atlas-runtime)",
+                  "Read(/{user}/.local/state/atlas-runtime)"
                 ]
               },
               "sandbox": {
@@ -826,7 +845,9 @@
                   "denyRead": [
                     "{home}",
                     "{home}/runtime.sock",
-                    "{home}/backend.sock"
+                    "{home}/backend.sock",
+                    "{user}/.config/atlas-runtime",
+                    "{user}/.local/state/atlas-runtime"
                   ],
                   "denyWrite": [
                     "{tmp}/systmp",
@@ -840,7 +861,9 @@
                     "{tmp}/proj/.git/hooks",
                     "{home}",
                     "{home}/runtime.sock",
-                    "{home}/backend.sock"
+                    "{home}/backend.sock",
+                    "{user}/.config/atlas-runtime",
+                    "{user}/.local/state/atlas-runtime"
                   ]
                 },
                 "network": {
@@ -924,7 +947,7 @@
               "--permission-prompts",
               "none"
             ],
-            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/a&b<c>\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{tmp}/a&b<c>/.agents\",\"{tmp}/a&b<c>/.codex\",\"{tmp}/a&b<c>/.aws\",\"{tmp}/a&b<c>/.claude\",\"{tmp}/a&b<c>/.git/config\",\"{tmp}/a&b<c>/.git/hooks\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\"],\"denyRead\":[\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\"]},\"network\":{\"allowedDomains\":[\"github.com\",\"api.github.com\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":false}},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\"]}}"
+            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/a&b<c>\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{tmp}/a&b<c>/.agents\",\"{tmp}/a&b<c>/.codex\",\"{tmp}/a&b<c>/.aws\",\"{tmp}/a&b<c>/.claude\",\"{tmp}/a&b<c>/.git/config\",\"{tmp}/a&b<c>/.git/hooks\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{user}/.config/atlas-runtime\",\"{user}/.local/state/atlas-runtime\"],\"denyRead\":[\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{user}/.config/atlas-runtime\",\"{user}/.local/state/atlas-runtime\"]},\"network\":{\"allowedDomains\":[\"github.com\",\"api.github.com\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":false}},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.local/state/atlas-runtime)\"]}}"
           }
         },
         "spec": {
@@ -941,7 +964,9 @@
                 "deny": [
                   "Read(/{home})",
                   "Read(/{home}/runtime.sock)",
-                  "Read(/{home}/backend.sock)"
+                  "Read(/{home}/backend.sock)",
+                  "Read(/{user}/.config/atlas-runtime)",
+                  "Read(/{user}/.local/state/atlas-runtime)"
                 ]
               },
               "sandbox": {
@@ -957,7 +982,9 @@
                   "denyRead": [
                     "{home}",
                     "{home}/runtime.sock",
-                    "{home}/backend.sock"
+                    "{home}/backend.sock",
+                    "{user}/.config/atlas-runtime",
+                    "{user}/.local/state/atlas-runtime"
                   ],
                   "denyWrite": [
                     "{tmp}/systmp",
@@ -971,7 +998,9 @@
                     "{tmp}/a&b<c>/.git/hooks",
                     "{home}",
                     "{home}/runtime.sock",
-                    "{home}/backend.sock"
+                    "{home}/backend.sock",
+                    "{user}/.config/atlas-runtime",
+                    "{user}/.local/state/atlas-runtime"
                   ]
                 },
                 "network": {
@@ -1056,7 +1085,7 @@
               "--permission-prompts",
               "none"
             ],
-            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{home}/workers/w1/repositories/r\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}/workers/w1/repositories/r/.agents\",\"{home}/workers/w1/repositories/r/.codex\",\"{home}/workers/w1/repositories/r/.aws\",\"{home}/workers/w1/repositories/r/.claude\",\"{home}/workers/w1/repositories/r/.git/config\",\"{home}/workers/w1/repositories/r/.git/hooks\",\"{home}/runtime.sock\",\"{home}/backend.sock\"],\"denyRead\":[\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\"],\"allowRead\":[\"{home}/workers/w1/repositories/r\"]},\"network\":{\"allowedDomains\":[\"github.com\",\"api.github.com\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":false,\"allowMachLookup\":[\"com.apple.trustd.agent\"]}},\"permissions\":{\"deny\":[\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\"]}}"
+            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{home}/workers/w1/repositories/r\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}/workers/w1/repositories/r/.agents\",\"{home}/workers/w1/repositories/r/.codex\",\"{home}/workers/w1/repositories/r/.aws\",\"{home}/workers/w1/repositories/r/.claude\",\"{home}/workers/w1/repositories/r/.git/config\",\"{home}/workers/w1/repositories/r/.git/hooks\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{user}/.config/atlas-runtime\",\"{user}/.local/state/atlas-runtime\"],\"denyRead\":[\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{user}/.config/atlas-runtime\",\"{user}/.local/state/atlas-runtime\"],\"allowRead\":[\"{home}/workers/w1/repositories/r\"]},\"network\":{\"allowedDomains\":[\"github.com\",\"api.github.com\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":false,\"allowMachLookup\":[\"com.apple.trustd.agent\"]}},\"permissions\":{\"deny\":[\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.local/state/atlas-runtime)\"]}}"
           }
         },
         "spec": {
@@ -1072,7 +1101,9 @@
               "permissions": {
                 "deny": [
                   "Read(/{home}/runtime.sock)",
-                  "Read(/{home}/backend.sock)"
+                  "Read(/{home}/backend.sock)",
+                  "Read(/{user}/.config/atlas-runtime)",
+                  "Read(/{user}/.local/state/atlas-runtime)"
                 ]
               },
               "sandbox": {
@@ -1091,7 +1122,9 @@
                   "denyRead": [
                     "{home}",
                     "{home}/runtime.sock",
-                    "{home}/backend.sock"
+                    "{home}/backend.sock",
+                    "{user}/.config/atlas-runtime",
+                    "{user}/.local/state/atlas-runtime"
                   ],
                   "denyWrite": [
                     "{tmp}/systmp",
@@ -1104,7 +1137,9 @@
                     "{home}/workers/w1/repositories/r/.git/config",
                     "{home}/workers/w1/repositories/r/.git/hooks",
                     "{home}/runtime.sock",
-                    "{home}/backend.sock"
+                    "{home}/backend.sock",
+                    "{user}/.config/atlas-runtime",
+                    "{user}/.local/state/atlas-runtime"
                   ]
                 },
                 "network": {
@@ -1196,7 +1231,7 @@
               "--permission-prompt-tool",
               "stdio"
             ],
-            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/proj\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{tmp}/proj/.agents\",\"{tmp}/proj/.codex\",\"{tmp}/proj/.aws\",\"{tmp}/proj/.claude\",\"{tmp}/proj/.git/config\",\"{tmp}/proj/.git/hooks\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\"],\"denyRead\":[\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\"]},\"network\":{\"allowedDomains\":[\"github.com\",\"api.github.com\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":false}},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\"]}}"
+            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/proj\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{tmp}/proj/.agents\",\"{tmp}/proj/.codex\",\"{tmp}/proj/.aws\",\"{tmp}/proj/.claude\",\"{tmp}/proj/.git/config\",\"{tmp}/proj/.git/hooks\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{user}/.config/atlas-runtime\",\"{user}/.local/state/atlas-runtime\"],\"denyRead\":[\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{user}/.config/atlas-runtime\",\"{user}/.local/state/atlas-runtime\"]},\"network\":{\"allowedDomains\":[\"github.com\",\"api.github.com\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":false}},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.local/state/atlas-runtime)\"]}}"
           }
         },
         "spec": {
@@ -1213,7 +1248,9 @@
                 "deny": [
                   "Read(/{home})",
                   "Read(/{home}/runtime.sock)",
-                  "Read(/{home}/backend.sock)"
+                  "Read(/{home}/backend.sock)",
+                  "Read(/{user}/.config/atlas-runtime)",
+                  "Read(/{user}/.local/state/atlas-runtime)"
                 ]
               },
               "sandbox": {
@@ -1229,7 +1266,9 @@
                   "denyRead": [
                     "{home}",
                     "{home}/runtime.sock",
-                    "{home}/backend.sock"
+                    "{home}/backend.sock",
+                    "{user}/.config/atlas-runtime",
+                    "{user}/.local/state/atlas-runtime"
                   ],
                   "denyWrite": [
                     "{tmp}/systmp",
@@ -1243,7 +1282,9 @@
                     "{tmp}/proj/.git/hooks",
                     "{home}",
                     "{home}/runtime.sock",
-                    "{home}/backend.sock"
+                    "{home}/backend.sock",
+                    "{user}/.config/atlas-runtime",
+                    "{user}/.local/state/atlas-runtime"
                   ]
                 },
                 "network": {
@@ -1329,7 +1370,7 @@
               "--permission-prompts",
               "none"
             ],
-            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/proj\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{tmp}/proj/.agents\",\"{tmp}/proj/.codex\",\"{tmp}/proj/.aws\",\"{tmp}/proj/.claude\",\"{tmp}/proj/.git/config\",\"{tmp}/proj/.git/hooks\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\"],\"denyRead\":[\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\"]},\"network\":{\"allowedDomains\":[\"github.com\",\"api.github.com\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":false}},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\"]}}"
+            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/proj\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{tmp}/proj/.agents\",\"{tmp}/proj/.codex\",\"{tmp}/proj/.aws\",\"{tmp}/proj/.claude\",\"{tmp}/proj/.git/config\",\"{tmp}/proj/.git/hooks\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{user}/.config/atlas-runtime\",\"{user}/.local/state/atlas-runtime\"],\"denyRead\":[\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{user}/.config/atlas-runtime\",\"{user}/.local/state/atlas-runtime\"]},\"network\":{\"allowedDomains\":[\"github.com\",\"api.github.com\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":false}},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.local/state/atlas-runtime)\"]}}"
           }
         },
         "spec": {
@@ -1346,7 +1387,9 @@
                 "deny": [
                   "Read(/{home})",
                   "Read(/{home}/runtime.sock)",
-                  "Read(/{home}/backend.sock)"
+                  "Read(/{home}/backend.sock)",
+                  "Read(/{user}/.config/atlas-runtime)",
+                  "Read(/{user}/.local/state/atlas-runtime)"
                 ]
               },
               "sandbox": {
@@ -1362,7 +1405,9 @@
                   "denyRead": [
                     "{home}",
                     "{home}/runtime.sock",
-                    "{home}/backend.sock"
+                    "{home}/backend.sock",
+                    "{user}/.config/atlas-runtime",
+                    "{user}/.local/state/atlas-runtime"
                   ],
                   "denyWrite": [
                     "{tmp}/systmp",
@@ -1376,7 +1421,9 @@
                     "{tmp}/proj/.git/hooks",
                     "{home}",
                     "{home}/runtime.sock",
-                    "{home}/backend.sock"
+                    "{home}/backend.sock",
+                    "{user}/.config/atlas-runtime",
+                    "{user}/.local/state/atlas-runtime"
                   ]
                 },
                 "network": {
@@ -1580,7 +1627,7 @@
               "--permission-prompts",
               "none"
             ],
-            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/dest\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{user}/.claude/shell-snapshots\",\"{user}/.claude/session-env\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\"]}}"
+            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/dest\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{user}/.claude/shell-snapshots\",\"{user}/.claude/session-env\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\"]}}"
           }
         },
         "spec": {
@@ -1611,6 +1658,7 @@
                   "Read(/{user}/.netrc)",
                   "Read(/{user}/.claude.json)",
                   "Read(/{user}/.local/state/atlas-runtime)",
+                  "Read(/{user}/.config/atlas-runtime)",
                   "Read(/{user}/.gitconfig)",
                   "Read(/{user}/.erlang.cookie)"
                 ]
@@ -1659,6 +1707,7 @@
                     "{user}/.netrc",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie"
                   ],
@@ -1682,6 +1731,7 @@
                     "{user}/.netrc",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie",
                     "{home}/materializations/m1.json",
@@ -1887,7 +1937,7 @@
               "--permission-prompts",
               "none"
             ],
-            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{tmp}/dest\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{user}/.claude/shell-snapshots\",\"{user}/.claude/session-env\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\",\"Edit(/{tmp}/dest)\",\"Write(/{tmp}/dest)\"]}}"
+            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{tmp}/dest\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{user}/.claude/shell-snapshots\",\"{user}/.claude/session-env\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\",\"Edit(/{tmp}/dest)\",\"Write(/{tmp}/dest)\"]}}"
           }
         },
         "spec": {
@@ -1918,6 +1968,7 @@
                   "Read(/{user}/.netrc)",
                   "Read(/{user}/.claude.json)",
                   "Read(/{user}/.local/state/atlas-runtime)",
+                  "Read(/{user}/.config/atlas-runtime)",
                   "Read(/{user}/.gitconfig)",
                   "Read(/{user}/.erlang.cookie)",
                   "Edit(/{tmp}/dest)",
@@ -1967,6 +2018,7 @@
                     "{user}/.netrc",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie"
                   ],
@@ -1990,6 +2042,7 @@
                     "{user}/.netrc",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie",
                     "{tmp}/dest",
@@ -2204,7 +2257,7 @@
               "--permission-prompts",
               "none"
             ],
-            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/dest\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{user}/.claude/shell-snapshots\",\"{user}/.claude/session-env\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\"]}}"
+            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/dest\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{user}/.claude/shell-snapshots\",\"{user}/.claude/session-env\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\"]}}"
           }
         },
         "spec": {
@@ -2235,6 +2288,7 @@
                   "Read(/{user}/.netrc)",
                   "Read(/{user}/.claude.json)",
                   "Read(/{user}/.local/state/atlas-runtime)",
+                  "Read(/{user}/.config/atlas-runtime)",
                   "Read(/{user}/.gitconfig)",
                   "Read(/{user}/.erlang.cookie)"
                 ]
@@ -2283,6 +2337,7 @@
                     "{user}/.netrc",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie"
                   ],
@@ -2306,6 +2361,7 @@
                     "{user}/.netrc",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie",
                     "{home}/materializations/m1.json",
@@ -2514,7 +2570,7 @@
               "--permission-prompts",
               "none"
             ],
-            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/dest\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{home}/rebinds/{sha256:{tmp}/dest}/done\",\"{home}/preparations/{sha256:{tmp}/dest}/result.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{user}/.claude/shell-snapshots\",\"{user}/.claude/session-env\",\"{home}/rebinds/{sha256:{tmp}/dest}/done\",\"{home}/preparations/{sha256:{tmp}/dest}/result.json\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\"]}}"
+            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/dest\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{home}/rebinds/{sha256:{tmp}/dest}/done\",\"{home}/preparations/{sha256:{tmp}/dest}/result.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{user}/.claude/shell-snapshots\",\"{user}/.claude/session-env\",\"{home}/rebinds/{sha256:{tmp}/dest}/done\",\"{home}/preparations/{sha256:{tmp}/dest}/result.json\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\"]}}"
           }
         },
         "spec": {
@@ -2545,6 +2601,7 @@
                   "Read(/{user}/.netrc)",
                   "Read(/{user}/.claude.json)",
                   "Read(/{user}/.local/state/atlas-runtime)",
+                  "Read(/{user}/.config/atlas-runtime)",
                   "Read(/{user}/.gitconfig)",
                   "Read(/{user}/.erlang.cookie)"
                 ]
@@ -2595,6 +2652,7 @@
                     "{user}/.netrc",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie"
                   ],
@@ -2618,6 +2676,7 @@
                     "{user}/.netrc",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie",
                     "{home}/materializations/m1.json",
@@ -2829,7 +2888,7 @@
               "--permission-prompt-tool",
               "stdio"
             ],
-            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/dest\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{user}/.claude/shell-snapshots\",\"{user}/.claude/session-env\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\"]}}"
+            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/dest\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{user}/.claude/shell-snapshots\",\"{user}/.claude/session-env\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\"]}}"
           }
         },
         "spec": {
@@ -2860,6 +2919,7 @@
                   "Read(/{user}/.netrc)",
                   "Read(/{user}/.claude.json)",
                   "Read(/{user}/.local/state/atlas-runtime)",
+                  "Read(/{user}/.config/atlas-runtime)",
                   "Read(/{user}/.gitconfig)",
                   "Read(/{user}/.erlang.cookie)"
                 ]
@@ -2908,6 +2968,7 @@
                     "{user}/.netrc",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie"
                   ],
@@ -2931,6 +2992,7 @@
                     "{user}/.netrc",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie",
                     "{home}/materializations/m1.json",
@@ -3141,7 +3203,7 @@
               "--permission-prompts",
               "none"
             ],
-            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/dest\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{tmp}/claude-config\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{tmp}/claude-config\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{tmp}/claude-config/shell-snapshots\",\"{tmp}/claude-config/session-env\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{tmp}/claude-config)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\"]}}"
+            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/dest\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{tmp}/claude-config\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{tmp}/claude-config\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{tmp}/claude-config/shell-snapshots\",\"{tmp}/claude-config/session-env\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{tmp}/claude-config)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\"]}}"
           }
         },
         "spec": {
@@ -3173,6 +3235,7 @@
                   "Read(/{user}/.claude)",
                   "Read(/{user}/.claude.json)",
                   "Read(/{user}/.local/state/atlas-runtime)",
+                  "Read(/{user}/.config/atlas-runtime)",
                   "Read(/{user}/.gitconfig)",
                   "Read(/{user}/.erlang.cookie)"
                 ]
@@ -3222,6 +3285,7 @@
                     "{user}/.claude",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie"
                   ],
@@ -3246,6 +3310,7 @@
                     "{user}/.claude",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie",
                     "{home}/materializations/m1.json",
@@ -3455,7 +3520,7 @@
               "--permission-prompts",
               "none"
             ],
-            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/dest\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{tmp}/codex-home\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{tmp}/codex-home\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{user}/.claude/shell-snapshots\",\"{user}/.claude/session-env\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\",\"Read(/{tmp}/codex-home)\"]}}"
+            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/dest\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{tmp}/codex-home\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{tmp}/codex-home\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{user}/.claude/shell-snapshots\",\"{user}/.claude/session-env\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\",\"Read(/{tmp}/codex-home)\"]}}"
           }
         },
         "spec": {
@@ -3486,6 +3551,7 @@
                   "Read(/{user}/.netrc)",
                   "Read(/{user}/.claude.json)",
                   "Read(/{user}/.local/state/atlas-runtime)",
+                  "Read(/{user}/.config/atlas-runtime)",
                   "Read(/{user}/.gitconfig)",
                   "Read(/{user}/.erlang.cookie)",
                   "Read(/{tmp}/codex-home)"
@@ -3535,6 +3601,7 @@
                     "{user}/.netrc",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie",
                     "{tmp}/codex-home"
@@ -3559,6 +3626,7 @@
                     "{user}/.netrc",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie",
                     "{tmp}/codex-home",
@@ -3770,7 +3838,7 @@
               "--permission-prompts",
               "none"
             ],
-            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/dest\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{user}/.claude/shell-snapshots\",\"{user}/.claude/session-env\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\",\"{user}/bin/atlas-runtime\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\"]}}"
+            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/dest\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{user}/.claude/shell-snapshots\",\"{user}/.claude/session-env\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\",\"{user}/bin/atlas-runtime\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\"]}}"
           }
         },
         "spec": {
@@ -3801,6 +3869,7 @@
                   "Read(/{user}/.netrc)",
                   "Read(/{user}/.claude.json)",
                   "Read(/{user}/.local/state/atlas-runtime)",
+                  "Read(/{user}/.config/atlas-runtime)",
                   "Read(/{user}/.gitconfig)",
                   "Read(/{user}/.erlang.cookie)"
                 ]
@@ -3850,6 +3919,7 @@
                     "{user}/.netrc",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie"
                   ],
@@ -3873,6 +3943,7 @@
                     "{user}/.netrc",
                     "{user}/.claude.json",
                     "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
                     "{user}/.gitconfig",
                     "{user}/.erlang.cookie",
                     "{home}/materializations/m1.json",
@@ -4289,6 +4360,555 @@
       "expect": {
         "error": "Materialized folder scope is incomplete"
       }
+    },
+    {
+      "id": "claude.dedicated-registered-home",
+      "fs": [
+        {
+          "path": "{tmp}/proj/.git",
+          "type": "dir"
+        },
+        {
+          "content": "{\"machine\":\"m1\",\"runtime_home\":\"/atlas-registered-home\"}",
+          "path": "{user}/.config/atlas-runtime/machine.json",
+          "type": "file"
+        }
+      ],
+      "input": {
+        "decision": "agent",
+        "harness": "claude",
+        "origin": "client_named",
+        "platform": "darwin",
+        "scope": {
+          "git_dir": "{tmp}/proj/.git",
+          "network_hosts": [
+            "github.com",
+            "api.github.com"
+          ],
+          "profile": "dedicated-repository",
+          "root": "{tmp}/proj",
+          "version": 1
+        }
+      },
+      "expect": {
+        "rendered": {
+          "claude": {
+            "args": [
+              "--tools",
+              "Bash,Read,Glob,Grep",
+              "--allowedTools",
+              "Bash,Read,Glob,Grep",
+              "--permission-mode",
+              "dontAsk",
+              "--permission-prompts",
+              "none"
+            ],
+            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/proj\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{tmp}/proj/.agents\",\"{tmp}/proj/.codex\",\"{tmp}/proj/.aws\",\"{tmp}/proj/.claude\",\"{tmp}/proj/.git/config\",\"{tmp}/proj/.git/hooks\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{user}/.config/atlas-runtime\",\"{user}/.local/state/atlas-runtime\",\"/atlas-registered-home\"],\"denyRead\":[\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{user}/.config/atlas-runtime\",\"{user}/.local/state/atlas-runtime\",\"/atlas-registered-home\"]},\"network\":{\"allowedDomains\":[\"github.com\",\"api.github.com\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":false,\"allowMachLookup\":[\"com.apple.trustd.agent\"]}},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(//atlas-registered-home)\"]}}"
+          }
+        },
+        "spec": {
+          "claude": {
+            "allowed_tools": [
+              "Bash",
+              "Read",
+              "Glob",
+              "Grep"
+            ],
+            "permission_mode": "dontAsk",
+            "settings": {
+              "permissions": {
+                "deny": [
+                  "Read(/{home})",
+                  "Read(/{home}/runtime.sock)",
+                  "Read(/{home}/backend.sock)",
+                  "Read(/{user}/.config/atlas-runtime)",
+                  "Read(/{user}/.local/state/atlas-runtime)",
+                  "Read(//atlas-registered-home)"
+                ]
+              },
+              "sandbox": {
+                "allowUnsandboxedCommands": false,
+                "enabled": true,
+                "excludedCommands": [],
+                "failIfUnavailable": true,
+                "filesystem": {
+                  "allowWrite": [
+                    "{tmp}/proj",
+                    "$TEMPORARY"
+                  ],
+                  "denyRead": [
+                    "{home}",
+                    "{home}/runtime.sock",
+                    "{home}/backend.sock",
+                    "{user}/.config/atlas-runtime",
+                    "{user}/.local/state/atlas-runtime",
+                    "/atlas-registered-home"
+                  ],
+                  "denyWrite": [
+                    "{tmp}/systmp",
+                    "{/tmp}",
+                    "{/var/tmp}",
+                    "{tmp}/proj/.agents",
+                    "{tmp}/proj/.codex",
+                    "{tmp}/proj/.aws",
+                    "{tmp}/proj/.claude",
+                    "{tmp}/proj/.git/config",
+                    "{tmp}/proj/.git/hooks",
+                    "{home}",
+                    "{home}/runtime.sock",
+                    "{home}/backend.sock",
+                    "{user}/.config/atlas-runtime",
+                    "{user}/.local/state/atlas-runtime",
+                    "/atlas-registered-home"
+                  ]
+                },
+                "network": {
+                  "allowAllUnixSockets": false,
+                  "allowLocalBinding": false,
+                  "allowMachLookup": [
+                    "com.apple.trustd.agent"
+                  ],
+                  "allowedDomains": [
+                    "github.com",
+                    "api.github.com"
+                  ]
+                }
+              }
+            },
+            "tools": [
+              "Bash",
+              "Read",
+              "Glob",
+              "Grep"
+            ]
+          },
+          "env": {
+            "mkdirs": [],
+            "prefix_path": "",
+            "set": [
+              [
+                "CLAUDE_CODE_TMPDIR",
+                "$TEMPORARY"
+              ]
+            ],
+            "unset": [
+              "ATLAS_RUNTIME_HOME"
+            ]
+          },
+          "harness": "claude",
+          "runtime_home": "{home}",
+          "scratch": "",
+          "temporary": {
+            "parent": "{user}"
+          },
+          "version": 1,
+          "workspace": {
+            "origin": "client_named",
+            "root": "{tmp}/proj"
+          }
+        }
+      },
+      "note": "A dedicated repository's Bash and file tools are denied the registered Runtime home."
+    },
+    {
+      "id": "claude.plain-read-only-registered-home",
+      "fs": [
+        {
+          "path": "{tmp}/proj",
+          "type": "dir"
+        },
+        {
+          "content": "{\"machine\":\"m1\",\"runtime_home\":\"/atlas-registered-home\"}",
+          "path": "{user}/.config/atlas-runtime/machine.json",
+          "type": "file"
+        }
+      ],
+      "input": {
+        "decision": "agent",
+        "harness": "claude",
+        "origin": "client_named",
+        "sandbox": "read-only",
+        "workspace": "{tmp}/proj"
+      },
+      "expect": {
+        "rendered": {
+          "claude": {
+            "args": [
+              "--tools",
+              "Read,Glob,Grep",
+              "--allowedTools",
+              "Read,Glob,Grep",
+              "--permission-mode",
+              "dontAsk",
+              "--permission-prompts",
+              "none"
+            ],
+            "settings": "{\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(//atlas-registered-home)\"]}}"
+          }
+        },
+        "spec": {
+          "claude": {
+            "allowed_tools": [
+              "Read",
+              "Glob",
+              "Grep"
+            ],
+            "permission_mode": "dontAsk",
+            "settings": {
+              "permissions": {
+                "deny": [
+                  "Read(/{home})",
+                  "Read(/{home}/runtime.sock)",
+                  "Read(/{home}/backend.sock)",
+                  "Read(/{user}/.config/atlas-runtime)",
+                  "Read(/{user}/.local/state/atlas-runtime)",
+                  "Read(//atlas-registered-home)"
+                ]
+              }
+            },
+            "tools": [
+              "Read",
+              "Glob",
+              "Grep"
+            ]
+          },
+          "env": {
+            "mkdirs": [],
+            "prefix_path": "",
+            "set": [],
+            "unset": [
+              "ATLAS_RUNTIME_HOME"
+            ]
+          },
+          "harness": "claude",
+          "runtime_home": "{home}",
+          "scratch": "",
+          "version": 1,
+          "workspace": {
+            "origin": "client_named",
+            "root": "{tmp}/proj"
+          }
+        }
+      },
+      "note": "A plain read-only turn's file tools are denied the registered Runtime home."
+    },
+    {
+      "id": "claude.folder-registered-home",
+      "fs": [
+        {
+          "path": "{tmp}/dest/app",
+          "type": "dir"
+        },
+        {
+          "content": "#!/bin/sh\nexit 0\n",
+          "mode": "0755",
+          "path": "{tmp}/bin/atlas-runtime",
+          "type": "file"
+        },
+        {
+          "path": "{home}/materializations",
+          "type": "dir"
+        },
+        {
+          "path": "{home}/snapshots/s1",
+          "type": "dir"
+        },
+        {
+          "path": "{home}/turns/t1",
+          "type": "dir"
+        },
+        {
+          "path": "{user}/.asdf/shims",
+          "type": "dir"
+        },
+        {
+          "content": "golang 1\n",
+          "path": "{user}/.tool-versions",
+          "type": "file"
+        },
+        {
+          "path": "{user}/.hex",
+          "type": "dir"
+        },
+        {
+          "path": "{user}/go/pkg/mod",
+          "type": "dir"
+        },
+        {
+          "path": "{user}/.ssh/keys",
+          "type": "dir"
+        },
+        {
+          "path": "{user}/.mix",
+          "target": "{user}/.ssh/keys",
+          "type": "symlink"
+        },
+        {
+          "path": "{user}/.config/gh",
+          "type": "dir"
+        },
+        {
+          "path": "{user}/.codex",
+          "type": "dir"
+        },
+        {
+          "path": "{user}/.claude",
+          "type": "dir"
+        },
+        {
+          "content": "{\"machine\":\"m1\",\"runtime_home\":\"/atlas-registered-home\"}",
+          "path": "{user}/.config/atlas-runtime/machine.json",
+          "type": "file"
+        }
+      ],
+      "env": {
+        "PATH": "{tmp}/bin:{user}/.asdf/shims:{user}/missing/bin:/usr/bin"
+      },
+      "input": {
+        "decision": "agent",
+        "harness": "claude",
+        "inspector": "{tmp}/bin/atlas-runtime",
+        "origin": "client_named",
+        "platform": "darwin",
+        "scope": {
+          "baseline": "{home}/snapshots/s1/baseline.json",
+          "home": "{home}",
+          "profile": "materialized-folder",
+          "record": "{home}/materializations/m1.json",
+          "repositories": [
+            "."
+          ],
+          "root": "{tmp}/dest",
+          "snapshot_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+          "version": 1
+        }
+      },
+      "expect": {
+        "rendered": {
+          "claude": {
+            "args": [
+              "--tools",
+              "Bash,Read,Glob,Grep",
+              "--allowedTools",
+              "Bash,Read,Glob,Grep",
+              "--permission-mode",
+              "dontAsk",
+              "--permission-prompts",
+              "none"
+            ],
+            "settings": "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"excludedCommands\":[],\"filesystem\":{\"allowWrite\":[\"{tmp}/dest\",\"{temporary}\"],\"denyWrite\":[\"{tmp}/systmp\",\"{/tmp}\",\"{/var/tmp}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"/atlas-registered-home\",\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\"],\"denyRead\":[\"{user}\",\"{home}\",\"{home}/runtime.sock\",\"{home}/backend.sock\",\"{tmp}/dest/.git\",\"{user}/.claude\",\"{user}/.codex\",\"{user}/.config/gh\",\"{user}/.ssh\",\"{user}/.aws\",\"{user}/.docker\",\"{user}/Library/Keychains\",\"{user}/.git-credentials\",\"{user}/.config/git\",\"{user}/.netrc\",\"{user}/.claude.json\",\"{user}/.local/state/atlas-runtime\",\"{user}/.config/atlas-runtime\",\"{user}/.gitconfig\",\"{user}/.erlang.cookie\",\"/atlas-registered-home\"],\"allowRead\":[\"{home}/materializations/m1.json\",\"{home}/snapshots/s1/baseline.json\",\"{user}/.claude/shell-snapshots\",\"{user}/.claude/session-env\",\"{tmp}/dest\",\"{temporary}\",\"{user}/.asdf/shims\",\"{user}/missing/bin\",\"{user}/.asdf\",\"{user}/.tool-versions\",\"{user}/.hex\",\"{user}/go/pkg/mod\",\"{user}/.cache/atlas\"]},\"network\":{\"allowedDomains\":[],\"strictAllowlist\":true,\"allowUnixSockets\":[\"{temporary}\"],\"allowAllUnixSockets\":false,\"allowLocalBinding\":true},\"allowPty\":true},\"permissions\":{\"deny\":[\"Read(/{home})\",\"Read(/{home}/runtime.sock)\",\"Read(/{home}/backend.sock)\",\"Read(/{tmp}/dest/.git)\",\"Read(/{user}/.claude)\",\"Read(/{user}/.codex)\",\"Read(/{user}/.config/gh)\",\"Read(/{user}/.ssh)\",\"Read(/{user}/.aws)\",\"Read(/{user}/.docker)\",\"Read(/{user}/Library/Keychains)\",\"Read(/{user}/.git-credentials)\",\"Read(/{user}/.config/git)\",\"Read(/{user}/.netrc)\",\"Read(/{user}/.claude.json)\",\"Read(/{user}/.local/state/atlas-runtime)\",\"Read(/{user}/.config/atlas-runtime)\",\"Read(/{user}/.gitconfig)\",\"Read(/{user}/.erlang.cookie)\",\"Read(//atlas-registered-home)\"]}}"
+          }
+        },
+        "spec": {
+          "claude": {
+            "allowed_tools": [
+              "Bash",
+              "Read",
+              "Glob",
+              "Grep"
+            ],
+            "permission_mode": "dontAsk",
+            "settings": {
+              "permissions": {
+                "deny": [
+                  "Read(/{home})",
+                  "Read(/{home}/runtime.sock)",
+                  "Read(/{home}/backend.sock)",
+                  "Read(/{tmp}/dest/.git)",
+                  "Read(/{user}/.claude)",
+                  "Read(/{user}/.codex)",
+                  "Read(/{user}/.config/gh)",
+                  "Read(/{user}/.ssh)",
+                  "Read(/{user}/.aws)",
+                  "Read(/{user}/.docker)",
+                  "Read(/{user}/Library/Keychains)",
+                  "Read(/{user}/.git-credentials)",
+                  "Read(/{user}/.config/git)",
+                  "Read(/{user}/.netrc)",
+                  "Read(/{user}/.claude.json)",
+                  "Read(/{user}/.local/state/atlas-runtime)",
+                  "Read(/{user}/.config/atlas-runtime)",
+                  "Read(/{user}/.gitconfig)",
+                  "Read(/{user}/.erlang.cookie)",
+                  "Read(//atlas-registered-home)"
+                ]
+              },
+              "sandbox": {
+                "allowPty": true,
+                "allowUnsandboxedCommands": false,
+                "enabled": true,
+                "excludedCommands": [],
+                "failIfUnavailable": true,
+                "filesystem": {
+                  "allowRead": [
+                    "{home}/materializations/m1.json",
+                    "{home}/snapshots/s1/baseline.json",
+                    "{user}/.claude/shell-snapshots",
+                    "{user}/.claude/session-env",
+                    "{tmp}/dest",
+                    "$TEMPORARY",
+                    "{user}/.asdf/shims",
+                    "{user}/missing/bin",
+                    "{user}/.asdf",
+                    "{user}/.tool-versions",
+                    "{user}/.hex",
+                    "{user}/go/pkg/mod",
+                    "{user}/.cache/atlas"
+                  ],
+                  "allowWrite": [
+                    "{tmp}/dest",
+                    "$TEMPORARY"
+                  ],
+                  "denyRead": [
+                    "{user}",
+                    "{home}",
+                    "{home}/runtime.sock",
+                    "{home}/backend.sock",
+                    "{tmp}/dest/.git",
+                    "{user}/.claude",
+                    "{user}/.codex",
+                    "{user}/.config/gh",
+                    "{user}/.ssh",
+                    "{user}/.aws",
+                    "{user}/.docker",
+                    "{user}/Library/Keychains",
+                    "{user}/.git-credentials",
+                    "{user}/.config/git",
+                    "{user}/.netrc",
+                    "{user}/.claude.json",
+                    "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
+                    "{user}/.gitconfig",
+                    "{user}/.erlang.cookie",
+                    "/atlas-registered-home"
+                  ],
+                  "denyWrite": [
+                    "{tmp}/systmp",
+                    "{/tmp}",
+                    "{/var/tmp}",
+                    "{home}",
+                    "{home}/runtime.sock",
+                    "{home}/backend.sock",
+                    "{tmp}/dest/.git",
+                    "{user}/.claude",
+                    "{user}/.codex",
+                    "{user}/.config/gh",
+                    "{user}/.ssh",
+                    "{user}/.aws",
+                    "{user}/.docker",
+                    "{user}/Library/Keychains",
+                    "{user}/.git-credentials",
+                    "{user}/.config/git",
+                    "{user}/.netrc",
+                    "{user}/.claude.json",
+                    "{user}/.local/state/atlas-runtime",
+                    "{user}/.config/atlas-runtime",
+                    "{user}/.gitconfig",
+                    "{user}/.erlang.cookie",
+                    "/atlas-registered-home",
+                    "{home}/materializations/m1.json",
+                    "{home}/snapshots/s1/baseline.json"
+                  ]
+                },
+                "network": {
+                  "allowAllUnixSockets": false,
+                  "allowLocalBinding": true,
+                  "allowUnixSockets": [
+                    "$TEMPORARY"
+                  ],
+                  "allowedDomains": [],
+                  "strictAllowlist": true
+                }
+              }
+            },
+            "tools": [
+              "Bash",
+              "Read",
+              "Glob",
+              "Grep"
+            ]
+          },
+          "env": {
+            "mkdirs": [
+              "$TEMPORARY/tmp",
+              "$TEMPORARY/go-build",
+              "$TEMPORARY/go-tmp",
+              "$TEMPORARY/cache",
+              "$TEMPORARY/npm"
+            ],
+            "prefix_path": "{tmp}/bin",
+            "set": [
+              [
+                "CLAUDE_CODE_TMPDIR",
+                "$TEMPORARY"
+              ],
+              [
+                "ATLAS_RUNTIME_HOME",
+                "{home}"
+              ],
+              [
+                "ATLAS_RUNTIME_EXECUTABLE",
+                "{tmp}/bin/atlas-runtime"
+              ],
+              [
+                "GIT_CONFIG_GLOBAL",
+                "/dev/null"
+              ],
+              [
+                "GIT_CONFIG_NOSYSTEM",
+                "1"
+              ],
+              [
+                "GIT_CONFIG_COUNT",
+                "1"
+              ],
+              [
+                "GIT_CONFIG_KEY_0",
+                "core.excludesFile"
+              ],
+              [
+                "GIT_CONFIG_VALUE_0",
+                "/dev/null"
+              ],
+              [
+                "TMPDIR",
+                "$TEMPORARY/tmp"
+              ],
+              [
+                "GOCACHE",
+                "$TEMPORARY/go-build"
+              ],
+              [
+                "GOTMPDIR",
+                "$TEMPORARY/go-tmp"
+              ],
+              [
+                "XDG_CACHE_HOME",
+                "$TEMPORARY/cache"
+              ],
+              [
+                "npm_config_cache",
+                "$TEMPORARY/npm"
+              ]
+            ],
+            "unset": [
+              "ATLAS_RUNTIME_HOME"
+            ]
+          },
+          "harness": "claude",
+          "runtime_home": "{home}",
+          "scratch": "$TEMPORARY",
+          "temporary": {
+            "parent": "{user}"
+          },
+          "version": 1,
+          "workspace": {
+            "origin": "client_named",
+            "root": "{tmp}/dest"
+          }
+        }
+      },
+      "note": "A folder's Bash and file tools are denied the registered Runtime home."
     }
   ]
 }

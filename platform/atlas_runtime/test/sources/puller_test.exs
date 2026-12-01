@@ -17,7 +17,7 @@ defmodule AtlasRuntime.Sources.PullerTest do
   import AtlasRuntime.WorkHarness
 
   alias AtlasRuntime.Boundary.Work, as: B
-  alias AtlasRuntime.Sources.{Credential, HttpTarget, Puller, Rights}
+  alias AtlasRuntime.Sources.{Capabilities, Credential, HttpTarget, Puller, Rights}
   alias AtlasRuntime.Test.{FakeSourceTarget, WorkSourceRest}
   alias AtlasRuntime.Test.FakeWorkSource, as: Source
   alias AtlasRuntime.Test.WorkSourceFacade, as: S
@@ -141,6 +141,57 @@ defmodule AtlasRuntime.Sources.PullerTest do
     assert [S.Accepted, S.Started, S.Ended] = states(ctx.source, "task-1")
     refute Map.has_key?(Source.blobs(ctx.source), Source.sha256("alpha\n"))
     assert phase(puller) == [:done]
+  end
+
+  test "a lease's capability is kept beside the credential and presented with its renewals and reports (work_source 0.7.0)",
+       ctx do
+    add(ctx, "task-c", "write a.txt alpha")
+
+    # The source grants each lease a capability of its own.
+    FakeSourceTarget.hook(ctx.target, :poll, fn call, _input ->
+      case call.() do
+        {:polled, polled} ->
+          leases = Enum.map(polled.leases, &Map.put(&1, :capability, "cap-" <> &1.lease_id))
+          {:polled, %{polled | leases: leases}}
+
+        other ->
+          other
+      end
+    end)
+
+    puller = puller!(ctx)
+    assert :polled = Puller.poll_now(puller)
+    assert [%{capabilities: true, holdings: []}] = FakeSourceTarget.calls(ctx.target, :poll)
+    lease = Source.current(ctx.source, "task-c")
+    capability = "cap-" <> lease
+    home = Work.runtime().home
+    assert Capabilities.get(home, @name, lease) == capability
+    refute Map.has_key?(Puller.leases(puller)[lease], :capability)
+
+    work =
+      await_work(
+        only_work().work_id,
+        &(&1.state == :completed and hd(&1.attempts).quiescent),
+        @client
+      )
+
+    assert work.state == :completed
+    assert :polled = Puller.poll_now(puller)
+
+    assert %{holdings: [%{lease_id: ^lease, capability: ^capability}]} =
+             List.last(FakeSourceTarget.calls(ctx.target, :poll))
+
+    assert :ok = Puller.check_now(puller)
+    assert [S.Accepted, S.Started, S.Ended] = states(ctx.source, "task-c")
+
+    for report <- FakeSourceTarget.calls(ctx.target, :report),
+        do: assert(report.capability == capability)
+
+    assert [%{capability: ^capability}] = FakeSourceTarget.calls(ctx.target, :upload)
+
+    # Done: no longer kept.
+    assert :ok = Puller.check_now(puller)
+    assert Capabilities.get(home, @name, lease) == nil
   end
 
   test "the attempt does not start before the source recorded its accept", ctx do
