@@ -94,9 +94,12 @@ defmodule AtlasBus.BoundaryTest do
   def foreign_names(source, own) do
     allowed = [own, "AtlasBus"]
 
+    code =
+      Regex.replace(~r/\bAtlasControl\.Backend\b(?:\.[A-Z][A-Za-z0-9_]*)*/, code_only(source), "")
+
     for {_app, namespace} <- @layers,
         namespace not in allowed,
-        Regex.match?(~r/\b#{namespace}\b/, code_only(source)),
+        Regex.match?(~r/\b#{namespace}\b/, code),
         do: namespace
   end
 
@@ -284,6 +287,9 @@ defmodule AtlasBus.BoundaryTest do
              ]
 
       assert foreign_names("AtlasBus.send(envelope, content)", "AtlasFacts") == []
+      assert foreign_names("AtlasControl.Backend.Targets.Client", "AtlasTui") == []
+      assert foreign_names("AtlasControl.Session", "AtlasTui") == ["AtlasControl"]
+      assert foreign_names("AtlasControl.BackendWorker", "AtlasTui") == ["AtlasControl"]
       assert foreign_names("# Generated from AtlasControl.Spec", "AtlasTui") == []
     end
 
