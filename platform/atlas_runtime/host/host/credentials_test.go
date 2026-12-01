@@ -426,6 +426,40 @@ func TestMigrationComparesTheRuntimeIdWithTheInstallsTarget(t *testing.T) {
 	}
 }
 
+// TestCheckIdentityOnAMarkedMac: the install's guard on a Mac installed from Control already
+// (marked, its credentials registered, polling as server.json's mini): another machine changes the
+// runtime id, refused while a legacy capability-less holding exists, changing nothing; the same
+// machine does not change it; with nothing held the change is answered, not refused. The home is
+// machine.json's when none is given.
+func TestCheckIdentityOnAMarkedMac(t *testing.T) {
+	user, root, home := legacyMac(t, `, "credentials": "root", "bus": {"registered": true}`)
+	legacy := filepath.Join(home, "work", "w-legacy.json")
+	writeSentinels(t, map[string]string{legacy: legacyRunningRecord})
+	quietMac(t, nil, "NEW-CORE-BUS")
+	hostName = func() (string, error) { return "mac-mini.local", nil }
+	before := snapshotTree(t, root, home)
+	_, err := CheckIdentity(Migration{User: user, Machine: "new-mac", Registered: true})
+	if err == nil || !strings.Contains(err.Error(), legacy) || !strings.Contains(err.Error(), `polls as "mini", after the migration as "new-mac"`) {
+		t.Fatalf("not refused naming the holding and both ids: %v", err)
+	}
+	if after := snapshotTree(t, root, home); !mapsEqual(before, after) {
+		t.Errorf("the check changed files")
+	}
+
+	result, err := CheckIdentity(Migration{User: user, Machine: "mini", Registered: true})
+	if err != nil || result["changes"] != false || result["polls_as"] != "mini" || result["runtime_home"] != home {
+		t.Errorf("the same machine: %v %v", result, err)
+	}
+
+	if err = os.Remove(legacy); err != nil {
+		t.Fatal(err)
+	}
+	result, err = CheckIdentity(Migration{User: user, Home: home, Machine: "new-mac", Registered: true})
+	if err != nil || result["changes"] != true || result["polls_as_after"] != "new-mac" {
+		t.Errorf("nothing held: %v %v", result, err)
+	}
+}
+
 // TestMigrationWithARegisteredBusTokenWritesItIntoTheRoot: a Bus token registered through Control
 // (bus.registered) found in the home under any name server.json gives it is exposed: the new one given
 // to the run goes into the root, the old file leaves the home.

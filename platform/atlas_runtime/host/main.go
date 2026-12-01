@@ -545,24 +545,33 @@ func main() {
 
 // credentials is `credentials migrate`: moves a Mac installed before to the credential root
 // (host.MigrateCredentials, IS-Atlas-116). Its new credentials come from the environment only, as
-// the install command gives them: ATLAS_WORK_SOURCE_TOKEN (for --source) and ATLAS_BUS_TOKEN.
+// the install command gives them: ATLAS_WORK_SOURCE_TOKEN (for --source) and ATLAS_BUS_TOKEN. And
+// `credentials check-identity`: its identity guard alone (host.CheckIdentity), which the install
+// command runs on any other Mac before it rewrites machine.json; it changes nothing.
 func credentials(args []string) (map[string]any, error) {
-	usage := errors.New("use credentials migrate [--runtime-home DIR] [--source NAME] [--machine NAME] [--registered] [--dry-run] (ATLAS_WORK_SOURCE_TOKEN, ATLAS_BUS_TOKEN: the new credentials)")
-	if len(args) == 0 || args[0] != "migrate" {
+	usage := errors.New("use credentials migrate [--runtime-home DIR] [--source NAME] [--machine NAME] [--registered] [--dry-run] (ATLAS_WORK_SOURCE_TOKEN, ATLAS_BUS_TOKEN: the new credentials), or credentials check-identity [--runtime-home DIR] [--machine NAME] [--registered]")
+	if len(args) == 0 || (args[0] != "migrate" && args[0] != "check-identity") {
 		return nil, usage
 	}
-	flags := flag.NewFlagSet("credentials migrate", flag.ContinueOnError)
+	flags := flag.NewFlagSet("credentials "+args[0], flag.ContinueOnError)
 	runtimeHome := flags.String("runtime-home", "", "the Runtime home (default: machine.json's runtime_home, else the default home)")
-	source := flags.String("source", "flow", "the work source ATLAS_WORK_SOURCE_TOKEN is the new credential of")
-	dryRun := flags.Bool("dry-run", false, "check and answer what it would do, changing nothing")
 	registered := flags.Bool("registered", false, "the install registers the credentials through Control (machine.json's bus.registered after it), so the Runtime then polls as its machine")
-	machine := flags.String("machine", "", "the machine the install writes into machine.json and server.json after the migration (default: server.json's)")
+	machine := flags.String("machine", "", "the machine the install writes into machine.json and server.json after it (default: server.json's)")
+	var source *string
+	var dryRun *bool
+	if args[0] == "migrate" {
+		source = flags.String("source", "flow", "the work source ATLAS_WORK_SOURCE_TOKEN is the new credential of")
+		dryRun = flags.Bool("dry-run", false, "check and answer what it would do, changing nothing")
+	}
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return nil, usage
 	}
 	user, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
+	}
+	if args[0] == "check-identity" {
+		return host.CheckIdentity(host.Migration{User: user, Home: *runtimeHome, Machine: *machine, Registered: *registered})
 	}
 	return host.MigrateCredentials(host.Migration{User: user, Home: *runtimeHome, Source: *source, Machine: *machine,
 		SourceToken: os.Getenv("ATLAS_WORK_SOURCE_TOKEN"), BusToken: os.Getenv("ATLAS_BUS_TOKEN"), Registered: *registered, DryRun: *dryRun})

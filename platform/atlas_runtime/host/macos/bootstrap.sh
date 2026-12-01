@@ -184,6 +184,30 @@ running() { local s; s=$(ATLAS_RUNTIME_HOME=$H $BIN service status 2>/dev/null) 
 if [[ -n $LEGACY && -z $DRY ]] && running; then
   die "a Mac installed before migrates its credentials only while no Runtime runs: drain it (atlas-runtime service drain), stop it (atlas-runtime service stop), unload its launch agent (launchctl bootout gui/$(id -u)/com.mimbre.atlas-runtime), then run this again (it loads the agent again)"
 fi
+
+# 2. The released build.
+installed=$(readlink $BIN 2>/dev/null || true)
+if [[ $installed == $RELEASE/bin/atlas-runtime && -f $RELEASE/BUILD && $(<$RELEASE/BUILD) == $B ]]; then
+  :
+elif [[ -n $installed || -e $BIN ]] && running; then
+  die "a Runtime runs here on another build ($installed): upgrade it through Control (a runtime_upgrade naming $B)"
+elif act "install the released build $B"; then
+  T=$(mktemp -d "${TMPDIR:-/tmp}/atlas-install.XXXXXX"); trap 'rm -rf $T' EXIT INT TERM
+  A=atlas-runtime-$B-darwin-arm64.tar.gz
+  mkdir -p $T/atlas-runtime-$B
+  if [[ ${O[releases]} == /* ]]; then
+    cp ${O[releases]}/atlas-runtime-$B/$A{,.sha256} $T/atlas-runtime-$B/
+  else
+    for f in $A.sha256 $A; do curl -fsSL --proto '=https' -o $T/atlas-runtime-$B/$f ${O[releases]}/atlas-runtime-$B/$f || die "download of $f failed"; done
+  fi
+  (cd $T/atlas-runtime-$B && shasum -a 256 -c $A.sha256 >/dev/null) || die "$A does not have the SHA-256 its .sha256 names"
+  mkdir $T/cli && tar -xzf $T/atlas-runtime-$B/$A -C $T/cli ./bin/atlas-runtime ./BUILD
+  # The release's own update command installs it (and checks the SHA-256 again).
+  ATLAS_RUNTIME_HOME=$H $T/cli/bin/atlas-runtime service update --build $B --releases $T --install $BIN --restart none >/dev/null ||
+    die "atlas-runtime service update failed; see $H/update.json"
+  rm -rf $T; trap - EXIT INT TERM
+fi
+
 # --ask-tokens: each token not in the environment, read from the terminal with echo off (off
 # before the prompt shows), so it is no shell input, no history line and no process's
 # argument or environment (only the migration's below gets it). A dry run asks nothing and
@@ -209,6 +233,37 @@ ask() {
 ask ATLAS_WORK_SOURCE_TOKEN "the work source token"
 # A registered Bus token goes only over TLS: no Bus token to ask for without it.
 [[ -z $BUS_TLS ]] || ask ATLAS_BUS_TOKEN "the Bus token"
+# The runtime id the Runtime polls as: this install may change it (another --machine, or its
+# credentials registered through Control or no longer), and Flow fences every lease granted to
+# the old one. On any Mac but one installed before (whose migration checks the same), the
+# installed build's CLI refuses, before anything here is written, while the Runtime may still
+# hold such a lease (credentials check-identity, changing nothing), and a Runtime that runs must
+# be stopped first: it took its leases under the old id. A dry run reports either; before the
+# build is installed it cannot ask its CLI.
+if [[ -z $LEGACY ]]; then
+  reg=
+  if [[ -n ${ATLAS_BUS_TOKEN:-} ]] || [[ -f $C/bus.token && $(/usr/bin/plutil -extract bus.registered raw -o - $C/machine.json 2>/dev/null) == true ]]; then
+    reg=1
+  fi
+  if [[ $(readlink $BIN 2>/dev/null) == $RELEASE/bin/atlas-runtime ]]; then
+    if ! ids=$($BIN credentials check-identity --runtime-home $H --machine $MACHINE ${reg:+--registered}); then
+      # The CLI answers its refusal on its output: shown here.
+      print -u2 -r -- "$ids"
+      why="this install would change the runtime id the Runtime polls as while it may still hold a lease (see above): its credentials, machine.json and server.json are unchanged"
+      [[ -n $DRY ]] && note "would refuse: $why" || die "$why"
+    elif [[ $(print -r -- $ids | /usr/bin/plutil -extract changes raw -o - - 2>/dev/null) == true ]]; then
+      was=$(print -r -- $ids | /usr/bin/plutil -extract polls_as raw -o - -)
+      will=$(print -r -- $ids | /usr/bin/plutil -extract polls_as_after raw -o - -)
+      [[ -z $DRY ]] || note "would change the runtime id the Runtime polls as from $was to $will"
+      if running; then
+        why="the Runtime runs and polls as $was, after this install as $will, for which Flow fences the leases it holds: drain it (atlas-runtime service drain) until they are reported, stop it (atlas-runtime service stop), then run this again"
+        [[ -n $DRY ]] && note "would refuse: $why" || die "$why"
+      fi
+    fi
+  else
+    note "would check the runtime id the Runtime polls as with build $B's CLI once it is installed"
+  fi
+fi
 if [[ -n ${ATLAS_WORK_SOURCE_TOKEN:-} ]]; then
   [[ $ATLAS_WORK_SOURCE_TOKEN =~ '^[A-Za-z0-9._~+/=-]+$' ]] || die "ATLAS_WORK_SOURCE_TOKEN holds characters a token does not"
   if [[ -n $LEGACY ]]; then
@@ -260,29 +315,6 @@ if [[ ! -f $H/policy.json ]] && act "write the first policy.json (version 1, sou
   mv $H/policy.json.tmp $H/policy.json
 fi
 
-# 2. The released build.
-installed=$(readlink $BIN 2>/dev/null || true)
-if [[ $installed == $RELEASE/bin/atlas-runtime && -f $RELEASE/BUILD && $(<$RELEASE/BUILD) == $B ]]; then
-  :
-elif [[ -n $installed || -e $BIN ]] && running; then
-  die "a Runtime runs here on another build ($installed): upgrade it through Control (a runtime_upgrade naming $B)"
-elif act "install the released build $B"; then
-  T=$(mktemp -d "${TMPDIR:-/tmp}/atlas-install.XXXXXX"); trap 'rm -rf $T' EXIT INT TERM
-  A=atlas-runtime-$B-darwin-arm64.tar.gz
-  mkdir -p $T/atlas-runtime-$B
-  if [[ ${O[releases]} == /* ]]; then
-    cp ${O[releases]}/atlas-runtime-$B/$A{,.sha256} $T/atlas-runtime-$B/
-  else
-    for f in $A.sha256 $A; do curl -fsSL --proto '=https' -o $T/atlas-runtime-$B/$f ${O[releases]}/atlas-runtime-$B/$f || die "download of $f failed"; done
-  fi
-  (cd $T/atlas-runtime-$B && shasum -a 256 -c $A.sha256 >/dev/null) || die "$A does not have the SHA-256 its .sha256 names"
-  mkdir $T/cli && tar -xzf $T/atlas-runtime-$B/$A -C $T/cli ./bin/atlas-runtime ./BUILD
-  # The release's own update command installs it (and checks the SHA-256 again).
-  ATLAS_RUNTIME_HOME=$H $T/cli/bin/atlas-runtime service update --build $B --releases $T --install $BIN --restart none >/dev/null ||
-    die "atlas-runtime service update failed; see $H/update.json"
-  rm -rf $T; trap - EXIT INT TERM
-fi
-
 # The migration of a Mac installed before, by the build just installed: it refuses, changing
 # nothing, while anything of a Runtime runs or its launch agent is loaded, while a credential
 # in the home has no new one, or while the Runtime may still hold a lease and the runtime id it
@@ -291,7 +323,8 @@ fi
 # revoke the replaced ones where they are admitted, it names. The new tokens go into its
 # environment only.
 if [[ -n $LEGACY ]] && act "migrate the Runtime's credentials from $H into $C"; then
-  out=$(ATLAS_WORK_SOURCE_TOKEN=${ATLAS_WORK_SOURCE_TOKEN:-} ATLAS_BUS_TOKEN=${ATLAS_BUS_TOKEN:-} $BIN credentials migrate --runtime-home $H --source $SOURCE --machine $MACHINE ${REGISTERED:+--registered}) || die "the credentials were not migrated (see above)"
+  out=$(ATLAS_WORK_SOURCE_TOKEN=${ATLAS_WORK_SOURCE_TOKEN:-} ATLAS_BUS_TOKEN=${ATLAS_BUS_TOKEN:-} $BIN credentials migrate --runtime-home $H --source $SOURCE --machine $MACHINE ${REGISTERED:+--registered}) ||
+    { print -u2 -r -- "$out"; die "the credentials were not migrated (see above)" }
   for k in removed revoke; do
     for i in {0..19}; do
       r=$(print -r -- $out | /usr/bin/plutil -extract $k.$i raw -o - - 2>/dev/null) || break

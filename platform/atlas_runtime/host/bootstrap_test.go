@@ -13,9 +13,10 @@ import (
 
 // bootstrapMac is a scratch Mac for macos/bootstrap.sh: its user home, the Runtime home it installs
 // into (outside the user home), and the released build installed already, whose CLI is a stub that
-// records `credentials migrate` (its arguments and whether it got the new credentials) and answers
-// `service status` from a file, and whose install.sh only records that it ran. No launch agent,
-// keychain, download or Runtime process is touched.
+// records `credentials migrate` (its arguments and whether it got the new credentials) and
+// `credentials check-identity` (answering no change, or running the real CLI once realCLI built
+// it), and answers `service status` from a file, and whose install.sh only records that it ran. No
+// launch agent, keychain, download or Runtime process is touched.
 type bootstrapMac struct {
 	t                      *testing.T
 	user, home, root, logs string
@@ -40,6 +41,10 @@ case "$1 $2" in
     print -r -- "$* source-token=${ATLAS_WORK_SOURCE_TOKEN:+given} bus-token=${ATLAS_BUS_TOKEN:+given}" >> ` + mac.logs + `/migrate
     [[ -f ` + mac.logs + `/refuse ]] && { print -u2 -r -- '{"error":"a Runtime runs on this Mac"}'; exit 1 }
     print -r -- '{"credentials":"root","migrated":true,"removed":["/h/sources/flow/token"],"revoke":["revoke the old one"]}' ;;
+  "credentials check-identity")
+    print -r -- "$*" >> ` + mac.logs + `/check
+    [[ -f ` + mac.logs + `/real-cli ]] && exec $(<` + mac.logs + `/real-cli) "$@"
+    print -r -- '{"changes":false}' ;;
   *) exit 2 ;;
 esac
 `
@@ -198,6 +203,66 @@ func TestBootstrapMigratesAMacInstalledBeforeOnlyThroughTheMigration(t *testing.
 		}
 		if mac.read(filepath.Join(mac.root, "sources", "flow", "token")) != "NEW-SOURCE" || mac.read(filepath.Join(mac.root, "bus.token")) != "NEW-BUS" || !mac.marked() {
 			t.Errorf("a new Mac's credentials: %s", out)
+		}
+	})
+}
+
+// realCLI builds this CLI and has the stub run it for `credentials check-identity`.
+func (mac *bootstrapMac) realCLI() {
+	mac.t.Helper()
+	path := filepath.Join(mac.t.TempDir(), "atlas-runtime")
+	if out, err := exec.Command("go", "build", "-o", path, ".").CombinedOutput(); err != nil {
+		mac.t.Fatalf("go build: %v %s", err, out)
+	}
+	mac.write(filepath.Join(mac.logs, "real-cli"), path)
+}
+
+// markedRegistered lays out a Mac installed from Control as mini: machine.json marked, its Bus
+// token registered, both credentials in the root, server.json naming mini, and a lease granted
+// without a capability still running in the Work store (as AtlasRuntime.Work.Store writes it).
+func (mac *bootstrapMac) markedRegistered() {
+	mac.write(filepath.Join(mac.root, "machine.json"), fmt.Sprintf(`{"machine":"mini","environment":"test","runtime_home":%q,"credentials":"root","workers":["w1"],"path":"/usr/bin","bus":{"host":"core.example.ts.net","port":7594,"tls":true,"registered":true}}`, mac.home))
+	mac.write(filepath.Join(mac.root, "sources", "flow", "token"), "SOURCE")
+	mac.write(filepath.Join(mac.root, "bus.token"), "BUS")
+	mac.write(filepath.Join(mac.home, "server.json"), `{"environment":"test","host":"core.example.ts.net","port":7594,"machine":"mini","workers":["w1"]}`)
+	mac.write(filepath.Join(mac.home, "work", "w-legacy.json"), `{"attempts":[{"attempt":1,"quiescent":false,"state":"running","timestamps":{"received_at":"2026-11-30T10:00:00Z","running_at":"2026-11-30T10:00:00Z"}}],"client":"source:flow","client_key":"lease-legacy","format_version":1,"idempotency_key":"lease-legacy","request":{"cost_class":"standard","instructions":"Do the thing.","profile":"deep_coding","title":"Fix it","workspace":{"branch":"b","kind":"repository","url":"https://example.test/r.git"}},"revision":3,"sequence":7,"work_id":"w-legacy"}`)
+}
+
+// TestBootstrapChecksTheRuntimeIdOnAMarkedMac: on a Mac installed from Control already, an install
+// as another machine changes the runtime id the Runtime polls as; while the Runtime may still hold a
+// lease it refuses before it writes anything (the installed CLI's check-identity), a dry run reports
+// it, and an install as the same machine goes on.
+func TestBootstrapChecksTheRuntimeIdOnAMarkedMac(t *testing.T) {
+	t.Run("as another machine", func(t *testing.T) {
+		mac := newBootstrapMac(t)
+		mac.markedRegistered()
+		mac.realCLI()
+		machine := mac.read(filepath.Join(mac.root, "machine.json"))
+		out, err := mac.command([]string{"--machine", "new-mac"}).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), filepath.Join(mac.home, "work", "w-legacy.json")) ||
+			!strings.Contains(string(out), `polls as \"mini\", after the migration as \"new-mac\"`) {
+			t.Fatalf("not refused naming the holding: %v %s", err, out)
+		}
+		if mac.read(filepath.Join(mac.root, "machine.json")) != machine || mac.read(filepath.Join(mac.logs, "install")) != "" ||
+			mac.read(filepath.Join(mac.root, "bus.token")) != "BUS" {
+			t.Errorf("a refusal changed something: %s", out)
+		}
+		out, err = mac.command([]string{"--machine", "new-mac", "--dry-run"}).CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "would refuse: this install would change the runtime id") {
+			t.Errorf("a dry run does not report it: %v %s", err, out)
+		}
+	})
+
+	t.Run("as the same machine", func(t *testing.T) {
+		mac := newBootstrapMac(t)
+		mac.markedRegistered()
+		mac.realCLI()
+		out, err := mac.run()
+		if err != nil || mac.read(filepath.Join(mac.logs, "install")) != "ran\n" {
+			t.Fatalf("bootstrap: %v %s", err, out)
+		}
+		if got := mac.read(filepath.Join(mac.logs, "check")); got != "credentials check-identity --runtime-home "+mac.home+" --machine mini --registered\n" {
+			t.Errorf("check-identity ran as %q", got)
 		}
 	})
 }

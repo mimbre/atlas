@@ -610,13 +610,23 @@ const reportWindow = time.Hour
 // store keeps no mark of the report, so a work source's record written within reportWindow is
 // refused too. The operator resumes the Runtime until they are reported (or waits), then migrates.
 func unsettledUnderNewIdentity(home string, machine map[string]json.RawMessage, migration Migration) error {
+	before, after, err := runtimeIDs(home, machine, migration)
+	if err != nil || before == after {
+		return err
+	}
+	return leasesHeld(home, before, after)
+}
+
+// runtimeIDs are the runtime id the Runtime in home polls as now and the one it polls as once the
+// install is done (see unsettledUnderNewIdentity).
+func runtimeIDs(home string, machine map[string]json.RawMessage, migration Migration) (before, after string, err error) {
 	server, err := readMachine(filepath.Join(home, "server.json"))
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	host, err := hostName()
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	host, _, _ = strings.Cut(host, ".")
 	var current string
@@ -624,15 +634,16 @@ func unsettledUnderNewIdentity(home string, machine map[string]json.RawMessage, 
 		current = ""
 	}
 	marked := string(machine["credentials"]) == `"root"`
-	before := pollingAs(current, host, marked && registeredBus(machine))
 	target := migration.Machine
 	if target == "" {
 		target = current
 	}
-	after := pollingAs(target, host, migration.Registered || registeredBus(machine))
-	if before == after {
-		return nil
-	}
+	return pollingAs(current, host, marked && registeredBus(machine)), pollingAs(target, host, migration.Registered || registeredBus(machine)), nil
+}
+
+// leasesHeld refuses while the Runtime in home may still hold a lease, which the change of its
+// runtime id from before to after would fence.
+func leasesHeld(home, before, after string) error {
 	held, _ := filepath.Glob(filepath.Join(home, "sources", "*", "leases", "*"))
 	held = slices.DeleteFunc(held, func(path string) bool { return strings.HasPrefix(filepath.Base(path), leasePartial) })
 	works, err := workHoldings(home, migrationNow().Add(-reportWindow))
@@ -640,7 +651,7 @@ func unsettledUnderNewIdentity(home string, machine map[string]json.RawMessage, 
 		return err
 	}
 	if held = append(held, works.unsettled...); len(held) > 0 {
-		return fmt.Errorf("the Runtime still holds %d lease(s) (%s) and polls as %q, after the migration as %q, for which Flow fences them: start it again on its current credentials (service start, then service drain) until they are reported (no capability file left, every attempt of these works ended), then stop it and migrate",
+		return fmt.Errorf("the Runtime still holds %d lease(s) (%s) and polls as %q, after the migration as %q, for which Flow fences them: start it again on its current credentials (service start, then service drain) until they are reported (no capability file left, every attempt of these works ended), then stop it and migrate (or install) again",
 			len(held), strings.Join(held, ", "), before, after)
 	}
 	if len(works.recent) > 0 {
@@ -648,6 +659,38 @@ func unsettledUnderNewIdentity(home string, machine map[string]json.RawMessage, 
 			before, after, len(works.recent), strings.Join(works.recent, ", "), works.last.Add(reportWindow).Format(time.RFC3339))
 	}
 	return nil
+}
+
+// CheckIdentity is the identity guard of migration alone, for an install on any Mac (marked or
+// not) before it rewrites machine.json and server.json: it answers the runtime id the Runtime in
+// the home (migration.Home, else machine.json's runtime_home, else the default home) polls as now
+// and after the install (to migration.Machine, registered or not), and refuses while a lease the
+// change would fence may still be held (unsettledUnderNewIdentity). It changes nothing; whether the
+// Runtime runs is the install's to check.
+func CheckIdentity(migration Migration) (map[string]any, error) {
+	machine, err := readMachine(filepath.Join(migration.User, credentialRoot, "machine.json"))
+	if err != nil {
+		return nil, err
+	}
+	home := migration.Home
+	if home == "" {
+		if json.Unmarshal(machine["runtime_home"], &home) != nil || home == "" {
+			home = filepath.Join(migration.User, defaultRuntimeHome)
+		}
+	}
+	if !filepath.IsAbs(home) {
+		return nil, errors.New("the Runtime home must be absolute")
+	}
+	before, after, err := runtimeIDs(home, machine, migration)
+	if err != nil {
+		return nil, err
+	}
+	if before != after {
+		if err = leasesHeld(home, before, after); err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"runtime_home": filepath.Clean(home), "polls_as": before, "polls_as_after": after, "changes": before != after}, nil
 }
 
 // pollingAs is the runtime id the Runtime polls as (service.exs): its machine on a Mac whose
