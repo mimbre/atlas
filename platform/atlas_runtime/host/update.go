@@ -464,6 +464,7 @@ func checkStart(release string) error {
 	cmd := exec.CommandContext(ctx, service, "eval",
 		`for app <- [:atlas_runtime, :atlas_bus, :model], do: :ok = Application.ensure_loaded(app)`)
 	cmd.Dir = release
+	cmd.Env = outsideRelease(os.Environ())
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		return fmt.Errorf("its check did not end within %s", checkWait)
@@ -566,7 +567,7 @@ func restart(dir string, options updateOptions, again bool) (how string, runs in
 		cmd = exec.Command("launchctl", args...)
 	} else {
 		cmd = exec.Command(options.install, "service", "start")
-		cmd.Env = append(os.Environ(), "ATLAS_RUNTIME_HOME="+dir)
+		cmd.Env = append(outsideRelease(os.Environ()), "ATLAS_RUNTIME_HOME="+dir)
 	}
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {

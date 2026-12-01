@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -66,13 +67,41 @@ func absent(err error) bool {
 
 func environment(dir string) []string {
 	result := []string{}
-	for _, item := range os.Environ() {
+	for _, item := range outsideRelease(os.Environ()) {
 		if !strings.HasPrefix(item, "ATLAS_") && !strings.HasPrefix(item, "MIX_ENV=") &&
 			!strings.HasPrefix(item, "MIX_BUILD_PATH=") && !strings.HasPrefix(item, "ELIXIR_ERL_OPTIONS=") {
 			result = append(result, item)
 		}
 	}
 	return append(result, "MIX_ENV=test", "MIX_BUILD_PATH="+filepath.Join(dir, "build"), "ELIXIR_ERL_OPTIONS=+S 2:2")
+}
+
+// outsideRelease is env without what a compiled release (#837) put there for its own VM: its
+// variables (RELEASE_*, ROOTDIR, BINDIR, EMU, PROGNAME) and the PATH entries inside it. A CLI
+// that a Runtime started (an update) passes it on, and the release it then starts, or a
+// toolchain a child runs, would boot with the old release's boot script and configuration.
+func outsideRelease(env []string) []string {
+	roots := []string{}
+	for _, item := range env {
+		if name, value, _ := strings.Cut(item, "="); (name == "RELEASE_ROOT" || name == "ROOTDIR") && value != "" {
+			roots = append(roots, value)
+		}
+	}
+	result := []string{}
+	for _, item := range env {
+		name, value, _ := strings.Cut(item, "=")
+		switch {
+		case strings.HasPrefix(name, "RELEASE_") || slices.Contains([]string{"ROOTDIR", "BINDIR", "EMU", "PROGNAME"}, name):
+		case name == "PATH" && len(roots) > 0:
+			entries := slices.DeleteFunc(strings.Split(value, ":"), func(entry string) bool {
+				return slices.ContainsFunc(roots, func(root string) bool { return entry == root || strings.HasPrefix(entry, root+"/") })
+			})
+			result = append(result, "PATH="+strings.Join(entries, ":"))
+		default:
+			result = append(result, item)
+		}
+	}
+	return result
 }
 
 // serviceRelease is the Runtime service's compiled OTP release in a Runtime release, with its own

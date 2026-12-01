@@ -380,3 +380,18 @@ func TestAgentStateReadsTheJobsOwnLines(t *testing.T) {
 		t.Fatalf("agentState = %d, %v, %q", runs, running, exit)
 	}
 }
+
+// What a compiled release put in its VM's environment does not reach what the CLI starts: the
+// next release's VM, its check, a toolchain.
+func TestOutsideReleaseDropsTheReleasesVariablesAndPath(t *testing.T) {
+	env := []string{"HOME=/u", "RELEASE_ROOT=/r/a/service", "RELEASE_SYS_CONFIG=/r/a/service/releases/0.1.0/sys",
+		"RELEASE_VM_ARGS=/r/a/service/releases/0.1.0/vm.args", "ROOTDIR=/r/a/service", "BINDIR=/r/a/service/erts-16/bin",
+		"EMU=beam", "PROGNAME=erl", "PATH=/r/a/service/erts-16/bin:/r/a/service/bin:/r/a/service-other/bin:/u/.asdf/shims:/usr/bin"}
+	got := strings.Join(outsideRelease(env), " ")
+	if got != "HOME=/u PATH=/r/a/service-other/bin:/u/.asdf/shims:/usr/bin" {
+		t.Fatalf("outsideRelease = %s", got)
+	}
+	if got := outsideRelease([]string{"PATH=/a:/b"}); len(got) != 1 || got[0] != "PATH=/a:/b" {
+		t.Fatalf("outside any release: %v", got)
+	}
+}
