@@ -324,12 +324,16 @@ defmodule AtlasRuntime.ServerLifecycleTest do
     File.chmod!(outside, 0o600)
     on_exit(fn -> File.rm(outside) end)
     File.ln_s!(outside, Path.join(dir, "linked.token"))
+    File.mkdir_p!(Path.join(dir, "notes"))
+    File.cp!(token, Path.join(dir, "notes/anything.txt"))
+    File.chmod!(Path.join(dir, "notes/anything.txt"), 0o600)
 
+    # The home keeps only server.token (a Mac installed before), no other file of it.
     for {change, why} <- [
           {%{"token_file" => outside}, "inside the Runtime home"},
           {%{"token_file" => "../x"}, "inside the Runtime home"},
-          {%{"token_file" => "linked.token"}, "no symbolic link"},
-          {%{"token_file" => "missing.token"}, "cannot read token_file"},
+          {%{"token_file" => "linked.token"}, "as server.token"},
+          {%{"token_file" => "notes/anything.txt"}, "as server.token"},
           {%{"machine" => "this machine"}, "machine must be an explicit name"},
           {%{"workers" => []}, "workers must be"},
           {%{"workers" => ["alpha", "alpha"]}, "workers must be"},
@@ -342,6 +346,15 @@ defmodule AtlasRuntime.ServerLifecycleTest do
       assert error.message =~ why
       refute error.message =~ "secret-link-token"
     end
+
+    write.(good)
+    File.rm!(token)
+    File.ln_s!(outside, token)
+    assert_raise RuntimeError, ~r/no symbolic link/, fn -> Lifecycle.load!(dir) end
+    File.rm!(token)
+    assert_raise RuntimeError, ~r/cannot read token_file/, fn -> Lifecycle.load!(dir) end
+    File.write!(token, "secret-link-token\n")
+    File.chmod!(token, 0o600)
 
     # Or in the credential root every worker profile denies, by its absolute path.
     root = Path.join(System.tmp_dir!(), "asl-root-#{System.unique_integer([:positive])}")
@@ -359,8 +372,8 @@ defmodule AtlasRuntime.ServerLifecycleTest do
 
     for {file, why} <- [
           {Path.join(root, "linked.token"), "no symbolic link"},
-          {Path.join(root, "../outside.token"), "inside the Runtime home or"},
-          {outside, "inside the Runtime home or"}
+          {Path.join(root, "../outside.token"), "as server.token, or inside #{root}"},
+          {outside, "as server.token, or inside #{root}"}
         ] do
       write.(%{good | "token_file" => file})
       error = assert_raise RuntimeError, fn -> Lifecycle.load!(dir) end

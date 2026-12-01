@@ -3,9 +3,11 @@ defmodule AtlasRuntime.Sources.CredentialHomeTest do
   # `"credentials": "root"` (every install from Control), only the registered Runtime, and
   # only from the credential root, which every worker profile denies by path before it
   # exists: never from a Runtime home, which a worker started before that home was
-  # registered does not deny. On a Mac without the mark (installed before), as before:
-  # the default or registered home only. The work source credential and the Bus token alike.
+  # registered does not deny. On a Mac without the mark (installed before, not migrated:
+  # `atlas-runtime credentials migrate`), as before: the default or registered home only, its
+  # Bus token only as server.token. The work source credential and the Bus token alike.
   use ExUnit.Case, async: false
+  import ExUnit.CaptureLog
 
   alias AtlasRuntime.Integrations.AtlasServer.Lifecycle
   alias AtlasRuntime.Sources.Credential
@@ -126,7 +128,8 @@ defmodule AtlasRuntime.Sources.CredentialHomeTest do
   end
 
   describe "a Mac installed before (no mark in machine.json): as before, until it migrates" do
-    test "the default and the registered home read their own tokens", ctx do
+    test "the default and the registered home read their own tokens, the Bus token with a warning",
+         ctx do
       source(ctx.default, "static-default")
       assert header(Credential.load(ctx.default, @name)) == "Bearer static-default"
 
@@ -134,7 +137,29 @@ defmodule AtlasRuntime.Sources.CredentialHomeTest do
       source(ctx.custom, "static-registered")
       put(ctx.custom, "server.token", "core-secret-bus")
       assert header(Credential.load(ctx.custom, @name)) == "Bearer static-registered"
-      assert bus(ctx.custom, "server.token") == {:ok, "core-secret-bus"}
+
+      log =
+        capture_log(fn -> assert bus(ctx.custom, "server.token") == {:ok, "core-secret-bus"} end)
+
+      assert log =~ "atlas-runtime credentials migrate"
+      refute log =~ "core-secret-bus"
+    end
+
+    test "the home keeps only server.token: no other file of it is a Bus token", ctx do
+      # A worker launched before the home was registered could have planted or read any file.
+      machine(ctx.root, ctx.custom, false)
+      put(ctx.custom, "notes/anything.txt", "planted-bus")
+      put(ctx.custom, "server.token.tmp", "half-written-bus")
+
+      for file <- [
+            "notes/anything.txt",
+            "server.token.tmp",
+            Path.join(ctx.custom, "notes/anything.txt")
+          ] do
+        assert {:error, why} = bus(ctx.custom, file)
+        assert why =~ "as server.token"
+        refute why =~ "planted-bus"
+      end
     end
 
     test "a home neither default nor registered reads none", ctx do

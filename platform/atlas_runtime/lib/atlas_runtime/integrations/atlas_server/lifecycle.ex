@@ -31,10 +31,13 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
   other workers run as before without any Facts write. `token_file` names (absolute) a
   regular file in the Runtime's credential root `~/.config/atlas-runtime`
   (`:credential_root`), which every worker profile of every Runtime home denies; or, on a
-  Mac whose `machine.json` does not keep credentials in the root, a file in the Runtime
-  home, for the default or the registered home only (`AtlasRuntime.Sources.Credential.place/1`);
-  owned by its folder's owner and readable by nobody else. The token goes only to the Bus
-  link: never to native agents, status, history or this module's messages.
+  Mac whose `machine.json` does not keep credentials in the root (installed before, not
+  migrated: `atlas-runtime credentials migrate`), the Runtime home's `server.token`, the one
+  file the older `start.sh` writes, for the default or the registered home only
+  (`AtlasRuntime.Sources.Credential.place/1`), which a worker of another home launched
+  before the home was registered, or by an older build, does not deny: the service logs a
+  warning then. Owned by its folder's owner and readable by nobody else. The token goes
+  only to the Bus link: never to native agents, status, history or this module's messages.
   """
   use GenServer
 
@@ -43,6 +46,7 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
   alias AtlasRuntime.Talk
   import AtlasRuntime.Execution.Identity
   import Bitwise
+  require Logger
 
   @keys ~w(environment host machine port token_file workers)
   @optional ~w(tls ca_file)
@@ -147,6 +151,8 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
     read_token!(path)
   end
 
+  # A Mac installed before keeps the Bus token as its home's server.token, the name the older
+  # start.sh writes; no other file of the home is taken for one.
   defp token_base!(dir, file) do
     root = credential_root()
 
@@ -154,14 +160,26 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
       Path.type(file) == :absolute and inside?(Path.expand(file), root) ->
         root
 
-      Credential.place(dir) == :home ->
-        Path.expand(dir)
-
-      true ->
+      Credential.place(dir) != :home ->
         invalid!(
           "token_file must lie inside #{root}: no worker of any Runtime home reads it there " <>
             "(a Runtime home keeps one only on a Mac installed before, for its default or registered home)"
         )
+
+      Path.expand(file, dir) != Path.join(Path.expand(dir), "server.token") ->
+        invalid!(
+          "token_file must lie inside the Runtime home as server.token, or inside #{root} " <>
+            "(on a Mac installed before, the Runtime home keeps only server.token)"
+        )
+
+      true ->
+        Logger.warning(
+          "Atlas Server lifecycle: the Bus token is read from the Runtime home (a Mac installed " <>
+            "before), which workers of other Runtime homes may not deny: migrate its credentials " <>
+            "into #{root} (atlas-runtime credentials migrate)"
+        )
+
+        Path.expand(dir)
     end
   end
 

@@ -91,6 +91,10 @@ if on bus.registered; then
   [[ -s $C/bus.token && $(stat -f %Lp $C/bus.token) == 600 ]] ||
     die "no $C/bus.token (mode 600): run the install command from Control again"
 fi
+# A Mac installed before keeps its Runtime's credentials in the Runtime home, which workers of
+# other homes may not deny: it keeps working, until the operator migrates it.
+[[ $(/usr/bin/plutil -extract credentials raw -o - "$M" 2>/dev/null) == root ]] ||
+  echo "install: warning: $M has no \"credentials\": \"root\": the Runtime reads its credentials from its home, where workers of other Runtime homes may read them; migrate them (README, Credential layout and migration)" >&2
 [[ -z ${ATLAS_RUNTIME_HOME:-} || ${ATLAS_RUNTIME_HOME:A} == ${HOME_DIR:A} ]] ||
   echo "install: warning: shell ATLAS_RUNTIME_HOME=$ATLAS_RUNTIME_HOME differs from runtime_home $HOME_DIR" >&2
 

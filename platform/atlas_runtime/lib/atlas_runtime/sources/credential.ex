@@ -14,13 +14,17 @@ defmodule AtlasRuntime.Sources.Credential do
     reads none (`:unprotected`).
   - Without it (a Mac installed before, or by hand): as before, `sources/<name>/token` in
     the Runtime home, for the default home (`~/.local/state/atlas-runtime`) or the
-    registered one only. Workers of another Runtime home started before that home was
-    registered (or by an older build) do not deny it, so this layout does not keep the
-    token from them; the installer's migration (`bootstrap.sh`) moves it into the root and
-    marks `machine.json`, after which the token is better replaced. A Runtime in any other
-    home reads none (`:unprotected`).
+    registered one only, so that a deployed Runtime keeps working when it updates to this
+    build. That layout is not protected: workers of another Runtime home started before
+    that home was registered (or by an older build) do not deny it. The migration
+    (`atlas-runtime credentials migrate`, which the install command runs on such a Mac)
+    refuses while any Runtime process runs, takes a new credential for each one in the
+    home, writes the new ones into the root, removes the home's and marks `machine.json`;
+    the replaced ones must then be revoked where they are admitted. A Runtime in any
+    other home reads none (`:unprotected`).
 
-  The operator of a Mac without the mark puts a home's own one there (M2 plan §7 step 4):
+  The operator of a Mac without the mark puts a home's own one there (M2 plan §7 step 4),
+  until it migrates:
 
       install -d -m 0700 "$HOME_RT/sources/<name>"
       install -m 0600 /dev/stdin "$HOME_RT/sources/<name>/token"

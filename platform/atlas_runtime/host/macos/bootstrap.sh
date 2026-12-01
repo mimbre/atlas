@@ -29,6 +29,12 @@
 #      with its own `atlas-runtime service update --build BUILD --restart none`
 #      (~/.local/share/atlas-runtime/releases/BUILD, ~/.local/bin/atlas-runtime). A Mac
 #      that runs another build is left alone: upgrade it through Control;
+#      on a Mac installed before (its Runtime's credentials in a Runtime home, machine.json
+#      without "credentials": "root"), then the migration: `atlas-runtime credentials
+#      migrate` with the new credentials, which refuses while any Runtime process runs or its
+#      launch agent is loaded, and while a credential found in the home has no new one;
+#      it moves the Mac to the credential root and says what to revoke (README, "Credential
+#      layout and migration");
 #   3. ~/.config/atlas-runtime/machine.json from the arguments, and ATLAS_RUNTIME_HOME in
 #      ~/.zshenv when that names none;
 #   4. the release's install.sh: the Runtime, Fly proxy and Code launch agents, loaded.
@@ -149,30 +155,39 @@ fi
 # The Runtime home, and its source credential in the credential root (~/.config/atlas-
 # runtime), which every worker profile of every Runtime home denies by path, also before
 # it exists. machine.json marks it ("credentials": "root"): the Runtime then reads its
-# credentials only there, never from a Runtime home. A Mac installed before kept the source
-# credential in the Runtime home: it is copied into the root (the migration). The copy in
-# the home stays for the Runtime still running on it until its restart; then remove it and
-# replace the credential, since workers of other homes did not deny it there.
+# credentials only there, never from a Runtime home.
 if [[ ! -d $H ]] && act "create the Runtime home $H"; then mkdir -p -m 700 $H; fi
 TOKEN_FILE=sources/$SOURCE/token
+# A Mac installed before kept them in a Runtime home, where workers of other homes started
+# before it was registered, or by an older build, could read them: such a Mac migrates
+# (step 2), with new credentials only, written into the root by the migration once nothing
+# of a Runtime runs; nothing is written into the root before.
+in_home=($H/sources/*/token(N) $H/server.token(N) $H/server.token.tmp(N))
+named=$(/usr/bin/plutil -extract token_file raw -o - $H/server.json 2>/dev/null || true)
+LEGACY=
+if [[ -f $C/machine.json && $(/usr/bin/plutil -extract credentials raw -o - $C/machine.json 2>/dev/null) != root ]] ||
+  (( ${#in_home} )) || [[ -n $named && $named != $C/* ]]; then
+  LEGACY=1
+fi
+running() { local s; s=$(ATLAS_RUNTIME_HOME=$H $BIN service status 2>/dev/null) && [[ $s != *'"service":"stopped"'* ]] }
+if [[ -n $LEGACY && -z $DRY ]] && running; then
+  die "a Mac installed before migrates its credentials only while no Runtime runs: drain it (atlas-runtime service drain), stop it (atlas-runtime service stop), unload its launch agent (launchctl bootout gui/$(id -u)/com.mimbre.atlas-runtime), then run this again (it loads the agent again)"
+fi
 if [[ -n ${ATLAS_WORK_SOURCE_TOKEN:-} ]]; then
   [[ $ATLAS_WORK_SOURCE_TOKEN =~ '^[A-Za-z0-9._~+/=-]+$' ]] || die "ATLAS_WORK_SOURCE_TOKEN holds characters a token does not"
-  if [[ ! -f $C/$TOKEN_FILE || $(<$C/$TOKEN_FILE) != $ATLAS_WORK_SOURCE_TOKEN ]] && act "write $C/$TOKEN_FILE"; then
+  if [[ -n $LEGACY ]]; then
+    NEW_CREDENTIAL=1
+  elif [[ ! -f $C/$TOKEN_FILE || $(<$C/$TOKEN_FILE) != $ATLAS_WORK_SOURCE_TOKEN ]] && act "write $C/$TOKEN_FILE"; then
     mkdir -p -m 700 $C $C/sources $C/sources/$SOURCE
     (umask 077; print -rn -- $ATLAS_WORK_SOURCE_TOKEN > $C/$TOKEN_FILE.tmp); mv $C/$TOKEN_FILE.tmp $C/$TOKEN_FILE
     # A running Runtime keeps the credential it started with: a new one needs a restart.
     NEW_CREDENTIAL=1
   fi
-elif [[ ! -f $C/$TOKEN_FILE && -f $H/$TOKEN_FILE ]]; then
-  if act "copy $H/$TOKEN_FILE into $C (from the Runtime's next start, it reads it only there)"; then
-    mkdir -p -m 700 $C $C/sources $C/sources/$SOURCE
-    cp $H/$TOKEN_FILE $C/$TOKEN_FILE.tmp; chmod 600 $C/$TOKEN_FILE.tmp; mv $C/$TOKEN_FILE.tmp $C/$TOKEN_FILE
-    NEW_CREDENTIAL=1
-  fi
+elif [[ -f $H/$TOKEN_FILE ]]; then
+  die "set ATLAS_WORK_SOURCE_TOKEN to a new credential ($H/$TOKEN_FILE could be read by workers of other Runtime homes: the migration takes no credential from the home)"
 elif [[ ! -f $C/$TOKEN_FILE ]]; then
   [[ -n $DRY ]] && note "would need ATLAS_WORK_SOURCE_TOKEN: no $C/$TOKEN_FILE yet" || die "set ATLAS_WORK_SOURCE_TOKEN (no $C/$TOKEN_FILE yet)"
 fi
-[[ ! -f $H/$TOKEN_FILE ]] || note "$H/$TOKEN_FILE is no longer read once the Runtime restarts: remove it then, and replace that credential (workers of other homes could read it there)"
 # The Bus token registered through Control, kept as the source credential is; without one
 # (nor kept from an earlier install), the core secret's, which start.sh takes from Infisical.
 # It is kept in the credential root (~/.config/atlas-runtime), which every worker profile of
@@ -184,7 +199,9 @@ if [[ -n ${ATLAS_BUS_TOKEN:-} ]]; then
   [[ $ATLAS_BUS_TOKEN =~ '^[A-Za-z0-9._~+/=-]+$' ]] || die "ATLAS_BUS_TOKEN holds characters a token does not"
   [[ -n $BUS_TLS ]] || die "a registered Bus token goes only over TLS: --bus-host the core's TLS edge (its tailnet name), no --fly-app"
   REGISTERED=1
-  if [[ ! -f $BUS_TOKEN || $(<$BUS_TOKEN) != $ATLAS_BUS_TOKEN ]] && act "write $BUS_TOKEN"; then
+  if [[ -n $LEGACY ]]; then
+    NEW_CREDENTIAL=1
+  elif [[ ! -f $BUS_TOKEN || $(<$BUS_TOKEN) != $ATLAS_BUS_TOKEN ]] && act "write $BUS_TOKEN"; then
     mkdir -p -m 700 $C
     (umask 077; print -rn -- $ATLAS_BUS_TOKEN > $BUS_TOKEN.tmp); mv $BUS_TOKEN.tmp $BUS_TOKEN
     NEW_CREDENTIAL=1
@@ -211,7 +228,7 @@ fi
 installed=$(readlink $BIN 2>/dev/null || true)
 if [[ $installed == $RELEASE/bin/atlas-runtime && -f $RELEASE/BUILD && $(<$RELEASE/BUILD) == $B ]]; then
   :
-elif [[ -n $installed || -e $BIN ]] && ATLAS_RUNTIME_HOME=$H $BIN service status >/dev/null 2>&1; then
+elif [[ -n $installed || -e $BIN ]] && running; then
   die "a Runtime runs here on another build ($installed): upgrade it through Control (a runtime_upgrade naming $B)"
 elif act "install the released build $B"; then
   T=$(mktemp -d "${TMPDIR:-/tmp}/atlas-install.XXXXXX"); trap 'rm -rf $T' EXIT INT TERM
@@ -228,6 +245,21 @@ elif act "install the released build $B"; then
   ATLAS_RUNTIME_HOME=$H $T/cli/bin/atlas-runtime service update --build $B --releases $T --install $BIN --restart none >/dev/null ||
     die "atlas-runtime service update failed; see $H/update.json"
   rm -rf $T; trap - EXIT INT TERM
+fi
+
+# The migration of a Mac installed before, by the build just installed: it refuses, changing
+# nothing, while anything of a Runtime runs or its launch agent is loaded, or while a
+# credential in the home has no new one; else the new ones go into the root, the home's are
+# removed and machine.json is marked. What it cannot do, revoke the replaced ones where they
+# are admitted, it names.
+if [[ -n $LEGACY ]] && act "migrate the Runtime's credentials from $H into $C"; then
+  out=$($BIN credentials migrate --runtime-home $H --source $SOURCE) || die "the credentials were not migrated (see above)"
+  for k in removed revoke; do
+    for i in {0..19}; do
+      r=$(print -r -- $out | /usr/bin/plutil -extract $k.$i raw -o - - 2>/dev/null) || break
+      [[ $k == removed ]] && note "removed $r from the Runtime home" || note "to do: $r"
+    done
+  done
 fi
 
 # 3. machine.json, and the shell's Runtime home.
@@ -256,7 +288,7 @@ if ! grep -q 'ATLAS_RUNTIME_HOME' $HOME/.zshenv 2>/dev/null && act "add ATLAS_RU
   print -r -- "export ATLAS_RUNTIME_HOME=$H" >> $HOME/.zshenv
 fi
 
-if [[ -n ${NEW_CREDENTIAL:-} ]] && ATLAS_RUNTIME_HOME=$H $BIN service status >/dev/null 2>&1; then
+if [[ -n ${NEW_CREDENTIAL:-} ]] && running; then
   note "the running Runtime keeps its old credentials until it is restarted; they stay admitted until it polls with the new ones (at most 24 h): restart it within that time with atlas-runtime service stop, then launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime"
 fi
 

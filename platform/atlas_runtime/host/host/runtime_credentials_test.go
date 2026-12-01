@@ -2,6 +2,7 @@ package host
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -392,6 +393,91 @@ func TestRuntimeCredentialsWrittenAfterLaunchAreDeniedUnderInstalledCodexSandbox
 				}
 			})
 		}
+	}
+}
+
+// TestMigrationLeavesNoCredentialToAWorkerLaunchedBeforeItsHomeRegisteredUnderInstalledCodexSandbox
+// launches every Codex worker profile of a Runtime home (an unregistered custom one, and the default
+// one) before the Mac registers a late custom home H outside the user home, as one installed before
+// does: machine.json without the credentials mark, the work source token and the Bus token start.sh
+// leaves in H. Such a worker denies neither H nor its files: it reads both (the exposure). After
+// MigrateCredentials with new credentials, the same worker reads no credential: H holds none, and the
+// new ones are in the credential root, which it denied at launch although the root did not exist.
+func TestMigrationLeavesNoCredentialToAWorkerLaunchedBeforeItsHomeRegisteredUnderInstalledCodexSandbox(t *testing.T) {
+	codex, err := exec.LookPath("codex")
+	if runtime.GOOS != "darwin" || err != nil {
+		t.Skip("requires the installed Codex CLI on macOS")
+	}
+	requireNestedSeatbelt(t)
+	for _, kind := range []string{"unregistered", "default"} {
+		t.Run(kind+" home", func(t *testing.T) {
+			user := installedCodexHome(t)
+			outside, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, late := filepath.Join(user, credentialRoot), filepath.Join(outside, "runtime-h")
+			home := map[string]string{"unregistered": filepath.Join(user, "runtime-b"), "default": filepath.Join(user, defaultRuntimeHome)}[kind]
+			exposed := map[string]string{
+				filepath.Join(late, "sources", "flow", "token"): "LATE-SOURCE-SENTINEL",
+				filepath.Join(late, "server.token"):             "LATE-BUS-SENTINEL",
+			}
+			migrated := []string{filepath.Join(root, "sources", "flow", "token"), filepath.Join(root, "bus.token")}
+			quietMac(t, nil, "")
+			for _, test := range codexWorkerProfiles(t, user, home) {
+				t.Run(test.name, func(t *testing.T) {
+					// The launch state: no credential root and no late home.
+					for _, path := range []string{filepath.Dir(root), late} {
+						if err := os.RemoveAll(path); err != nil {
+							t.Fatal(err)
+						}
+					}
+					arguments, err := test.arguments()
+					if err != nil {
+						t.Fatal(err)
+					}
+					// The Mac installed before registers H later, its credentials in it.
+					writeSentinels(t, exposed)
+					writeSentinels(t, map[string]string{
+						filepath.Join(root, "machine.json"): fmt.Sprintf(`{"machine":"mini","runtime_home":%q,"bus":{"registered":true}}`, late),
+						filepath.Join(late, "server.json"):  `{"environment":"test","host":"core.example.ts.net","port":7594,"machine":"mini","token_file":"server.token","workers":["w1"],"tls":true}`,
+					})
+					if out, err := codexSandboxRun(codex, test, arguments, test.allowed); err != nil {
+						t.Fatalf("sandboxed %q: %v %s", test.allowed, err, out)
+					}
+					for path := range exposed {
+						if out, err := codexSandboxRun(codex, test, arguments, fmt.Sprintf("cat %q", path)); err != nil || !strings.Contains(out, "SENTINEL") {
+							t.Fatalf("before the migration the worker cannot read %s, so this test shows nothing: %v %s", path, err, out)
+						}
+					}
+
+					result, err := MigrateCredentials(Migration{User: user, Source: "flow", SourceToken: "ROOT-SOURCE-SENTINEL", BusToken: "ROOT-BUS-SENTINEL"})
+					if err != nil || result["migrated"] != true {
+						t.Fatalf("migration: %v %v", result, err)
+					}
+					for _, path := range append(slices.Sorted(maps.Keys(exposed)), migrated...) {
+						if out, err := codexSandboxRun(codex, test, arguments, fmt.Sprintf("cat %q", path)); err == nil || strings.Contains(out, "SENTINEL") {
+							t.Errorf("after the migration the worker read %s: %s", path, out)
+						}
+					}
+					if out, _ := codexSandboxRun(codex, test, arguments, fmt.Sprintf("grep -r SENTINEL %q", late)); strings.Contains(out, "SENTINEL") {
+						t.Errorf("after the migration the worker found a credential in the late home: %s", out)
+					}
+					// Positive control: the migrated credentials are in the root, readable outside the sandbox,
+					// and none is left in the late home.
+					for _, path := range migrated {
+						if data, err := os.ReadFile(path); err != nil || !strings.Contains(string(data), "ROOT-") {
+							t.Fatalf("unsandboxed control %s: %v", path, err)
+						}
+					}
+					for path, data := range snapshotTree(t, late) {
+						if strings.Contains(data, "SENTINEL") {
+							t.Errorf("the migrated home still holds a credential: %s", path)
+						}
+					}
+				})
+			}
+		})
 	}
 }
 
