@@ -20,7 +20,7 @@ defmodule Model.Scene do
       design, D-0099), and "Accept it"
       (`accepting`) goes to the supervisor, who looks at them, changes, removes or adds
       any by hand, and accepts the break-down. Its run ends there and hands the scene to
-      `accept_scene` (`phase: accept`). After a "Not accepted", its agent reads the
+      `accept_scene` (`phase: accept`). After "Not accepted", its agent reads the
       producer's note and proposes only what is missing: nothing under the scene is redone.
       A scene too vague to design use cases from is not guessed at (UC-Atlas-24): its agent
       writes its questions instead (`asks:`), Flow puts them in the scene's `questions`,
@@ -32,6 +32,9 @@ defmodule Model.Scene do
       Its supervisor's "Not accepted", with a note (the scene's `note`), throws the proposal
       away: Flow deletes the use cases it made (those added by hand stay; `creates:
       [discard: true]`) and the run goes back to its break-down, whose agent reads the note.
+      A suggestion received after a task froze its input starts another Design round
+      after the supervisor accepts that proposal; the accepted use cases stay. The scene
+      cannot be accepted until a completed Design task has considered the suggestion.
     * `accept_scene` **Accept** (Accept the scene): waits until every use case under it is accepted
       (`children`, `open_children`: the composition's count of the use cases in the scene,
       and of those without an accepted `accept_use_case` run), then asks its producer
@@ -115,9 +118,25 @@ defmodule Model.Scene do
 
     field(:answers, :string,
       description:
-        "Its producer's answers to its agent's questions; its next break-down reads them",
+        "Its producer's answers to its agent's questions, and the use cases they suggested while Design was under way; its next break-down reads them",
       multiline: true,
       label: "Its producer's answers"
+    )
+
+    field(:suggestions, :string,
+      description: "The producer's suggested use cases, in the order they were received",
+      multiline: true
+    )
+
+    field(:designed_suggestions, :string,
+      description: "Flow: the suggestions frozen into the last completed Design proposal",
+      multiline: true,
+      set_by: [:flow]
+    )
+
+    field(:design_snapshot_known, :boolean,
+      description: "Flow: whether the completed Design task recorded its suggestion input",
+      set_by: [:flow]
     )
 
     field(:children, :integer, description: "Flow: how many use cases are in it")
@@ -125,7 +144,7 @@ defmodule Model.Scene do
 
     field(:verdict, :string,
       description:
-        "Flow: the acceptor's verdict (none, accept, reject), its supervisor's acceptance of its use cases (accept), or its producer's answer to its agent's questions (answered)"
+        "Flow: the acceptor's verdict (none, accept, reject), its supervisor's acceptance of its use cases (accept), its producer's answer to its agent's questions (answered), or its producer's suggestion of a use case once Design was accepted (suggest)"
     )
 
     # What its break-down's task branch reads: the run's own result, never written.
@@ -223,9 +242,48 @@ defmodule Model.Scene do
     max_outgoing: 1,
     inverse: {:accepted, "accepted"},
     only_target: [error: "only a person accepts", also: [:migration]],
+    guard: [
+      kind: :scene,
+      equal: [:suggestions, :designed_suggestions],
+      not_false: :design_snapshot_known,
+      error: "Design has not yet considered the latest suggested use cases."
+    ],
     requires_completed_children: "{key} has {children} open",
     closes_parent: "{parent} is accepted; put this under another {kind}"
   )
+
+  # Suggestions stay with the producer's answers across clarification and Design rounds.
+  # They are not use cases: Design proposes those. An older scene's decider stands in
+  # only when no producer was recorded.
+  @suggest [
+    key: "s",
+    label: "Suggest a use case",
+    by: :produced_by,
+    fallback: :decider,
+    note: true,
+    prompt: "What should a person be able to do?",
+    icon: :suggest,
+    cause: "Suggested a use case: {note}"
+  ]
+  @suggest_during_design @suggest ++
+                           [
+                             change: %{
+                               append: %{
+                                 answers: "Suggested use case: {note}",
+                                 suggestions: "Suggested use case: {note}"
+                               }
+                             }
+                           ]
+  @suggest_after_design @suggest ++
+                          [
+                            change: %{
+                              values: %{verdict: :suggest},
+                              append: %{
+                                answers: "Suggested use case: {note}",
+                                suggestions: "Suggested use case: {note}"
+                              }
+                            }
+                          ]
 
   # Design: Scene → Use cases.
   subflow :break_down_scene, label: "Design", subject: :scene do
@@ -235,13 +293,16 @@ defmodule Model.Scene do
     initial(:break_down)
     supervise(:break_down, label: "Design", states: [:break_down, :accepting, :clarifying])
 
+    # Suggestions are appended to the producer's answers and to their own input watermark.
+    # A later round covers any that arrive after the task freezes that input.
     state :break_down, label: "Break it down" do
       present(
         expected: "Break it down into use cases",
         why: "it is to be broken down",
         instructions:
           "Its supervisor's Runtime runs one agent on it that proposes its use cases; Flow makes them under it. Its supervisor's pickup starts the work: nothing is done until then.",
-        section: [field: :note, label: "Its producer's or supervisor's note"]
+        section: [field: :note, label: "Its producer's or supervisor's note"],
+        answers: [@suggest_during_design]
       )
 
       task(:plan,
@@ -250,8 +311,13 @@ defmodule Model.Scene do
         cost_class: :standard,
         input: [repository: "github.com/mimbre/atlas", base: "develop"],
         instructions:
-          "Break the scene below into the use cases that build it, and design each: a use case is software design. The repository you are given, a Git checkout of develop, is what they build on; the decisions to read first, after the scene, are its architecture. Read what you need, and change none of its files: your only output is your proposal, as asked at the end. Before you propose anything that stores, syncs, schedules or queries data, ask rela what it offers and use that (D-0100): Atlas builds nothing beside rela, and what rela lacks is a request to the rela project, not a workaround in Atlas. Ask the pinned rela itself (docs/guides/rela.md): rela --help, rela <command> --help, or its MCP server, rela mcp. Each use case is one behaviour of the system that its actor sees, small enough to break into a few issues, in the order given; its description states that behaviour: who does what, and what they see then. Its design says how it is built within the existing architecture: which parts of the system change and how, what is new, the data and the flow through it, and how to tell it works. Never change the architecture: when a use case would need a new architecture choice, say so in its note instead of deciding it. The use cases already under the scene, if any, are listed after it under \"Already under it\": they stay, so propose only the use cases that are missing, never one of those again. When the scene has a note, it was sent back: by its producer, once built and not accepted, or by its supervisor, who did not accept your earlier proposal, which is gone. Propose only the use cases still missing for what the note asks. When the scene is too vague to design use cases from, do not guess: write your questions to questions.md and nothing else; its producer answers them, or rewrites the scene, and you get it again. When the scene has questions and answers, they are what you asked before and what its producer answered; its description is as its producer left it.",
-        fields: [:title, :description, :questions, :answers],
+          "Break the scene below into the use cases that build it, and design each: a use case is software design. The repository you are given, a Git checkout of develop, is what they build on; the decisions to read first, after the scene, are its architecture. Read what you need, and change none of its files: your only output is your proposal, as asked at the end. Before you propose anything that stores, syncs, schedules or queries data, ask rela what it offers and use that (D-0100): Atlas builds nothing beside rela, and what rela lacks is a request to the rela project, not a workaround in Atlas. Ask the pinned rela itself (docs/guides/rela.md): rela --help, rela <command> --help, or its MCP server, rela mcp. Each use case is one behaviour of the system that its actor sees, small enough to break into a few issues, in the order given; its description states that behaviour: who does what, and what they see then. Its design says how it is built within the existing architecture: which parts of the system change and how, what is new, the data and the flow through it, and how to tell it works. Never change the architecture: when a use case would need a new architecture choice, say so in its note instead of deciding it. The use cases already under the scene, if any, are listed after it under \"Already under it\": they stay, so propose only the use cases that are missing, never one of those again. When the scene has a note, it was sent back: by its producer, once built and not accepted, or by its supervisor, who did not accept your earlier proposal, which is gone. Propose only the use cases still missing for what the note asks. When the scene is too vague to design use cases from, do not guess: write your questions to questions.md and nothing else; its producer answers them, or rewrites the scene, and you get it again. When the scene has questions and answers, they are what you asked before and what its producer answered; its description is as its producer left it. Its producer's answers may also hold use cases they suggested, each on a line of its own (\"Suggested use case: …\", what a person should be able to do): propose one for each that no use case under it already covers.",
+        fields: [:title, :description, :questions, :answers, :suggestions],
+        snapshot: [
+          field: :suggestions,
+          into: :designed_suggestions,
+          known: :design_snapshot_known
+        ],
         children: [:title, :description],
         read_first: true,
         note: [field: :note, heading: "Its producer's or supervisor's note"],
@@ -259,6 +325,7 @@ defmodule Model.Scene do
           kind: :use_case,
           file: "use_cases.json",
           fields: [:design, :note],
+          identity: :proposal_id,
           discard: true
         ],
         asks: [field: :questions, file: "questions.md"],
@@ -301,8 +368,9 @@ defmodule Model.Scene do
             help:
               "Say you answered its questions, with a note of your answers: its agent tries again",
             note: true,
-            change: %{values: %{verdict: :answered, answers: "$note"}}
-          ]
+            change: %{values: %{verdict: :answered}, append: %{answers: "{note}"}}
+          ],
+          @suggest_during_design
         ]
       )
 
@@ -334,8 +402,10 @@ defmodule Model.Scene do
             label: "Not accepted",
             help: "Say why not: its agent's use cases are removed and it proposes again",
             note: true,
+            prompt: "What should Design propose instead?",
             change: %{values: %{verdict: :reject, note: "$note"}}
-          ]
+          ],
+          @suggest_during_design
         ]
       )
 
@@ -357,16 +427,33 @@ defmodule Model.Scene do
 
     # Nothing is built on the scene itself, and nobody has anything to do on it: it is
     # assigned to nobody (no default, so Flow removes the owner it gave), and it gives no
-    # to-do (no instructions, no answers). Its producer gets it once Accept is next.
+    # to-do (no instructions; its one answer is its producer's, not an owner's). Its
+    # producer gets it once Accept is next; until then they may suggest a use case, which
+    # hands it to an extra round of its break-down.
     state :building, label: "Waiting for use cases" do
       owner(via: :assignment, relation: :assigned_to)
 
       present(
         expected: "Waiting for its use cases",
-        why: "not all of its use cases are accepted"
+        why: "not all of its use cases are accepted",
+        answers: [@suggest_after_design]
       )
 
       branch(to: :breaking_down, by: :atlas, when: "entity.children == 0")
+      branch(to: :breaking_down, when: "not (entity.suggestions == entity.designed_suggestions)")
+
+      branch(
+        to: :breaking_down,
+        when: "entity.designed_suggestions == nil and not (entity.suggestions == nil)"
+      )
+
+      branch(
+        to: :breaking_down,
+        when: "entity.suggestions == nil and not (entity.designed_suggestions == nil)"
+      )
+
+      branch(to: :breaking_down, when: "entity.design_snapshot_known == false")
+      branch(to: :breaking_down, when: "entity.verdict == 'suggest'")
       branch(to: :to_accept, by: :atlas, when: "entity.open_children == 0")
     end
 
@@ -412,11 +499,26 @@ defmodule Model.Scene do
             key: "n",
             label: "Not accepted",
             help: "Say why not: its break-down proposes what is missing",
+            prompt: "What is missing?",
             note: true,
             change: %{values: %{verdict: :reject, note: "$note"}}
           ]
         ]
       )
+
+      branch(to: :breaking_down, when: "not (entity.suggestions == entity.designed_suggestions)")
+
+      branch(
+        to: :breaking_down,
+        when: "entity.designed_suggestions == nil and not (entity.suggestions == nil)"
+      )
+
+      branch(
+        to: :breaking_down,
+        when: "entity.suggestions == nil and not (entity.designed_suggestions == nil)"
+      )
+
+      branch(to: :breaking_down, when: "entity.design_snapshot_known == false")
 
       branch(to: :accepted, when: "entity.verdict == 'accept'")
       branch(to: :breaking_down, when: "entity.verdict == 'reject'")

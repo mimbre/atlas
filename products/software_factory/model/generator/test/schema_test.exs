@@ -708,6 +708,39 @@ defmodule RelaDSL.SchemaTest do
       )
     end
 
+    test "a proposal snapshot is compiled and requires three subject fields" do
+      creates = ~s(creates: [kind: :page, file: "pages.json", identity: :proposal_id],)
+
+      snapshot =
+        "fields: [:suggestions], snapshot: [field: :suggestions, into: :designed, known: :known],"
+
+      [%{states: [a | _]}] = compile!(task_source(creates <> snapshot)).__flows__()
+
+      assert {:task, %{snapshot: [field: :suggestions, into: :designed, known: :known]}} =
+               a.mechanism
+
+      refused(
+        task_source(creates <> "snapshot: [field: :suggestions],"),
+        6,
+        "state a: task author: snapshot: must be [field: field, into: field, known: field]"
+      )
+
+      refused(
+        task_source(
+          creates <>
+            "fields: [:title], snapshot: [field: :suggestions, into: :designed, known: :known],"
+        ),
+        6,
+        "state a: task author: snapshot: field must be included in fields:"
+      )
+
+      refused(
+        task_source(~s(creates: [kind: :page, file: "pages.json"],) <> snapshot),
+        6,
+        "state a: task author: snapshot: creates: requires identity:"
+      )
+    end
+
     # A proposing task may ask instead (`asks:`): a result of its own, `asked`, to map.
     test "a task that may ask its questions ends asked, a result it maps" do
       creates = ~s(creates: [kind: :page, file: "pages.json"],)
@@ -1156,7 +1189,29 @@ defmodule RelaDSL.SchemaTest do
                hd(flow.states).present.answers
     end
 
-    test "a change answer may link nobody, but always writes values" do
+    test "a relation answer may fall back to the configured decider" do
+      module =
+        compile!(
+          presented(
+            ~s|present expected: "Review", answers: [[key: "s", label: "Suggest", by: :produced_by, fallback: :decider, change: %{values: %{phase: :dropped}}]]|
+          )
+        )
+
+      [flow] = module.__flows__()
+      assert [%{by: :produced_by, fallback: :decider}] = hd(flow.states).present.answers
+
+      for options <- ["fallback: :decider", "by: :produced_by, fallback: :other"] do
+        refused(
+          presented(
+            ~s|present expected: "Review", answers: [[key: "s", label: "Suggest", #{options}, change: %{values: %{phase: :dropped}}]]|
+          ),
+          5,
+          "fallback: :decider"
+        )
+      end
+    end
+
+    test "a change answer may link nobody, but always writes values or adds a line" do
       module =
         compile!(
           presented(
@@ -1176,7 +1231,7 @@ defmodule RelaDSL.SchemaTest do
           ~s|present expected: "A", answers: [[key: "f", label: "F", change: %{self: :signed_by, values: %{}}]]|
         ),
         5,
-        "or change: %{values:, self:}]"
+        "or change: %{values:, self:, append:}]"
       )
     end
 
@@ -1245,7 +1300,7 @@ defmodule RelaDSL.SchemaTest do
           ~s|present expected: "A", answers: [[key: "a", label: "A", set: :r, remove: :r]]|
         ),
         5,
-        "must be [key:, label:, and set: or remove: a relation, or change: %{values:, self:}]"
+        "must be [key:, label:, and set: or remove: a relation, or change: %{values:, self:, append:}]"
       )
 
       refused(

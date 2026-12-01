@@ -167,8 +167,8 @@ defmodule Model.SentBackRunsTest do
     end
   end
 
-  # Control's to-do, as the owner of "Accept it" sees it: both answers, and Not accepted
-  # asks for a note, which it writes with the verdict the run goes back on.
+  # Control's to-do, as the owner of "Accept it" sees it: Accept and Not accepted, which asks
+  # for a note (D-0106: the alternative), written with the verdict the run goes back on.
   test "both to-dos offer Accept and Not accepted, which asks for a note" do
     for p <- [@plan, @design] do
       fact = %{
@@ -199,7 +199,7 @@ defmodule Model.SentBackRunsTest do
                Model.AtlasEyra.todo(p.kind, fact, parts, %{key: "ada", kind: "person"})
 
       assert %{label: "Accept", note: false, change: true} = accept
-      assert %{label: "Not accepted", note: true, change: true} = not_accepted
+      assert %{label: "Not accepted", note: true, change: true, weight: "decline"} = not_accepted
 
       # What it writes: the verdict the run goes back on, and the note.
       gates = Model.AtlasEyra.__rela__(:gates)

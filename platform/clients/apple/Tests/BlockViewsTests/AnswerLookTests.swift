@@ -90,11 +90,12 @@ final class AnswerLookTests: XCTestCase {
         XCTAssertEqual(ActionIcon.symbol("create"), "plus")
         XCTAssertEqual(ActionIcon.symbol("open"), "arrow.up.right.square")
         XCTAssertEqual(ActionIcon.symbol("faults"), "exclamationmark.triangle")
+        XCTAssertEqual(ActionIcon.symbol("suggest"), "lightbulb")
         XCTAssertNil(ActionIcon.symbol("launch_rockets"))
         XCTAssertNil(ActionIcon.symbol(nil))
 
         // Every symbol is one the system has: one it lacks would show no icon at all.
-        for name in ["edit", "delete", "remove", "hand_over", "question", "delegate", "decline", "create", "open", "faults"] {
+        for name in ["edit", "delete", "remove", "hand_over", "question", "delegate", "decline", "create", "open", "faults", "suggest"] {
             let symbol = try XCTUnwrap(ActionIcon.symbol(name))
             XCTAssertNotNil(NSImage(systemSymbolName: symbol, accessibilityDescription: nil), symbol)
         }
