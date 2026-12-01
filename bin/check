@@ -35,6 +35,9 @@
 # its test and its allowlist test_waits.allow) fails when a test under platform/ or
 # products/ waits on the clock (Process.sleep, a short assert_receive/refute_receive or
 # `after`) outside the allowlist. It runs first, in well under a second.
+#
+# It also prints bin/hotspots' warning for a busiest file this checkout adds lines to; the warning
+# never changes the result.
 
 require 'yaml'
 require 'open3'
@@ -161,6 +164,7 @@ end
 jobs_selected = selected.reject { |id| own.key?(id) }
 failed = []
 puts "bin/check: logs in #{work}"
+system('ruby', File.join(root, 'bin/hotspots'), '--changed', chdir: root)
 
 unless fast_only
   # The pinned toolchain: setup-beam's and setup-go's versions, by major and minor.

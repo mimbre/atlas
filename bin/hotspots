@@ -1,0 +1,69 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# bin/hotspots — the busiest files in the repository: hand-written and spec sources ranked by
+# lines × commits in the last 30 days, on origin/develop (HEAD when there is no origin/develop).
+# The hotspots are the top 10 by that score, so the list is relative to the rest of the repo,
+# never a fixed size limit.
+#
+#   bin/hotspots            the table: file, lines, commits/30d, rank
+#   bin/hotspots --staged   a warning per staged file that is a hotspot and gains lines (pre-commit)
+#   bin/hotspots --changed  the same for this checkout's changes since origin/develop (bin/check)
+#
+# Not ranked: documentation (*.md), generated targets (bin/generate's <project>/targets),
+# tests' fixtures, lockfiles and binary files. A warning never fails anything: exit 0 always.
+
+TOP = 10
+ADVICE = 'busiest files in the repo; consider putting a new responsibility in its own module (ADR 0007)'
+
+root = File.expand_path('..', __dir__)
+Dir.chdir(root)
+
+git = ->(*args) { IO.popen(['git', *args], err: File::NULL, &:read) }
+
+ref = git.('rev-parse', '--verify', '-q', 'origin/develop').strip.empty? ? 'HEAD' : 'origin/develop'
+
+generate = File.exist?('bin/generate') ? File.read('bin/generate') : ''
+generated = generate.scan(%r{echo (\S+)/contract ;;}).flatten.map { |project| "#{project}/targets/" }
+lockfile = %r{(\A|/)(mix\.lock|go\.sum|package-lock\.json|Package\.resolved|[^/]*\.lock)\z}
+excluded = lambda do |path|
+  path.end_with?('.md') || path.match?(lockfile) || generated.any? { |dir| path.start_with?(dir) } ||
+    (File.dirname(path).split('/').any? { |dir| dir.match?(/fixture/i) } && !path.include?('/lib/'))
+end
+
+# Text files only (-I): "<ref>:<path>:<lines>".
+lines = git.('grep', '-I', '-c', '', ref, '--').lines.to_h do |line|
+  path, count = line.chomp.delete_prefix("#{ref}:").rpartition(':').values_at(0, 2)
+  [path, count.to_i]
+end
+commits = Hash.new(0)
+git.('log', '--since=30 days ago', '--format=', '--name-only', ref).each_line { |path| commits[path.chomp] += 1 }
+
+ranked = lines.reject { |path, _| excluded.(path) || commits[path].zero? }
+              .sort_by { |path, count| [-count * commits[path], path] }.first(TOP)
+width = ranked.map { |path, _| path.size }.max.to_i
+row = ->(path, count, rank) { format("%-#{width}s %6d %11d %5s", path, count, commits[path], "##{rank}") }
+
+mode = ARGV.first
+if mode.nil?
+  puts "bin/hotspots: top #{TOP} by lines × commits in the last 30 days on #{ref}"
+  puts format("%-#{width}s %6s %11s %5s", 'file', 'lines', 'commits/30d', 'rank')
+  ranked.each_with_index { |(path, count), i| puts row.(path, count, i + 1) }
+  exit 0
+end
+
+begin
+  diff =
+    case mode
+    when '--staged' then git.('diff', '--cached', '--numstat', '--no-renames')
+    when '--changed' then git.('diff', '--numstat', '--no-renames', git.('merge-base', ref, 'HEAD').strip)
+    else abort "bin/hotspots: unknown option #{mode} (--staged or --changed)"
+    end
+  added = diff.lines.to_h { |l| l.chomp.split("\t", 3).then { |a, _, path| [path, a.to_i] } }
+  ranked.each_with_index do |(path, count), i|
+    warn "bin/hotspots: warning: #{row.(path, count, i + 1).squeeze(' ')}: #{ADVICE}" if added.fetch(path, 0).positive?
+  end
+rescue StandardError => e
+  warn "bin/hotspots: skipped (#{e.message})"
+end
+exit 0

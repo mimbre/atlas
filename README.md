@@ -41,6 +41,7 @@ The BEAM side runs the system. rela describes it. Entities, schemas, flows and t
 | `bin/atlas-dev` | Development and test tooling, run from the checkout and never installed. |
 | `bin/generate` | Writes every generated target from its contract, with the pinned toolchain. |
 | `bin/check` | Runs what CI's Linux jobs run (`.github/workflows/ci.yml`), tests included, offline: green here is green in CI. |
+| `bin/hotspots` | Ranks the busiest sources (lines × commits in the last 30 days, top 10) and warns, never fails, when a change grows one. |
 | `skills/` | Instructions for the agent roles that work on Atlas. |
 | `docs/` | Architecture, guides, contracts and decisions. |
 
@@ -51,6 +52,8 @@ You need Erlang and Elixir at the versions in `.tool-versions`, and Go for the R
 Generated targets (the model's Rela project and diagrams, Control's `blocks.json` and Swift package, the Runtime's and Code's JSON) are build output: they are not kept in git and nothing compares them. `bin/generate` writes them all from this checkout's contracts, `bin/generate model atlas` only those; run it after a fresh clone and after changing a contract or the model. The model's needs the pinned rela, which it installs into `${XDG_CACHE_HOME:-~/.cache}/atlas/rela-<version>` when missing. A deploy, `atlas-ops restart`, `bin/atlas-dev` and `bin/check` run it themselves.
 
 `bin/check` runs every Linux job of CI here, in about 7 minutes on the Mac mini, offline: run it before handing work over (`bin/check beam` for one job, `bin/check --fast` for the static checks only). It needs what an agent's sandbox cannot install: the pinned rela in `~/.cache/atlas`, `rg`, and the Python packages of `platform/atlas_facts/rela/scripts/requirements.txt`; it says which is missing.
+
+`bin/hotspots` prints the top 10 sources by lines × commits in the last 30 days on `origin/develop`, so the list is relative to the repository, with no size limit. `bin/check` and the agents' shared pre-commit hook (`bin/hotspots --staged`) print a warning when a change adds lines to one of them; the warning never fails a check or a commit.
 
 Credo's locked dependencies are isolated from the applications. From the repository root:
 
