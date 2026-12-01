@@ -505,7 +505,7 @@ defmodule AtlasControl.SupervisionTest do
       route = {:pick_up, "widget", "W-1", "R-1"}
       members = [member("ada")]
       answers = item_answers(m, work(m, "W-1", presented()), members)
-      assert Pages.pick_up_problem(m, route, answers, @tui_ada) == nil
+      assert Pages.Supervision.pick_up_problem(m, route, answers, @tui_ada) == nil
       page = Pages.render(route, m, answers, @tui_ada)
       assert [%{"type" => "confirm", "props" => %{"confirm_to" => call}}] = page.blocks
       assert {:ok, :pick_up, %{kind: "widget", key: "W-1", run: "R-1"}} = Pages.submit_call(call)
@@ -553,7 +553,7 @@ defmodule AtlasControl.SupervisionTest do
 
       members = [member("ada"), member("bob"), member("cy")]
       answers = hand_over_answers(m, item, members, [part], jobs)
-      assert Pages.hand_over_problem(m, route, answers, @tui_ada) == nil
+      assert Pages.Supervision.hand_over_problem(m, route, answers, @tui_ada) == nil
       page = Pages.render(route, m, answers, @tui_ada)
 
       assert %{"type" => "form", "props" => form} = block(page, "form")
@@ -566,7 +566,10 @@ defmodule AtlasControl.SupervisionTest do
       refute Map.has_key?(form, "note")
 
       # The client's running work on the widget, or on a part of it, will stop.
-      assert Enum.map(Pages.stopping_tasks(m, route, answers), & &1["key"]) == ["J-1", "J-2"]
+      assert Enum.map(Pages.Supervision.stopping_tasks(m, route, answers), & &1["key"]) == [
+               "J-1",
+               "J-2"
+             ]
 
       assert Enum.map(block(page, "stopping")["props"]["rows"], & &1["to"]) ==
                for(k <- ["J-1", "J-2"], do: Pages.path({:item, "job", k}))

@@ -6,6 +6,7 @@ defmodule AtlasControl.Pages.AnswerPage do
   alias AtlasControl.Pages.Frame
   alias AtlasControl.Pages.Kinds
   alias AtlasControl.Pages.Links
+  alias AtlasControl.Pages.Supervision
   alias AtlasControl.Pages.Values
 
   @doc false
@@ -317,7 +318,7 @@ defmodule AtlasControl.Pages.AnswerPage do
             label: offer.label,
             key: offer.key,
             to: AtlasControl.Pages.path({:answer, kind, fact["key"], "_restart-" <> offer.run}),
-            button: AtlasControl.Pages.button(offer.label),
+            button: Supervision.button(offer.label),
             help: Map.get(offer, :help) || offer.label
           )
         ]
@@ -374,7 +375,7 @@ defmodule AtlasControl.Pages.AnswerPage do
               label: a.label,
               key: a.key,
               to: AtlasControl.Pages.path({op, kind, fact["key"], relation}),
-              button: AtlasControl.Pages.button(a.label),
+              button: Supervision.button(a.label),
               help: Map.get(a, :help) || a.label
             )
   end
@@ -385,7 +386,7 @@ defmodule AtlasControl.Pages.AnswerPage do
         label: a.label,
         key: a.key,
         to: AtlasControl.Pages.path({:answer, kind, fact["key"], Map.get(a, :name) || a.key}),
-        button: AtlasControl.Pages.button(a.label),
+        button: Supervision.button(a.label),
         icon: Map.get(a, :icon),
         help: Map.get(a, :help) || if(!a[:name], do: a.label),
         # One that needs a note (a decline) opens its form to ask for it first.
@@ -404,7 +405,7 @@ defmodule AtlasControl.Pages.AnswerPage do
         Map.merge(action, %{
           "label" => a.label,
           "key" => a.key,
-          "button" => AtlasControl.Pages.button(a.label),
+          "button" => Supervision.button(a.label),
           "icon" => Map.get(a, :icon) || action["icon"],
           "help" => Map.get(a, :help) || action["help"]
         })

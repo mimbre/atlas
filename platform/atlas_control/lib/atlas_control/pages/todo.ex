@@ -3,6 +3,7 @@ defmodule AtlasControl.Pages.Todo do
 
   require AtlasControl.Blocks, as: Blocks
 
+  alias AtlasControl.Pages.Supervision
   # A to-do with steps (`AtlasControl.Steps`) as a stack of simple blocks: a header (the
   # work's title and key), its why since when it is theirs, each step in full, then the
   # answers: the page's next steps (`actions`), each on its key and with its weight, those
@@ -67,7 +68,7 @@ defmodule AtlasControl.Pages.Todo do
             submit_to: a["submit_to"],
             note: if(by_key[a["key"]][:note], do: true),
             weight: weight,
-            button: AtlasControl.Pages.button(a["label"]),
+            button: Supervision.button(a["label"]),
             icon: a["icon"],
             help: a["help"]
           )

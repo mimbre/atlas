@@ -1185,8 +1185,8 @@ defmodule AtlasControl.Session do
     state = %{state | route: route, cause: nil}
     answers = page_answers(route, state.model)
 
-    case {Pages.pick_up_problem(state.model, route, answers, viewer(state)),
-          Pages.inputs_kind(state.model)} do
+    case {Pages.Supervision.pick_up_problem(state.model, route, answers, viewer(state)),
+          Pages.Supervision.inputs_kind(state.model)} do
       {nil, inputs} when is_binary(inputs) ->
         values = %{"run" => run, "request_id" => Envelope.new("fact", inputs).id}
         put_fact(state, inputs, %{"op" => "pickup", "values" => values}, {:item, kind, key})
@@ -1208,10 +1208,10 @@ defmodule AtlasControl.Session do
     answers = page_answers(route, state.model)
     to = raw["hand_to"]
 
-    case {Pages.hand_over_problem(state.model, route, answers, viewer(state)),
-          Pages.inputs_kind(state.model)} do
+    case {Pages.Supervision.hand_over_problem(state.model, route, answers, viewer(state)),
+          Pages.Supervision.inputs_kind(state.model)} do
       {nil, inputs} when is_binary(inputs) ->
-        if to in Pages.hand_over_targets(state.model, kind, answers, state.by) do
+        if to in Pages.Supervision.hand_over_targets(state.model, kind, answers, state.by) do
           values = %{
             "run" => run,
             "request_id" => Envelope.new("fact", inputs).id,
@@ -1238,8 +1238,8 @@ defmodule AtlasControl.Session do
     state = %{state | route: route, cause: nil}
     answers = page_answers(route, state.model)
 
-    case {Pages.retry_problem(state.model, route, answers, viewer(state)),
-          Pages.inputs_kind(state.model)} do
+    case {Pages.Supervision.retry_problem(state.model, route, answers, viewer(state)),
+          Pages.Supervision.inputs_kind(state.model)} do
       {nil, inputs} when is_binary(inputs) ->
         values = %{"run" => run, "request_id" => Envelope.new("fact", inputs).id}
         put_fact(state, inputs, %{"op" => "retry", "values" => values}, {:item, kind, key})
@@ -1260,8 +1260,8 @@ defmodule AtlasControl.Session do
     state = %{state | route: route, cause: nil}
     answers = page_answers(route, state.model)
 
-    with nil <- Pages.remove_problem(state.model, route, answers, viewer(state)),
-         :ok <- delete_all(state, Pages.work_of(state.model, hd(answers))) do
+    with nil <- Pages.Supervision.remove_problem(state.model, route, answers, viewer(state)),
+         :ok <- delete_all(state, Pages.Supervision.work_of(state.model, hd(answers))) do
       delete(route, kind, key, state)
     else
       problem when is_binary(problem) -> not_sent(state, route, [problem])
@@ -1310,7 +1310,7 @@ defmodule AtlasControl.Session do
     end
   end
 
-  # Each of `facts` (`[{kind, key}]`) deleted, after what is under it (`Pages.under/3`):
+  # Each of `facts` (`[{kind, key}]`) deleted, after what is under it (`Pages.Supervision.under/3`):
   # `:ok`, or the reasons the first that was not deleted gives. One gone already is done.
   # A delete makes Flow and Facts busy (a run ends, a task is cancelled), so each is waited
   # for as long as a stored write is (`@first_resend`), and one whose answer did not come
@@ -1318,7 +1318,7 @@ defmodule AtlasControl.Session do
   defp delete_all(state, facts) do
     Enum.reduce_while(facts, :ok, fn {kind, key}, :ok ->
       with %{"fact" => %{}} = answer <- ask(kind, %{"key" => key}),
-           :ok <- delete_all(state, Pages.under(state.model, kind, answer)),
+           :ok <- delete_all(state, Pages.Supervision.under(state.model, kind, answer)),
            %{"fact" => %{"version" => version}} <- ask(kind, %{"key" => key}),
            content = %{"op" => "delete", "key" => key, "values" => %{}, "version" => version},
            {:stored, _} <- fact_now(kind, Map.put(content, "by", state.by), @first_resend) do
@@ -1460,7 +1460,7 @@ defmodule AtlasControl.Session do
     answer = ask(kind, %{"key" => key})
 
     held =
-      Pages.children(state.model, kind, answer)
+      Pages.Supervision.children(state.model, kind, answer)
       |> Enum.reject(fn {_, keys} -> keys == [] end)
 
     case answer do
@@ -1596,7 +1596,7 @@ defmodule AtlasControl.Session do
   end
 
   defp inbox_viewer?(state),
-    do: state.client == "tui" and state.by_kind in Pages.supervisor_kinds(state.model)
+    do: state.client == "tui" and state.by_kind in Pages.Supervision.supervisor_kinds(state.model)
 
   defp inbox_scope({:assigned, _}), do: "assigned"
   defp inbox_scope({:open_for_you, _}), do: "open"
