@@ -1,3 +1,24 @@
+defmodule AtlasFlow.WorkSource.RotationTest.Answers do
+  @moduledoc false
+  # Whether a credential is current, as Dispatch asks it when it grants: the next answer of
+  # a list the test sets (`set/1`), true once it is used up; each question is sent to the test.
+  def set(answers, test), do: :persistent_term.put(__MODULE__, {answers, test})
+
+  def current?(runtime, sha) do
+    {answers, test} = :persistent_term.get(__MODULE__)
+    send(test, {:current?, runtime, sha})
+
+    case answers do
+      [answer | rest] ->
+        :persistent_term.put(__MODULE__, {rest, test})
+        answer
+
+      [] ->
+        true
+    end
+  end
+end
+
 defmodule AtlasFlow.WorkSource.RotationTest do
   # IS-Atlas-116/148: a new credential (B) replaces a Runtime's old one (A) while A stays
   # admitted, by Flow, Code's Git endpoint and the Bus link, for as long as the machinery keeps
@@ -208,6 +229,35 @@ defmodule AtlasFlow.WorkSource.RotationTest do
 
       # B's poll is granted it.
       assert {200, %{"leases" => [%{"lease_id" => _}]}} = poll(ctx, @new, [], @slot)
+    end
+  end
+
+  # The credential replaced while Dispatch grants a poll: after each lease is written to its
+  # task fact, before it is disclosed, Dispatch asks again.
+  for {what, answers, disclosed} <- [
+        {"during the first lease's write", [true, false], 0},
+        {"between two grants of one poll", [true, true, false], 1}
+      ] do
+    test "a credential replaced #{what} is disclosed no lease written after", ctx do
+      alias AtlasFlow.WorkSource.RotationTest.Answers
+      :ok = stop_supervised(Dispatch)
+      L.start_dispatch(ctx.clock, registered: Answers)
+      Answers.set(unquote(answers), self())
+      for bin <- ["B-1", "B-2"], do: L.supervised_task(bin, "ada")
+      Dispatch.resync()
+
+      {200, %{"leases" => leases}} = poll(ctx, @old, [], %{"deep_coding" => 2})
+      assert length(leases) == unquote(disclosed)
+      for _ <- unquote(answers), do: assert_received({:current?, @runtime, _})
+
+      # The lease written last was ended lost, never disclosed; its task is ready again.
+      undisclosed =
+        for bin <- ["B-1", "B-2"],
+            fact = FakeFacts.get("task", "TK-#{bin}-1"),
+            fact["values"]["lease_end_cause"] == "credential_replaced",
+            do: fact
+
+      assert [%{"values" => %{"lease_state" => "lost"}}] = undisclosed
     end
   end
 

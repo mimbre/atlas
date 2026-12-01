@@ -365,7 +365,7 @@ defmodule AtlasFlow.Dispatch do
     # is granted nothing, nor held open for work.
     credential = input["credential_sha256"]
     offer = if current?(state, runtime_id, credential), do: offer, else: %{}
-    {leases, state} = grant_offer(state, grantee, offer, budget)
+    {leases, state} = grant_offer(state, grantee, offer, budget, credential)
     note_queue(state)
 
     answer = %{leases: leases, cancel: cancel, lease_lost: lost, timing: timing(state)}
@@ -548,7 +548,7 @@ defmodule AtlasFlow.Dispatch do
         # Checked again now: the credential may have been replaced or revoked since the poll.
         offer = if current?(state, runtime_id, parked.credential), do: parked.offer, else: %{}
 
-        case grant_offer(state, parked.grantee, offer, budget) do
+        case grant_offer(state, parked.grantee, offer, budget, parked.credential) do
           {[], state} ->
             state
 
@@ -582,23 +582,47 @@ defmodule AtlasFlow.Dispatch do
   end
 
   # `grantee` is `{client, capable}`: each lease has a capability when the poll takes them.
-  defp grant_offer(state, grantee, offer, budget) do
+  # `credential`: the poll's registered credential (nil for the core secret's), checked again
+  # after each lease is written and before it is disclosed: one replaced or revoked meanwhile
+  # gets that lease ended `lost` (never disclosed) and no more.
+  defp grant_offer(state, grantee, offer, budget, credential) do
     slots = offer |> Map.values() |> Enum.max(fn -> 0 end)
-    grant_slots(state, grantee, offer, slots, [], budget)
+    grant_slots(state, {grantee, credential}, offer, slots, [], budget)
   end
 
   defp grant_slots(state, _grantee, _offer, 0, leases, _budget), do: {leases, state}
 
-  defp grant_slots(state, grantee, offer, slots, leases, budget) do
+  defp grant_slots(state, {grantee, credential} = poll, offer, slots, leases, budget) do
     open = for {profile, free} <- offer, free > 0, into: MapSet.new(), do: profile
+    {{runtime_id, _holder}, _capable} = grantee
 
     case grant_one(state, grantee, open, budget) do
       {nil, state} ->
         {leases, state}
 
       {{profile, lease}, state} ->
-        offer = Map.update!(offer, profile, &(&1 - 1))
-        grant_slots(state, grantee, offer, slots - 1, leases ++ [lease], budget)
+        if current?(state, runtime_id, credential) do
+          offer = Map.update!(offer, profile, &(&1 - 1))
+          grant_slots(state, poll, offer, slots - 1, leases ++ [lease], budget)
+        else
+          {leases, undisclosed(state, lease.lease_id)}
+        end
+    end
+  end
+
+  # A lease written for a credential no longer current: ended `lost`, never disclosed. When
+  # Facts does not take that now, the accept deadline ends it (the sweep).
+  defp undisclosed(state, id) do
+    case end_lease(
+           state,
+           state.leases[id].task_key,
+           id,
+           ["offered"],
+           "lost",
+           "credential_replaced"
+         ) do
+      :ended -> drop(state, id)
+      _ -> state
     end
   end
 
