@@ -37,7 +37,7 @@ defmodule AtlasControl.Shell do
       tabs =
         configured
         |> Enum.filter(fn tab ->
-          tab["assigned"] != true or Pages.assigned_start?(m, by_kind)
+          tab["assigned"] != true or Pages.WorkScreens.assigned_start?(m, by_kind)
         end)
         |> Enum.map(fn tab ->
           route = Pages.route(tab["to"])
@@ -123,9 +123,9 @@ defmodule AtlasControl.Shell do
   # other (an agent, a migration). It stays on one line, as a client draws it (a control
   # character would make it refuse the whole shell).
   defp viewer(m, by_kind, name) do
-    with %{} <- Pages.assigned_rule(m),
+    with %{} <- Pages.WorkScreens.assigned_rule(m),
          true <- text?(name, 512),
-         true <- Pages.assigned_start?(m, by_kind) do
+         true <- Pages.WorkScreens.assigned_start?(m, by_kind) do
       String.replace(name, ~r/[\x00-\x1f\x7f]+/, " ")
     else
       _ -> nil
@@ -136,7 +136,7 @@ defmodule AtlasControl.Shell do
   defp greeting(_m, nil), do: nil
 
   defp greeting(m, name) do
-    with words when is_binary(words) <- Map.get(Pages.assigned_rule(m), :greeting),
+    with words when is_binary(words) <- Map.get(Pages.WorkScreens.assigned_rule(m), :greeting),
          text = String.replace(words, "{name}", name),
          true <- text?(text, 1_024) do
       text
@@ -171,14 +171,29 @@ defmodule AtlasControl.Shell do
          (tab["section"] == "browse" and AtlasBFFContract.Console.sequence?(tab["key"]))) and
       Map.get(tab, "assigned", false) in [true, false] and
       case Pages.route(if(is_binary(to), do: to, else: "")) do
-        :block_gallery -> tab["assigned"] != true
-        :home -> tab["assigned"] == true and Pages.assigned_rule(m) != nil
-        {:list, kind} -> Pages.Kinds.kind?(m, kind) and text?(canonical_tab(to), 2_048)
-        {:worker_page, :health, _} -> tab["assigned"] != true
-        {:machine_page, :machines, _} -> tab["assigned"] != true and Pages.machines(m) != nil
-        {:open_for_you, _} -> tab["assigned"] != true and Pages.open_for_you_rule(m) != nil
-        {:supervised_by_you, _} -> tab["assigned"] != true and Pages.supervised_rule(m) != nil
-        _ -> false
+        :block_gallery ->
+          tab["assigned"] != true
+
+        :home ->
+          tab["assigned"] == true and Pages.WorkScreens.assigned_rule(m) != nil
+
+        {:list, kind} ->
+          Pages.Kinds.kind?(m, kind) and text?(canonical_tab(to), 2_048)
+
+        {:worker_page, :health, _} ->
+          tab["assigned"] != true
+
+        {:machine_page, :machines, _} ->
+          tab["assigned"] != true and Pages.machines(m) != nil
+
+        {:open_for_you, _} ->
+          tab["assigned"] != true and Pages.WorkScreens.open_for_you_rule(m) != nil
+
+        {:supervised_by_you, _} ->
+          tab["assigned"] != true and Pages.WorkScreens.supervised_rule(m) != nil
+
+        _ ->
+          false
       end
   end
 

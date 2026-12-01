@@ -66,8 +66,8 @@ defmodule AtlasControl.PageReadsTest do
     # One read for two: it waits as long as the two would.
     assert_receive {:page, _, 2}
     refute_received {:page, _, _}
-    assert Pages.assigned_facts(@description, assigned) == [{"box", box, mine}]
-    assert Pages.assigned_count(@description, assigned) == "1"
+    assert Pages.WorkScreens.assigned_facts(@description, assigned) == [{"box", box, mine}]
+    assert Pages.WorkScreens.assigned_count(@description, assigned) == "1"
 
     assert PageReads.answers({:list, "tag"}, @description, ask) ==
              [%{"facts" => [mine, other]}, %{"facts" => [box]}]

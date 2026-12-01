@@ -8,7 +8,7 @@ defmodule AtlasControl.InboxMembershipTest do
   defp fact(key, links \\ %{}), do: %{"key" => key, "values" => %{}, "links" => links}
 
   defp widget(key, owners, supervisor, waiting \\ nil) do
-    span = hd(Pages.open_for_you_rule(@catalog).spans)
+    span = hd(Pages.WorkScreens.open_for_you_rule(@catalog).spans)
 
     fact(key, %{"checked_by" => owners})
     |> Map.put("presentation", %{
@@ -75,7 +75,7 @@ defmodule AtlasControl.InboxMembershipTest do
 
   test "component-presented work is identified by its subject, not the component" do
     catalog = InboxMembership.catalog(Shop.SupervisedOnCard)
-    span = hd(Pages.open_for_you_rule(catalog).spans)
+    span = hd(Pages.WorkScreens.open_for_you_rule(catalog).spans)
     [{relation, _kind, spec}] = Pages.Kinds.components(catalog, "widget")
     card_key = Pages.Kinds.part_key(spec, "W-1")
     subject = fact("W-1", %{"checked_by" => ["ada"], relation => [card_key]})
@@ -97,7 +97,7 @@ defmodule AtlasControl.InboxMembershipTest do
   end
 
   test "assignment targets outside the supervision relation are not treated as viewers" do
-    relation = Pages.assigned_rule(@catalog).relation
+    relation = Pages.WorkScreens.assigned_rule(@catalog).relation
     catalog = update_in(@catalog, [:relations, relation, :to], &(&1 ++ ["machine"]))
     read = reader(%{"member" => [fact("ada")], "machine" => [fact("robot")]})
 

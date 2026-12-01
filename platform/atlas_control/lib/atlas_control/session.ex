@@ -813,7 +813,8 @@ defmodule AtlasControl.Session do
             {Map.put(tab, "count", count), missing}
 
           _ ->
-            {tab, if(Pages.groups(model, screen) == [], do: missing, else: [to | missing])}
+            {tab,
+             if(Pages.WorkScreens.groups(model, screen) == [], do: missing, else: [to | missing])}
         end
       end)
 
@@ -2317,7 +2318,7 @@ defmodule AtlasControl.Session do
   # `/` for a client that is a fact of a kind the start's relation points at:
   # what is assigned to it, when the model has such a start page.
   defp start(:home, state) do
-    if Pages.assigned_start?(state.model, state.by_kind),
+    if Pages.WorkScreens.assigned_start?(state.model, state.by_kind),
       do: {:assigned, state.by},
       else: :home
   end
@@ -2329,7 +2330,7 @@ defmodule AtlasControl.Session do
   # A group of a screen reads for the client as its screen does; what is assigned
   # only for a client that has it (`start(:home, state)`).
   defp start({:group, :assigned, key, _by}, state) do
-    if Pages.assigned_start?(state.model, state.by_kind),
+    if Pages.WorkScreens.assigned_start?(state.model, state.by_kind),
       do: {:group, :assigned, key, state.by},
       else: :unknown
   end
@@ -2350,13 +2351,13 @@ defmodule AtlasControl.Session do
     do: %{
       state
       | count: %{
-          text: Pages.assigned_count(state.model, answers, Map.keys(state.marks)),
+          text: Pages.WorkScreens.assigned_count(state.model, answers, Map.keys(state.marks)),
           set: set
         }
     }
 
   defp count(%{count: %{set: nil}} = state, _route, _answers, _set) do
-    if Pages.assigned_start?(state.model, state.by_kind) do
+    if Pages.WorkScreens.assigned_start?(state.model, state.by_kind) do
       route = {:assigned, state.by}
       answers = page_answers(route, state.model)
       set = ReadSet.of(PageReads.roles(route, state.model), answers, [])

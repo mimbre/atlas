@@ -391,7 +391,7 @@ defmodule Model.SupervisionTest do
     refute Enum.any?(booted["tabs"], &Map.has_key?(&1, "groups"))
 
     for screen <- [:open_for_you, :supervised_by_you, :assigned] do
-      assert [_ | _] = groups = Pages.groups(m, screen)
+      assert [_ | _] = groups = Pages.WorkScreens.groups(m, screen)
 
       for {key, _label} <- groups do
         to = Pages.path({:group, screen, key, person})
@@ -403,7 +403,11 @@ defmodule Model.SupervisionTest do
     end
 
     # Open for you groups by flow, each labelled by its name.
-    assert Enum.map(Pages.groups(m, :open_for_you), &elem(&1, 1)) == ["Design", "Plan", "Build"]
+    assert Enum.map(Pages.WorkScreens.groups(m, :open_for_you), &elem(&1, 1)) == [
+             "Design",
+             "Plan",
+             "Build"
+           ]
   end
 
   defp start_page_assigned?, do: match?(%{relation: _}, AtlasEyra.start_page().assigned)
