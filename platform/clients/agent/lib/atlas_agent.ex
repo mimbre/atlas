@@ -72,22 +72,47 @@ defmodule AtlasAgent do
   Change `values` (field name to text) of the fact with `key`; the rest stays. A name the
   change form does not ask, but that is an association of the fact, sets its links: the
   keys named (separated by commas); none removes them. `cause` says why.
+
+  With `expect` (field name to text), the fields are written only while the change form
+  read after the links shows those values (an empty one for none; a field it does not
+  show is no value it shows): Control sends what that form read, so Facts refuses the
+  write when one changed meanwhile too.
   """
-  def set(client, key, values, cause \\ nil) do
+  def set(client, key, values, cause \\ nil, expect \\ %{}) do
     with {:ok, form} <- change_form(client, key) do
       asked = for input <- form["inputs"] || [], input["kind"] != "readonly", do: input["name"]
       {fields, links} = Map.split(values, asked)
 
       with :ok <- set_links(client, key, form, links, cause) do
-        if fields == %{} and links != %{} do
-          {:ok, key}
-        else
-          case Client.submit(client, form["submit_to"], fields, cause) do
-            {:stored, _page} -> {:ok, key}
-            other -> other
-          end
-        end
+        if fields == %{} and links != %{},
+          do: {:ok, key},
+          else: set_fields(client, key, form, links, fields, cause, expect)
       end
+    end
+  end
+
+  # The fields through the change form as it is now: read again after the links, so what
+  # Control sends as read is this form's, checked against `expect` first.
+  defp set_fields(client, key, form, links, fields, cause, expect) do
+    with {:ok, form} <- if(links == %{}, do: {:ok, form}, else: change_form(client, key)),
+         :ok <- expected(form, key, expect) do
+      case Client.submit(client, form["submit_to"], fields, cause) do
+        {:stored, _page} -> {:ok, key}
+        other -> other
+      end
+    end
+  end
+
+  defp expected(form, key, expect) do
+    shown =
+      for input <- form["inputs"] || [], into: %{}, do: {input["name"], input["value"] || ""}
+
+    case for({name, value} <- expect, shown[name] != value, do: name) do
+      [] ->
+        :ok
+
+      changed ->
+        {:refused, ["#{key}: #{Enum.join(changed, ", ")} changed meanwhile; not written"]}
     end
   end
 
@@ -147,6 +172,23 @@ defmodule AtlasAgent do
       case Client.blocks(page, "confirm") do
         [confirm] -> {:ok, confirm}
         _ -> {:error, why(page, key)}
+      end
+    end
+  end
+
+  @doc """
+  Whether the fact `key` of `kind` exists, as its page says: `:there`, `:missing` (Control's
+  "does not exist" page), or `{:error, why}` when the page says neither (Control or Facts
+  did not answer, a refused read): never taken for missing.
+  """
+  def exists(client, kind, key) do
+    with {:ok, page} <- Client.open(client, "/k/#{enc(kind)}/#{enc(key)}") do
+      texts = for confirm <- Client.blocks(page, "confirm"), do: confirm["text"]
+
+      cond do
+        texts == [] -> :there
+        texts == ["#{key} does not exist (any more)."] -> :missing
+        true -> {:error, why(page, key)}
       end
     end
   end

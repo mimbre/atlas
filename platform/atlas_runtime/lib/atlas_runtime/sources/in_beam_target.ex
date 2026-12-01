@@ -93,7 +93,7 @@ defmodule AtlasRuntime.Sources.InBeamTarget do
 
   @impl AtlasRuntime.Sources.Upload
   def report(%{facade: facade, client: client, revision: revision}, %{state: :ended} = report) do
-    input = %{lease_id: report.lease_id, revision: revision, report: ended_report(report.result)}
+    input = report_input(report, revision)
 
     outcome = facade.report(client, input)
 
@@ -101,6 +101,20 @@ defmodule AtlasRuntime.Sources.InBeamTarget do
       "Recorded" -> {:recorded, outcome.missing}
       _ -> stop_on(outcome, report.lease_id, "report")
     end
+  end
+
+  @doc false
+  # Upload's report at the lease's report `revision` as the contract's `report_input`, also
+  # the HTTP target's: its `capability` and its ended's `result_commit` only when given.
+  def report_input(report, revision) do
+    ended = report.result |> ended_report() |> Map.put(:result_commit, report[:result_commit])
+
+    drop_nil(%{
+      lease_id: report.lease_id,
+      revision: revision,
+      capability: report[:capability],
+      report: drop_nil(ended)
+    })
   end
 
   @doc false

@@ -149,9 +149,8 @@ defmodule Model.DecisionConsoleSocketTest do
     assert block(offered, "option-1")["props"]["title"] == "1. Use files"
     assert block(offered, "option-2")["props"]["title"] == "2. Use memory"
 
-    assert block(offered, "decision-raw-options")["props"]["fields"]
-           |> hd()
-           |> Map.fetch!("value") == @options
+    refute block(offered, "decision-raw-options")
+    refute Enum.any?(item_fields(offered), &(&1["value"] == @options))
 
     assert Enum.count(offered["blocks"], &(&1["id"] == "item")) <= 1
     assert Enum.any?(block(offered, "actions")["props"]["actions"], &(&1["key"] == "u"))

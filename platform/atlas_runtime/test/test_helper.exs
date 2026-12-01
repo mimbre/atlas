@@ -16,6 +16,10 @@ ExUnit.start(
 
 root = Path.expand("../../..", __DIR__)
 
+# The tests' Runtime homes are temporary folders, which a work source credential is not read
+# from outside the tests (AtlasRuntime.Sources.Credential); credential_test.exs checks that.
+Application.put_env(:atlas_runtime, :unprotected_homes, true)
+
 folder =
   Path.join(
     System.tmp_dir!(),

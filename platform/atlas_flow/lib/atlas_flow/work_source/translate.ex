@@ -11,7 +11,8 @@ defmodule AtlasFlow.WorkSource.Translate do
                     "after_check" => %{"command" => [...]} (only with a check),
                     "input" => %{"base" => %{"base_id", "manifest"},
                                  "permissions" => "workspace-write" | "read-only",
-                                 "result_ref" => "refs/atlas/results/<key>" (a writable task's),
+                                 "result_ref" => "refs/atlas/results/<key>" (a writable task's: a
+                                                 marker; each lease names its own, `attempt/2`),
                                  "checkout" => true (a read-only task on a result: a review's)}}}
 
   Title and instructions are built as `AtlasFlow.Activities.Task.request/3` builds them;
@@ -92,13 +93,13 @@ defmodule AtlasFlow.WorkSource.Translate do
   def root_check(intent, _repository), do: intent
 
   @doc """
-  The intent of task `key` with its result over Git: `input.result_ref`, the ref
-  `refs/atlas/results/<key>` the Runtime pushes its result commit to in the base's Code
-  repository. Every writable task's: a result travels over Git only, never as a change set.
-  The Runtime makes such a task's folder a Git checkout of its base; a subject's fix too, its
-  result on the author's. A read-only task (`permissions/1`) brings back its answer only and
-  gets no `result_ref`: a subject's review gets its checkout through `checkout` instead, so
-  no `refs/atlas/results/<review task>` is ever pushed.
+  The intent of task `key` with its result over Git: `input.result_ref`, which marks it
+  writable; the ref a Runtime pushes its result commit to in the base's Code repository is
+  its lease's own (`attempt/2`). Every writable task's: a result travels over Git only, never
+  as a change set. The Runtime makes such a task's folder a Git checkout of its base; a
+  subject's fix too, its result on the author's. A read-only task (`permissions/1`) brings
+  back its answer only and gets no `result_ref`: a subject's review gets its checkout through
+  `checkout` instead, so no review ever pushes a result.
   """
   def result_ref(intent, key) do
     if get_in(intent, ["work", "input", "permissions"]) == "workspace-write",
@@ -106,8 +107,70 @@ defmodule AtlasFlow.WorkSource.Translate do
       else: intent
   end
 
-  @doc "The ref the result commit of task `key` is pushed to: `refs/atlas/results/<key>`."
+  @doc """
+  The legacy result ref of task `key`, `refs/atlas/results/<key>`: every lease of the task
+  Dispatch granted before leases had refs of their own pushed there, and a result a run
+  took before its task fact named its ref is read there (`latest_result_ref/1`). No lease
+  granted since names it (`attempt/2`).
+  """
   def result_ref(key), do: "refs/atlas/results/" <> key
+
+  @doc """
+  The intent as lease `lease_id` offers it (IS-Atlas-116): a writable task's `result_ref` is
+  that lease's own, `lease_ref/1`, never another lease's and never the legacy
+  `refs/atlas/results/<key>`. Code lets only the Runtime that holds that very lease live,
+  with its capability when it was granted one (`AtlasFlow.WorkSource.Capability`), create
+  it, once (Code's Git endpoint); at that lease's `ended` Delivery settles its commit in a
+  ref no Runtime writes (`settled_ref/1`), which the task fact names (`result_ref`) and
+  every later task and publication reads (`latest_result_ref/1`). So a push of an expired,
+  lost or earlier lease of the task, by any Runtime, lands on that lease's own ref, which
+  nothing reads, and no push applied after the `ended` changes what was settled.
+  """
+  def attempt(intent, lease_id) when is_binary(lease_id) do
+    if is_binary(get_in(intent, ["work", "input", "result_ref"])),
+      do: put_in(intent, ["work", "input", "result_ref"], lease_ref(lease_id)),
+      else: intent
+  end
+
+  @doc """
+  The result ref of lease `lease_id` (`Leases.new_id/2`, `<key>~<n>~<random>`):
+  `refs/atlas/attempts/<key>/<n>-<random>`. Not a secret: the task fact names the lease and
+  its input, and every Runtime on the Bus may read it. What guards it is Code's Git
+  endpoint: only the lease's holder, with its capability, writes it.
+  """
+  def lease_ref(lease_id) do
+    [key, n, random] = String.split(lease_id, "~")
+    "refs/atlas/attempts/#{key}/#{n}-#{random}"
+  end
+
+  @doc """
+  The settled result of lease `lease_id`: `refs/atlas/settled/<key>/<n>-<random>`, the
+  commit its result ref held when Delivery recorded its `ended`, pinned there by Code
+  (`AtlasFlow.Delivery`). Code's Git endpoint lets no Runtime write it (`result_task/1` does
+  not name it), and it is created once.
+  """
+  def settled_ref(lease_id) do
+    [key, n, random] = String.split(lease_id, "~")
+    "refs/atlas/settled/#{key}/#{n}-#{random}"
+  end
+
+  @doc """
+  The task whose result `ref` a Runtime may push: `{:ok, key}` for a lease's own
+  (`refs/atlas/attempts/<key>/<n>-<random>`, `lease_ref/1`) or the legacy
+  `refs/atlas/results/<key>`, `:error` for any other ref (a settled one among them).
+  """
+  def result_task(ref) when is_binary(ref) do
+    case Regex.run(
+           ~r"\Arefs/atlas/(?:results/([^/]+)|attempts/([^/]+)/[1-9][0-9]*-[A-Za-z0-9_-]{22})\z",
+           ref,
+           capture: :all_but_first
+         ) do
+      nil -> :error
+      groups -> {:ok, Enum.join(groups)}
+    end
+  end
+
+  def result_task(_ref), do: :error
 
   @doc """
   The key of a subject run's latest result: its latest task (`pending.tasks`) that is no
@@ -122,6 +185,20 @@ defmodule AtlasFlow.WorkSource.Translate do
     |> Enum.find_value(fn t ->
       t["task_kind"] != "review" and t["outcome"] in ["completed", "check_failed"] and t["key"]
     end)
+  end
+
+  @doc """
+  The ref of a subject run's latest result (`latest_result/1`): the one its task fact named
+  when its `ended` was recorded (`result_ref` in its run's result): the settled one
+  (`settled_ref/1`), or that attempt's own for an `ended` recorded before results were
+  settled; a result the run took before results were named so, `refs/atlas/results/<key>`.
+  Nil while it has none.
+  """
+  def latest_result_ref(tasks) do
+    with key when is_binary(key) <- latest_result(tasks) do
+      recorded = tasks |> Enum.reverse() |> Enum.find(&(&1["key"] == key))
+      recorded["result_ref"] || result_ref(key)
+    end
   end
 
   @doc """

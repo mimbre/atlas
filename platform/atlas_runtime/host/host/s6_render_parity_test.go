@@ -602,6 +602,11 @@ func legacyCodexSpec(scope map[string]any, scoped bool, sandbox, workspacePath, 
 		if err != nil {
 			return nil, workspace, nil, err
 		}
+		credentials, err := runtimeCredentialEntries(home, resolved)
+		if err != nil {
+			return nil, workspace, nil, err
+		}
+		denied = append(denied, credentials...)
 		if within(home, resolved) {
 			denied = append([][2]string{{resolved, access}}, denied...)
 		}
@@ -653,6 +658,11 @@ func legacyRepositorySpec(fields map[string]any, home string) (*CodexSpec, strin
 	if within(home, root) {
 		names, denied = withAtomicTemps(home, denied)
 	}
+	credentials, err := runtimeCredentialEntries(home, root)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	denied = append(denied, credentials...)
 	return &CodexSpec{Profile: "atlas_repository", Base: ":read-only", Entries: entryList(append(entries, denied...)),
 		Network:      CodexNetwork{Mode: "domains", Domains: []string{"github.com", "api.github.com"}},
 		NetworkProxy: true, WebSearch: "live"}, root, names, nil
@@ -665,7 +675,7 @@ func legacyRepositorySpec(fields map[string]any, home string) (*CodexSpec, strin
 // managed rows go red until they carry a change.
 var atomicHomeTemps = []string{"code.json.tmp", "server.json.tmp", "backends.json.tmp", "policy.json.tmp",
 	"availability.json.tmp", "execution-events.json.tmp", "mode.json.tmp", "clients.json.tmp",
-	"update.json.tmp", "update.lock.tmp", "update.log.tmp"}
+	"update.json.tmp", "update.lock.tmp", "update.log.tmp", "server.token.tmp"}
 
 // withAtomicTemps is a managed repository's home_names (sensitiveHomeNames plus every atomicHomeTemps
 // entry it lacks) and its entry list with a none entry for each added temp, placed right after the

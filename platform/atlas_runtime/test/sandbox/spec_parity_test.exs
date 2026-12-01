@@ -30,7 +30,8 @@ defmodule AtlasRuntime.Sandbox.SpecParityTest do
     skipped = for {_, row} <- rows, Map.has_key?(row, "elixir"), do: row["elixir"]
     # S5b B2: the two legacy-only review-packet rows left with the profile. IS-Atlas-20 added
     # the two read-only folder rows (codex.folder-read-only, claude.folder-read-only).
-    assert length(rows) == 74
+    # IS-Atlas-116 added the seven registered-home and machine.json rows.
+    assert length(rows) == 81
     assert skipped == []
   end
 
@@ -167,6 +168,44 @@ defmodule AtlasRuntime.Sandbox.SpecParityTest do
                Spec.build(request.(Path.join(root, "relative")), facts)
     end
 
+    test "report the install's machine.json as written and leave its refusal to the decision" do
+      root = AtlasRuntime.S6Fixture.new_root!()
+      home = Path.join(root, "home")
+      File.mkdir_p!(home)
+
+      request = %{
+        "harness" => "codex",
+        "scope" => %{"profile" => "dedicated-repository", "root" => Path.join(root, "repo")},
+        "origin" => "client_named"
+      }
+
+      facts = fn content ->
+        user = Path.join(root, "user-#{System.unique_integer([:positive])}")
+        machine = Path.join(user, ".config/atlas-runtime/machine.json")
+        File.mkdir_p!(Path.dirname(machine))
+        if content, do: File.write!(machine, content)
+
+        SpecRows.with_env(%{"HOME" => user, "ATLAS_RUNTIME_HOME" => home}, fn ->
+          Facts.fetch("launch", [], Spec.facts_input(request))
+        end)
+      end
+
+      registered = Path.join(root, "registered")
+
+      assert Enum.map(
+               [nil, ~s({"runtime_home": "#{registered}"}), ~s({"runtime_home": "r"}), "[]"],
+               &facts.(&1)["machine"]
+             ) == [
+               "absent",
+               %{"runtime_home" => registered, "home" => %{"resolved" => registered}},
+               %{"runtime_home" => "r"},
+               %{"error" => "decode"}
+             ]
+
+      assert {:error, "Runtime install machine.json must name an absolute runtime_home"} =
+               Spec.build(request, facts.(~s({"runtime_home": "r"})))
+    end
+
     test "name the folder markers where the Go snapshot package puts them" do
       root = AtlasRuntime.S6Fixture.new_root!()
       home = Path.join(root, "home")
@@ -226,6 +265,7 @@ defmodule AtlasRuntime.Sandbox.SpecParityTest do
     assert input["user_names"]["read"] == Spec.home_read_names()
     assert input["home_names"] == HomeLayout.names()
     assert input["root"] == "/r/p"
+    assert input["machine"] == ".config/atlas-runtime/machine.json"
   end
 
   defp folder_scope(home) do

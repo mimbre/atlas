@@ -92,11 +92,7 @@ defmodule AtlasRuntime.Sources.HttpTarget do
 
   @impl AtlasRuntime.Sources.Upload
   def report(%{revision: revision} = ref, %{state: :ended} = report) do
-    input = %{
-      lease_id: report.lease_id,
-      revision: revision,
-      report: InBeamTarget.ended_report(report.result)
-    }
+    input = InBeamTarget.report_input(report, revision)
 
     case send_report(ref, input) do
       {:recorded, missing} ->

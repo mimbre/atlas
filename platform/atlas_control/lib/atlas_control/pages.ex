@@ -106,6 +106,12 @@ defmodule AtlasControl.Pages do
       {:ok, :home, _} ->
         :home
 
+      {:ok, :block_gallery, _} ->
+        :block_gallery
+
+      {:ok, :block_gallery_sample, p} ->
+        {:block_gallery_sample, p.name, p.variant}
+
       # Who views it is the session's (`AtlasControl.Session`), as for `/`.
       {:ok, screen, _} when screen in [:open_for_you, :supervised_by_you] ->
         {screen, nil}
@@ -381,6 +387,10 @@ defmodule AtlasControl.Pages do
     do: Blocks.path(:answer, kind: kind, key: key, answer: answer)
 
   def path(:home), do: Blocks.path(:home)
+  def path(:block_gallery), do: Blocks.path(:block_gallery)
+
+  def path({:block_gallery_sample, name, variant}),
+    do: Blocks.path(:block_gallery_sample, name: name, variant: variant)
 
   def path({screen, _by}) when screen in [:open_for_you, :supervised_by_you],
     do: Blocks.path(screen)
@@ -487,6 +497,8 @@ defmodule AtlasControl.Pages do
   defp list_id(relation, _from, _r), do: "list:" <> relation
 
   @doc "The reads a route needs: `[{kind, content}]`."
+  def reads(:block_gallery, _m), do: []
+  def reads({:block_gallery_sample, _, _}, _m), do: []
   def reads({:worker_page, _, _}, _m), do: []
   def reads({:machine_page, _, _}, _m), do: []
 
@@ -2487,34 +2499,20 @@ defmodule AtlasControl.Pages do
             choice = Map.get(todo, :choice)
 
             {head, judged, item} =
-              case panel do
-                %{"choose" => true} = spec ->
-                  related = Enum.zip(relations, child_answers)
-
-                  {stuck_blocks(m, kind, key, fact, todo, spec, related, next), judged,
-                   put_in(item, ["props", "actions"], [])}
-
-                %{} = spec ->
-                  related = Enum.zip(relations, child_answers)
-                  {block, listed} = panel_block(m, kind, key, fact, todo, spec, related)
-                  keys = for link <- block["props"]["links"] || [], do: link["key"]
-
-                  {[{"panel", block}], Enum.reject(judged, &(elem(&1, 0) in listed)),
-                   update_in(item, ["props", "links"], fn links ->
-                     links && Enum.reject(links, &(&1["key"] in keys))
-                   end)}
-
-                nil when is_map(choice) ->
-                  {choice_blocks(todo, choice, key, next), judged,
-                   put_in(item, ["props", "actions"], [])}
-
-                nil ->
-                  {fallback_decide_blocks(k, fact, key, todo, next), judged,
-                   put_in(item, ["props", "actions"], [])}
-              end
+              deciding_head(
+                {m, kind, key, fact, todo, k},
+                {panel, choice},
+                relations,
+                child_answers,
+                next,
+                judged,
+                item
+              )
 
             detail_item = details.(item, head)
-            {detail_item, detail_blocks, technical} = decision_details(m, k, fact, detail_item)
+
+            {detail_item, detail_blocks, technical} =
+              decision_details(m, k, fact, detail_item, panel == nil and is_map(choice))
 
             groups = panel && panel["detail_groups"]
 
@@ -2867,11 +2865,13 @@ defmodule AtlasControl.Pages do
         form_block =
           Blocks.form(
             title: "#{verb(:update)} #{key}",
-            # The id is shown, never changed; nor is the field it was made from.
+            # The id is shown, never changed; nor is the field it was made from, nor a
+            # guard someone else sets, which the change is made over.
             inputs:
               [Blocks.input(name: "_key", label: "Id", kind: "readonly", value: key)] ++
                 from_input(k, values) ++
                 inputs(k, values, only: edit.ask) ++
+                guard_inputs(k, values) ++
                 parent_inputs(m, kind, values, parent_answers),
             submit_label: verb(:update),
             submit_to: call_to({:edit, kind, key}),
@@ -3750,6 +3750,41 @@ defmodule AtlasControl.Pages do
     end
   end
 
+  defp deciding_head(
+         {m, kind, key, fact, todo, k},
+         {panel, choice},
+         relations,
+         answers,
+         next,
+         judged,
+         item
+       ) do
+    case panel do
+      %{"choose" => true} = spec ->
+        related = Enum.zip(relations, answers)
+
+        {stuck_blocks(m, kind, key, fact, todo, spec, related, next), judged,
+         put_in(item, ["props", "actions"], [])}
+
+      %{} = spec ->
+        related = Enum.zip(relations, answers)
+        {block, listed} = panel_block(m, kind, key, fact, todo, spec, related)
+        keys = for link <- block["props"]["links"] || [], do: link["key"]
+
+        {[{"panel", block}], Enum.reject(judged, &(elem(&1, 0) in listed)),
+         update_in(item, ["props", "links"], fn links ->
+           links && Enum.reject(links, &(&1["key"] in keys))
+         end)}
+
+      nil when is_map(choice) ->
+        {choice_blocks(todo, choice, key, next), judged, put_in(item, ["props", "actions"], [])}
+
+      nil ->
+        {fallback_decide_blocks(k, fact, key, todo, next), judged,
+         put_in(item, ["props", "actions"], [])}
+    end
+  end
+
   defp read_item_page(m, %{decision_options: %{}} = k, fact, item, head, others, lists, sections),
     do: decision_read_page(m, k, fact, item, head, others, lists, sections)
 
@@ -3770,7 +3805,7 @@ defmodule AtlasControl.Pages do
           [main, Blocks.part(first, last, title: "References", role: "related")] ++ sections
       end
 
-    {item, detail_blocks, technical} = decision_details(m, k, fact, item)
+    {item, detail_blocks, technical} = decision_details(m, k, fact, item, false)
 
     {head ++ [{"item", item} | others] ++ lists ++ detail_blocks ++ technical,
      markup ++ details_part(detail_blocks ++ technical)}
@@ -3790,7 +3825,8 @@ defmodule AtlasControl.Pages do
         end)
       end)
 
-    {item, groups, technical} = decision_details(m, k, fact, item)
+    choice_shown = Enum.any?(head, fn {id, _block} -> String.starts_with?(id, "option-") end)
+    {item, groups, technical} = decision_details(m, k, fact, item, choice_shown)
     props = item["props"]
 
     other =
@@ -3802,8 +3838,8 @@ defmodule AtlasControl.Pages do
     {head ++ others ++ details, details_part(details) ++ sections}
   end
 
-  # The model names the groups and the exact offer records.
-  defp decision_details(m, k, fact, item) do
+  # The model names the groups; full stored records remain available through Facts.
+  defp decision_details(m, k, fact, item, choice_shown) do
     case Map.get(k, :decision_options) do
       %{"details" => groups} = rule when is_list(groups) ->
         raw_names = Enum.map(~w(definition snapshot revision history), &rule[&1])
@@ -3842,9 +3878,10 @@ defmodule AtlasControl.Pages do
         blocks = Enum.reject(grouped, &(elem(&1, 0) == "item"))
 
         history_blocks = decision_history(k, rule, fact)
+        offer_blocks = decision_offer_blocks(k, rule, fact, choice_shown)
 
         technical =
-          for name <- raw_names,
+          for name <- [rule["revision"]],
               value = get_in(fact, ["values", name]),
               value not in [nil, ""],
               field = Enum.find(k.fields, &(&1.name == name)),
@@ -3856,11 +3893,43 @@ defmodule AtlasControl.Pages do
              )}
           end
 
-        {put_in(item, ["props", "fields"], remaining), blocks ++ history_blocks, technical}
+        {put_in(item, ["props", "fields"], remaining), blocks ++ offer_blocks ++ history_blocks,
+         technical}
 
       _ ->
         {item, [], []}
     end
+  end
+
+  defp decision_offer_blocks(k, rule, fact, choice_shown) do
+    definition = get_in(fact, ["values", rule["definition"]])
+    snapshot = get_in(fact, ["values", rule["snapshot"]])
+
+    if(choice_shown,
+      do: [],
+      else: offer_summary(k, definition, "decision-offer", "Options")
+    ) ++
+      if(snapshot == definition,
+        do: [],
+        else: offer_summary(k, snapshot, "decision-selected-offer", "Selected offer")
+      )
+  end
+
+  defp offer_summary(_k, definition, _id, _title) when definition in [nil, ""], do: []
+
+  defp offer_summary(k, definition, id, title) do
+    fields = history_fields(k, %{"definition" => definition})
+    fields = if fields == [], do: unavailable_offer(), else: fields
+    [{id, Blocks.item(title: title, fields: fields)}]
+  end
+
+  defp unavailable_offer do
+    [
+      Blocks.pair(
+        label: "Unavailable",
+        value: "This stored record cannot be displayed here; read it through Facts."
+      )
+    ]
   end
 
   defp decision_history(k, rule, fact) do
@@ -3890,20 +3959,29 @@ defmodule AtlasControl.Pages do
               do: entry["revision"] == selected_revision,
               else: Map.take(entry, ~w(definition values links)) == current
 
-          fields = if same, do: [], else: history_fields(k, entry)
+          if same do
+            []
+          else
+            fields = history_fields(k, entry)
+            fields = if fields == [], do: unavailable_offer(), else: fields
 
-          if fields == [],
-            do: [],
-            else: [
+            [
               {"decision-history-#{index}",
                Blocks.item(title: "Earlier offer #{index}", fields: fields)}
             ]
+          end
 
-        _ ->
-          []
+        {_entry, index} ->
+          [
+            {"decision-history-#{index}",
+             Blocks.item(title: "Earlier offer #{index}", fields: unavailable_offer())}
+          ]
       end)
     else
-      _ -> []
+      _ ->
+        if text in [nil, ""],
+          do: [],
+          else: [{"decision-history", Blocks.item(title: "History", fields: unavailable_offer())}]
     end
   end
 
@@ -5257,6 +5335,19 @@ defmodule AtlasControl.Pages do
     end
   end
 
+  defp guard_inputs(k, values) do
+    for f <- k.fields,
+        f.guard and not f.settable,
+        do: Blocks.input(name: f.name, label: f.label, kind: "readonly", value: values[f.name])
+  end
+
+  @doc """
+  The fields a change from the form of the kind `k` is made over (the model's `guard`):
+  Facts stores it only while they still have the values the form was read with.
+  """
+  def guards(nil), do: []
+  def guards(k), do: for(f <- k.fields, f.guard, do: f.name)
+
   @doc "The parent a fact points at through each of its parent relations: `%{relation => key}`."
   def parent_values(m, kind, fact) do
     for relation <- parent_relations(m, kind),
@@ -5430,25 +5521,27 @@ defmodule AtlasControl.Pages do
   end
 
   defp field_text(f, asked?) do
-    what =
-      cond do
-        is_list(f.values) -> "one of " <> Enum.join(f.values, ", ")
-        f.type == "boolean" -> "true or false"
-        f.type == "integer" -> "a whole number"
-        f.type == "datetime" -> "a date and time in UTC, e.g. 2026-11-04 17:00"
-        f.multiline -> "text of several lines"
-        true -> "text"
-      end
-
     notes =
       [
         f.required && "required",
         asked? && "asked on create",
-        not f.settable && "set by a #{f.set_by}, never in a form"
+        not f.settable && "set by a #{f.set_by}, never in a form",
+        f.guard && "a change is stored only while it is as the form showed it"
       ]
       |> Enum.filter(& &1)
 
-    Enum.join([what | notes], "; ")
+    Enum.join([field_kind(f) | notes], "; ")
+  end
+
+  defp field_kind(f) do
+    cond do
+      is_list(f.values) -> "one of " <> Enum.join(f.values, ", ")
+      f.type == "boolean" -> "true or false"
+      f.type == "integer" -> "a whole number"
+      f.type == "datetime" -> "a date and time in UTC, e.g. 2026-11-04 17:00"
+      f.multiline -> "text of several lines"
+      true -> "text"
+    end
   end
 
   @doc """

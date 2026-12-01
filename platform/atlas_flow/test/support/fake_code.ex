@@ -51,6 +51,33 @@ defmodule AtlasFlow.FakeCode do
     end)
   end
 
+  @doc """
+  Code's settlement (`AtlasFlow.Delivery`'s `settle`) on this fake: `settled` set, once, to
+  what `ref` holds now in every repository that has it (`commit`, when given, only when it
+  is that revision). `{:ok, revision}`, `:none` when no repository has `ref`, `:mismatch`.
+  """
+  def settler(fake) do
+    fn _base_id, ref, settled, commit ->
+      Agent.get_and_update(fake, fn s ->
+        held = for {name, %{refs: %{^ref => rev}}} <- s.repositories, do: {name, rev}
+        settle(s, held, settled, commit)
+      end)
+    end
+  end
+
+  defp settle(s, [], _settled, _commit), do: {:none, s}
+
+  defp settle(s, [{_, rev} | _] = held, settled, commit) when commit in [nil, rev] do
+    repositories =
+      Enum.reduce(held, s.repositories, fn {name, rev}, repositories ->
+        update_in(repositories[name].refs, &Map.put_new(&1, settled, rev))
+      end)
+
+    {{:ok, rev}, %{s | repositories: repositories}}
+  end
+
+  defp settle(s, _held, _settled, _commit), do: {:mismatch, s}
+
   def mode(fake, mode) when mode in [:ok, :failing, :blocked],
     do: Agent.update(fake, &%{&1 | mode: mode})
 

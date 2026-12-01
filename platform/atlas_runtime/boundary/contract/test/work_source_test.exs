@@ -49,13 +49,14 @@ defmodule AtlasRuntimeBoundary.WorkSourceTest do
                :offer,
                :holdings,
                :configuration_refused,
-               :upgrade
+               :upgrade,
+               :capabilities
              ]
 
     assert field(:poll_input, :offer).type == {:map, :integer}
-    assert fields(:holding) == [:lease_id, :state, :last_progress_at]
+    assert fields(:holding) == [:lease_id, :state, :last_progress_at, :capability]
     assert fields(:polled) == [:leases, :cancel, :lease_lost, :timing, :configuration, :upgrade]
-    assert fields(:lease) == [:lease_id, :expires_at, :work]
+    assert fields(:lease) == [:lease_id, :expires_at, :work, :capability]
     assert field(:timing, :poll_max).range == {1, 25}
   end
 
@@ -101,7 +102,7 @@ defmodule AtlasRuntimeBoundary.WorkSourceTest do
              {:one_of, [:accepted, :refused, :started, :ended], tag: :state}
 
     assert field(:report_input, :revision).range == {1, 2_147_483_647}
-    assert fields(:ended) == [:result, :provenance, :change_set]
+    assert fields(:ended) == [:result, :provenance, :change_set, :result_commit]
     assert fields(:recorded) == [:missing]
   end
 

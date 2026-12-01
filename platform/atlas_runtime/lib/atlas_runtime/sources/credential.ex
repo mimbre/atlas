@@ -5,8 +5,26 @@ defmodule AtlasRuntime.Sources.Credential do
   the Runtime by this per-Runtime bearer token; the Runtime authenticates the source by TLS
   (`AtlasRuntime.Sources.Transport`).
 
-  It lives in the Runtime home at `sources/<name>/token`, which I8 denies to every agent
-  profile (F4). The operator puts it there (M2 plan §7 step 4):
+  Where it is read (IS-Atlas-116, `place/1`), as the credential root's `machine.json` says
+  (`~/.config/atlas-runtime`, `root/0`, which every worker profile of every Runtime home
+  denies by path, also before it exists):
+  - With `"credentials": "root"` (every install from Control): only the Runtime whose home
+    is `runtime_home` there reads one, and only `sources/<name>/token` in the credential
+    root, where the installer writes it; never one in a Runtime home. Any other Runtime
+    reads none (`:unprotected`).
+  - Without it (a Mac installed before, or by hand): as before, `sources/<name>/token` in
+    the Runtime home, for the default home (`~/.local/state/atlas-runtime`) or the
+    registered one only, so that a deployed Runtime keeps working when it updates to this
+    build. That layout is not protected: workers of another Runtime home started before
+    that home was registered (or by an older build) do not deny it. The migration
+    (`atlas-runtime credentials migrate`, which the install command runs on such a Mac)
+    refuses while any Runtime process runs, takes a new credential for each one in the
+    home, writes the new ones into the root, removes the home's and marks `machine.json`;
+    the replaced ones must then be revoked where they are admitted. A Runtime in any
+    other home reads none (`:unprotected`).
+
+  The operator of a Mac without the mark puts a home's own one there (M2 plan §7 step 4),
+  until it migrates:
 
       install -d -m 0700 "$HOME_RT/sources/<name>"
       install -m 0600 /dev/stdin "$HOME_RT/sources/<name>/token"
@@ -48,6 +66,7 @@ defmodule AtlasRuntime.Sources.Credential do
           | :unreadable
           | :empty
           | :malformed
+          | :unprotected
 
   @typedoc "Answers the `Authorization` header's value."
   @type secret :: (-> String.t())
@@ -70,6 +89,7 @@ defmodule AtlasRuntime.Sources.Credential do
           {:ok, secret()} | {:error, {:credential, reason()}}
   def load(home, name, opts \\ []) do
     with :ok <- name(name),
+         {:ok, home} <- base(home),
          :ok <- directory(Path.join(home, "sources")),
          :ok <- directory(Path.join([home, "sources", name])),
          {:ok, stat} <- file(path(home, name)),
@@ -81,6 +101,70 @@ defmodule AtlasRuntime.Sources.Credential do
       {:ok, fn -> header end}
     else
       {:error, reason} -> {:error, {:credential, reason}}
+    end
+  end
+
+  @doc "The Runtime's credential root, which every worker profile denies (`~/.config/atlas-runtime`)."
+  def root do
+    Application.get_env(:atlas_runtime, :credential_root) ||
+      Path.join(System.user_home!(), ".config/atlas-runtime")
+  end
+
+  @doc "The default Runtime home (`~/.local/state/atlas-runtime`), which every worker profile denies."
+  def default_home do
+    Application.get_env(:atlas_runtime, :default_home) ||
+      Path.join(System.user_home!(), ".local/state/atlas-runtime")
+  end
+
+  @doc """
+  Where the Runtime in `home` keeps its credentials (see the moduledoc): `:root` (the
+  credential root, `root/0`), `:home` (its own home, a Mac without the mark), or
+  `{:error, :unprotected}`. The test suite's own homes are temporary folders: it sets
+  `:unprotected_homes` (test_helper.exs only), which counts for a Mac without the mark.
+  """
+  @spec place(Path.t()) :: :root | :home | {:error, :unprotected}
+  def place(home) do
+    machine = machine()
+    registered? = Path.expand(home) == Path.expand(machine["runtime_home"] || "/nonexistent/")
+
+    cond do
+      machine["credentials"] == "root" -> if registered?, do: :root, else: {:error, :unprotected}
+      registered? or Path.expand(home) == Path.expand(default_home()) -> :home
+      Application.get_env(:atlas_runtime, :unprotected_homes) == true -> :home
+      true -> {:error, :unprotected}
+    end
+  end
+
+  defp base(home) do
+    case place(home) do
+      :root -> {:ok, root()}
+      :home -> {:ok, home}
+      error -> error
+    end
+  end
+
+  @doc """
+  Whether the credential root's `machine.json` says the credentials are registered through
+  Control (`"bus": {"registered": true}`, which bootstrap writes for an install given a
+  registered Bus token). Only then does a puller poll as the machine name (`service.exs`).
+  """
+  @spec registered?() :: boolean()
+  def registered? do
+    match?({:ok, %{"bus" => %{"registered" => true}}}, read_machine())
+  end
+
+  # The credential root's machine.json; none, or one that does not parse, says nothing.
+  defp machine do
+    case read_machine() do
+      {:ok, machine} -> Map.filter(machine, fn {_key, value} -> is_binary(value) end)
+      _ -> %{}
+    end
+  end
+
+  defp read_machine do
+    with {:ok, bytes} <- File.read(Path.join(root(), "machine.json")),
+         {:ok, %{} = machine} <- JSON.decode(bytes) do
+      {:ok, machine}
     end
   end
 
@@ -197,19 +281,9 @@ defmodule AtlasRuntime.Sources.Credential do
   end
 
   defp scrub(list, token) when is_list(list) do
-    if chars?(list) do
-      case :unicode.characters_to_binary(list) do
-        bin when is_binary(bin) ->
-          if :binary.match(bin, token) == :nomatch,
-            do: list,
-            else: String.to_charlist(:binary.replace(bin, token, @redacted, [:global]))
-
-        _not_unicode ->
-          list
-      end
-    else
-      scrub_items(list, token)
-    end
+    if chars?(list),
+      do: scrub_chars(list, :unicode.characters_to_binary(list), token),
+      else: scrub_items(list, token)
   end
 
   defp scrub(tuple, token) when is_tuple(tuple),
@@ -219,6 +293,15 @@ defmodule AtlasRuntime.Sources.Credential do
     do: :maps.fold(fn k, v, acc -> Map.put(acc, scrub(k, token), scrub(v, token)) end, %{}, map)
 
   defp scrub(other, _token), do: other
+
+  # A charlist as its text: unchanged unless the token is in it.
+  defp scrub_chars(list, bin, token) when is_binary(bin) do
+    if :binary.match(bin, token) == :nomatch,
+      do: list,
+      else: String.to_charlist(:binary.replace(bin, token, @redacted, [:global]))
+  end
+
+  defp scrub_chars(list, _not_unicode, _token), do: list
 
   defp chars?([c | rest]) when is_integer(c) and c in 0..0x10FFFF, do: chars?(rest)
   defp chars?([]), do: true

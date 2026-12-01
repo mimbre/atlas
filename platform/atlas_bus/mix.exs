@@ -17,6 +17,6 @@ defmodule AtlasBus.MixProject do
   end
 
   def application do
-    [extra_applications: [:logger, :crypto], mod: {AtlasBus.Application, []}]
+    [extra_applications: [:logger, :crypto, :public_key, :ssl], mod: {AtlasBus.Application, []}]
   end
 end
