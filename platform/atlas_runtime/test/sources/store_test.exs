@@ -94,6 +94,22 @@ defmodule AtlasRuntime.Sources.StoreTest do
     assert files(home, "flow-prod") == [path]
   end
 
+  test "streamed iodata chunks are stored and hashed as bytes", %{home: home} do
+    bytes = "hello, base"
+    content = [["hel", [?l, ?o]], [", ", ["ba", ?s, ?e]]]
+
+    assert {:ok, path} =
+             Store.put(
+               home,
+               "flow-prod",
+               sha256(bytes),
+               %{size: byte_size(bytes), content: content},
+               @quota
+             )
+
+    assert File.read!(path) == bytes
+  end
+
   test "a sha256 mismatch stores nothing", %{home: home} do
     sha = sha256("the bytes the entry names")
     # The same size, other content.

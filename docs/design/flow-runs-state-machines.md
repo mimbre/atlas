@@ -80,6 +80,9 @@ An activity has identity `(run, entry, activity name)` and a frozen fingerprint.
 
 A run continues by name (D-0102). Flow matches a run to its subflow by `flow` and continues it in `state` while that state is a state of the subflow, whatever else about the subflow changed; nothing pins or migrates a definition. A run in a state its subflow does not have is blocked with `blocked_reason` `state_removed: <state>`, its status kept in `pending.definition_block`, once; it is not rewritten on later rounds. A run with `pending.definition_block` whose state is a state of its subflow gets that status back, an empty `blocked_reason`, and continues; so do runs an earlier build blocked with `definition_changed`. Removing or renaming a flow or a state goes through only once no run is in it: a check before the update enforces that.
 
+An `identity_unproven` refusal on a legacy proposal create stays pending for operator
+review: matching content cannot prove the proposal owns the existing fact.
+
 ### One-time retirement of a terminal-refused tally
 
 Fixing admission does not change an immutable Facts answer. A pending write with a

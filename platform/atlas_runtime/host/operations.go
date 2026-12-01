@@ -27,6 +27,24 @@ var stopWait = 60 * time.Second
 // startWait bounds how long service start waits for backend.sock to answer.
 var startWait = 15 * time.Second
 
+// serviceOpenFiles is the open-file limit (RLIMIT_NOFILE) the Runtime starts with, at most the
+// hard limit. A launchd job and a macOS shell start with 256, and the VM keeps the limit it is
+// given (its max_fds): a restart that reported every lease the records named at once ran out.
+const serviceOpenFiles = 8192
+
+// raiseOpenFiles sets this process's soft open-file limit to serviceOpenFiles (at most the hard
+// limit), so the Runtime started next inherits it, however this CLI was started (launchd, a
+// shell, an update). It is set even when Go raised it already: Go hands a child the limit the
+// process started with unless the program set one itself.
+func raiseOpenFiles() error {
+	var limit syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &limit); err != nil {
+		return err
+	}
+	limit.Cur = min(serviceOpenFiles, limit.Max)
+	return syscall.Setrlimit(syscall.RLIMIT_NOFILE, &limit)
+}
+
 const serviceUsage = "use service start|status|stop [--force]|pause|resume|drain|update --build BUILD"
 
 // runtimeInfo is GET /v1/runtime: mode, incarnation, runtime_build, policy_version, slots.
@@ -146,10 +164,12 @@ func serviceStart(dir string) (map[string]any, error) {
 		return nil, err
 	}
 	build, cmd := serviceCommands(dir, executable)
-	build.Stdout = os.Stderr
-	build.Stderr = os.Stderr
-	if err = build.Run(); err != nil {
-		return nil, fmt.Errorf("Runtime build: %w", err)
+	if build != nil {
+		build.Stdout = os.Stderr
+		build.Stderr = os.Stderr
+		if err = build.Run(); err != nil {
+			return nil, fmt.Errorf("Runtime build: %w", err)
+		}
 	}
 	log, err := os.OpenFile(filepath.Join(dir, "service.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	if err != nil {
@@ -159,6 +179,9 @@ func serviceStart(dir string) (map[string]any, error) {
 	cmd.Stdout = log
 	cmd.Stderr = log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err = raiseOpenFiles(); err != nil {
+		fmt.Fprintf(os.Stderr, "service start: open-file limit not raised: %v\n", err)
+	}
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}

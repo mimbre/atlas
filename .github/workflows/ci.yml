@@ -38,6 +38,8 @@ jobs:
       apple: ${{ steps.apple.outputs.apple }}
       # The production Fly deploy runs only when something that ends up on Fly changed.
       deploy: ${{ steps.apple.outputs.deploy }}
+      # The Runtime release build (job runtime-release, macOS) runs only when what it packs changed.
+      runtime_release: ${{ steps.apple.outputs.runtime_release }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,6 +83,15 @@ jobs:
             echo "deploy=true" >> "$GITHUB_OUTPUT"
           else
             echo "deploy=false" >> "$GITHUB_OUTPUT"
+          fi
+          # The Runtime release: its packing, its CLI and launch scripts, the umbrella's releases.
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ] \
+            || ! git cat-file -e "$BASE^{commit}" 2>/dev/null \
+            || git diff --name-only "$BASE" HEAD \
+              | grep -qE '^(platform/atlas_runtime/host/|products/software_factory/mix\.(exs|lock)$|\.github/workflows/ci\.yml$)'; then
+            echo "runtime_release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "runtime_release=false" >> "$GITHUB_OUTPUT"
           fi
 
   generator:
@@ -612,6 +623,44 @@ jobs:
       - run: xcodebuild -scheme ControlSession -destination 'generic/platform=iOS Simulator' build
       - run: xcodebuild -scheme BlockViews -destination 'generic/platform=iOS Simulator' build
 
+  # The Runtime release (#837), built and started as a Mac runs it: host/release.sh on the macOS
+  # arm64 runner packs the CLI and the compiled Runtime service with its ERTS; the unpacked
+  # release starts with no Erlang or Elixir on its PATH, answers, and stops. Publishing it is
+  # deploy-runtime-release's, on develop and master.
+  runtime-release:
+    name: Runtime release builds and starts (macOS arm64)
+    needs: tested-tree
+    if: ${{ !cancelled() && needs.tested-tree.outputs.tested != 'true' && needs.tested-tree.outputs.runtime_release != 'false' }}
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          version-file: .tool-versions
+          version-type: strict
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: platform/atlas_runtime/host/go.mod
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/atlas
+          key: rela-26.11.9-darwin_arm64
+      - run: bin/generate
+      - run: mix deps.get
+        working-directory: products/software_factory
+      - name: Pack the release
+        run: platform/atlas_runtime/host/release.sh "ci-${GITHUB_SHA:0:12}" "$RUNNER_TEMP/runtime-release" darwin arm64
+      - name: Start the unpacked release with no Erlang or Elixir on PATH, then stop it
+        run: |
+          release="$RUNNER_TEMP/release" home="$RUNNER_TEMP/runtime-home"
+          mkdir -p "$release" && mkdir -m 700 "$home"
+          tar -xzf "$RUNNER_TEMP"/runtime-release/atlas-runtime-*.tar.gz -C "$release"
+          cli() { env -i HOME="$HOME" TMPDIR="$RUNNER_TEMP" PATH=/usr/bin:/bin ATLAS_RUNTIME_HOME="$home" "$release/bin/atlas-runtime" "$@"; }
+          cli version
+          time cli service start
+          cli service stop
+          du -sh "$RUNNER_TEMP"/runtime-release/atlas-runtime-*.tar.gz
+
   frameworks-changeset:
     name: Shared change-set library (platform/frameworks/changeset)
     needs: tested-tree
@@ -707,7 +756,7 @@ jobs:
   # run tested it itself, and never from a fork.
   record-tested-tree:
     name: Record the tested tree
-    needs: [tested-tree, generator, runtime-boundary-generator, runtime-boundary-contract, code-boundary-generator, code-boundary-contract, contract, runtime-model, model-dsl, model-contract, beam, tui, agent, swift, apple, runtime-backend-generator, runtime-backend-contract, frameworks-changeset, frameworks-body-limit, frameworks-test-await]
+    needs: [tested-tree, generator, runtime-boundary-generator, runtime-boundary-contract, code-boundary-generator, code-boundary-contract, contract, runtime-model, model-dsl, model-contract, beam, tui, agent, swift, apple, runtime-release, runtime-backend-generator, runtime-backend-contract, frameworks-changeset, frameworks-body-limit, frameworks-test-await]
     if: >-
       needs.tested-tree.outputs.tested != 'true' && needs.tested-tree.outputs.tree != ''
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
@@ -826,12 +875,12 @@ jobs:
 
   # Each push to develop (test) and master (prod) publishes the Runtime at its revision
   # (IS-Atlas-26): platform/atlas_runtime/host/release.sh packs the tree with its generated
-  # targets and Hex dependencies, BUILD and the CLI for an Apple silicon Mac, as the GitHub
-  # release atlas-runtime-<branch>-<commit12>. A supervisor upgrades a Runtime to it from
-  # Control (a runtime_upgrade under its machinery, naming the build); the Runtime's
-  # `atlas-runtime service update --build BUILD` downloads it and checks its SHA-256.
-  # The release holds the atlas_code OTP release too (code/, without ERTS: it boots on the
-  # Mac's Erlang, so it is built with exactly the Erlang/Elixir of .tool-versions), and
+  # targets and Hex dependencies, BUILD, the CLI and the Runtime service as a compiled OTP
+  # release with its ERTS (service/, #837), for an Apple silicon Mac, so it is built on the
+  # macOS arm64 runner, as the GitHub release atlas-runtime-<branch>-<commit12>. A supervisor
+  # upgrades a Runtime to it from Control (a runtime_upgrade under its machinery, naming the
+  # build); the Runtime's `atlas-runtime service update --build BUILD` downloads it and checks
+  # its SHA-256. The release holds the atlas_code OTP release too (code/, with its ERTS), and
   # install-macos.sh, the command that installs a Runtime on a Mac from it (IS-Atlas-116).
   deploy-runtime-release:
     name: Publish the Runtime release of this revision
@@ -841,7 +890,7 @@ jobs:
       && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/master')
       && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
       && (needs.tested-tree.outputs.tested == 'true' || !contains(needs.*.result, 'skipped')) }}
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     permissions:
       contents: write
     concurrency:
@@ -859,7 +908,7 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/atlas
-          key: rela-26.11.9-linux_amd64
+          key: rela-26.11.9-darwin_arm64
       - run: bin/generate
       - run: mix deps.get
         working-directory: products/software_factory
@@ -928,8 +977,11 @@ jobs:
   deploy-mac-app:
     name: Publish the Mac app of this release
     needs: [tested-tree, deploy-prod, deploy-swift-package]
+    # Off until the Developer ID signing secrets exist (issue #831): set the repository
+    # variable MAC_APP_PUBLISH to `true` to turn it back on.
     if: >-
       ${{ !cancelled()
+      && vars.MAC_APP_PUBLISH == 'true'
       && github.event_name == 'push' && github.ref == 'refs/heads/master'
       && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
       && (needs.tested-tree.outputs.tested == 'true' || !contains(needs.*.result, 'skipped')) }}

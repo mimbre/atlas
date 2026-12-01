@@ -90,6 +90,7 @@ var censusNotHome = map[string]string{
 	"com.mimbre.atlas-runtime": "the Runtime's launch agent label, as its file name in ~/Library/LaunchAgents",
 	"com.mimbre.atlas-code":    "the Code service's launch agent label, as its file name in ~/Library/LaunchAgents",
 	"BUILD":                    "a Runtime release folder (~/.local/share/atlas-runtime/releases/<build>): the build's name",
+	"service":                  "a Runtime release folder (service/bin/atlas_runtime_service): the Runtime service's compiled OTP release (#837)",
 	".local":                   "user home (~/.local/state/atlas-runtime, the default Runtime home)",
 	"state":                    "user home (~/.local/state/atlas-runtime, the default Runtime home)",
 	"atlas-runtime":            "user home (~/.local/state/atlas-runtime, the default Runtime home)",
@@ -185,10 +186,11 @@ var censusNotHome = map[string]string{
 	"stdin":  "the facts helper's private temp directory",
 	"stderr": "the facts helper's private temp directory",
 	// Below sources (<home>/sources/<name>, work acquisition M2 W3: sources/credential.ex).
-	"token":  "source directory (<home>/sources/<name>/token, sources/credential.ex)",
-	"leases": "source directory (<home>/sources/<name>/leases, a puller's per-lease capabilities on a Mac not migrated, which the credential migration moves into the credential root)",
-	"git":    "source directory (<home>/sources/<name>/git, the source's Git cache of bases, sources/import.ex)",
-	"index-": "prefix of a Git index file in the source's Git cache, removed after a result push (sources/upload.ex)",
+	"token":    "source directory (<home>/sources/<name>/token, sources/credential.ex)",
+	"leases":   "source directory (<home>/sources/<name>/leases, a puller's per-lease capabilities on a Mac not migrated, which the credential migration moves into the credential root)",
+	"finished": "source directory (<home>/sources/<name>/finished, a puller's marks of the leases it is done with, sources/finished.ex)",
+	"git":      "source directory (<home>/sources/<name>/git, the source's Git cache of bases, sources/import.ex)",
+	"index-":   "prefix of a Git index file in the source's Git cache, removed after a result push (sources/upload.ex)",
 }
 
 type censusSite struct {

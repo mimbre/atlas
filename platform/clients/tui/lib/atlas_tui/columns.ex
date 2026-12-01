@@ -168,6 +168,7 @@ defmodule AtlasTui.Columns do
   end
 
   @doc "The ids of the blocks in the page's details (parts of role details or related)."
+  @spec details_ids(map()) :: MapSet.t()
   def details_ids(%{markup: []}), do: MapSet.new()
 
   def details_ids(model) do

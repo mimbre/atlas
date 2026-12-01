@@ -61,6 +61,8 @@ defmodule AtlasE2E.Pull.Run do
   @doc "The watchdog's exit status: 5 when its reap found something left, else 3."
   def watchdog_status({:ok, _}), do: 3
   def watchdog_status({:error, _}), do: 5
+  # The watchdog must halt the VM after reaping.
+  @dialyzer {:nowarn_function, main: 3}
 
   def main(run, filters, opts \\ []) do
     started = Bench.now()

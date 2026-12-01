@@ -67,6 +67,12 @@ defmodule Model.UseCase do
       set_by: :connector
     )
 
+    field(:proposal_id, :string,
+      unique: true,
+      set_by: [:flow],
+      description: "Flow: the task and proposal entry that created this use case"
+    )
+
     field(:status, :plan_status, description: "Flux group; empty = no group", label: "Flux group")
 
     field(:design, :string,
@@ -139,7 +145,8 @@ defmodule Model.UseCase do
     create(
       ask: [:title, :description],
       defaults: [status: :refine, phase: :break_down],
-      producer: :produced_by
+      producer: :produced_by,
+      replay_identity: :proposal_id
     )
 
     progress(over: :in_use_case, field: :stage, own: :status)
@@ -334,6 +341,7 @@ defmodule Model.UseCase do
             key: "n",
             label: "Not accepted",
             help: "Say why not: its agent's issues are removed and it proposes again",
+            prompt: "What should Plan propose instead?",
             note: true,
             change: %{values: %{verdict: :reject, supervisor_note: "$note"}}
           ]

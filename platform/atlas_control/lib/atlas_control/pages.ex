@@ -2197,6 +2197,10 @@ defmodule AtlasControl.Pages do
         work = work_presentation(m, kind, fact, parts)
         todo = m.module.todo(kind, fact, parts_by_kind(parts), viewer(form))
         {next, more} = offered(m, kind, k, fact, child_answers, form)
+
+        next =
+          readable_item_actions(m, kind, fact, parts, form, todo, [answer | child_answers], next)
+
         {child_answers, rest} = Enum.split(child_answers, length(relations))
         {cause_answers, _part_answers} = Enum.split(rest, length(cause_fields(m)))
 
@@ -2396,16 +2400,27 @@ defmodule AtlasControl.Pages do
                 since: since
               )
 
-            # Keep the existing proposal panel and its navigation, including its answer actions.
             {panel_blocks, remaining_next} =
-              page_panel_blocks(m, kind, key, fact, todo, panel, related, next)
+              readable_panel_blocks(
+                {items_problem(m, kind, [answer | child_answers]), m},
+                kind,
+                key,
+                fact,
+                todo,
+                panel,
+                related,
+                next
+              )
 
             todo_blocks = if todo && !panel, do: [{"todo", todo_item(todo)}], else: []
 
             answer_blocks =
-              if remaining_next == [],
-                do: [],
-                else: [{"answers", answers_block(remaining_next, (todo && todo.answers) || [])}]
+              page_answer_blocks(
+                remaining_next,
+                todo,
+                offers(m, kind, fact, parts, form),
+                panel_blocks
+              )
 
             item =
               item
@@ -2660,8 +2675,10 @@ defmodule AtlasControl.Pages do
 
   defp page({:answer, kind, key, name} = route, kind, _k, m, answers, form) do
     back = path({:item, kind, key})
+    errors = items_read_errors(m, kind, answers)
+    form = Map.update(form, :errors, errors, &(&1 ++ errors))
 
-    case declared_answer(m, kind, name, answers, form) do
+    case renderable_answer(m, kind, name, answers, form) do
       nil ->
         missing(key, "This answer is only available to the current owner in this state.", back)
 
@@ -3121,6 +3138,46 @@ defmodule AtlasControl.Pages do
     )
   end
 
+  @doc "Why answers cannot be given when a page's configured items could not be read."
+  def items_problem(m, kind, [_fact | answers]) do
+    with %{page: %{"items" => %{"relation" => name}}} <- kind(m, kind),
+         i when is_integer(i) <-
+           Enum.find_index(child_relations(m, kind), &(elem(&1, 0) == name)),
+         answer <- Enum.at(answers, i),
+         false <- match?(%{"facts" => facts} when is_list(facts), answer) do
+      "The items could not be read. Try again before answering."
+    else
+      _ -> nil
+    end
+  end
+
+  def items_problem(_m, _kind, _answers), do: nil
+
+  defp readable_item_actions(m, kind, fact, parts, form, todo, answers, next) do
+    if items_problem(m, kind, answers) do
+      blocked =
+        Enum.map((todo && todo.answers) || [], & &1.key) ++
+          Enum.map(offers(m, kind, fact, parts, form), & &1.key)
+
+      Enum.reject(next, &(&1["key"] in blocked))
+    else
+      next
+    end
+  end
+
+  defp items_read_errors(m, kind, [_fact | answers]) do
+    with %{page: %{"items" => %{"relation" => name}}} <- kind(m, kind),
+         i when is_integer(i) <-
+           Enum.find_index(child_relations(m, kind), &(elem(&1, 0) == name)),
+         %{"error" => error} when is_binary(error) <- Enum.at(answers, i) do
+      [error]
+    else
+      _ -> []
+    end
+  end
+
+  defp items_read_errors(_, _, _), do: []
+
   defp list_page(kind, k, m, [answer | rest], form) do
     # The only top kind's list is the start page; there is nothing to go back to.
     start? = top_kinds(m) == [kind]
@@ -3143,7 +3200,7 @@ defmodule AtlasControl.Pages do
               id: fact["key"],
               label: label(k, fact),
               detail: join_detail(detail(k, fact), counted.(fact["key"])),
-              kind: k && k.label,
+              kind: k.label,
               icon: kind_icon(m, kind),
               to: path({:item, kind, fact["key"]}),
               links: links(k, fact),
@@ -3356,10 +3413,12 @@ defmodule AtlasControl.Pages do
   # Pick up and Retry), and everything else (`others_block/1`). Nothing raw
   # where the flow covers it: no Delete where Remove ends the run instead, no change of
   # who has a supervised flow's work while nobody picked it up (D-0099), and no Create of
-  # what a flow makes under it. An action on the same key as a next step gives way to it,
+  # what a flow makes under it, nor on a page its kind declares (`page`: its list's own
+  # create is the only one). An action on the same key as a next step gives way to it,
   # and Pick up or Retry to an owner's answer of the same label: a state's own Retry
   # (back to the step that failed, IS-Atlas-134) stands for the span's. An answer that
-  # hands the work over (Delegate, D-0106) stands for the page's own hand-over.
+  # hands the work over (Delegate, D-0106) stands for the page's own hand-over. The next
+  # steps include the answers the state offers the viewer as whom the fact links (`offers/4`).
   defp offered(m, kind, k, fact, rest, form) do
     parts = item_parts(m, kind, rest)
     work = work_presentation(m, kind, fact, parts)
@@ -3379,7 +3438,12 @@ defmodule AtlasControl.Pages do
             link_actions(m, part_kind, part, form)
           end)
 
-    answers = answer_actions(kind, fact, todo, handing)
+    offered_answers = picked_up_offers(m, kind, fact, parts, form, work)
+
+    answers =
+      answer_actions(kind, fact, todo, handing) ++
+        answer_actions(kind, fact, %{answers: offered_answers}, [])
+
     answered = Enum.map(answers, & &1["label"])
 
     next =
@@ -3388,16 +3452,27 @@ defmodule AtlasControl.Pages do
         Enum.reject(picks, &(&1["label"] in answered))
 
     delegating? = todo != nil and Enum.any?(todo.answers, &Map.get(&1, :hand_over))
+    creates = if Map.get(k, :page), do: [], else: create_actions(m, kind, fact["key"])
 
     more =
       supervising ++
         fact_actions(m, k, fact, form, span? and is_binary(work["run"])) ++
         link_actions(m, kind, fact, form) ++
-        if(delegating?, do: [], else: handing) ++ create_actions(m, kind, fact["key"])
+        if(delegating?, do: [], else: handing) ++ creates
 
     keys = Enum.map(next, & &1["key"])
     {next, Enum.reject(more, &(&1["key"] in keys))}
   end
+
+  defp picked_up_offers(m, kind, fact, parts, form, work) do
+    if in_span?(m, kind, work) and supervisor(work) == [] and work["waiting_for"] == nil,
+      do: [],
+      else: offers(m, kind, fact, parts, form)
+  end
+
+  # The answers the state of the work on the fact offers the viewer as whom it links.
+  defp offers(m, kind, fact, parts, form),
+    do: m.module.offers(kind, fact, parts_by_kind(parts), answer_viewer(m, form))
 
   # Everything a fact's page offers besides the flow's next step, below its answers and
   # quieter than they are; nothing when there is nothing.
@@ -4106,6 +4181,21 @@ defmodule AtlasControl.Pages do
       [{"answers", answers_block(actions, todo.answers)}]
   end
 
+  defp page_answer_blocks([], _todo, _offers, _panel_blocks), do: []
+
+  defp page_answer_blocks(next, todo, offers, panel_blocks) do
+    owner_answers = (todo && todo.answers) || []
+
+    other_answers =
+      Enum.map(offers, fn answer ->
+        if owner_answers == [] and panel_blocks == [],
+          do: answer,
+          else: Map.put(answer, :weight, "other")
+      end)
+
+    [{"answers", answers_block(next, owner_answers ++ other_answers, panel_blocks == [])}]
+  end
+
   # The page's `actions` as what the viewer can answer, each on its key, as the to-do's
   # answer of the same key gives it (`answers`): whether it asks a note, its weight. One
   # that is no answer of the to-do (Retry, Pick up) weighs other; the first is the main
@@ -4309,6 +4399,12 @@ defmodule AtlasControl.Pages do
       todo
     )
   end
+
+  defp readable_panel_blocks({nil, m}, kind, key, fact, todo, panel, related, next),
+    do: page_panel_blocks(m, kind, key, fact, todo, panel, related, next)
+
+  defp readable_panel_blocks({_problem, _m}, _kind, _key, _fact, _todo, _panel, _related, next),
+    do: {[], next}
 
   defp page_panel_blocks(m, kind, key, fact, todo, %{"choose" => true} = panel, related, next) do
     blocks =
@@ -4884,7 +4980,10 @@ defmodule AtlasControl.Pages do
 
   defp section_pairs(_todo), do: []
 
-  @doc "The owner's answer `name` (one that writes a change), from fresh item reads; or nil."
+  @doc """
+  The owner's answer `name` (one that writes a change), or one the state offers the viewer
+  as whom the fact links (`offers/4`, its producer), from fresh item reads; or nil.
+  """
   def declared_answer(m, kind, "_restart-" <> run, answers, form) do
     case restart_offer(m, kind, answers, form) do
       %{run: ^run} = offer -> Map.put(offer, :note, false)
@@ -4892,17 +4991,33 @@ defmodule AtlasControl.Pages do
     end
   end
 
-  def declared_answer(m, kind, name, [%{"fact" => fact} | rest], form) when is_map(fact) do
-    case m.module.todo(kind, fact, parts_by_kind(item_parts(m, kind, rest)), viewer(form)) do
-      %{answers: answers} ->
-        Enum.find(answers, &((Map.get(&1, :name) || &1.key) == name and &1.change))
-
-      _ ->
-        nil
-    end
+  def declared_answer(m, kind, name, answers, form) do
+    if items_problem(m, kind, answers) == nil,
+      do: renderable_answer(m, kind, name, answers, form)
   end
 
-  def declared_answer(_, _, _, _, _), do: nil
+  defp renderable_answer(m, kind, "_restart-" <> _run = name, answers, form),
+    do: declared_answer(m, kind, name, answers, form)
+
+  defp renderable_answer(m, kind, name, [%{"fact" => fact} | rest], form) when is_map(fact) do
+    parts = parts_by_kind(item_parts(m, kind, rest))
+
+    owners =
+      case m.module.todo(kind, fact, parts, viewer(form)) do
+        %{answers: answers} -> answers
+        _ -> []
+      end
+
+    Enum.find(
+      owners ++ m.module.offers(kind, fact, parts, answer_viewer(m, form)),
+      &((Map.get(&1, :name) || &1.key) == name and &1.change)
+    )
+  end
+
+  defp renderable_answer(_, _, _, _, _), do: nil
+
+  @doc "The viewer for relation-offered answers, including the configured decider fallback."
+  def answer_viewer(m, form), do: Map.put(viewer(form), :decider, decider(m))
 
   @doc """
   A delegation (D-0106: an owner's answer that writes a change and hands the work over
