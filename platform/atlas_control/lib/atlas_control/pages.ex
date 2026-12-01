@@ -73,6 +73,7 @@ defmodule AtlasControl.Pages do
   alias AtlasControl.Pages.ItemDetails
   alias AtlasControl.Pages.Kinds
   alias AtlasControl.Pages.Links
+  alias AtlasControl.Pages.ListPage
   alias AtlasControl.Pages.Panel
   alias AtlasControl.Pages.RelatedLists
   alias AtlasControl.Pages.Supervision
@@ -342,7 +343,8 @@ defmodule AtlasControl.Pages do
   @icons %{create: "create", update: "edit", delete: "delete"}
 
   # A CRUD operation's action, with the icon of what it does and what it does in full.
-  defp action(op, k, to, key \\ nil) do
+  @doc false
+  def action(op, k, to, key \\ nil) do
     {label, default} = operation(op, k)
 
     Blocks.action(
@@ -582,7 +584,8 @@ defmodule AtlasControl.Pages do
   def page_actions(actions), do: Enum.map(actions, &Map.put(&1, "page", true))
 
   # The operations a kind offers by hand (`AtlasControl.Model` `actions/3`, no fact).
-  defp by_hand?(m, kind, op), do: op in m.module.actions(kind, nil, nil)
+  @doc false
+  def by_hand?(m, kind, op), do: op in m.module.actions(kind, nil, nil)
 
   @doc """
   The page for `route`: `%{title, back, blocks}`. `answers` are Facts' answers to
@@ -619,7 +622,7 @@ defmodule AtlasControl.Pages do
   def render(:home, m, answers, form) do
     case Kinds.top_kinds(m) do
       [kind] -> %{render({:list, kind}, m, answers, form) | back: nil}
-      kinds -> home(m, kinds)
+      kinds -> ListPage.home(m, kinds)
     end
   end
 
@@ -728,33 +731,13 @@ defmodule AtlasControl.Pages do
     end
   end
 
-  defp home(m, kinds) do
-    rows =
-      for kind <- kinds do
-        k = Kinds.kind(m, kind)
-        Blocks.row(label: k.plural, detail: Values.first_line(k.about), to: path({:list, kind}))
-      end
-
-    Frame.page("Atlas", nil, [
-      Blocks.list(
-        title: "Atlas",
-        rows: rows,
-        empty: "Nothing here yet.",
-        actions: WorkScreens.start_actions(m)
-      )
-    ])
-  end
-
   # Who views a page, as the model's callbacks take it: also whom it assists, when it is
   # an agent, so it is offered their answers on their behalf.
   @doc false
   def viewer(form), do: %{key: form[:by], kind: form[:by_kind], assists: form[:assists]}
 
-  defp page({:list, kind}, kind, k, m, answers, form) do
-    if WorkScreens.open_work?(m, kind),
-      do: WorkScreens.open_work(m, kind, answers, WorkScreens.marked(form), form[:by]),
-      else: list_page(kind, k, m, answers, form)
-  end
+  defp page({:list, kind} = route, kind, k, m, answers, form),
+    do: ListPage.page(route, kind, k, m, answers, form)
 
   defp page({:item, kind, key}, kind, k, m, [answer | child_answers], form) do
     case answer do
@@ -1252,77 +1235,6 @@ defmodule AtlasControl.Pages do
       Enum.reject(next, &(&1["key"] in blocked))
     else
       next
-    end
-  end
-
-  defp list_page(kind, k, m, [answer | rest], form) do
-    # The only top kind's list is the start page; there is nothing to go back to.
-    start? = Kinds.top_kinds(m) == [kind]
-    # With a start page of assignments, the plan is one key away from it, and back.
-    first? = start? and not WorkScreens.assigned_start?(m, form[:by_kind])
-    {count_answers, status_answers} = Enum.split(rest, length(Kinds.counts(m, kind)))
-
-    case answer do
-      %{"facts" => facts} ->
-        counted = Values.counted(m, kind, count_answers)
-        written = presented_parts(m, kind, status_answers)
-
-        rows =
-          facts
-          |> Values.sort_facts(k)
-          |> Enum.map(fn fact ->
-            {tone, since} = Values.status(fact, written.(fact) ++ [fact], form[:by])
-
-            Blocks.row(
-              id: fact["key"],
-              label: Values.label(k, fact),
-              detail: Values.join_detail(Values.detail(k, fact), counted.(fact["key"])),
-              kind: k.label,
-              icon: Kinds.kind_icon(m, kind),
-              to: path({:item, kind, fact["key"]}),
-              links: RelatedLists.links(k, fact),
-              tone: tone,
-              since: since
-            )
-          end)
-
-        creates? = by_hand?(m, kind, :create)
-
-        list =
-          Blocks.list(
-            title: k.plural,
-            rows: rows,
-            empty: "No #{String.downcase(k.plural)} yet.",
-            actions:
-              page_actions(
-                if(creates?, do: [action(:create, k, path({:new, kind}))], else: []) ++
-                  if(start?, do: WorkScreens.start_actions(m, kind), else: [])
-              )
-          )
-
-        back = if first?, do: nil, else: "/"
-        Frame.page(k.plural, back, [list])
-
-      %{"error" => _} = failed ->
-        Frame.unavailable(failed, "/")
-    end
-  end
-
-  # For a fact of `kind`, its components whose work Facts presents, from the answers to
-  # `status_reads/2` (in its order): `fact -> [component fact]`. A failed read is left out:
-  # its rows then say nothing of where they stand.
-  defp presented_parts(m, kind, answers) do
-    found =
-      for {{relation, _, _}, %{"facts" => facts}} <-
-            Enum.zip(Kinds.presented_components(m, kind), answers),
-          do: {relation, Map.new(facts, &{&1["key"], &1})}
-
-    fn fact ->
-      for {relation, by_key} <- found,
-          key <- get_in(fact, ["links", relation]) || [],
-          part = by_key[key],
-          part != nil,
-          do: part
     end
   end
 
