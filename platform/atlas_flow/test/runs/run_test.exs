@@ -22,9 +22,9 @@ defmodule AtlasFlow.Runs.RunTest do
     def mechanism("design"),
       do: {:task, %{"creates" => %{"discard" => true, "identity" => "proposal_id"}}}
 
-    def mechanism("issues"), do: {:task, %{"creates" => %{"discard" => true}}}
+    def mechanism("items"), do: {:task, %{"creates" => %{"discard" => true}}}
     def mechanism(_state), do: nil
-    def next("waiting", %{"plain" => true}, nil), do: {:to, "issues"}
+    def next("waiting", %{"plain" => true}, nil), do: {:to, "items"}
     def next("waiting", _values, nil), do: {:to, "design"}
     def enter(_state, _values), do: []
     def timers(_state), do: []
@@ -34,28 +34,28 @@ defmodule AtlasFlow.Runs.RunTest do
   test "decline persists guarded deletes only for identifiable proposals" do
     guard = %{
       "values" => %{"proposal_id" => "proposal-1"},
-      "links" => %{"in_scene" => ["SC-1"]}
+      "links" => %{"in_workshop" => ["W-1"]}
     }
 
     last = %{
       "key" => "task-1",
-      "made" => [["use_case", "UC-1"], ["use_case", "UC-2"]],
+      "made" => [["item", "I-1"], ["item", "I-2"]],
       "made_guards" => [guard, nil]
     }
 
     run =
       new()
-      |> Map.merge(%{"subject_kind" => "scene", "subject_key" => "SC-1"})
+      |> Map.merge(%{"subject_kind" => "workshop", "subject_key" => "W-1"})
       |> put_in(["pending", "writes"], [])
       |> put_in(["pending", "tasks"], [last])
 
-    scene = %{"key" => "SC-1", "values" => %{}}
-    assert {:ok, declined} = Run.step(run, DiscardFlow, scene, @now)
-    assert [%{"kind" => "use_case", "content" => content} = write] = declined["pending"]["writes"]
+    workshop = %{"key" => "W-1", "values" => %{}}
+    assert {:ok, declined} = Run.step(run, DiscardFlow, workshop, @now)
+    assert [%{"kind" => "item", "content" => content} = write] = declined["pending"]["writes"]
 
     assert content == %{
              "op" => "delete",
-             "key" => "UC-1",
+             "key" => "I-1",
              "values" => %{},
              "by" => "flow",
              "cause" => "Declined: proposed by task-1, discarded",
@@ -64,16 +64,22 @@ defmodule AtlasFlow.Runs.RunTest do
 
     assert write["id"] == Run.digest({run["key"], run["entry"] + 1, "discard", 0})
     assert [%{"discarded" => true}] = declined["pending"]["tasks"]
-    assert {:ok, ^declined} = Run.step(run, DiscardFlow, scene, @now)
+    assert {:ok, ^declined} = Run.step(run, DiscardFlow, workshop, @now)
 
     legacy = put_in(run, ["pending", "tasks"], [Map.delete(last, "made_guards")])
-    assert {:ok, skipped} = Run.step(legacy, DiscardFlow, scene, @now)
+    assert {:ok, skipped} = Run.step(legacy, DiscardFlow, workshop, @now)
     assert skipped["pending"]["writes"] == []
 
-    wrong_parent = put_in(last, ["made_guards"], [put_in(guard, ["links", "in_scene"], ["SC-2"])])
+    wrong_parent =
+      put_in(last, ["made_guards"], [put_in(guard, ["links", "in_workshop"], ["W-2"])])
 
     assert {:ok, skipped} =
-             Run.step(put_in(run, ["pending", "tasks"], [wrong_parent]), DiscardFlow, scene, @now)
+             Run.step(
+               put_in(run, ["pending", "tasks"], [wrong_parent]),
+               DiscardFlow,
+               workshop,
+               @now
+             )
 
     assert skipped["pending"]["writes"] == []
   end
@@ -82,12 +88,12 @@ defmodule AtlasFlow.Runs.RunTest do
     run =
       new()
       |> put_in(["pending", "writes"], [])
-      |> put_in(["pending", "tasks"], [%{"key" => "task-1", "made" => [["issue", "IS-1"]]}])
+      |> put_in(["pending", "tasks"], [%{"key" => "task-1", "made" => [["item", "I-1"]]}])
 
     assert {:ok, declined} = Run.step(run, DiscardFlow, subject(%{"plain" => true}), @now)
-    assert [%{"kind" => "issue", "content" => content}] = declined["pending"]["writes"]
+    assert [%{"kind" => "item", "content" => content}] = declined["pending"]["writes"]
     assert content["op"] == "delete"
-    assert content["key"] == "IS-1"
+    assert content["key"] == "I-1"
     refute Map.has_key?(content, "delete_if")
   end
 

@@ -2425,7 +2425,7 @@ defmodule AtlasControl.Pages do
             item =
               item
               |> without_page_content(k, spec, fact)
-              |> without_page_answers(panel, next)
+              |> without_page_answers(panel, remaining_next)
 
             detail_blocks = page_details_with_actions(m, k, spec, item)
 

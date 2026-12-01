@@ -208,10 +208,11 @@ defmodule Model.ScenePageTest do
 
     refute Enum.any?(answers(page), &(&1["key"] in ["a", "n"]))
 
-    refute Enum.any?(page.blocks, fn block ->
-             block["type"] == "item" and
-               Enum.any?(block["props"]["actions"] || [], &(&1["key"] in ["a", "n"]))
-           end)
+    # Console projects the item's actions into keyboard commands for the panel.
+    item_actions = block(page, "item")["props"]["actions"]
+
+    assert Enum.sort(for action <- item_actions, action["key"] in ["a", "n"], do: action["key"]) ==
+             ["a", "n"]
   end
 
   test "while a proposal awaits acceptance its producer can suggest, including when supervising" do
