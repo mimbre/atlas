@@ -42,7 +42,7 @@ defmodule RelaDSL.Description.Check do
       types(ctx) ++
       entities(ctx) ++
       relations(ctx) ++
-      progress(ctx) ++ read_first(ctx) ++ runtime(ctx)
+      progress(ctx) ++ read_first(ctx) ++ runtime(ctx) ++ machines(ctx)
   end
 
   @doc "Problems requiring the final assembled runtime and its installed write guards."
@@ -162,50 +162,90 @@ defmodule RelaDSL.Description.Check do
 
   defp text?(v), do: is_binary(v) and String.trim(v) != ""
 
-  # A kind's page as a stack of simple blocks (`page`): its state line's fields, the
-  # field its intro is (and the heading of the part shown apart), the relation whose items
-  # it lists (and what comes while there are none, per state), and its details: each a
-  # field of the kind or a relation (its own, or a component's).
   defp page_rule(_ctx, _kind, nil, _path), do: []
 
   defp page_rule(ctx, kind, page, path) when is_map(page) do
-    intro = page["intro"]
-    items = page["items"]
-
-    keys(page, ~w(state intro items details), path) ++
-      Enum.flat_map(List.wrap(page["state"]), &field(ctx, kind, &1, path ++ ["state"])) ++
-      if(intro == nil,
-        do: [],
-        else:
-          keys(intro, ~w(field context), path ++ ["intro"]) ++
-            field(ctx, kind, is_map(intro) && intro["field"], path ++ ["intro"])
-      ) ++
-      if(items == nil,
-        do: [],
-        else:
-          keys(items, ~w(relation empty), path ++ ["items"]) ++
-            relation(ctx, is_map(items) && items["relation"], kind, "to", path ++ ["items"]) ++
-            if(is_map(items) and items["empty"] != nil,
-              do:
-                keys(items["empty"], Map.keys(items["empty"] || %{}), path ++ ["items", "empty"]),
-              else: []
-            )
-      ) ++
-      Enum.flat_map(List.wrap(page["details"]), fn name ->
-        if field(ctx, kind, name, path) == [] or rel(ctx, name),
-          do: [],
-          else:
-            p(
-              path ++ ["details"],
-              :page,
-              [kind, name],
-              "#{kind}.page.details: #{inspect(name)} is no field of #{kind} and no relation"
-            )
-      end)
+    keys(page, ~w(state intro sections items details), path) ++
+      page_names(ctx, kind, page["state"], path ++ ["state"]) ++
+      page_intro(ctx, kind, page["intro"], path ++ ["intro"]) ++
+      page_names(ctx, kind, page["sections"], path ++ ["sections"]) ++
+      page_items(ctx, kind, page["items"], path ++ ["items"]) ++
+      page_detail_groups(ctx, kind, page["details"], path ++ ["details"])
   end
 
   defp page_rule(_ctx, kind, _page, path),
-    do: p(path, :page, [kind], "#{kind}.page: expected its state, intro, items and details")
+    do: p(path, :page, [kind], "#{kind}.page: expected a map")
+
+  defp page_names(_ctx, _kind, nil, _path), do: []
+
+  defp page_names(ctx, kind, names, path) when is_list(names),
+    do: Enum.flat_map(names, &field(ctx, kind, &1, path))
+
+  defp page_names(_ctx, kind, _names, path),
+    do: p(path, :page, [kind], "#{Enum.join(path, ".")}: expected a list")
+
+  defp page_detail_groups(_ctx, _kind, nil, _path), do: []
+
+  defp page_detail_groups(ctx, kind, groups, path) when is_list(groups) do
+    Enum.flat_map(groups, fn group ->
+      if is_map(group) do
+        keys(group, ~w(title fields relations), path) ++
+          if(text?(group["title"]), do: [], else: p(path, :page, [kind], "details need a title")) ++
+          page_names(ctx, kind, group["fields"], path ++ ["fields"]) ++
+          page_detail_relations(ctx, kind, group["relations"], path ++ ["relations"])
+      else
+        p(path, :page, [kind], "details must be a list of groups")
+      end
+    end)
+  end
+
+  defp page_detail_groups(_ctx, kind, _groups, path),
+    do: p(path, :page, [kind], "details must be a list of groups")
+
+  defp page_detail_relations(_ctx, _kind, nil, _path), do: []
+
+  defp page_detail_relations(ctx, kind, names, path) when is_list(names) do
+    Enum.flat_map(names, fn name ->
+      if rel(ctx, name), do: [], else: p(path, :page, [kind, name], "unknown relation")
+    end)
+  end
+
+  defp page_detail_relations(_ctx, kind, _names, path),
+    do: p(path, :page, [kind], "details relations must be a list")
+
+  defp page_intro(_ctx, _kind, nil, _path), do: []
+
+  defp page_intro(ctx, kind, intro, path) when is_map(intro) do
+    keys(intro, ~w(field), path) ++
+      field(ctx, kind, intro["field"], path ++ ["field"])
+  end
+
+  defp page_intro(_ctx, kind, _intro, path),
+    do: p(path, :page, [kind], "page intro must be a map")
+
+  defp page_items(_ctx, _kind, nil, _path), do: []
+
+  defp page_items(ctx, kind, items, path) when is_map(items) do
+    keys(items, ~w(relation empty), path) ++
+      relation(ctx, items["relation"], kind, "to", path ++ ["relation"]) ++
+      page_empty(kind, items["empty"], path ++ ["empty"])
+  end
+
+  defp page_items(_ctx, kind, _items, path),
+    do: p(path, :page, [kind], "page items must be a map")
+
+  defp page_empty(_kind, nil, _path), do: []
+
+  defp page_empty(kind, empty, path) when is_map(empty) do
+    Enum.flat_map(empty, fn {state, label} ->
+      if text?(state) and text?(label),
+        do: [],
+        else: p(path, :page, [kind], "page empty states and labels must be text")
+    end)
+  end
+
+  defp page_empty(kind, _empty, path),
+    do: p(path, :page, [kind], "page empty must be a map")
 
   # -- Root constructs -----------------------------------------------------------------
 
@@ -350,6 +390,11 @@ defmodule RelaDSL.Description.Check do
                     [target, entry],
                     "shell.tabs: #{target} requires start.#{entry}"
                   )
+
+            target == "/machines" ->
+              if Map.has_key?(ctx.x, "machines"),
+                do: [],
+                else: p(at, :tab_machines, [], "shell.tabs: /machines requires machines")
 
             String.starts_with?(target, "/k/") and length(String.split(target, "/")) == 3 ->
               entity(ctx, String.slice(target, 3..-1//1), at)
@@ -508,7 +553,7 @@ defmodule RelaDSL.Description.Check do
       create(ctx, kind, spec["create"], at.("create")) ++
       Enum.flat_map(spec["properties"] || %{}, fn {name, note} ->
         field(ctx, kind, name, at.("properties")) ++
-          keys(note, ~w(set_by multiline label cause), at.("properties") ++ [name])
+          keys(note, ~w(set_by multiline label cause syntax), at.("properties") ++ [name])
       end) ++
       late(ctx, kind, spec["late"], at.("late")) ++
       Enum.flat_map(List.wrap(spec["counts"]), fn c ->
@@ -553,13 +598,14 @@ defmodule RelaDSL.Description.Check do
 
       keys(
         panel,
-        ~w(heading title records byline items checks box choose details actions links),
+        ~w(heading title records byline items checks box choose details detail_groups actions links),
         at
       ) ++
         if(text?(panel["heading"]) and text?(panel["title"]),
           do: [],
           else: p(at, :panel, [kind], "#{kind}.panel.#{state}: expected its heading and title")
         ) ++
+        page_detail_groups(ctx, kind, panel["detail_groups"], at ++ ["detail_groups"]) ++
         Enum.flat_map(
           panel["records"] || %{},
           &keys(elem(&1, 1), ~w(relation where), at ++ ["records"])
@@ -606,10 +652,11 @@ defmodule RelaDSL.Description.Check do
     keys(
       rule,
       names ++
-        ~w(answered_at answered_by status adopt alternative delegated content content_links legacy_fingerprint errors),
+        ~w(answered_at answered_by status adopt alternative delegated content content_links legacy_fingerprint errors details),
       path
     ) ++
       Enum.flat_map(names, &field(ctx, kind, rule[&1], path)) ++
+      decision_details(ctx, kind, rule["details"], path ++ ["details"]) ++
       Enum.flat_map(names, fn key ->
         if get_in(ctx.entities, [kind, "properties", rule[key], "type"]) == "string",
           do: [],
@@ -683,6 +730,23 @@ defmodule RelaDSL.Description.Check do
         [kind],
         "decision_options requires its definition, selection, snapshot and revision fields"
       )
+
+  defp decision_details(_ctx, _kind, nil, _path), do: []
+
+  defp decision_details(ctx, kind, groups, path) when is_list(groups) do
+    Enum.flat_map(groups, fn group ->
+      if is_map(group) and text?(group["title"]) and is_list(group["fields"]) and
+           Enum.all?(group["fields"], &text?/1) do
+        keys(group, ~w(title fields), path) ++
+          Enum.flat_map(group["fields"], &field(ctx, kind, &1, path))
+      else
+        p(path, :decision_details, [kind], "detail groups need a title and a list of field names")
+      end
+    end)
+  end
+
+  defp decision_details(_ctx, kind, _groups, path),
+    do: p(path, :decision_details, [kind], "details must be a list of groups")
 
   defp navigation(nil, _path), do: []
 
@@ -1217,4 +1281,59 @@ defmodule RelaDSL.Description.Check do
   end
 
   defp turn(_ctx, _runtime, _path), do: []
+
+  # The machines a Runtime runs work on (`machines`): the machine's kind and its fields;
+  # its upgrades, each of one machine (`of`), with the step it is at, the steps it ends
+  # in, and the step and reason it failed at; the attempts at work, each on one machine
+  # (`on`) and of a piece of work (`of`, to a kind whose `work.of` names what it is
+  # part of, and whose `work.stage` field, when given, says the stage it is at), with the
+  # slot, machine, start, end and result fields.
+  defp machines(%{x: %{"machines" => m}} = ctx) do
+    path = ["machines"]
+    m = if is_map(m), do: m, else: %{}
+    kind = m["kind"]
+    part = fn key -> if is_map(m[key]), do: m[key], else: %{} end
+    {up, at, work} = {part.("upgrades"), part.("attempts"), part.("work")}
+    {up_path, at_path, work_path} = {path ++ ["upgrades"], path ++ ["attempts"], path ++ ["work"]}
+    work_kinds = (rel(ctx, work["of"]) || %{})["from"] || []
+
+    keys(ctx.x["machines"], ~w(kind configuration policy_version upgrades attempts work), path) ++
+      entity(ctx, kind, path) ++
+      Enum.flat_map(~w(configuration policy_version), &field(ctx, kind, m[&1], path)) ++
+      keys(m["upgrades"], ~w(kind of build step ended failed_step reason), up_path) ++
+      entity(ctx, up["kind"], up_path) ++
+      Enum.flat_map(~w(build failed_step reason), &field(ctx, up["kind"], up[&1], up_path)) ++
+      values(ctx, up["kind"], %{up["step"] => up["ended"]}, up_path) ++
+      relation(ctx, up["of"], up["kind"], up_path) ++
+      relation(ctx, up["of"], kind, "to", up_path) ++
+      keys(m["attempts"], ~w(kind on of slot machine started ended result), at_path) ++
+      entity(ctx, at["kind"], at_path) ++
+      Enum.flat_map(
+        ~w(slot machine started ended result),
+        &field(ctx, at["kind"], at[&1], at_path)
+      ) ++
+      relation(ctx, at["on"], at["kind"], at_path) ++
+      relation(ctx, at["on"], kind, "to", at_path) ++
+      relation(ctx, at["of"], at["kind"], at_path) ++
+      if(Enum.any?((rel(ctx, at["of"]) || %{})["to"] || [], &(&1 in work_kinds)),
+        do: [],
+        else:
+          p(
+            at_path,
+            :machines_work,
+            [at["of"], work["of"]],
+            "machines.attempts.of: #{inspect(at["of"])} must lead to a kind that has work.of #{inspect(work["of"])}"
+          )
+      ) ++
+      keys(m["work"], ~w(of stage), work_path) ++
+      relation(ctx, work["of"], work_path) ++
+      for(
+        target <- (rel(ctx, at["of"]) || %{})["to"] || [],
+        Map.has_key?(work, "stage"),
+        problem <- field(ctx, target, work["stage"], work_path),
+        do: problem
+      )
+  end
+
+  defp machines(_ctx), do: []
 end

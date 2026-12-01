@@ -74,13 +74,16 @@ defmodule AtlasTui.PresentationTest do
           :selected,
           :cursor,
           :header,
-          :prod,
+          :env_test,
           :ok,
           :pending,
           :error,
           :info,
           :muted,
           {:selected, :muted},
+          {:selected, :regular},
+          {:selected, :inbox_read},
+          :inbox_read,
           :pending_selected
         ] do
       {fg, bg} = Palette.colors(role, theme)
@@ -102,6 +105,31 @@ defmodule AtlasTui.PresentationTest do
     assert b > r + 100 and b > g + 100
   end
 
+  test "unread icons are primary and distinguishable on both surfaces" do
+    for theme <- [:light, :dark], role <- [:inbox_unread, {:selected, :inbox_unread}] do
+      {fg, bg} = Palette.colors(role, theme)
+      assert Palette.contrast(fg, bg) >= 3
+      assert elem(fg, 2) > elem(fg, 0) + 100
+    end
+
+    for theme <- [:light, :dark],
+        tone <- [:tone_attention, :tone_active, :tone_waiting, :tone_done] do
+      {fg, bg} = Palette.colors({:selected, tone}, theme)
+      assert Palette.contrast(fg, bg) >= 4.5
+      assert bg == elem(Palette.colors(:selected, theme), 1)
+    end
+
+    for theme <- [:light, :dark] do
+      ansi = Palette.ansi({:selected, :regular}, theme) |> IO.iodata_to_binary()
+      refute ansi =~ ~r/^\e\[0;[12];/
+
+      assert Palette.contrast(
+               elem(Palette.colors({:selected, :regular}, theme), 0),
+               elem(Palette.colors({:selected, :regular}, theme), 1)
+             ) >= 4.5
+    end
+  end
+
   test "both themes keep the columns' frames above 3:1 on their own surface" do
     for theme <- [:light, :dark], role <- [:frame, :rest_frame] do
       {fg, bg} = Palette.colors(role, theme)
@@ -110,16 +138,17 @@ defmodule AtlasTui.PresentationTest do
     end
   end
 
-  test "the header bar is primary in every environment and only prod badges its name" do
+  test "the header bar is primary in every environment and only a non-prod one is badged" do
     for env <- ["prod", "test"], count <- [nil, "3"], width <- [20, 60] do
       base = model()
       [bar | _] = AtlasTui.ConsoleView.header(%{base | env: env, count: count}, width)
-      {badged, rest} = Enum.split_with(bar, fn {style, _} -> style == :prod end)
+      {badged, rest} = Enum.split_with(bar, fn {style, _} -> style == :env_test end)
 
       assert Enum.all?(rest, fn {style, _} -> style == :header end), inspect(bar)
       cells = Enum.sum(Enum.map(bar, &String.length(elem(&1, 1))))
       assert if(count, do: cells >= width, else: cells == width)
-      assert badged == if(env == "prod", do: [{:prod, " #{env} "}], else: [])
+      # Production is plain bar text; test wears the warning badge.
+      assert badged == if(env == "prod", do: [], else: [{:env_test, " #{env} "}])
     end
 
     for theme <- [:light, :dark] do
@@ -127,11 +156,9 @@ defmodule AtlasTui.PresentationTest do
       assert white == {255, 255, 255}
       assert {r, g, b} = primary
       assert b > r and b > g
-      # The prod badge inverts the bar, so it stands out by lightness, not by an alarm colour.
-      assert {primary, white} == Palette.colors(:prod, theme)
-      [low, high] = Enum.sort([luminance(primary), luminance(white)])
-      assert (high + 0.05) / (low + 0.05) >= 4.5
-      assert Palette.ansi(:prod, theme) |> IO.iodata_to_binary() =~ "\e[0;1;"
+      # The test badge is orange, Prism's warning, under dark text.
+      assert {_, {242, 141, 21}} = Palette.colors(:env_test, theme)
+      assert Palette.ansi(:env_test, theme) |> IO.iodata_to_binary() =~ "\e[0;1;"
       assert Palette.ansi(:header, theme) |> IO.iodata_to_binary() =~ "\e[0;1;"
     end
   end
@@ -238,8 +265,9 @@ defmodule AtlasTui.PresentationTest do
     }
 
     rows = View.render(%{m | blocks: [groups | m.blocks], ids: ["groups" | m.ids]}, 60, 40, 5)
-    assert View.plain(rows) =~ " All 3 · Build 2 · Design 1"
-    assert Enum.any?(rows, &Enum.member?(&1, {:active, " Build 2 "}))
+    assert View.plain(rows) =~ "[All 3] [• Build 2] [Design 1]"
+    assert Enum.any?(rows, &Enum.member?(&1, {:active, "[• Build 2]"}))
+    assert Enum.any?(rows, &Enum.member?(&1, {:dim, "[All 3]"}))
     assert View.plain(rows) =~ "W-01"
   end
 
@@ -507,6 +535,92 @@ defmodule AtlasTui.PresentationTest do
     Map.new(rows, fn row -> {row.id, Enum.find(lines, &(View.plain([&1]) =~ row.id))} end)
   end
 
+  test "read state, selection and status remain independent" do
+    m = model()
+
+    rows = [
+      %AtlasTui.Blocks.Row{
+        id: "U-1",
+        label: "Unread item",
+        to: "/u",
+        icon: "scales",
+        tone: "attention",
+        unread: true
+      },
+      %AtlasTui.Blocks.Row{
+        id: "R-1",
+        label: "Read item",
+        to: "/r",
+        icon: "checklist",
+        tone: "active",
+        unread: false
+      },
+      %AtlasTui.Blocks.Row{
+        id: "N-1",
+        label: "Legacy item",
+        to: "/n",
+        icon: "frame",
+        tone: "waiting"
+      },
+      %AtlasTui.Blocks.Row{
+        label: "Keyless item",
+        to: "/x",
+        icon: "frame",
+        tone: "attention",
+        unread: true
+      }
+    ]
+
+    for selected <- 0..3, width <- [60, 100] do
+      m = %{
+        m
+        | blocks: [%AtlasTui.Blocks.List{rows: rows}],
+          ids: ["list"],
+          markup: [],
+          console: %{m.console | shell: nil},
+          selected: selected
+      }
+
+      lines = View.render(m, width, 40, 5)
+      row = fn id -> Enum.find(lines, &(View.plain([&1]) =~ id)) end
+      unread = row.("U-1")
+      read = row.("R-1")
+      legacy = row.("N-1")
+      keyless = row.("Keyless item")
+      assert View.plain([unread]) =~ "*"
+      refute View.plain([read]) =~ "*"
+      assert {:tone_waiting, "▰"} in legacy
+      refute View.plain([legacy]) =~ "*"
+
+      assert {if(selected == 0, do: {:selected, :inbox_unread}, else: :inbox_unread), "◆"} in unread
+
+      assert {if(selected == 1, do: {:selected, :inbox_read}, else: :inbox_read), "■"} in read
+
+      assert Enum.any?(unread, fn {style, text} ->
+               style == if(selected == 0, do: {:selected, :tone_attention}, else: :tone_attention) and
+                 text =~ "U-1"
+             end)
+
+      assert Enum.any?(read, fn {style, text} ->
+               style == if(selected == 1, do: {:selected, :tone_active}, else: :tone_active) and
+                 text =~ "R-1"
+             end)
+
+      assert Enum.any?(keyless, fn {style, text} ->
+               style == if(selected == 3, do: {:selected, :tone_attention}, else: :tone_attention) and
+                 text =~ "Keyless item"
+             end)
+
+      assert Enum.any?(read, fn {style, text} ->
+               style == if(selected == 1, do: {:selected, :regular}, else: :muted) and
+                 text =~ "Read item"
+             end)
+
+      assert View.plain([unread]) =~ "›" == (selected == 0)
+      assert View.plain([read]) =~ "›" == (selected == 1)
+    end
+  end
+
   test "a selected row's dot carries the same colours as on the row unselected" do
     dot = fn lines -> Enum.find(lines["W-1"], &match?({_, "●"}, &1)) |> elem(0) end
 
@@ -551,7 +665,7 @@ defmodule AtlasTui.PresentationTest do
     refute Enum.any?(lines["W-2"], &match?({:muted, _}, &1))
   end
 
-  test "a row keeps its dot and shows its kind's glyph before its key; an unknown kind, none" do
+  test "a known kind uses its icon for the status, retaining its colour when selected" do
     m = model()
 
     rows = [
@@ -581,9 +695,12 @@ defmodule AtlasTui.PresentationTest do
         {row.id, View.plain([Enum.find(lines, &(View.plain([&1]) =~ row.id))])}
       end)
 
-    assert text["D-1"] =~ ~r/● ◆ D-1/
-    assert text["TD-1"] =~ ~r/☐ TD-1/
-    refute text["X-1"] =~ ~r/[◆☐□◇•]/
+    assert text["D-1"] =~ ~r/◆ D-1/
+    refute text["D-1"] =~ "●"
+    assert text["TD-1"] =~ ~r/■ TD-1/
+    refute text["X-1"] =~ ~r/[◆■▰▲•]/
+    decision = Enum.find(lines, &(View.plain([&1]) =~ "D-1"))
+    assert {:tone_attention, "◆"} in decision
 
     # The keys stay in one column, a row without a known glyph keeping its blank cell.
     columns =

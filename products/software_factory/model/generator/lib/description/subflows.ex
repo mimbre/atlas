@@ -46,7 +46,8 @@ defmodule RelaDSL.Description.Subflows do
 
           fields(s, kind, schema, here) ++
             roles(s, acl, here) ++
-            creates(s, kind, schema, here) ++ snapshot_types(s, kind, schema, here) ++
+            creates(s, kind, schema, here) ++
+            snapshot_types(s, kind, schema, here) ++
             proposal_identity(s, schema, extension, here) ++
             owner(s.owner, kind, schema, here) ++ present(s.present, kind, schema, here)
         end)
@@ -87,7 +88,8 @@ defmodule RelaDSL.Description.Subflows do
             name <- [spec[:findings], spec[:failure], asked_field(spec[:asks])],
             is_atom(name) and name != nil,
             do: to_string(name)
-          ) ++ if(is_list(spec[:input]), do: update_field(spec[:input]), else: []) ++
+          ) ++
+            if(is_list(spec[:input]), do: update_field(spec[:input]), else: []) ++
             snapshot_fields(spec[:snapshot])
 
         _ ->
@@ -113,7 +115,8 @@ defmodule RelaDSL.Description.Subflows do
 
   defp snapshot_fields(snapshot) when is_list(snapshot) do
     if Keyword.keyword?(snapshot),
-      do: for(name <- Keyword.values(snapshot), is_atom(name) and name != nil, do: to_string(name)),
+      do:
+        for(name <- Keyword.values(snapshot), is_atom(name) and name != nil, do: to_string(name)),
       else: []
   end
 
@@ -127,7 +130,13 @@ defmodule RelaDSL.Description.Subflows do
           is_atom(name) and name != nil,
           property = get_in(schema, ["entities", kind, "properties", to_string(name)]),
           is_map(property) and property["type"] != type do
-        here.(problem(:snapshot_type, [kind, name], "snapshot names #{kind}.#{name}, which must be #{type}"))
+        here.(
+          problem(
+            :snapshot_type,
+            [kind, name],
+            "snapshot names #{kind}.#{name}, which must be #{type}"
+          )
+        )
       end
     else
       []
@@ -147,8 +156,16 @@ defmodule RelaDSL.Description.Subflows do
 
       if is_map(property) and property["type"] == "string" and property["unique"] == true and
            writers == ["flow"],
-        do: [],
-        else: [here.(problem(:proposal_identity, [kind, name], "proposal identity #{kind}.#{name} must be a unique string field set only by flow"))]
+         do: [],
+         else: [
+           here.(
+             problem(
+               :proposal_identity,
+               [kind, name],
+               "proposal identity #{kind}.#{name} must be a unique string field set only by flow"
+             )
+           )
+         ]
     else
       []
     end

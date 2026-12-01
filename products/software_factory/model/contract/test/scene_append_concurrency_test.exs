@@ -124,6 +124,7 @@ defmodule Model.SceneAppendConcurrencyTest do
 
     retry = append(read_scene(key), "Suggest", "Suggested use case: {note}", "See the page", %{})
     assert {"stored", _} = send_and_wait("fact", key, retry)
+
     assert read_scene(key)["values"]["answers"] ==
              "Existing\nSuggested use case: See the page\nSuggested use case: See the page"
   end

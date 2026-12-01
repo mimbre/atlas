@@ -55,6 +55,7 @@ defmodule AtlasControl.AnswersTest do
 
     assert {:ok, %{"version" => nil} = content, _} =
              Answers.change(%{"label" => "Close"}, "B-1", "ada", "", @now, nil)
+
     refute Map.has_key?(content, "strict_version")
   end
 

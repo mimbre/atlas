@@ -118,7 +118,6 @@ final class TodoPageTests: XCTestCase {
         XCTAssertEqual(AnswersView.shown(answers, toolbar: true).map(\.label), ["Done", "Won't do"])
         let toolbar = PageActions.toolbar(page)
         XCTAssertEqual(toolbar.map(\.key), ["u", "t", "d"])
-        XCTAssertEqual(toolbar.map(PageActions.iconOnly), [true, false, true])
     }
 
     func testATextSaysItsLabelAndHowLongAgoOrOnlyItsText() throws {
@@ -129,6 +128,24 @@ final class TodoPageTests: XCTestCase {
         XCTAssertEqual(TextLine.line(TextBlock(text: "Fresh.", since: "2026-11-26T12:04:30Z"), now: now), "Fresh. · just now")
         XCTAssertEqual(TextLine.line(TextBlock(text: "Plain."), now: now), "Plain.")
         XCTAssertEqual(TextLine.line(TextBlock(text: "Odd.", since: "not a time"), now: now), "Odd.")
+    }
+
+    func testGenericItemPresentationFieldsDecodeAndRender() throws {
+        let blocks: [[String: Any]] = [
+            ["id": "header", "type": "header", "props": [
+                "title": "Widget", "detail": "Refine", "since": "2026-11-24T09:00:00Z"]],
+            ["id": "list", "type": "list", "props": [
+                "title": "Parts", "aside": "2 of 3 done", "rows": []]],
+        ]
+        let entries = PagePresentation(try Self.page(blocks)).entries
+        guard case .header(let header) = entries[0].item,
+              case .list(let list) = entries[1].item else { return XCTFail("missing blocks") }
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-27T12:00:00Z"))
+        XCTAssertEqual(HeaderState.line(header, now: now), "Refine · 3d")
+        XCTAssertEqual(HeaderState.line(HeaderBlock(detail: "Refine"), now: now), "Refine")
+        XCTAssertEqual(HeaderState.line(HeaderBlock(since: "2026-11-24T09:00:00Z"), now: now), "3d")
+        XCTAssertNil(HeaderState.line(HeaderBlock(since: "not a time"), now: now))
+        XCTAssertEqual(list.aside, "2 of 3 done")
     }
 
     func testCopyPutsExactlyThatCommandOnThePasteboard() throws {

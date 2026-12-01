@@ -190,6 +190,7 @@ defmodule Model.PipelineRunsTest do
                "identity" => "proposal_id",
                "discard" => true
              }
+
       assert spec["snapshot"] == %{
                "field" => "suggestions",
                "into" => "designed_suggestions",
@@ -229,8 +230,11 @@ defmodule Model.PipelineRunsTest do
 
       assert todo["section"] == %{"field" => "questions", "label" => "Its agent's questions"}
 
-      assert [%{"label" => "Answered", "note" => true, "change" => change},
-              %{"label" => "Suggest a use case"}] = todo["answers"]
+      assert [
+               %{"label" => "Answered", "note" => true, "change" => change},
+               %{"label" => "Suggest a use case"}
+             ] = todo["answers"]
+
       assert change["values"] == %{"verdict" => "answered"}
       assert change["append"] == %{"answers" => "{note}"}
 

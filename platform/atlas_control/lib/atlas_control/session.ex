@@ -93,6 +93,11 @@ defmodule AtlasControl.Session do
        output: nil,
        output_connection: false,
        output_idle: nil,
+       # Inbox reads are asynchronous: unavailable evidence never holds up page content.
+       inbox_page: nil,
+       inbox_read: nil,
+       inbox_entries_reads: %{},
+       inbox_writes: MapSet.new(),
        by: "agent",
        by_kind: nil,
        # The client's name, as its fact named it at the last boot (its label), which the
@@ -109,10 +114,8 @@ defmodule AtlasControl.Session do
        # its words and what they were read from (`set`; nil: to be read again with the
        # next page, the words meanwhile those read last).
        count: %{text: nil, set: nil},
-       # The counts of the tabs with groups, for boot: by the tab's `to`, its page's groups'
-       # counts (`%{to => count}`, All's under the tab's own `to`) and what they were read
-       # from (`set`); dropped when a hint makes them stale. `counting`: a read of the
-       # missing ones is on its way (`count_later/2`).
+       # The All counts of grouped pages, by tab path and their read dependencies.
+       # Dropped when a hint makes them stale; `counting` tracks an outstanding read.
        tab_counts: %{},
        counting: false,
        cause: nil,
@@ -178,6 +181,64 @@ defmodule AtlasControl.Session do
         %{output_connection: true} = state
       ),
       do: {:noreply, state}
+
+  def handle_info(
+        {:atlas_bus, %Envelope{class: "answer", kind: "_inbox", id: id}, answer},
+        %{
+          inbox_read: {id, generation},
+          inbox_page: %{
+            generation: generation,
+            message: message,
+            scope: scope,
+            row_keys: row_keys
+          }
+        } =
+          state
+      ) do
+    state = %{state | inbox_read: nil}
+    path = message["path"]
+
+    with %{"entries" => entries} when is_list(entries) <- answer,
+         %{inbox_generation: ^generation, view: view} = entry <- Recent.get(state.recent, path),
+         updated = AtlasControl.InboxOverlay.apply(message, scope, answer),
+         true <- updated["blocks"] != view["blocks"] do
+      updated = %{updated | "reason" => "hint", "at" => now()}
+      flagged = deliver_marked(state, updated, row_keys, nil)
+      recent = Recent.sent(state.recent, path, %{entry | view: updated, marked: flagged})
+      {:noreply, %{state | recent: recent}}
+    else
+      _ -> {:noreply, state}
+    end
+  end
+
+  def handle_info({:atlas_bus, %Envelope{class: "answer", kind: "_inbox", id: id}, answer}, state) do
+    case Map.pop(state.inbox_entries_reads, id) do
+      {nil, _} ->
+        {:noreply, state}
+
+      {client_id, pending} ->
+        reply =
+          case answer do
+            %{"entries" => entries} when is_list(entries) -> %{"entries" => entries}
+            _ -> %{"error" => "Inbox read state is unavailable."}
+          end
+
+        send_client(state, reply |> Map.put("op", "inbox_entries") |> Map.put("id", client_id))
+        {:noreply, %{state | inbox_entries_reads: pending}}
+    end
+  end
+
+  def handle_info({:atlas_bus, %Envelope{kind: "_inbox", class: class, id: id}, _content}, state)
+      when class in ["stored", "refused"] do
+    if MapSet.member?(state.inbox_writes, id) do
+      state = %{state | inbox_writes: MapSet.delete(state.inbox_writes, id)}
+      result = if class == "stored", do: "stored", else: "refused"
+      send_client(state, %{"op" => "inbox_viewed", "result" => result})
+      {:noreply, if(class == "stored", do: read_inbox(state), else: state)}
+    else
+      {:noreply, if(class == "stored", do: read_inbox(state), else: state)}
+    end
+  end
 
   def handle_info({:atlas_bus, %Envelope{class: class, id: id} = envelope, content}, state)
       when is_map_key(state.pending, id) and class in ["stored", "refused"] do
@@ -398,6 +459,51 @@ defmodule AtlasControl.Session do
   defp handle_op(_op, _message, %{hello: false} = state),
     do: {:noreply, notice(state, "error", "Say hello first.")}
 
+  defp handle_op("inbox_entries", %{"id" => id}, state) when is_binary(id) do
+    if inbox_viewer?(state) do
+      envelope = Envelope.new("read", "_inbox")
+
+      case AtlasBus.send(envelope, %{"by" => state.by}) do
+        :ok ->
+          {:noreply, put_in(state.inbox_entries_reads[envelope.id], id)}
+
+        _ ->
+          inbox_entries_error(state, id)
+      end
+    else
+      inbox_entries_error(state, id)
+    end
+  end
+
+  defp handle_op("inbox_entries", _message, state),
+    do: {:noreply, notice(state, "error", "Inbox read needs an id.")}
+
+  # The configured TUI identity is not sign-in; never accept a viewer from the message.
+  defp handle_op("inbox_viewed", %{"kind" => kind, "key" => key, "occurrences" => ids}, state)
+       when is_binary(kind) and is_binary(key) and is_list(ids) do
+    if inbox_viewer?(state) and ids != [] and Enum.all?(ids, &is_binary/1) do
+      envelope = Envelope.new("fact", "_inbox")
+
+      content = %{
+        "op" => "mark",
+        "by" => state.by,
+        "kind" => kind,
+        "key" => key,
+        "occurrences" => ids
+      }
+
+      case AtlasBus.send(envelope, content) do
+        :ok -> {:noreply, %{state | inbox_writes: MapSet.put(state.inbox_writes, envelope.id)}}
+        _ -> inbox_viewed_refused(state)
+      end
+    else
+      inbox_viewed_refused(state)
+    end
+  end
+
+  defp handle_op("inbox_viewed", _message, state),
+    do: inbox_viewed_refused(state)
+
   defp handle_op("facts_read", message, state) do
     alias AtlasBFFContract.Wire.Control.Session.Protocol, as: Wire
 
@@ -579,7 +685,7 @@ defmodule AtlasControl.Session do
            candidate.by_name
          ) do
       {:ok, shell} ->
-        {shell, missing} = counted(shell, state.tab_counts)
+        {shell, missing} = counted(shell, state.tab_counts, state.model)
         send_client(state, Map.put(shell, "op", "boot"))
         {:noreply, candidate |> listen() |> count_later(missing)}
 
@@ -670,38 +776,40 @@ defmodule AtlasControl.Session do
   defp handle_op(op, _message, state),
     do: {:noreply, notice(state, "error", "Unknown op #{inspect(op)}")}
 
-  # Boot's tabs with groups carry their counts, so a client shows them before the tab is
-  # opened: the tab's All, each group its own, from the tab's page (`groups` block), which
-  # leaves out groups without items, so boot does too. Boot only says those already read
-  # (`tab_counts`), so it never waits for Facts (a client gives up on a slow boot); the
-  # others are read just after it and come with the next boot. Kept until a hint makes
-  # them stale. A group whose count is not known yet, or 0, is not sent: a client shows
-  # exactly what boot sends, so an empty group never flashes. `{shell, missing}`.
-  defp counted(shell, known) do
+  defp inbox_entries_error(state, id) do
+    send_client(state, %{
+      "op" => "inbox_entries",
+      "id" => id,
+      "error" => "Inbox read state is unavailable."
+    })
+
+    {:noreply, state}
+  end
+
+  defp inbox_viewed_refused(state) do
+    send_client(state, %{"op" => "inbox_viewed", "result" => "refused"})
+    {:noreply, state}
+  end
+
+  # Boot never waits for counts: read missing All counts after answering, and retain them
+  # until a hint makes their dependencies stale. Group destinations stay on their pages.
+  defp counted(shell, known, model) do
     {tabs, missing} =
-      Enum.map_reduce(shell["tabs"], [], fn
-        %{"groups" => [_ | _] = groups, "to" => to} = tab, missing ->
-          case known do
-            %{^to => %{counts: counts}} ->
-              groups =
-                for group <- groups,
-                    n = counts[group["to"]],
-                    n > 0,
-                    do: Map.put(group, "count", n)
-
-              tab = if n = counts[to], do: Map.put(tab, "count", n), else: tab
-
-              tab =
-                if groups == [], do: Map.delete(tab, "groups"), else: %{tab | "groups" => groups}
-
-              {tab, missing}
-
-            _ ->
-              {Map.delete(tab, "groups"), [to | missing]}
+      Enum.map_reduce(shell["tabs"], [], fn %{"to" => to} = tab, missing ->
+        screen =
+          case Pages.route(to) do
+            :home -> :assigned
+            {screen, _} when screen in [:open_for_you, :supervised_by_you] -> screen
+            _ -> nil
           end
 
-        tab, missing ->
-          {tab, missing}
+        case known do
+          %{^to => %{count: count}} ->
+            {Map.put(tab, "count", count), missing}
+
+          _ ->
+            {tab, if(Pages.groups(model, screen) == [], do: missing, else: [to | missing])}
+        end
       end)
 
     {%{shell | "tabs" => tabs}, missing}
@@ -719,15 +827,10 @@ defmodule AtlasControl.Session do
   defp count_tabs(state, to) do
     {page, _answers, set} = page(state, to |> route(state) |> start(state), %{})
 
-    counts =
-      for %{"id" => "groups", "props" => %{"groups" => groups}} <- page.blocks,
-          %{"to" => group_to, "count" => n} <- groups,
-          into: %{},
-          do: {group_to, n}
-
-    if counts == %{},
-      do: state,
-      else: put_in(state.tab_counts[to], %{counts: counts, set: set})
+    case Map.get(page, :group_total) do
+      n when is_integer(n) -> put_in(state.tab_counts[to], %{count: n, set: set})
+      _ -> state
+    end
   end
 
   defp bye(state, text) do
@@ -744,7 +847,16 @@ defmodule AtlasControl.Session do
         | hello: true,
           surface: surface,
           client: message["client"],
-          by: actor(message["client"], message["as"])
+          by: actor(message["client"], message["as"]),
+          by_kind: nil,
+          by_name: nil,
+          count: %{text: nil, set: nil},
+          tab_counts: %{},
+          recent: Recent.new(),
+          inbox_page: nil,
+          inbox_read: nil,
+          inbox_entries_reads: %{},
+          inbox_writes: MapSet.new()
       })
 
     welcome = %{"op" => "welcome", "env" => environment, "spec" => version}
@@ -853,6 +965,18 @@ defmodule AtlasControl.Session do
       {:error, reason} ->
         form = Map.merge(state.form, %{values: raw, errors: [reason]})
         show(%{state | form: form}, route, "refused", nil, [reason])
+    end
+  end
+
+  defp submit({:machine_page, :machine_upgrade, %{machine: machine}} = route, _raw, state) do
+    actor = %{key: state.by, kind: actor_kind(state)}
+
+    with :ok <- AtlasControl.Workers.authorize(state.model, actor, "submit", &ask/2),
+         {:ok, kind, values, links} <-
+           AtlasControl.MachinesPage.upgrade(state.model, machine, &ask/2, ask_health()) do
+      create(route, kind, values, links, state)
+    else
+      {_, why} -> not_sent(%{state | route: route}, route, [why])
     end
   end
 
@@ -1448,9 +1572,31 @@ defmodule AtlasControl.Session do
   end
 
   defp listen(state) do
-    kinds = Map.keys(state.model.kinds)
+    kinds = ["_inbox" | Map.keys(state.model.kinds)]
     Enum.each(kinds, &AtlasBus.listen/1)
     %{state | listening: MapSet.new(kinds)}
+  end
+
+  defp inbox_viewer?(state),
+    do: state.client == "tui" and state.by_kind in Pages.supervisor_kinds(state.model)
+
+  defp inbox_scope({:assigned, _}), do: "assigned"
+  defp inbox_scope({:open_for_you, _}), do: "open"
+  defp inbox_scope({:supervised_by_you, _}), do: "supervised"
+  defp inbox_scope({:group, :assigned, _, _}), do: "assigned"
+  defp inbox_scope({:group, :open_for_you, _, _}), do: "open"
+  defp inbox_scope({:group, :supervised_by_you, _, _}), do: "supervised"
+  defp inbox_scope(_), do: nil
+
+  defp read_inbox(%{inbox_page: nil} = state), do: state
+
+  defp read_inbox(state) do
+    envelope = Envelope.new("read", "_inbox")
+
+    case AtlasBus.send(envelope, %{"by" => state.by}) do
+      :ok -> %{state | inbox_read: {envelope.id, state.inbox_page.generation}}
+      _ -> %{state | inbox_read: nil}
+    end
   end
 
   # What the client was known to be stays while Facts does not answer whether it still is
@@ -1632,7 +1778,34 @@ defmodule AtlasControl.Session do
     message = message(state, route, page, reason, as_of, refused)
     flagged = deliver_marked(state, message, set.row_keys, welcome)
     recent = Recent.viewed(state.recent, message["path"], entry(route, set, message, flagged))
-    seen(%{state | route: route, form: form, recent: recent}, set.as_of)
+    state = seen(%{state | route: route, form: form, recent: recent}, set.as_of)
+    read_inbox_page(state, route, message, set.row_keys)
+  end
+
+  # Keep the last inbox while its item is open; its path-tagged hints update cached lists.
+  defp read_inbox_page(state, route, message, row_keys) do
+    scope = inbox_scope(route)
+
+    if scope && inbox_viewer?(state) do
+      generation = make_ref()
+
+      page = %{
+        route: route,
+        message: message,
+        scope: scope,
+        row_keys: row_keys,
+        generation: generation
+      }
+
+      entry = Recent.get(state.recent, message["path"])
+
+      recent =
+        Recent.sent(state.recent, message["path"], Map.put(entry, :inbox_generation, generation))
+
+      read_inbox(%{state | inbox_page: page, recent: recent})
+    else
+      state
+    end
   end
 
   # A recent page off screen, read again and pushed (reason "hint"), without the form or
@@ -1643,7 +1816,12 @@ defmodule AtlasControl.Session do
     message = message(state, route, page, "hint", position, nil)
     flagged = deliver_marked(state, message, set.row_keys, nil)
     recent = Recent.sent(state.recent, path, entry(route, set, message, flagged))
-    seen(%{state | recent: recent}, set.as_of)
+    state = seen(%{state | recent: recent}, set.as_of)
+
+    if state.inbox_page && state.inbox_page.route == route &&
+         state.inbox_page.message["path"] == path,
+       do: read_inbox_page(state, route, message, set.row_keys),
+       else: state
   end
 
   # A page as it goes out: its rows flagged by the session's marks. Returns the marked
@@ -1682,7 +1860,7 @@ defmodule AtlasControl.Session do
   # what the session only has while on it.
   defp pushable?(%{route: route}) do
     not Pages.form?(route) and
-      not match?({tag, _, _} when tag in [:worker_page, :fault], route) and
+      not match?({tag, _, _} when tag in [:worker_page, :machine_page, :fault], route) and
       not match?({tag, _} when tag in [:faults], route) and
       not match?({:unavailable, _, _}, route) and route != :unknown
   end
@@ -1756,6 +1934,23 @@ defmodule AtlasControl.Session do
       {:worker_page, :health, _} ->
         {health_page(state), answers, ReadSet.none()}
 
+      # The machines: read from Facts as the page is made, with Flow's health answer (each
+      # Runtime's last poll and the queue); read again at every reconcile, as it ages.
+      {:machine_page, _, _} = machine_route ->
+        if workers_reader?(state) do
+          flow = ask_health()
+
+          {page, read} =
+            recording(fn ask ->
+              AtlasControl.MachinesPage.render(machine_route, state.model, ask, flow)
+            end)
+
+          reads = for {kind, _} <- read, do: {kind, :rows}
+          {page, answers, ReadSet.of(reads, Enum.map(read, &elem(&1, 1)), page.blocks)}
+        else
+          {AtlasControl.WorkerPages.error("forbidden", "/machines"), answers, ReadSet.none()}
+        end
+
       {:worker_page, _, _} = worker_route ->
         {page, read} =
           recording(fn ask ->
@@ -1821,13 +2016,16 @@ defmodule AtlasControl.Session do
   # when Facts or Flow is stuck. Flow is asked once (`health_timeout_ms`, 1 s); Facts'
   # queue is counted on the Bus, without asking Facts.
   defp health_page(state) do
-    readers = get_in(state.model.settings || %{}, ["workers", "read", "actors"])
-
-    if is_list(readers) and state.by in readers do
+    if workers_reader?(state) do
       AtlasControl.HealthPage.render(health_report())
     else
-      AtlasControl.WorkerPages.error("forbidden", "/workers")
+      AtlasControl.WorkerPages.error("forbidden", "/machines")
     end
+  end
+
+  defp workers_reader?(state) do
+    readers = get_in(state.model.settings || %{}, ["workers", "read", "actors"])
+    is_list(readers) and state.by in readers
   end
 
   # What the health page and the decider's alerts are made from.
@@ -1911,7 +2109,13 @@ defmodule AtlasControl.Session do
     projected =
       if state.surface == "console" do
         with {:ok, shell} <-
-               AtlasControl.Shell.boot(state.model, state.by_kind, nil, nil, state.by_name),
+               AtlasControl.Shell.boot(
+                 state.model,
+                 state.by_kind,
+                 nil,
+                 nil,
+                 state.by_name
+               ),
              {:ok, page} <- AtlasControl.Console.project(message, shell["tabs"], console_actions),
              do: {:ok, page}
       else

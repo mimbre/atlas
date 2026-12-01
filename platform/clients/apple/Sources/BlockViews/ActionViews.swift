@@ -119,12 +119,6 @@ public enum PageActions {
         page.map { buttons(ofPage($0)) } ?? []
     }
 
-    /// Whether its toolbar item is its icon alone (its tooltip says what it is): Update
-    /// (icon `edit`), Delete and Create (`create`, a `+`), which everyone knows by their
-    /// icon. Every other (Ask, Delegate, Hand to, Failures) shows its short label too.
-    public static func iconOnly(_ action: ActionModel) -> Bool {
-        ["edit", "delete", "create"].contains(action.icon)
-    }
 
     /// An action's tooltip: what Control says it does in full (`help`), else its label.
     public static func tooltip(_ action: ActionModel) -> String {
@@ -188,8 +182,7 @@ public enum PageActions {
     }
 }
 
-/// A button per action, in Control's order; the first, the next step, prominent. Each
-/// shows its key.
+/// A button per action, in Control's order.
 struct ActionsView: View {
     let actions: [ActionModel]
     let act: (ActionModel) -> Void
@@ -204,8 +197,7 @@ struct ActionsView: View {
     }
 }
 
-/// The buttons of `actions` (`PageActions.buttons`), side by side in a row on the page:
-/// the first prominent. Never in a toolbar: there they are quiet icons (`ItemToolbar`).
+/// The buttons of `actions` (`PageActions.buttons`), side by side on the page.
 public struct ActionButtons: View {
     let actions: [ActionModel]
     let act: (ActionModel) -> Void
@@ -217,12 +209,8 @@ public struct ActionButtons: View {
     }
 
     public var body: some View {
-        ForEach(Array(PageActions.buttons(actions).enumerated()), id: \.offset) { offset, action in
-            if offset == 0 {
-                button(action).buttonStyle(.borderedProminent)
-            } else {
-                button(action).buttonStyle(.bordered)
-            }
+        ForEach(Array(PageActions.buttons(actions).enumerated()), id: \.offset) { _, action in
+            button(action).buttonStyle(.bordered)
         }
     }
 
@@ -237,6 +225,7 @@ public struct ActionButtons: View {
                 Text(AnswerLook.label(action))
             }
         }
+        .pointingHand()
         .disabled(pending)
         .help(pending ? (self.pending?.text ?? PageActions.tooltip(action)) : PageActions.tooltip(action))
         .accessibilityValue(pending ? Text(self.pending?.text ?? "") : Text(""))
@@ -281,13 +270,14 @@ struct PageHeader: View {
     }
 
     private var heading: some View {
-        Text(title).prism(Prism.Typography.title6).accessibilityAddTraits(.isHeader)
+        Text(title).prism(Prism.Typography.title3).accessibilityAddTraits(.isHeader)
     }
 }
 
 /// Lays its views out in rows, wrapping to the next row when one is full.
 struct FlowLayout: Layout {
     var spacing: CGFloat
+    var wrapOversized = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let rows = rows(subviews, width: proposal.width ?? .infinity)
@@ -301,7 +291,7 @@ struct FlowLayout: Layout {
         for row in rows(subviews, width: bounds.width) {
             var x = bounds.minX
             for index in row.indices {
-                let size = subviews[index].sizeThatFits(.unspecified)
+                let size = size(of: subviews[index], width: bounds.width)
                 subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
                 x += size.width + spacing
             }
@@ -315,11 +305,17 @@ struct FlowLayout: Layout {
         var height: CGFloat = 0
     }
 
+    private func size(of subview: LayoutSubview, width: CGFloat) -> CGSize {
+        let ideal = subview.sizeThatFits(.unspecified)
+        guard wrapOversized, ideal.width > width else { return ideal }
+        return subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
+    }
+
     private func rows(_ subviews: Subviews, width: CGFloat) -> [Row] {
         var rows: [Row] = []
         var row = Row()
         for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(.unspecified)
+            let size = size(of: subviews[index], width: width)
             if !row.indices.isEmpty, row.width + spacing + size.width > width {
                 rows.append(row)
                 row = Row()
@@ -344,13 +340,14 @@ public struct ActionPageView: View {
     let submitting: Bool
     let answer: NoticeMessage?
     let act: (ActionModel) -> Void
+    let open: (String) -> Void
     let submit: (CallModel, [String: String]) -> Void
     let edit: (String, String) -> Void
     let leave: () -> Void
     @Environment(\.pendingAction) private var pending
 
     public init(page: PageMessage, draft: [String: String], submitting: Bool, answer: NoticeMessage? = nil,
-                act: @escaping (ActionModel) -> Void,
+                act: @escaping (ActionModel) -> Void, open: @escaping (String) -> Void,
                 submit: @escaping (CallModel, [String: String]) -> Void,
                 edit: @escaping (String, String) -> Void, leave: @escaping () -> Void) {
         self.page = page
@@ -358,6 +355,7 @@ public struct ActionPageView: View {
         self.submitting = submitting
         self.answer = answer
         self.act = act
+        self.open = open
         self.submit = submit
         self.edit = edit
         self.leave = leave
@@ -401,7 +399,7 @@ public struct ActionPageView: View {
                         Text(pending.text).prism(Prism.Typography.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button("Cancel", action: leave).keyboardShortcut(.cancelAction)
+                    Button("Cancel", action: leave).keyboardShortcut(.cancelAction).pointingHand()
                 }
             }
         }
@@ -425,6 +423,8 @@ public struct ActionPageView: View {
             ItemBlockView(item: item, act: act)
         case .list(let list):
             ListBlockView(list: list, selectedPath: nil, open: { _ in }, act: act)
+        case .groups(let groups):
+            GroupFilters(groups: groups, selected: page.path, filter: open)
         case .option(let option):
             OptionView(block: option, act: act)
         case .panel(let panel):
@@ -465,11 +465,12 @@ struct ConfirmView: View {
                     Text("Sending…").prism(Prism.Typography.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Cancel", action: leave).keyboardShortcut(.cancelAction)
+                Button("Cancel", action: leave).keyboardShortcut(.cancelAction).pointingHand()
                 if let call = block.confirmTo {
                     Button(block.confirmLabel ?? "Confirm") { submit(call, [:]) }
                         .keyboardShortcut(.defaultAction)
                         .buttonStyle(.borderedProminent)
+                        .pointingHand()
                         .disabled(submitting)
                 }
             }
@@ -514,10 +515,11 @@ struct FormView: View {
                     Text("Sending…").prism(Prism.Typography.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Cancel", action: leave).keyboardShortcut(.cancelAction)
+                Button("Cancel", action: leave).keyboardShortcut(.cancelAction).pointingHand()
                 Button(block.submitLabel ?? "Save") { if let call = block.submitTo { submit(call, Self.values(block, draft)) } }
                     .keyboardShortcut("s", modifiers: .command)
                     .buttonStyle(.borderedProminent)
+                    .pointingHand()
                     .disabled(submitting || block.submitTo == nil || !Self.complete(block, draft))
                     .help("\(block.submitLabel ?? "Save") (⌘S)")
             }
@@ -579,10 +581,12 @@ struct FormView: View {
             LabeledContent(input.label ?? input.name ?? "") { Text(input.value ?? "—").textSelection(.enabled) }
         case "choice" where Self.radio(input):
             Picker(label(input), selection: binding(input)) { choices(input) }
+                .pointingHand()
                 .radioGroup()
                 .help(input.hint ?? "")
         case "choice", "boolean":
             Picker(label(input), selection: binding(input)) { choices(input) }
+                .pointingHand()
                 .help(input.hint ?? "")
         case "multiline":
             TextField(label(input), text: binding(input), prompt: input.hint.map(Text.init), axis: .vertical)

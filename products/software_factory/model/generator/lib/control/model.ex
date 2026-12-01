@@ -6,6 +6,8 @@ defmodule RelaDSL.Control.Model do
     * `shell(settings)`: the title and tabs of the native shell (`shell`), with the tabs
       the environment's settings add (`"tabs"`), and the id of the tab a client opens
       on without a target (`"default"`, when the shell names one); nil without `shell`;
+    * `machines/0`: the names of the machines a Runtime runs work on (`machines`), as
+      written, string-keyed; nil without `machines`;
     * `start_page/0`: what a client opens on (`start_page`): `assigned` (what is assigned
       to it; its `greeting`, nil or the words a client greets its viewer with, `{name}`
       its name), `open` (open work, for everyone), `open_for_you` (the supervised spans a
@@ -45,6 +47,8 @@ defmodule RelaDSL.Control.Model do
   the compiled rules with `RelaDSL.Control.Rules`.
   """
 
+  alias RelaDSL.Control.Rules
+
   @doc false
   def body(schema, extension, flow_runtime, subflows, labels) do
     d = merge(schema, extension)
@@ -56,6 +60,9 @@ defmodule RelaDSL.Control.Model do
       @doc "The native shell: its title and tabs, with the tabs `settings` add; nil without one."
       def shell(settings),
         do: RelaDSL.Control.Rules.shell(unquote(Macro.escape(d["shell"])), settings)
+
+      @doc "The names of the machines a Runtime runs work on; nil without `machines`."
+      def machines, do: unquote(Macro.escape(d["machines"]))
 
       @doc "What a client opens on: what is assigned to it, open work and the start actions."
       def start_page,
@@ -119,14 +126,7 @@ defmodule RelaDSL.Control.Model do
       def todo(_kind, _fact, _parts, _viewer), do: nil
 
       @doc "The answers the state offers `viewer` as whom the fact links (`by:`); else []."
-      unquote_splicing(
-        for {name, flow} <- Enum.sort(flows) do
-          quote do
-            def offers(unquote(name), fact, parts, viewer),
-              do: RelaDSL.Control.Rules.offers(unquote(Macro.escape(flow)), fact, parts, viewer)
-          end
-        end
-      )
+      unquote_splicing(offers(flows))
 
       def offers(_kind, _fact, _parts, _viewer), do: []
 
@@ -164,6 +164,15 @@ defmodule RelaDSL.Control.Model do
       )
 
       def restart(_kind, _fact, _parts, _viewer, _actors), do: nil
+    end
+  end
+
+  defp offers(flows) do
+    for {name, flow} <- Enum.sort(flows) do
+      quote do
+        def offers(unquote(name), fact, parts, viewer),
+          do: unquote(Rules).offers(unquote(Macro.escape(flow)), fact, parts, viewer)
+      end
     end
   end
 
@@ -298,9 +307,9 @@ defmodule RelaDSL.Control.Model do
           end,
         agent: spec["agent"],
         delete_error: if(is_binary(spec["delete_error"]), do: spec["delete_error"]),
-        # Its page as a stack of simple blocks (`page`), as written; nil without one.
         page: if(is_map(spec["page"]), do: spec["page"]),
         hidden: state_fields(presenters, kind),
+        decision_options: spec["decision_options"],
         presented: Enum.any?(presenters, &(&1["kind"] == kind)),
         # Whom its decider may delegate it to (a Delegate's other person): the kinds the
         # relation its single choice names as the delegating one points at.
@@ -340,6 +349,7 @@ defmodule RelaDSL.Control.Model do
         settable: not Map.has_key?(prop, "set_by"),
         set_by: prop["set_by"],
         multiline: prop["multiline"] == true,
+        syntax: prop["syntax"],
         url: prop["format"] == "url" or get_in(types, [prop["type"], "format"]) == "url",
         cause:
           case prop["cause"] do

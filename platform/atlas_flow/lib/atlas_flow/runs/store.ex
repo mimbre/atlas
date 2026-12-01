@@ -1114,7 +1114,8 @@ defmodule AtlasFlow.Runs.Store do
                 kind: write["kind"],
                 key: write["content"]["key"],
                 reasons: reasons,
-                guidance: "Preserve the run and fact; see docs/design/flow-runs-state-machines.md: Ambiguous legacy proposal creates. Do not delete, adopt or renumber."
+                guidance:
+                  "Preserve the run and fact; see docs/design/flow-runs-state-machines.md: Ambiguous legacy proposal creates. Do not delete, adopt or renumber."
               }}}}}
 
         error ->

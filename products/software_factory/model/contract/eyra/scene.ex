@@ -20,7 +20,7 @@ defmodule Model.Scene do
       design, D-0099), and "Accept it"
       (`accepting`) goes to the supervisor, who looks at them, changes, removes or adds
       any by hand, and accepts the break-down. Its run ends there and hands the scene to
-      `accept_scene` (`phase: accept`). After a "Decline", its agent reads the
+      `accept_scene` (`phase: accept`). After "Not accepted", its agent reads the
       producer's note and proposes only what is missing: nothing under the scene is redone.
       A scene too vague to design use cases from is not guessed at (UC-Atlas-24): its agent
       writes its questions instead (`asks:`), Flow puts them in the scene's `questions`,
@@ -29,7 +29,7 @@ defmodule Model.Scene do
       recorded), who may rewrite the description and
       answers with a note (`answers`); a fresh pass of its agent then reads the questions,
       the answers and the description as they are now. The run keeps its supervisor.
-      Its supervisor's "Decline", with a note (the scene's `note`), throws the proposal
+      Its supervisor's "Not accepted", with a note (the scene's `note`), throws the proposal
       away: Flow deletes the use cases it made (those added by hand stay; `creates:
       [discard: true]`) and the run goes back to its break-down, whose agent reads the note.
       A suggestion received after a task froze its input starts another Design round
@@ -41,7 +41,7 @@ defmodule Model.Scene do
       (`produced_by`: who put it in; the configured decider for a scene that records none). While it waits
       (`building`) it is its producer's, with no to-do: nothing is built on the scene and
       nobody has anything to do on it. Accept ends the
-      pipeline; Decline keeps the producer's note (`note`) and starts a new round of
+      pipeline; Not accepted keeps the producer's note (`note`) and starts a new round of
       `break_down_scene` (`phase: break_down`), which this run waits for
       (`breaking_down`). So does a scene with nothing under it.
 
@@ -82,7 +82,12 @@ defmodule Model.Scene do
     """ do
     icon(:frame)
     field(:title, :string, required: true, description: "Without the code (Flux: name)")
-    field(:description, :string, description: "The text (Flux: description)", multiline: true)
+
+    field(:description, :string,
+      description: "The text (Flux: description)",
+      multiline: true,
+      syntax: "markdown"
+    )
 
     field(:flux_id, :string,
       unique: true,
@@ -164,12 +169,37 @@ defmodule Model.Scene do
     progress(over: :in_scene, own: :status)
     completion(by: :accepted_by)
 
-    # Its page, as a stack of simple blocks (D-0104): its state line, its description
-    # (what is already built apart), its use cases and what comes while there are none,
-    # one main answer, and its details.
+    # Accept its use cases, as a panel: Design's proposal, the use cases it made, each
+    # with what it does and when it is done.
+    panel(
+      accepting: [
+        heading: "TO ACCEPT",
+        title: "Design for {key} · {title}",
+        records: [proposal: [relation: :task_of, where: [kind: :plan]]],
+        byline: ["Proposed by {proposal}", [age: ""]],
+        items: [
+          relation: :in_scene,
+          count: ["use case", "use cases"],
+          details: [
+            [label: "What", field: :description, before: "Done when:"],
+            [label: "Done", field: :description, after: "Done when:"]
+          ]
+        ],
+        actions: [
+          [
+            key: "i",
+            label: "Full proposal",
+            help: "Open the agent's full proposal for this break-down",
+            record: :proposal
+          ]
+        ]
+      ]
+    )
+
     page(
       state: [:phase, :status],
-      intro: [field: :description, context: "Already built"],
+      intro: [field: :description],
+      sections: [:questions, :answers, :note],
       items: [
         relation: :in_scene,
         empty: [
@@ -182,7 +212,23 @@ defmodule Model.Scene do
           building: "Design starts again to propose its use cases."
         ]
       ],
-      details: [:phase, :status, :assigned_to, :produced_by, :based_on, :answers, :note]
+      details: [
+        [title: "Design", fields: [:questions, :answers, :note]],
+        [title: "People", relations: [:produced_by, :assigned_to, :accepted_by]],
+        [
+          title: "Progress",
+          fields: [
+            :phase,
+            :status,
+            :children,
+            :open_children,
+            :verdict,
+            :task_result,
+            :pass_result
+          ]
+        ],
+        [title: "Scene", fields: [:title, :description, :flux_id]]
+      ]
     )
   end
 
@@ -267,7 +313,11 @@ defmodule Model.Scene do
         instructions:
           "Break the scene below into the use cases that build it, and design each: a use case is software design. The repository you are given, a Git checkout of develop, is what they build on; the decisions to read first, after the scene, are its architecture. Read what you need, and change none of its files: your only output is your proposal, as asked at the end. Before you propose anything that stores, syncs, schedules or queries data, ask rela what it offers and use that (D-0100): Atlas builds nothing beside rela, and what rela lacks is a request to the rela project, not a workaround in Atlas. Ask the pinned rela itself (docs/guides/rela.md): rela --help, rela <command> --help, or its MCP server, rela mcp. Each use case is one behaviour of the system that its actor sees, small enough to break into a few issues, in the order given; its description states that behaviour: who does what, and what they see then. Its design says how it is built within the existing architecture: which parts of the system change and how, what is new, the data and the flow through it, and how to tell it works. Never change the architecture: when a use case would need a new architecture choice, say so in its note instead of deciding it. The use cases already under the scene, if any, are listed after it under \"Already under it\": they stay, so propose only the use cases that are missing, never one of those again. When the scene has a note, it was sent back: by its producer, once built and not accepted, or by its supervisor, who did not accept your earlier proposal, which is gone. Propose only the use cases still missing for what the note asks. When the scene is too vague to design use cases from, do not guess: write your questions to questions.md and nothing else; its producer answers them, or rewrites the scene, and you get it again. When the scene has questions and answers, they are what you asked before and what its producer answered; its description is as its producer left it. Its producer's answers may also hold use cases they suggested, each on a line of its own (\"Suggested use case: …\", what a person should be able to do): propose one for each that no use case under it already covers.",
         fields: [:title, :description, :questions, :answers, :suggestions],
-        snapshot: [field: :suggestions, into: :designed_suggestions, known: :design_snapshot_known],
+        snapshot: [
+          field: :suggestions,
+          into: :designed_suggestions,
+          known: :design_snapshot_known
+        ],
         children: [:title, :description],
         read_first: true,
         note: [field: :note, heading: "Its producer's or supervisor's note"],
@@ -349,7 +399,7 @@ defmodule Model.Scene do
           ],
           [
             key: "n",
-            label: "Decline",
+            label: "Not accepted",
             help: "Say why not: its agent's use cases are removed and it proposes again",
             note: true,
             prompt: "What should Design propose instead?",
@@ -391,12 +441,17 @@ defmodule Model.Scene do
 
       branch(to: :breaking_down, by: :atlas, when: "entity.children == 0")
       branch(to: :breaking_down, when: "not (entity.suggestions == entity.designed_suggestions)")
-      branch(to: :breaking_down,
+
+      branch(
+        to: :breaking_down,
         when: "entity.designed_suggestions == nil and not (entity.suggestions == nil)"
       )
-      branch(to: :breaking_down,
+
+      branch(
+        to: :breaking_down,
         when: "entity.suggestions == nil and not (entity.designed_suggestions == nil)"
       )
+
       branch(to: :breaking_down, when: "entity.design_snapshot_known == false")
       branch(to: :breaking_down, when: "entity.verdict == 'suggest'")
       branch(to: :to_accept, by: :atlas, when: "entity.open_children == 0")
@@ -442,7 +497,7 @@ defmodule Model.Scene do
           ],
           [
             key: "n",
-            label: "Decline",
+            label: "Not accepted",
             help: "Say why not: its break-down proposes what is missing",
             prompt: "What is missing?",
             note: true,
@@ -450,13 +505,19 @@ defmodule Model.Scene do
           ]
         ]
       )
+
       branch(to: :breaking_down, when: "not (entity.suggestions == entity.designed_suggestions)")
-      branch(to: :breaking_down,
+
+      branch(
+        to: :breaking_down,
         when: "entity.designed_suggestions == nil and not (entity.suggestions == nil)"
       )
-      branch(to: :breaking_down,
+
+      branch(
+        to: :breaking_down,
         when: "entity.suggestions == nil and not (entity.designed_suggestions == nil)"
       )
+
       branch(to: :breaking_down, when: "entity.design_snapshot_known == false")
 
       branch(to: :accepted, when: "entity.verdict == 'accept'")

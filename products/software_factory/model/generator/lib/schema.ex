@@ -1401,13 +1401,16 @@ defmodule RelaDSL.Schema do
         pre <> "records: must be [kind: text, relation: text]",
       not (spec[:creates] == nil or
              (Keyword.keyword?(spec[:creates]) and
-                Keyword.keys(spec[:creates]) -- [:kind, :file, :fields, :values, :order, :discard, :identity] ==
+                Keyword.keys(spec[:creates]) --
+                  [:kind, :file, :fields, :values, :order, :discard, :identity] ==
                   [] and
                 is_atom(spec[:creates][:kind]) and text?.(spec[:creates][:file]) and
                 Enum.all?(spec[:creates][:fields] || [], &is_atom/1) and
                 Keyword.keyword?(spec[:creates][:values] || []) and
                 is_atom(spec[:creates][:order]) and
-                (spec[:creates][:identity] == nil or (is_atom(spec[:creates][:identity]) and spec[:creates][:identity] not in [true, false])) and
+                (spec[:creates][:identity] == nil or
+                   (is_atom(spec[:creates][:identity]) and
+                      spec[:creates][:identity] not in [true, false])) and
                 spec[:creates][:discard] in [nil, true])) &&
         pre <>
           "creates: must be [kind: kind, file: text], with fields: [field], values: [field: value], order: field and discard: true",
@@ -1437,7 +1440,10 @@ defmodule RelaDSL.Schema do
       not (spec[:snapshot] == nil or
              (Keyword.keyword?(spec[:snapshot]) and
                 Enum.sort(Keyword.keys(spec[:snapshot])) == [:field, :into, :known] and
-                Enum.all?(Keyword.values(spec[:snapshot]), &(is_atom(&1) and &1 not in [nil, false, true])))) &&
+                Enum.all?(
+                  Keyword.values(spec[:snapshot]),
+                  &(is_atom(&1) and &1 not in [nil, false, true])
+                ))) &&
         pre <> "snapshot: must be [field: field, into: field, known: field]",
       (spec[:snapshot] != nil and spec[:creates] == nil and spec[:writes] == nil) &&
         pre <> "snapshot: goes beside creates: or writes:",

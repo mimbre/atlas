@@ -34,6 +34,11 @@ defmodule RelaDSL.Control.ModelTest do
       refute Enum.find(kind("letter").fields, &(&1.name == "gate_result")).settable
     end
 
+    test "field syntaxes pass through from the declaration" do
+      assert Enum.find(kind("letter").fields, &(&1.name == "body")).syntax == "markdown"
+      assert Enum.find(kind("letter").fields, &(&1.name == "title")).syntax == nil
+    end
+
     test "the relations that start at a kind, and the fields a flow keeps to itself" do
       assert Enum.map(kind("letter").relations, & &1.name) == ["desk", "replies_to", "written_by"]
       desk = Enum.find(kind("letter").relations, &(&1.name == "desk"))
@@ -166,6 +171,7 @@ defmodule RelaDSL.Control.ModelTest do
 
   test "relation answers fall back to the decider only when the producer is absent" do
     flow = %{on: nil, on_kind: nil, owner_relation: "held_by", words: %{title: "Letter"}}
+
     answer = %{
       "key" => "s",
       "label" => "Suggest",
@@ -189,6 +195,7 @@ defmodule RelaDSL.Control.ModelTest do
     producer = %{key: "bea", decider: "ada"}
     agent = %{key: "clerk", assists: "ada", decider: "ada"}
     other = %{key: "bob", decider: "ada"}
+
     check = fn fact, viewer, allowed, behalf ->
       offers = Rules.offers(flow, fact, %{}, viewer)
       result = Rules.answer(flow, "s", %{"fact" => fact, "parts" => %{}}, viewer)
@@ -210,6 +217,7 @@ defmodule RelaDSL.Control.ModelTest do
       legacy = %{fact | "links" => links}
       check.(legacy, decider, true, nil)
       check.(legacy, agent, true, "ada")
+
       for viewer <- [producer, other, %{agent | assists: "bob"}, %{key: "ada"}],
           do: check.(legacy, viewer, false, nil)
 

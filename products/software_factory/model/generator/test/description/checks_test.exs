@@ -92,20 +92,43 @@ defmodule RelaDSL.Description.ChecksTest do
   end
 
   test "relation guards are scoped to a source kind and reference valid fields" do
-    valid = concept(
-      entity: "field :known, :boolean",
-      relation: ", guard: [kind: :thing, equal: [:title, :expected], not_false: :known, error: \"stale\"]"
-    )
+    valid =
+      concept(
+        entity: "field :known, :boolean",
+        relation:
+          ", guard: [kind: :thing, equal: [:title, :expected], not_false: :known, error: \"stale\"]"
+      )
+
     assert shape(valid) == []
     assert checked(valid) == []
 
-    invalid = concept(
-      relation: ", guard: [kind: :keeper, equal: [:name], not_false: :name, error: \"stale\"]"
-    )
+    invalid =
+      concept(
+        relation: ", guard: [kind: :keeper, equal: [:name], not_false: :name, error: \"stale\"]"
+      )
+
     tags = Enum.map(checked(invalid), &elem(&1, 0))
     assert :guard_kind in tags
     assert :guard_equal in tags
     assert :guard_boolean in tags
+  end
+
+  test "panel detail groups validate their fields and relations" do
+    panel = fn groups ->
+      concept(
+        entity: ~s(panel open: [heading: "Review", title: "Review", detail_groups: #{groups}])
+      )
+    end
+
+    assert checked(panel.("[[title: \"Details\", fields: [:title], relations: [:kept_by]]]")) ==
+             []
+
+    assert {:unknown_field, ["thing", "missing"]} in checked(
+             panel.("[[title: \"Details\", fields: [:missing]]]")
+           )
+
+    assert checked(panel.("[[title: \"Details\", relations: [:missing]]]")) != []
+    assert checked(panel.("[[fields: [:title]]]")) != []
   end
 
   # IS-Atlas-70: a create links who puts the fact in through a relation from its kind, to
@@ -171,32 +194,53 @@ defmodule RelaDSL.Description.ChecksTest do
     assert checked(concept(entity: "icon 3")) == [{:icon, ["thing"]}]
   end
 
-  test "a kind's page names its fields, the relation whose items it lists and its details" do
+  test "a page declares its fields, incoming items and empty labels" do
     c =
       concept(
         entity:
-          ~s(page state: [:state], intro: [field: :title, context: "Built"], details: [:state, :kept_by])
+          ~s(page state: [:state], intro: [field: :title], sections: [:title], items: [relation: :contains, empty: [open: "Nothing yet"]], details: [[title: "Information", fields: [:title], relations: [:contains]]]),
+        concept: ~s(relation :contains, label: "contains", from: [:keeper], to: [:thing])
       )
 
+    assert shape(c) == []
     assert checked(c) == []
     kinds = RelaDSL.Control.Model.kinds(RelaDSL.Control.Model.merge(c.schema, c.extension))
 
-    assert %{"state" => ["state"], "details" => ["state", "kept_by"]} =
-             Enum.find(kinds, &(&1.name == "thing")).page
+    assert Enum.find(kinds, &(&1.name == "thing")).page == %{
+             "state" => ["state"],
+             "intro" => %{"field" => "title"},
+             "sections" => ["title"],
+             "items" => %{"relation" => "contains", "empty" => %{"open" => "Nothing yet"}},
+             "details" => [
+               %{"title" => "Information", "fields" => ["title"], "relations" => ["contains"]}
+             ]
+           }
 
     assert Enum.find(kinds, &(&1.name == "keeper")).page == nil
 
-    assert checked(concept(entity: "page details: [:colour]")) == [{:page, ["thing", "colour"]}]
+    assert checked(concept(entity: "page state: [:colour]")) ==
+             [{:unknown_field, ["thing", "colour"]}]
 
-    assert checked(concept(entity: "page state: [:colour]")) == [
-             {:unknown_field, ["thing", "colour"]}
-           ]
+    assert checked(concept(entity: "page sections: [:colour]")) ==
+             [{:unknown_field, ["thing", "colour"]}]
 
-    # What it lists points at it.
     assert checked(concept(entity: "page items: [relation: :kept_by]")) ==
              [{:relation_end, ["kept_by", "to", "thing"]}]
 
+    assert checked(concept(entity: "page details: [[title: \"Bad\", fields: [:colour]]]")) ==
+             [{:unknown_field, ["thing", "colour"]}]
+
     assert checked(concept(entity: "page shape: 3")) == [{:unknown_keys, ["shape"]}]
+
+    for declaration <- [
+          "page state: :state",
+          "page sections: :title",
+          "page intro: 3",
+          "page items: 3",
+          "page items: [relation: :kept_by, empty: 3]"
+        ] do
+      assert Enum.any?(checked(concept(entity: declaration)), &(elem(&1, 0) == :page))
+    end
   end
 
   test "each leaf has one author, and each rule is given once" do

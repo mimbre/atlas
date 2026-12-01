@@ -18,21 +18,6 @@ public struct ShellViewModel: Sendable, Equatable {
         /// Whether its count is what waits for the user (what is assigned to them), not a
         /// plain count.
         public var forYou: Bool
-        /// The groups of its page, under it in the sidebar whichever tab is shown.
-        public var groups: [Group]
-    }
-
-    /// A group of a tab's page, from boot: choosing one shows only its items in the
-    /// middle column, on its tab. Its count is the last one boot or a page gave.
-    public struct Group: Sendable, Equatable, Identifiable {
-        public var id: String { to }
-        public var label: String
-        public var count: Int?
-        /// Whether its count is what waits for the user, as its tab's.
-        public var forYou: Bool
-        public var to: String
-        /// Its kind's icon, a semantic name, for a group of one kind; nil otherwise.
-        public var icon: String? = nil
     }
 
     /// The shell's title; nil before the first boot.
@@ -41,7 +26,7 @@ public struct ShellViewModel: Sendable, Equatable {
     public var name: String?
     /// The environment: the shell's, else the one the app was started for.
     public var env: String
-    /// Production wears the inverted badge, as in the TUI.
+    /// Production gets no mark; any other environment a warning tag in the foot.
     public var isProduction: Bool
     public var tabs: [Tab]
     public var activeTab: String?
@@ -53,6 +38,15 @@ public struct ShellViewModel: Sendable, Equatable {
     /// The right column: the page opened from a row (under an action's page, the page the
     /// action was taken on).
     public var opened: PageMessage?
+    /// The tab's page is a block page (it has a `header` block; a list page has none): it is
+    /// shown as an opened page is, in the page column with its details beside it and its
+    /// actions in the toolbar, with no list column.
+    public var indexIsPage: Bool { index.map(Self.isBlockPage) ?? false }
+
+    /// A page that names itself with a `header` block, as an opened item's does.
+    public static func isBlockPage(_ page: PageMessage) -> Bool {
+        (page.blocks ?? []).contains { if case .header = $0.content { true } else { false } }
+    }
     /// The page of the action being taken (its confirm, form or more actions), shown over
     /// the columns; nil while it is on its way.
     public var sheet: PageMessage?
@@ -71,12 +65,9 @@ public struct ShellViewModel: Sendable, Equatable {
     public var droppedSteps: Set<Int>
 
     /// The row selected: the page asked for in the right column while it is on its way (the
-    /// clicked row stays selected while its page loads, as the sidebar's group does), else
-    /// the page displayed.
+    /// clicked row stays selected while its page loads), else the page displayed.
     public var selectedPath: String?
-    /// The group the middle column shows, or was asked to show (chosen in the sidebar, its
-    /// page still on the way), when it is one rather than its tab's page: the sidebar
-    /// selects it once, on the click, and keeps it while its page loads.
+    /// The group requested or shown in the middle column, when it is not the tab's page.
     public var activeGroup: String?
 
     public init(_ state: SessionState) {
@@ -91,13 +82,7 @@ public struct ShellViewModel: Sendable, Equatable {
             let to = tab.to ?? ""
             return Tab(id: tab.id ?? to, label: tab.label ?? to, to: to, section: tab.section ?? "browse",
                        icon: tab.icon, shortcut: offset < 9 ? offset + 1 : nil, count: state.groupCounts[to],
-                       forYou: tab.forYou ?? false,
-                       groups: (tab.groups ?? []).compactMap { group in
-                           group.to.map {
-                               Group(label: group.label ?? $0, count: state.groupCounts[$0],
-                                     forYou: group.forYou ?? false, to: $0, icon: group.icon)
-                           }
-                       })
+                       forYou: tab.forYou ?? false)
         }
         activeTab = state.activeTab
         stale = state.shellStale && shell != nil
@@ -124,8 +109,7 @@ public struct ShellViewModel: Sendable, Equatable {
         droppedSteps = state.droppedSteps
         let asked = state.expectedColumn == .opened ? state.expected : nil
         selectedPath = asked ?? (opened ?? index)?.path
-        let middle = state.expectedColumn == .index ? state.expected ?? index?.path : index?.path
-        activeGroup = middle.flatMap { path in tabs.lazy.flatMap(\.groups).first { $0.to == path }?.to }
+        activeGroup = state.expectedColumn == .index ? state.expected ?? index?.path : index?.path
     }
 
     /// The tab `⌘<number>` switches to.

@@ -10,9 +10,9 @@ defmodule AtlasTui.Palette do
 
   `:muted` is a modifier, not a colour: a muted segment keeps the colours of `:dim`, or
   of the role it wraps (`{:selected, :muted}`), and is drawn faint and never bold.
-  `:header` is the title bar, the same in both themes; inside it `:prod` marks only the
-  environment name as an inverted badge (the bar's colours swapped), so production stays
-  recognisable.
+  `:header` is the title bar, the same in both themes; inside it `:env_test` marks the
+  environment name as an orange badge when it is not production, so a test Console is
+  never mistaken for the real one. Production stays plain.
   `:pending_selected` is `:pending` inside the selection: yellow text cannot reach 4.5:1 on
   the selection background, so there the yellow is the background, under dark text.
   `:active` (the group shown) looks like `:selected` but is not the selected row.
@@ -20,31 +20,30 @@ defmodule AtlasTui.Palette do
   keycap, grey1 on grey3 in both themes (9.9:1): a key carries no meaning of its own, so
   no colour. `:warning` warns (Prism's warning); in the light theme, where that colour is
   too faint as text on white, it is dark text on warninglight.
-  The `:tone_*` roles draw a list row's dot (where its work stands): red when it needs the
-  viewer, orange when under way, blue when planned or waiting, green when done. In dark the
-  dot is the colour on the surface (≥3:1, a dot is no text); in light, where those colours
-  are too faint on white, the cell is the colour and the dot is drawn on it in white or grey1.
+  `:tone_*` colours show where work stands: red needs the viewer, orange is under way,
+  blue is planned or waiting, and green is done. On inbox rows the key carries this tone;
+  the kind icon carries read state. Selected keys use darker matching hues on the selected
+  surface at ≥4.5:1, so the highlight remains continuous and readable.
   `:error_frame` frames what went wrong in Prism's error (a line, not text); its heading
   is `:error` text.
   `:route` is a part of a route in an instruction (where to click in an app): bold, in
   `:info`'s colours, primarylight on dark and grey1 on primarylight in light, where
   primary text on white is under 4.5:1.
   `:rest_frame` is the thin line between two columns: grey2 in dark; in light grey1, as
-  grey2 on white stays under 3:1 (2.85:1). `:lit` is the heading of the column with the
-  focus: bold, primarylight on dark, primaryshade on white (4.51:1; primary is under 4.5:1
-  on either surface).
+  grey2 on white stays under 3:1 (2.85:1). `:lit` is the focused column's heading:
+  white on primaryshade, with a visible focus marker.
   `:eyebrow` is a page's eyebrow ("◆ YOUR DECISION · D-0104"): bold light blue on the page,
   primarylight in dark, primaryshade in light (primary on white is under 4.5:1).
 
   Cards (`@card_surfaces`, a Prism gap): Prism's dark mode has no surfaces yet, so the two
   card surfaces, `:card` (slightly lighter than the page) and `:card_selected` (a light
-  primary tint), are the only colours here that are not Prism tokens (light's selected
-  surface is primarylight), until Prism supplies them; the same shim as the Mac's dark gap.
+  primary tint), bridge that gap until Prism supplies them. Selected status hues and the
+  selected muted icon are also contrast-adjusted colours outside Prism's tokens.
   A segment on a card is `{surface, role}`: the role's text colour on the surface where the
   role has the page's background, its own background (a key, a chip) where not. Where a
   role's colour would fall under 4.5:1 on a surface (the error colour on the selected one),
   it takes the theme's text colour; its words say what it is. `:card_edge` and
-  `:card_selected_edge` draw a card's rounded top and bottom rows: the surface colour as
+  `:card_selected_edge` draw a card's straight top and bottom rows: the surface colour as
   the foreground of half blocks on the page.
   """
   @tokens %{
@@ -62,6 +61,8 @@ defmodule AtlasTui.Palette do
     error: {219, 30, 30},
     grey1: {34, 34, 34},
     grey2: {153, 153, 153},
+    # A quieter icon on the selected surface, still above 4.5:1.
+    selected_muted: {98, 103, 115},
     grey3: {204, 204, 204},
     grey6: {250, 250, 250},
     white: {255, 255, 255}
@@ -76,6 +77,13 @@ defmodule AtlasTui.Palette do
     light: %{card: {246, 246, 246}, card_selected: {227, 234, 253}}
   }
   @surfaces [:card, :card_selected]
+  # Darker status colours keep the selected background continuous and the key legible.
+  @selected_tones %{
+    tone_attention: {190, 24, 24},
+    tone_active: {152, 79, 0},
+    tone_waiting: {51, 87, 190},
+    tone_done: {38, 107, 0}
+  }
 
   @doc "The card surfaces, the roles a segment on a card is wrapped in (`{surface, role}`)."
   def surfaces, do: @surfaces
@@ -101,8 +109,27 @@ defmodule AtlasTui.Palette do
     {@card_surfaces[theme(theme)][surface], page}
   end
 
+  def colors({:selected, :regular}, theme), do: colors(:selected, theme)
+  def colors({:selected, :inbox_unread}, _theme), do: {@tokens.primaryshade, @tokens.primarylight}
+  def colors({:selected, :inbox_read}, _theme), do: {@tokens.selected_muted, @tokens.primarylight}
+
+  def colors({:selected, tone}, _theme) when is_map_key(@selected_tones, tone),
+    do: {@selected_tones[tone], @tokens.primarylight}
+
   def colors({style, :muted}, theme), do: colors(style, theme)
   def colors(:muted, theme), do: colors(:dim, theme)
+
+  def colors(:inbox_unread, theme) do
+    if theme(theme) == :dark,
+      do: {@tokens.primary, @tokens.grey1},
+      else: {@tokens.primaryshade, @tokens.white}
+  end
+
+  def colors(:inbox_read, theme) do
+    if theme(theme) == :dark,
+      do: {@tokens.grey2, @tokens.grey1},
+      else: {@tokens.selected_muted, @tokens.white}
+  end
 
   def colors(style, theme) do
     dark = theme(theme) == :dark
@@ -113,13 +140,13 @@ defmodule AtlasTui.Palette do
         style when style in [:selected, :active] -> {:grey1, :primarylight}
         :cursor -> {:grey1, :tertiary}
         :header -> {:white, :primaryshade}
-        :prod -> {:primaryshade, :white}
+        :env_test -> {:grey1, :warning}
         :dim -> if dark, do: {:grey3, :grey1}, else: base
         :border -> if dark, do: {:grey2, :grey1}, else: {:grey2, :white}
         :frame -> if dark, do: {:primary, :grey1}, else: {:primary, :white}
         :error_frame -> if dark, do: {:error, :grey1}, else: {:error, :white}
         :rest_frame -> if dark, do: {:grey2, :grey1}, else: {:grey1, :white}
-        :lit -> if dark, do: {:primarylight, :grey1}, else: {:primaryshade, :white}
+        :lit -> {:white, :primaryshade}
         :key -> {:grey1, :grey3}
         :warning -> if dark, do: {:warning, :grey1}, else: {:grey1, :warninglight}
         :ok -> if dark, do: {:success, :grey1}, else: {:grey1, :successlight}
@@ -146,7 +173,7 @@ defmodule AtlasTui.Palette do
     weight =
       cond do
         muted?(role) -> "2;"
-        role in [:bold, :selected, :active, :header, :prod, :route, :lit, :eyebrow] -> "1;"
+        role in [:bold, :selected, :active, :header, :env_test, :route, :lit, :eyebrow] -> "1;"
         true -> ""
       end
 

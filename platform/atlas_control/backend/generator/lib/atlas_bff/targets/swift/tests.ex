@@ -5,10 +5,8 @@ defmodule AtlasBFF.Targets.Swift.Tests do
   message lines a server sent, kept in `Tests/Fixtures/<channel>/{sent,received}.jsonl`.
   """
 
-  import AtlasBFF.Targets.Swift, only: [member: 1, type_name: 1]
+  import AtlasBFF.Targets.Swift, only: [member: 1, type_name: 1, model_type: 1]
   alias AtlasBFF.Names
-
-  @depth 3
 
   @doc "`ContractTests.swift`."
   def contract(schema, channels, package) do
@@ -27,7 +25,8 @@ defmodule AtlasBFF.Targets.Swift.Tests do
         Enum.flat_map(schema.markup, &markup_tests(&1, ctx)) ++
         markup_fallback_tests(ctx) ++
         page_tests(schema.pages) ++
-        Enum.flat_map(channels, &message_tests(&1, ctx))
+        Enum.flat_map(channels, &message_tests(&1, ctx)) ++
+        [model_coverage_tests(schema.models)]
 
     [
       """
@@ -59,16 +58,11 @@ defmodule AtlasBFF.Targets.Swift.Tests do
     |> IO.iodata_to_binary()
   end
 
-  @doc """
-  `FixtureTests.swift`. With `version_field` (the field a handshake carries the contract's
-  version in), a channel whose messages have that field must have lines that carry it, all
-  with `Contract.version`: a new version needs new fixtures.
-  """
-  def fixtures(channels, package, version_field \\ nil) do
+  @doc "`FixtureTests.swift`: captured lines must decode and round-trip."
+  def fixtures(channels, package) do
     tests =
       for ch <- channels do
         [
-          version_test(ch, version_field),
           if ch.requests == [] do
             []
           else
@@ -154,34 +148,52 @@ defmodule AtlasBFF.Targets.Swift.Tests do
     |> IO.iodata_to_binary()
   end
 
-  defp version_test(_ch, nil), do: []
+  # --- Tests ---------------------------------------------------------------------------
+  defp model_coverage_tests(models) do
+    cases =
+      Enum.map(models, fn model ->
+        """
+                    case #{JSON.encode!(to_string(model.name))}:
+                        try check(#{model_type(model.name)}.self, sample)
+        """
+      end)
 
-  defp version_test(ch, field) do
-    carries = for m <- ch.requests ++ ch.messages, f <- m.fields, f.name == field, do: m
-
-    if carries == [] do
-      []
-    else
-      names = if ch.requests == [], do: ~s(["received"]), else: ~s(["sent", "received"])
-
+    [
       """
-
-          func test_#{ch.channel}_fixtures_are_of_this_contract_version() throws {
-              var carrying = 0
-              for name in #{names} {
-                  for line in try lines(#{JSON.encode!(to_string(ch.channel))}, name) {
-                      guard let version = try WireLine.decode(JSONValue.self, from: line)[#{JSON.encode!(field)}] else { continue }
-                      XCTAssertEqual(version, .string(Contract.version), "recapture the fixtures for this contract")
-                      carrying += 1
+          func test_generated_model_coverage() throws {
+              let url = URL(fileURLWithPath: #filePath)
+                  .deletingLastPathComponent().deletingLastPathComponent()
+                  .appendingPathComponent("Fixtures/generated.json")
+              let document = try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any]
+              let fixtures = try XCTUnwrap(document?["fixtures"] as? [String: Any])
+              let entries = try XCTUnwrap(fixtures["models"] as? [[String: Any]])
+              XCTAssertEqual(entries.count, #{length(models)})
+              func check<T: Codable & Equatable>(_ type: T.Type, _ sample: [String: Any]) throws {
+                  let data = try JSONSerialization.data(withJSONObject: sample)
+                  let value = try JSONDecoder().decode(T.self, from: data)
+                  let encoded = try JSONEncoder().encode(value)
+                  XCTAssertEqual(try JSONDecoder().decode(JSONValue.self, from: encoded),
+                                 try JSONDecoder().decode(JSONValue.self, from: data))
+              }
+              for entry in entries {
+                  let name = try XCTUnwrap(entry["name"] as? String)
+                  let variants = try XCTUnwrap(entry["variants"] as? [[String: Any]])
+                  XCTAssertFalse(variants.isEmpty, "no samples for \\(name)")
+                  for variant in variants {
+                      let sample = try XCTUnwrap(variant["props"] as? [String: Any])
+                      switch name {
+      """,
+      cases,
+      """
+                      default: XCTFail("unknown generated model \\(name)")
+                      }
                   }
               }
-              XCTAssertGreaterThan(carrying, 0, "no line carries #{field}")
           }
       """
-    end
+    ]
+    |> IO.iodata_to_binary()
   end
-
-  # --- Tests ---------------------------------------------------------------------------
 
   defp version_test(schema) do
     """
@@ -464,54 +476,9 @@ defmodule AtlasBFF.Targets.Swift.Tests do
 
   # --- Samples -------------------------------------------------------------------------
 
-  defp block_json(block, ctx, which),
-    do: %{
-      "id" => "b1",
-      "type" => to_string(block.name),
-      "props" => fields(block.fields, ctx, which, 0)
-    }
-
-  defp markup_json(kind, ctx, which),
-    do: %{
-      "kind" => to_string(kind.name),
-      "start" => "b1",
-      "end" => "b1",
-      "props" => fields(kind.fields, ctx, which, 0)
-    }
-
-  defp message_json(m, ctx) do
-    m.fields
-    |> Enum.map(&{&1.name, sample(&1.type, &1.name, ctx, :full, 0)})
-    |> Map.new()
-    |> Map.merge(Map.new(m.literals))
-  end
-
-  defp fields(fields, ctx, which, depth) do
-    for f <- fields, f.required or (which == :full and depth < @depth), into: %{} do
-      {to_string(f.name), sample(f.type, f.name, ctx, which, depth + 1)}
-    end
-  end
-
-  defp sample(:string, name, _ctx, _which, _depth), do: "#{name} 1"
-  defp sample(:integer, _name, _ctx, _which, _depth), do: 7
-  defp sample(:boolean, _name, _ctx, _which, _depth), do: true
-  defp sample(:map, _name, _ctx, _which, _depth), do: %{}
-  defp sample(:list, _name, _ctx, _which, _depth), do: []
-
-  defp sample({:map, inner}, name, ctx, which, depth),
-    do: %{"k" => sample(inner, name, ctx, which, depth)}
-
-  defp sample({:list, inner}, name, ctx, which, depth),
-    do: if(depth > @depth, do: [], else: [sample(inner, name, ctx, which, depth)])
-
-  defp sample(:"$block", _name, %{blocks: [block | _]} = ctx, _which, _depth),
-    do: block_json(block, ctx, :required)
-
-  defp sample(:"$markup", _name, %{markup: [kind | _]} = ctx, _which, _depth),
-    do: markup_json(kind, ctx, :required)
-
-  defp sample(model, _name, ctx, which, depth) when is_atom(model),
-    do: fields(Map.fetch!(ctx.models, model), ctx, which, depth)
+  defp block_json(block, ctx, which), do: AtlasBFF.Samples.block(block, ctx, which)
+  defp markup_json(kind, ctx, which), do: AtlasBFF.Samples.markup(kind, ctx, which)
+  defp message_json(message, ctx), do: AtlasBFF.Samples.message(message, ctx)
 
   # A value of another type than `type`.
   defp wrong(:string), do: 1

@@ -134,7 +134,9 @@ defmodule AtlasFlow.FakeFacts do
   end
 
   def handle_call({:lose_ack, kind}, _from, s), do: {:reply, :ok, %{s | lose_ack: kind}}
-  def handle_call(:legacy_identity_check, _from, s), do: {:reply, :ok, %{s | legacy_identity_check: true}}
+
+  def handle_call(:legacy_identity_check, _from, s),
+    do: {:reply, :ok, %{s | legacy_identity_check: true}}
 
   def handle_call({:reserve, kind, key}, _from, s),
     do:
@@ -449,8 +451,8 @@ defmodule AtlasFlow.FakeFacts do
         {:noreply, s}
 
       s.legacy_identity_check and e.kind == "item" and old != nil and c["op"] == "create" and
-          (c["values"] || %{})["proposal_id"] in [nil, ""] and
-          Enum.all?(c["values"] || %{}, fn {f, v} -> old["values"][f] == v end) and
+        (c["values"] || %{})["proposal_id"] in [nil, ""] and
+        Enum.all?(c["values"] || %{}, fn {f, v} -> old["values"][f] == v end) and
           Enum.all?(c["links"] || %{}, fn {r, v} -> old["links"][r] == v end) ->
         {:noreply, refuse(e, c, s, "identity_unproven")}
 

@@ -94,7 +94,7 @@ defmodule RelaDSL.Flow.ConditionTest do
           {%{"text" => "value"}, false}
         ] do
       assert holds?("entity.text == nil", values) == expected
-      assert holds?("not (entity.text == nil)", values) == (not expected)
+      assert holds?("not (entity.text == nil)", values) == not expected
     end
 
     {:ok, tree} = Condition.compile("entity.text == nil and entity.flag == true")

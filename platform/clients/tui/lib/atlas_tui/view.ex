@@ -34,8 +34,8 @@ defmodule AtlasTui.View do
   # How such a row looks: muted (faint), muted inside the highlight when selected; the
   # mark itself keeps the pending colour, so the eye still catches it.
   @pending_style :muted
-  # Where a row's work stands (Control's `tone`): a dot before the id, in the colour of its
-  # meaning (`AtlasTui.Palette`'s `:tone_*`), beside the row's own words, which say it too.
+  # A row's icon identifies its kind and takes Control's status tone. Unknown kinds
+  # retain a dot when a tone is known, so their status is not lost.
   @dot "●"
   @tone_styles %{
     "attention" => :tone_attention,
@@ -43,29 +43,27 @@ defmodule AtlasTui.View do
     "waiting" => :tone_waiting,
     "done" => :tone_done
   }
-  # What kind of thing a row opens (Control's `icon`, the model's semantic name for the
-  # kind): one monochrome character before the key, in the row's own colour; none for a
-  # name the TUI does not know. A page's header leads with it in place of ◆.
+  # Filled glyphs distinguish common kinds without a second status dot.
   @kind_glyphs %{
     "scales" => "◆",
-    "checklist" => "☐",
-    "frame" => "□",
-    "route" => "◇",
+    "checklist" => "■",
+    "frame" => "▰",
+    "route" => "▲",
     "ticket" => "•",
-    "sparkles" => "◉",
-    "gears" => "▣",
-    "figure" => "○",
+    "sparkles" => "✦",
+    "gears" => "✹",
+    "figure" => "✚",
     "hammer" => "▪",
     "merge" => "⇄",
-    "magnifier" => "◎",
-    "flask" => "▷",
+    "magnifier" => "◉",
+    "flask" => "▼",
     "upgrade" => "↑",
-    "history" => "▹"
+    "history" => "▶"
   }
   # A title keeps at least this many cells (or all of its own) before the age column goes.
   @title_floor 40
   @column_title_floor 20
-  # Narrower than this, a list's rows keep only their dot, key and title.
+  # Narrower than this, a list's rows keep only their icon, key and title.
   @narrow 80
   # A multi-line input that does not have the focus shows at most this many rows.
   @resting_rows 8
@@ -86,7 +84,7 @@ defmodule AtlasTui.View do
   def known,
     do: %{
       blocks:
-        ~w(list groups item option panel header text instruction answers actions form confirm plan console_action),
+        ~w(list groups item option panel header text instruction answers actions form confirm plan console_action unknown),
       markup: ~w(part section highlight legend)
     }
 
@@ -121,7 +119,22 @@ defmodule AtlasTui.View do
       help ++ [[{:dim, String.duplicate("─", width)}], console_notice(model)] ++ status
 
     rows = Enum.map(Enum.take(header ++ body ++ footer, height), &fit(&1, width))
-    {rows, %{model | viewports: viewports}}
+
+    visible =
+      (model.columns.list == nil or model.path == model.columns.list or
+         model.columns.focus in [:page, :details]) and
+        Enum.any?(rows, fn row ->
+          Enum.any?(row, fn {style, text} ->
+            subject_style?(style) and Regex.match?(~r/[\p{L}\p{N}]/u, text)
+          end)
+        end)
+
+    rows =
+      Enum.map(rows, fn row ->
+        Enum.map(row, fn {style, text} -> {without_subject(style), text} end)
+      end)
+
+    {rows, %{model | viewports: Map.put(viewports, :subject_visible, visible)}}
   end
 
   @doc "The screen as plain text, for tests and evidence."
@@ -255,18 +268,13 @@ defmodule AtlasTui.View do
     |> blocks_in(by_id)
   end
 
-  # A list inside a folded section is not drawn and holds no part of the selection.
   defp with_offsets(model) do
-    hidden = Model.folded(model)
-
     {placed, _} =
       model.ids
       |> Enum.zip(model.blocks)
       |> Enum.map_reduce(0, fn
         {id, %ListBlock{rows: rows} = block}, at ->
-          if MapSet.member?(hidden, id),
-            do: {{id, block, -1}, at},
-            else: {{id, block, at}, at + length(rows || [])}
+          {{id, block, at}, at + length(rows || [])}
 
         {id, block}, at ->
           {{id, block, at}, at}
@@ -479,8 +487,14 @@ defmodule AtlasTui.View do
               {nodes(content(list), list, inner, :all), list_title(model, list)}
 
             :page ->
-              {page_lines(model, main, if(beside?, do: [], else: details), inner, room),
-               if(Columns.nothing_open?(model), do: "Page", else: model.title)}
+              title =
+                cond do
+                  focus == :details and not beside? -> details_title(details)
+                  Columns.nothing_open?(model) -> "Page"
+                  true -> model.title
+                end
+
+              {page_lines(model, main, if(beside?, do: [], else: details), inner, room), title}
 
             :details when details == [] ->
               {[[], [{:dim, " No details beside this page."}]], "Details"}
@@ -502,7 +516,8 @@ defmodule AtlasTui.View do
           end
 
         {body, _cut, viewport} = scrolled(lines, scroll, max(room - 1, 1))
-        {column, w, headed(body, title, column == focus, x > 0, w), viewport}
+        focused = column == focus or (column == :page and focus == :details and not beside?)
+        {column, w, headed(body, title, focused, x > 0, w), viewport}
       end
 
     lines =
@@ -513,9 +528,7 @@ defmodule AtlasTui.View do
     {lines, Map.new(drawn, fn {column, _, _, viewport} -> {column, viewport} end)}
   end
 
-  # The sidebar: the tabs one under the other under their section's heading (Work,
-  # Browse), each with its count and its groups indented under it; the one shown marked
-  # and selected.
+  # The top-level tabs under their section headings, with counts and selection.
   defp sidebar_lines(model, width) do
     at = Columns.sidebar_at(model)
 
@@ -531,8 +544,8 @@ defmodule AtlasTui.View do
               if(section, do: [[]], else: []) ++
                 [[{:dim, if(row.section == "work", do: "Work", else: "Browse")}]]
 
-        style = if i == at, do: :selected, else: if(row.group?, do: :dim, else: :plain)
-        lead = if(i == at, do: "› ", else: "  ") <> if(row.group?, do: "  ", else: "")
+        style = if i == at, do: :selected, else: :plain
+        lead = if(i == at, do: "› ", else: "  ")
         count = if row.count, do: " #{row.count}", else: ""
         label = cell_cut(single_line(row.label), max(width - String.length(lead <> count), 1))
         line = lead <> label
@@ -550,7 +563,7 @@ defmodule AtlasTui.View do
     edge = {:rest_frame, if(line?, do: "│", else: " ")}
     heading = {if(focused, do: :lit, else: :dim), cell_cut(title, inner)}
 
-    [[edge, {:plain, " "}, heading]] ++
+    [[edge, if(focused, do: {:header, "▸"}, else: {:plain, " "}), heading]] ++
       Enum.map(body, &([edge, {:plain, " "}] ++ pad_line(fit(&1, inner), inner)))
   end
 
@@ -618,19 +631,17 @@ defmodule AtlasTui.View do
   # needs is missing) is drawn plainly, and markup that cannot be drawn leaves its blocks
   # as they are; never a crash.
   defp nodes(tree, model, width, room) do
-    {terminal, _height} = model.console.viewport
-    # The header's group row stands in for a list's own groups line (`group_row?/2`).
-    row? = AtlasTui.ConsoleView.group_row?(model, terminal)
-
     tree
-    |> Enum.reject(&(row? and match?({:block, %AtlasTui.Blocks.Groups{}, _}, &1)))
     |> Enum.map(fn
       {:block, block, at} ->
-        try do
-          block(block, at, model, width, room)
-        rescue
-          _ -> block(plainly(block), at, model, width, room)
-        end
+        lines =
+          try do
+            block(block, at, model, width, room)
+          rescue
+            _ -> block(plainly(block), at, model, width, room)
+          end
+
+        tag_subject(lines, subject_block?(block, model))
 
       {:markup, %{"value" => value}, children} ->
         try do
@@ -649,21 +660,45 @@ defmodule AtlasTui.View do
     |> Enum.concat()
   end
 
+  defp tag_subject(lines, false), do: lines
+
+  defp tag_subject(lines, true) do
+    Enum.map(lines, fn line ->
+      Enum.map(line, fn {style, text} -> {{:inbox_subject, style}, text} end)
+    end)
+  end
+
+  defp subject_block?(block, model) do
+    (match?(%Header{}, block) or match?(%TextBlock{}, block) or
+       match?(%Instruction{}, block) or match?(%Item{}, block) or
+       match?(%Panel{}, block) or match?(%Option{}, block)) and
+      match?({:ok, :item, _}, AtlasTui.Blocks.match(model.path))
+  end
+
+  defp subject_style?({:inbox_subject, _}), do: true
+  defp subject_style?({surface, style}) when surface in @surfaces, do: subject_style?(style)
+  defp subject_style?(_), do: false
+
+  defp without_subject({:inbox_subject, style}), do: style
+
+  defp without_subject({surface, style}) when surface in @surfaces,
+    do: {surface, without_subject(style)}
+
+  defp without_subject(style), do: style
+
   # Parts frame content; Console highlights retain the supplied semantic tone as
   # a text badge as well as a color, without inferring status from entity text.
-  # A collapsible section is folded until the page's sections are unfolded: its heading
-  # alone, marked ▸; unfolded, ▾ above its blocks. A section's heading has a rule after it,
-  # except on a card (`{:on_card, section}`), which draws no lines.
+  # A section's heading has a rule after it, except on a card.
   defp markup({:on_card, %Section{} = section}, children, model, width, room),
     do: section(section, children, model, width, room, false)
 
   defp markup(%Section{} = section, children, model, width, room),
     do: section(section, children, model, width, room, true)
 
-  # The page's details: compact, in a card under their heading, whether beside the page or
-  # under it (the details column draws them without it, `inside/1`).
+  # Details retain their compact card.
   defp markup(%Part{role: "details", title: title}, children, model, width, room) do
     heading = if title, do: [[{:bold, single_line(title)}], []], else: []
+
     children = Enum.map(children, &on_card/1)
     card(heading ++ nodes(children, model, card_width(width), room), width, :card, model)
   end
@@ -697,15 +732,6 @@ defmodule AtlasTui.View do
     badge ++ nodes(children, model, width, max(room - length(badge), 1))
   end
 
-  defp section(%Section{title: title, collapsible: true}, children, model, width, room, rule?) do
-    mark = if model.unfolded, do: "▾ ", else: "▸ "
-    heading = [[{:bold, " " <> mark <> title} | rule(rule?, width - String.length(title) - 5)]]
-
-    if model.unfolded,
-      do: heading ++ [[]] ++ nodes(children, model, width, room),
-      else: heading
-  end
-
   defp section(%Section{title: title}, children, model, width, room, rule?) do
     heading = [{:bold, " " <> title} | rule(rule?, width - String.length(title) - 3)]
     [heading, []] ++ nodes(children, model, width, room)
@@ -723,9 +749,7 @@ defmodule AtlasTui.View do
   defp block(%ListBlock{} = list, at, model, width, _room) do
     rows = list.rows || []
 
-    # A plain heading: an empty row, then the bold title with its count dim beside it, or
-    # Control's own `aside` in its place ("2 of 3 done"); too narrow for that, it wraps
-    # with the title.
+    # Control's aside replaces the count when present.
     heading =
       if list.title do
         count =
@@ -735,8 +759,8 @@ defmodule AtlasTui.View do
           end
 
         lines =
-          if width > String.length(count) + 4 do
-            {first, [last]} = Enum.split(list_wrap(list.title, width - String.length(count)), -1)
+          if width > display_width(count) + 4 do
+            {first, [last]} = Enum.split(list_wrap(list.title, width - display_width(count)), -1)
             Enum.map(first, &[{:bold, &1}]) ++ [[{:bold, last}, {:dim, count}]]
           else
             for line <- list_wrap(list.title <> count, width), do: [{:bold, line}]
@@ -744,7 +768,9 @@ defmodule AtlasTui.View do
 
         [[] | lines]
       else
-        []
+        for line <- list_wrap(single_line(list.aside), width),
+            list.aside not in [nil, ""],
+            do: [{:dim, line}]
       end
 
     now = model.now || DateTime.utc_now()
@@ -756,7 +782,13 @@ defmodule AtlasTui.View do
 
     pending = Enum.map(rows, &(&1.pending == true))
     tones = Enum.map(rows, & &1.tone)
-    glyphs = Enum.map(rows, &@kind_glyphs[&1.icon])
+
+    glyphs =
+      Enum.map(
+        rows,
+        &(@kind_glyphs[&1.icon] || if(Map.has_key?(@tone_styles, &1.tone), do: @dot))
+      )
+
     ages = Enum.map(rows, &age(&1.since, now))
 
     {ids, titles, summaries} =
@@ -767,11 +799,6 @@ defmodule AtlasTui.View do
 
     marker_room = if width >= 3, do: 3, else: 1
     available = max(width - marker_room, 0)
-
-    dot_room =
-      if Enum.any?(tones, &Map.has_key?(@tone_styles, &1)) and available >= 8, do: 2, else: 0
-
-    available = available - dot_room
 
     glyph_room =
       if Enum.any?(glyphs) and available >= 8, do: 2, else: 0
@@ -811,13 +838,13 @@ defmodule AtlasTui.View do
     {summary_room, _summary_gap, title_room} = columns(available - age_room, titles, summaries)
 
     content =
-      [prepared, pending, tones, ages, glyphs]
+      [prepared, pending, tones, ages, glyphs, Enum.map(rows, & &1.unread)]
       |> Enum.zip()
       |> Enum.with_index()
-      |> Enum.map(fn {{{id, title, summary}, pending?, tone, age, glyph}, i} ->
+      |> Enum.map(fn {{{id, title, summary}, pending?, tone, age, glyph, unread}, i} ->
         style = if at + i == model.selected, do: :selected, else: :bold
-        marker = if style == :selected, do: "›", else: " "
-        marker = if marker_room == 3, do: " " <> marker <> " ", else: marker
+        marker = row_marker(style, unread, marker_room)
+
         identity = if id_room > 0, do: cell_pad(id, id_room) <> "  ", else: ""
         metadata = cell_cut(summary, summary_room)
 
@@ -829,20 +856,21 @@ defmodule AtlasTui.View do
             true -> {style, style, :dim}
           end
 
-        # The dot keeps its own cell in its tone's colours on every row, the selected one
-        # included, so the selection bar runs around it and it still says where it stands.
-        dot =
-          cond do
-            dot_room == 0 -> []
-            not Map.has_key?(@tone_styles, tone) -> [{label_style, "  "}]
-            true -> [{@tone_styles[tone], @dot}, {label_style, " "}]
-          end
+        label_style = read_style(unread, style, label_style)
+
+        status_style = inbox_status_style(unread, style, tone, label_style)
+        title_style = inbox_title_style(id, id_room, status_style, label_style)
 
         kind =
           cond do
-            glyph_room == 0 -> []
-            glyph == nil -> [{label_style, "  "}]
-            true -> [{label_style, glyph <> " "}]
+            glyph_room == 0 ->
+              []
+
+            glyph == nil ->
+              [{label_style, "  "}]
+
+            true ->
+              [{inbox_kind_style(unread, style, tone, label_style), glyph}, {label_style, " "}]
           end
 
         aged =
@@ -863,11 +891,10 @@ defmodule AtlasTui.View do
 
         coalesce(
           [{label_style, marker}] ++
-            dot ++
             kind ++
-            [{label_style, identity}] ++
+            [{status_style, identity}] ++
             aged ++
-            [{label_style, cell_pad(title, title_room)}] ++
+            [{title_style, cell_pad(title, title_room)}] ++
             mark ++ if(metadata == "", do: [], else: [{detail, "  " <> metadata}])
         )
       end)
@@ -887,7 +914,10 @@ defmodule AtlasTui.View do
   defp block(%AtlasTui.Blocks.Groups{groups: groups}, _at, _model, width, _room) do
     groups
     |> Enum.map(fn group ->
-      {if(group.active, do: :active, else: :dim), " #{single_line(group.label)} #{group.count} "}
+      count = if is_nil(group.count), do: "", else: " #{group.count}"
+      marker = if group.active, do: "• ", else: ""
+      text = "[#{marker}#{single_line(group.label)}#{count}]"
+      {if(group.active, do: :active, else: :dim), cell_cut(text, width)}
     end)
     |> Enum.reduce([], fn {_, text} = segment, lines ->
       case lines do
@@ -895,7 +925,7 @@ defmodule AtlasTui.View do
           used = Enum.reduce(line, 0, fn {_, t}, used -> used + display_width(t) end)
 
           if used + 1 + display_width(text) <= width,
-            do: [line ++ [{:dim, "·"}, segment] | done],
+            do: [line ++ [{:dim, " "}, segment] | done],
             else: [[segment], line | done]
 
         [] ->
@@ -1006,9 +1036,7 @@ defmodule AtlasTui.View do
     ) ++ body
   end
 
-  # A page's header: its eyebrow ("TO DO FOR YOU") with the fact's key, its title under it;
-  # led by its kind's glyph when the TUI knows it. Where it stands (`detail`) dim under the
-  # title, with how long it has been so (`since`) after it: "Break down · Refine · 3d".
+  # A page's header and optional state line with its compact age.
   defp block(%Header{} = header, _at, model, width, _room) do
     heading(
       keyed(header.eyebrow, header.key),
@@ -1017,6 +1045,30 @@ defmodule AtlasTui.View do
       width,
       @kind_glyphs[header.icon] || "◆"
     ) ++ state_line(header, model, width)
+  end
+
+  defp block(%TextBlock{} = text, _at, model, width, _room)
+       when text.syntax == "markdown" do
+    label = single_line(text.label)
+
+    label_lines =
+      if label == "", do: [], else: [[{if(text.role == "error", do: :error, else: :dim), label}]]
+
+    inner = if text.role == "error", do: card_width(width), else: max(width - 4, 1)
+    lines = AtlasTui.Markdown.render(text.text || "", inner, &display_width/1)
+
+    since =
+      case age(text.since, model.now || DateTime.utc_now()) do
+        "" -> []
+        "today" -> [[{:dim, "just now"}]]
+        value -> [[{:dim, value <> " ago"}]]
+      end
+
+    if text.role == "error" do
+      card(label_lines ++ lines ++ since, width, :card_error, model)
+    else
+      for line <- label_lines ++ lines ++ since, do: [{:plain, "   "} | line]
+    end
   end
 
   # What went wrong (`role` error): a card, its label as a heading in the error colour over
@@ -1030,19 +1082,6 @@ defmodule AtlasTui.View do
 
     lines = heading ++ text_lines(text_words(text, model), card_width(width))
     card(lines, width, :card_error, model)
-  end
-
-  # What is there already, beside the page's subject (`role` context: "Already built"): a
-  # calm card, its label in capitals as a heading over its text.
-  defp block(%TextBlock{role: "context"} = text, _at, model, width, _room) do
-    heading =
-      case single_line(text.label) do
-        "" -> []
-        label -> [[{:eyebrow, String.upcase(label)}]]
-      end
-
-    lines = heading ++ text_lines(text_words(text, model), card_width(width))
-    card(lines, width, :card, model)
   end
 
   # A paragraph, dim, after its label when it has one and with how long ago its `since` was; its
@@ -1165,22 +1204,30 @@ defmodule AtlasTui.View do
 
         indent = String.duplicate(" ", padding)
         value_width = max(width - padding, 1)
-        [first | rest] = detail_wrap(pair.value || "—", value_width)
+
+        rows =
+          if Map.get(pair, :syntax) == "markdown" do
+            AtlasTui.Markdown.render(pair.value || "—", value_width, &display_width/1)
+          else
+            Enum.map(detail_wrap(pair.value || "—", value_width), &[text_row(&1)])
+          end
+
+        [first | rest] = if rows == [], do: [[]], else: rows
 
         heading =
           cond do
             bare ->
-              [[{:plain, indent}, text_row(first)]]
+              [[{:plain, indent} | first]]
 
             stacked ->
               prefix = String.duplicate(" ", min(3, max(width - 2, 0)))
 
               Enum.map(detail_wrap(label <> ":", max(width - byte_size(prefix), 1)), fn line ->
                 [{:dim, prefix <> line}]
-              end) ++ [[{:plain, indent}, text_row(first)]]
+              end) ++ [[{:plain, indent} | first]]
 
             true ->
-              [[{:dim, "   " <> cell_pad(label, @label_width)}, text_row(first)]]
+              [[{:dim, "   " <> cell_pad(label, @label_width)} | first]]
           end
 
         origin =
@@ -1188,7 +1235,7 @@ defmodule AtlasTui.View do
               line != "",
               do: [{:plain, indent}, {:dim, line}]
 
-        heading ++ Enum.map(rest, &[{:plain, indent}, text_row(&1)]) ++ origin
+        heading ++ Enum.map(rest, &[{:plain, indent} | &1]) ++ origin
       end)
 
     # An item without a title (the details of a page whose header has it): its fields only.
@@ -1245,6 +1292,9 @@ defmodule AtlasTui.View do
 
     title(plan.title, width) ++ [[]] ++ about ++ [[]] ++ steps
   end
+
+  defp block(%AtlasTui.Blocks.Unknown{} = example, at, model, width, room),
+    do: block(plainly(example), at, model, width, room)
 
   # A block this TUI does not know, or cannot draw as its type: what it says, plainly.
   defp block(%Fallback{title: nil, lines: [], type: type}, _at, _model, _width, _room),
@@ -1342,21 +1392,15 @@ defmodule AtlasTui.View do
     end)
   end
 
-  # A header's state line under its title, dim, its age after it; none without a detail.
   defp state_line(header, model, width) do
-    case single_line(header.detail) do
-      "" ->
-        []
+    text =
+      [single_line(header.detail), age(header.since, model.now || DateTime.utc_now())]
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.join(" · ")
 
-      detail ->
-        text =
-          case age(header.since, model.now || DateTime.utc_now()) do
-            "" -> detail
-            age -> detail <> " · " <> age
-          end
-
-        for line <- detail_wrap(text, max(width - 1, 1)), do: [{:plain, " "}, {:dim, line}]
-    end
+    if text == "",
+      do: [],
+      else: for(line <- detail_wrap(text, max(width - 1, 1)), do: [{:plain, " "}, {:dim, line}])
   end
 
   # A page's or a decision's heading: its eyebrow (what is asked of its owner, with the
@@ -1394,8 +1438,8 @@ defmodule AtlasTui.View do
 
   # A card: `lines` on a surface of their own (`AtlasTui.Palette`, cards), a column in from
   # the page's edge, a column of padding left and right, each row filled edge to edge; its
-  # top and bottom rows half blocks in the surface's colour on the page (▗▄▄▖, ▝▀▀▘), which
-  # round its corners; no lines. `kind` is `:card`, `:card_selected` (the one selected: the
+  # top and bottom rows are straight half blocks in the surface's colour; no lines.
+  # `kind` is `:card`, `:card_selected` (the one selected: the
   # primary tinted surface) or `:card_error` (what went wrong: a card, its heading in the
   # error colour and saying so). Where the terminal reports no truecolor
   # (`console.truecolor`), a surface could not be told from the page: a card is its lines
@@ -1418,7 +1462,7 @@ defmodule AtlasTui.View do
         else: {:card, :card_edge}
 
     inner = card_width(width)
-    fill = width - 3
+    fill = width - 1
     pad = {{surface, :plain}, " "}
 
     rows =
@@ -1429,8 +1473,8 @@ defmodule AtlasTui.View do
         [{:plain, " "}, pad | content] ++ [pad]
       end
 
-    [[{:plain, " "}, {edge, "▗" <> String.duplicate("▄", fill) <> "▖"}]] ++
-      rows ++ [[{:plain, " "}, {edge, "▝" <> String.duplicate("▀", fill) <> "▘"}]]
+    [[{:plain, " "}, {edge, String.duplicate("▄", fill)}]] ++
+      rows ++ [[{:plain, " "}, {edge, String.duplicate("▀", fill)}]]
   end
 
   # The width of a card's lines in a card `width` wide (its margin, padding or bar).
@@ -1609,12 +1653,10 @@ defmodule AtlasTui.View do
         do: [{:muted, action.key}, {:muted, " " <> single_line(action.label)}]
   end
 
-  # An answer on its key: the main one and the no in the primary colour, the rest dim; one
-  # given with a note says so.
+  # An answer on its key: the main one and the no in the primary colour, the rest dim.
   defp answer_key(answer) do
     style = if answer.weight in ["main", "decline", "no"], do: :info, else: :dim
-    note = if answer.note == true, do: " · note", else: ""
-    [{:key, answer.key}, {style, " " <> single_line(answer.label) <> note}]
+    [{:key, answer.key}, {style, " " <> single_line(answer.label)}]
   end
 
   # Answers in the order a key line shows them: the main one, the no, then the rest in
@@ -1933,7 +1975,18 @@ defmodule AtlasTui.View do
     do: [[{:bold, " Request "}, {:plain, text}, {:cursor, " "}]]
 
   # In columns, the keys of the column with the focus, and the legend's own key.
-  defp footer_help(model) do
+  defp footer_help(model) when is_map(model) do
+    if Columns.narrow_preview?(model) do
+      [
+        [{:dim, " "}, {:key, "Enter"}, {:dim, " Open preview"}] ++
+          List.flatten(AtlasTui.LegendView.affordance(model))
+      ]
+    else
+      column_footer_help(model)
+    end
+  end
+
+  defp column_footer_help(model) do
     if Columns.shown?(model) and AtlasTui.Interactions.content_context(model) == "browse" do
       legend =
         case AtlasTui.Legend.opener(model) do
@@ -1952,6 +2005,42 @@ defmodule AtlasTui.View do
       AtlasTui.LegendView.affordance(model)
     end
   end
+
+  defp row_marker(style, unread, room) do
+    selection = if style == :selected, do: "›", else: " "
+    mark = if unread == true, do: "*", else: " "
+    if room == 3, do: " " <> selection <> mark, else: narrow_marker(selection, mark)
+  end
+
+  defp narrow_marker("›", _mark), do: "›"
+  defp narrow_marker(_, mark), do: mark
+
+  defp read_style(false, :selected, _label_style), do: {:selected, :regular}
+  defp read_style(false, style, _label_style), do: muted(style)
+  defp read_style(_, _style, label_style), do: label_style
+
+  defp inbox_kind_style(nil, _style, tone, label_style),
+    do: Map.get(@tone_styles, tone, label_style)
+
+  defp inbox_kind_style(unread, :selected, _tone, _label_style),
+    do: {:selected, if(unread, do: :inbox_unread, else: :inbox_read)}
+
+  defp inbox_kind_style(unread, _style, _tone, _label_style),
+    do: if(unread, do: :inbox_unread, else: :inbox_read)
+
+  defp inbox_status_style(read, style, tone, label_style) when is_boolean(read) do
+    case @tone_styles[tone] do
+      nil -> label_style
+      status when style == :selected -> {:selected, status}
+      status -> status
+    end
+  end
+
+  defp inbox_status_style(_, _, _, label_style), do: label_style
+
+  defp inbox_title_style("", _, status_style, _), do: status_style
+  defp inbox_title_style(_, 0, status_style, _), do: status_style
+  defp inbox_title_style(_, _, _, label_style), do: label_style
 
   # A pending row as {label, mark, detail}: the selection still wins, muted inside it; the
   # mark stays the pending colour; the detail is muted either way.
@@ -2008,6 +2097,7 @@ defmodule AtlasTui.View do
   defp selected_line?(line), do: Enum.any?(line, fn {style, _} -> selected_style?(style) end)
 
   # The selection, as it is, muted (`{:selected, :muted}`) or on a card (`{:card, :selected}`).
+  defp selected_style?({:inbox_subject, style}), do: selected_style?(style)
   defp selected_style?(:selected), do: true
   defp selected_style?({:selected, _}), do: true
   defp selected_style?({surface, style}) when surface in @surfaces, do: selected_style?(style)
@@ -2092,11 +2182,9 @@ defmodule AtlasTui.View do
 
   defp offline(_model), do: {"connecting to Control", false}
 
-  # Control on another contract than this build (D-0105): the two versions in plain words,
-  # and what happens: a newer Control is taken as a reason to update (bin/atlas restarts
-  # this TUI on a newer build); otherwise it still shows what it knows, the rest plainly.
+  # Different contract versions are informational; the session remains usable.
   @doc false
-  def versions(%Model{connected: true, control_spec: theirs, env: env} = model)
+  def versions(%Model{connected: true, control_spec: theirs, env: env})
       when is_binary(theirs) do
     ours = AtlasTui.Protocol.version()
 
@@ -2105,14 +2193,10 @@ defmodule AtlasTui.View do
         []
 
       AtlasTui.Console.newer?(theirs) ->
-        next =
-          case model.release do
-            :restart -> "updating"
-            {:not_updated, why} -> "not updated: #{why}; some parts may look plain"
-            nil -> "some parts may look plain; run atlas again to update"
-          end
-
-        [{:warning, " · #{env} speaks #{short(theirs)}, this TUI #{short(ours)} · #{next}"}]
+        [
+          {:warning,
+           " · #{env} speaks #{short(theirs)}, this TUI #{short(ours)} · some parts may look plain"}
+        ]
 
       true ->
         [{:warning, " · this TUI is newer than #{env} (#{short(ours)} vs #{short(theirs)})"}]

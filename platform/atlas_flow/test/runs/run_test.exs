@@ -18,6 +18,79 @@ defmodule AtlasFlow.Runs.RunTest do
     use AtlasFlow.TestModel, subflows: [AtlasFlow.Sorts.Unbound]
   end
 
+  defmodule DiscardFlow do
+    def mechanism("design"),
+      do: {:task, %{"creates" => %{"discard" => true, "identity" => "proposal_id"}}}
+
+    def mechanism("issues"), do: {:task, %{"creates" => %{"discard" => true}}}
+    def mechanism(_state), do: nil
+    def next("waiting", %{"plain" => true}, nil), do: {:to, "issues"}
+    def next("waiting", _values, nil), do: {:to, "design"}
+    def enter(_state, _values), do: []
+    def timers(_state), do: []
+    def final?(_state), do: false
+  end
+
+  test "decline persists guarded deletes only for identifiable proposals" do
+    guard = %{
+      "values" => %{"proposal_id" => "proposal-1"},
+      "links" => %{"in_scene" => ["SC-1"]}
+    }
+
+    last = %{
+      "key" => "task-1",
+      "made" => [["use_case", "UC-1"], ["use_case", "UC-2"]],
+      "made_guards" => [guard, nil]
+    }
+
+    run =
+      new()
+      |> Map.merge(%{"subject_kind" => "scene", "subject_key" => "SC-1"})
+      |> put_in(["pending", "writes"], [])
+      |> put_in(["pending", "tasks"], [last])
+
+    scene = %{"key" => "SC-1", "values" => %{}}
+    assert {:ok, declined} = Run.step(run, DiscardFlow, scene, @now)
+    assert [%{"kind" => "use_case", "content" => content} = write] = declined["pending"]["writes"]
+
+    assert content == %{
+             "op" => "delete",
+             "key" => "UC-1",
+             "values" => %{},
+             "by" => "flow",
+             "cause" => "Declined: proposed by task-1, discarded",
+             "delete_if" => guard
+           }
+
+    assert write["id"] == Run.digest({run["key"], run["entry"] + 1, "discard", 0})
+    assert [%{"discarded" => true}] = declined["pending"]["tasks"]
+    assert {:ok, ^declined} = Run.step(run, DiscardFlow, scene, @now)
+
+    legacy = put_in(run, ["pending", "tasks"], [Map.delete(last, "made_guards")])
+    assert {:ok, skipped} = Run.step(legacy, DiscardFlow, scene, @now)
+    assert skipped["pending"]["writes"] == []
+
+    wrong_parent = put_in(last, ["made_guards"], [put_in(guard, ["links", "in_scene"], ["SC-2"])])
+
+    assert {:ok, skipped} =
+             Run.step(put_in(run, ["pending", "tasks"], [wrong_parent]), DiscardFlow, scene, @now)
+
+    assert skipped["pending"]["writes"] == []
+  end
+
+  test "a discard without identity retains the ordinary delete" do
+    run =
+      new()
+      |> put_in(["pending", "writes"], [])
+      |> put_in(["pending", "tasks"], [%{"key" => "task-1", "made" => [["issue", "IS-1"]]}])
+
+    assert {:ok, declined} = Run.step(run, DiscardFlow, subject(%{"plain" => true}), @now)
+    assert [%{"kind" => "issue", "content" => content}] = declined["pending"]["writes"]
+    assert content["op"] == "delete"
+    assert content["key"] == "IS-1"
+    refute Map.has_key?(content, "delete_if")
+  end
+
   test "a model that selects no subflow keeps and reconciles no runs" do
     assert AtlasFlow.Model.load(Unselected, :prod).config == nil
     assert {:ok, []} = Store.reconcile(nil, %{}, @now)

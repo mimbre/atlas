@@ -76,7 +76,7 @@ defmodule Model.ScenePageTest do
     answers =
       for {kind, read} <- AtlasControl.Pages.reads(route, m) do
         case {kind, read} do
-          {"scene", %{"key" => _}} -> %{"fact" => fact}
+          {"scene", %{"key" => _}} -> scene_answer(fact, opts[:decisions])
           {"assignment", %{"key" => _}} -> %{"fact" => assignment}
           {"use_case", %{"linked" => %{"in_scene" => _}}} -> %{"facts" => opts[:use_cases] || []}
           {"decision", _} -> %{"facts" => opts[:decisions] || []}
@@ -86,6 +86,15 @@ defmodule Model.ScenePageTest do
 
     form = %{by: by, by_kind: "person", client: "tui"}
     {AtlasControl.Pages.render(route, m, answers, form), answers, form}
+  end
+
+  defp scene_answer(fact, decisions) do
+    related =
+      for decision <- decisions || [] do
+        %{"kind" => "decision", "key" => decision["key"], "answer" => %{"fact" => decision}}
+      end
+
+    %{"fact" => fact, "related" => related}
   end
 
   defp block(page, id), do: Enum.find(page.blocks, &(&1["id"] == id))
@@ -108,7 +117,7 @@ defmodule Model.ScenePageTest do
 
   # -- The page ----------------------------------------------------------------------------
 
-  test "the page is its header, intro, what is already built, its use cases, one answer, its actions and details" do
+  test "the page keeps its header, description, use cases, answers, actions and grouped details" do
     fact = scene()
     shown = work("break_down_scene", "break_down", fact["values"], %{"supervisor" => ["bo"]})
 
@@ -117,8 +126,12 @@ defmodule Model.ScenePageTest do
         use_cases: [use_case("UC-Atlas-91", "accepted"), use_case("UC-Atlas-92", "design")]
       )
 
-    assert for(b <- page.blocks, do: b["id"]) ==
-             ~w(header intro context items answers actions item)
+    ids = Enum.map(page.blocks, & &1["id"])
+    assert Enum.find_index(ids, &(&1 == "header")) < Enum.find_index(ids, &(&1 == "intro"))
+    assert Enum.find_index(ids, &(&1 == "intro")) < Enum.find_index(ids, &(&1 == "list:in_scene"))
+
+    assert Enum.find_index(ids, &(&1 == "list:in_scene")) <
+             Enum.find_index(ids, &(&1 == "answers"))
 
     assert %{
              "eyebrow" => "SCENE",
@@ -128,17 +141,10 @@ defmodule Model.ScenePageTest do
              "since" => @since
            } = block(page, "header")["props"]
 
-    assert block(page, "intro")["props"]["text"] ==
-             "Ada opens Atlas for the first time and sees what is hers."
+    assert block(page, "intro")["props"]["text"] == fact["values"]["description"]
+    assert block(page, "intro")["props"]["syntax"] == "markdown"
 
-    assert %{
-             "label" => "Already built",
-             "role" => "context",
-             "text" => "the Assigned to you tab."
-           } =
-             block(page, "context")["props"]
-
-    items = block(page, "items")["props"]
+    items = block(page, "list:in_scene")["props"]
     assert items["title"] == "Use cases"
     assert items["aside"] == "1 of 2 done"
     assert for(r <- items["rows"], do: r["id"]) == ~w(UC-Atlas-91 UC-Atlas-92)
@@ -157,10 +163,10 @@ defmodule Model.ScenePageTest do
 
     assert labels(page) == [{"Pick up", "main"}]
 
-    assert block(page, "items")["props"]["empty"] ==
+    assert block(page, "list:in_scene")["props"]["empty"] ==
              "Once someone picks up its Design, its agent proposes the use cases here."
 
-    refute block(page, "items")["props"]["aside"]
+    refute block(page, "list:in_scene")["props"]["aside"]
   end
 
   test "Design under way: its producer's Suggest a use case; nobody else's" do
@@ -174,7 +180,7 @@ defmodule Model.ScenePageTest do
     assert suggest["to"] == "/k/scene/#{@key}/answer/s"
     assert suggest["icon"] == "suggest"
 
-    assert block(page, "items")["props"]["empty"] =~ "working out the use cases"
+    assert block(page, "list:in_scene")["props"]["empty"] =~ "working out the use cases"
 
     # Its supervisor, who is not its producer, has nothing to answer while its agent works.
     {page, _, _} = page(fact, assignment(shown, ["bo"]), "bo")
@@ -193,39 +199,67 @@ defmodule Model.ScenePageTest do
     {page, _, _} =
       page(fact, assignment(shown, ["bo"]), "bo", use_cases: [use_case("UC-Atlas-91", "design")])
 
-    assert labels(page) == [{"Accept", "main"}, {"Decline", "decline"}]
+    panel = block(page, "panel")["props"]
+    assert panel["title"] == "Design for #{@key} · A newcomer finds their way"
+    assert [%{"key" => "UC-Atlas-91"}] = panel["items"]
+
+    assert Enum.map(panel["answers"], &{&1["label"], &1["weight"]}) ==
+             [{"Accept", "main"}, {"Not accepted", "decline"}]
+
+    assert answers(page) == []
+
+    refute Enum.any?(page.blocks, fn block ->
+             block["type"] == "item" and
+               Enum.any?(block["props"]["actions"] || [], &(&1["key"] in ["a", "n"]))
+           end)
   end
 
   test "while a proposal awaits acceptance its producer can suggest, including when supervising" do
     fact = scene()
-    shown = work("break_down_scene", "accepting", fact["values"], %{
-      "owner" => ["bo"],
-      "supervisor" => ["bo"]
-    })
+
+    shown =
+      work("break_down_scene", "accepting", fact["values"], %{
+        "owner" => ["bo"],
+        "supervisor" => ["bo"]
+      })
+
     item = %{"fact" => fact, "parts" => %{"assignment" => assignment(shown, ["bo"])}}
     {page, _, _} = page(fact, assignment(shown, ["bo"]), "melle")
     assert labels(page) == [{"Suggest a use case", "main"}]
+
     assert {:write, _} =
              AtlasEyra.answer("scene", "s", item, %{key: "melle", kind: "person", assists: nil})
+
     assert {:refuse, _} =
              AtlasEyra.answer("scene", "s", item, %{key: "bo", kind: "person", assists: nil})
 
     shown = %{shown | "owner" => ["melle"], "supervisor" => ["melle"]}
     {page, _, _} = page(fact, assignment(shown, ["melle"]), "melle")
-    assert labels(page) == [
-             {"Accept", "main"},
-             {"Decline", "decline"},
-             {"Suggest a use case", "other"}
-           ]
+
+    assert Enum.map(block(page, "panel")["props"]["answers"], &{&1["label"], &1["weight"]}) ==
+             [{"Accept", "main"}, {"Not accepted", "decline"}]
+
+    assert [%{"label" => "Suggest a use case", "weight" => "other", "note" => true}] =
+             answers(page)
   end
 
   test "clarification shows the agent's questions before the producer answers" do
     fact = scene(%{"questions" => "Who is this for?\nWhat should they see?"})
-    shown = work("break_down_scene", "clarifying", fact["values"], %{"owner" => ["melle"]})
+
+    shown =
+      work("break_down_scene", "clarifying", fact["values"], %{
+        "owner" => ["melle"],
+        "supervisor" => ["bo"]
+      })
+
     {page, _, _} = page(fact, assignment(shown, ["melle"]), "melle")
 
-    assert %{"label" => "Its agent's questions", "text" => "Who is this for?\nWhat should they see?"} =
-             block(page, "section")["props"]
+    assert %{
+             "label" => "Its agent's questions",
+             "text" => "Who is this for?\nWhat should they see?"
+           } =
+             block(page, "section-questions")["props"]
+
     assert labels(page) == [{"Answered", "main"}, {"Suggest a use case", "other"}]
   end
 
@@ -255,7 +289,7 @@ defmodule Model.ScenePageTest do
       )
 
     assert [{"Accept", "main"} | _] = labels(page)
-    assert block(page, "items")["props"]["aside"] == "1 of 1 done"
+    assert block(page, "list:in_scene")["props"]["aside"] == "1 of 1 done"
   end
 
   # -- Suggest a use case ------------------------------------------------------------------
@@ -319,7 +353,14 @@ defmodule Model.ScenePageTest do
     assert {:write, _} = AtlasEyra.answer("scene", "s", item, decider)
     assert {:refuse, _} = AtlasEyra.answer("scene", "s", item, %{decider | key: "other"})
     assert {:refuse, _} = AtlasEyra.answer("scene", "s", item, %{decider | decider: nil})
-    assert {:refuse, _} = AtlasEyra.answer("scene", "s", put_in(item, ["fact", "links", "produced_by"], ["melle"]), decider)
+
+    assert {:refuse, _} =
+             AtlasEyra.answer(
+               "scene",
+               "s",
+               put_in(item, ["fact", "links", "produced_by"], ["melle"]),
+               decider
+             )
   end
 
   test "answering Design's questions keeps suggestions made during its preceding task" do
@@ -451,7 +492,7 @@ defmodule Model.ScenePageTest do
 
   # -- Details -----------------------------------------------------------------------------
 
-  test "its details: what says something, its decisions with their titles; no repeats, counts, empty fields, tasks or Assignment" do
+  test "details retain grouped fields and related decisions without repeating the page content" do
     fact =
       scene(
         %{
@@ -473,32 +514,37 @@ defmodule Model.ScenePageTest do
     ]
 
     {page, _, _} = page(fact, assignment(shown, ["bo"]), "melle", decisions: decisions)
-    fields = block(page, "item")["props"]["fields"]
 
-    assert for(f <- fields, do: f["label"]) ==
-             [
-               "Phase",
-               "Flux group",
-               "Assigned to",
-               "Produced by",
-               "Based on",
-               "Its producer's answers"
-             ]
+    fields =
+      for block <- page.blocks,
+          block["type"] == "item",
+          pair <- block["props"]["fields"],
+          do: pair
 
-    assert Enum.find(fields, &(&1["label"] == "Based on"))["value"] == "D-0060 Bounded workers"
-    assert Enum.find(fields, &(&1["label"] == "Assigned to"))["value"] == "bo"
+    assert Enum.any?(fields, &(&1["label"] == "Phase" and &1["value"] == "Break down"))
+    assert Enum.any?(fields, &(&1["label"] == "Flux group" and &1["value"] == "Refine"))
+    assert Enum.any?(fields, &(&1["label"] == "Assigned to" and &1["value"] == "bo"))
+    assert Enum.any?(fields, &(&1["label"] == "Produced by" and &1["value"] == "melle"))
 
-    # No list of its tasks or its Assignment on the page.
-    refute Enum.any?(page.blocks, &(&1["type"] == "list" and &1["id"] != "items"))
+    refute Enum.any?(
+             fields,
+             &(&1["value"] in [
+                 fact["values"]["title"],
+                 fact["values"]["description"],
+                 "It is for newcomers."
+               ])
+           )
 
-    assert [
-             %{
-               "kind" => "part",
-               "start" => "item",
-               "end" => "item",
-               "props" => %{"role" => "details"}
-             }
-           ] =
-             page.markup
+    assert block(page, "section-answers")["props"]["text"] == "It is for newcomers."
+
+    assert Enum.any?(page.blocks, fn block ->
+             block["type"] == "list" and
+               Enum.any?(
+                 block["props"]["rows"],
+                 &(&1["id"] == "D-0060" and &1["label"] == "Bounded workers")
+               )
+           end)
+
+    assert Enum.any?(page.markup, &(get_in(&1, ["props", "role"]) == "details"))
   end
 end

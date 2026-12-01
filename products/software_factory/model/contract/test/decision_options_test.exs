@@ -2,6 +2,7 @@ defmodule Model.DecisionOptionsTest do
   use ExUnit.Case, async: true
   alias RelaDSL.DecisionOptions, as: Options
   @text File.read!(Path.expand("../../../e2e/fixtures/decision-options.json", __DIR__))
+  @legacy File.read!(Path.expand("../../generator/test/legacy_d0105.json", __DIR__))
   @rule Model.AtlasEyra.__rela__(:description).extension["entities"]["decision"][
           "decision_options"
         ]
@@ -438,9 +439,254 @@ defmodule Model.DecisionOptionsTest do
     end
   end
 
+  test "decision details are standalone groups and retain exact records without collapses" do
+    m = AtlasControl.Model.catalog(Model.AtlasEyra)
+    route = {:item, "decision", "D-private"}
+
+    history =
+      JSON.encode!([
+        %{
+          "definition" => @text,
+          "revision" => "prior revision",
+          "values" => %{"context" => "Earlier context", "scope" => "platform"},
+          "links" => %{"supersedes" => ["D-early"]}
+        },
+        %{"definition" => @text, "revision" => "exact revision"}
+      ])
+
+    for status <- ["proposed", "accepted"] do
+      fact =
+        current()
+        |> Map.put("key", "D-private")
+        |> update_in(
+          ["values"],
+          &Map.merge(&1, %{
+            "status" => status,
+            "scope" => "software",
+            "reversibility" => "one_way",
+            "force" => "principle",
+            "category" => "security",
+            "enforced_by" => "A check",
+            "unverified" => true,
+            "option_history" => history,
+            "selected_definition" => @text,
+            "selected_revision" => "exact revision"
+          })
+        )
+
+      reads = AtlasControl.Pages.reads(route, m)
+      answers = [%{"fact" => fact} | for(_ <- tl(reads), do: %{"facts" => []})]
+      page = AtlasControl.Pages.render(route, m, answers, %{by: "ada", by_kind: "person"})
+      blocks = Map.new(page.blocks, &{&1["id"], &1})
+      ids = Enum.map(page.blocks, & &1["id"])
+
+      ordered =
+        ~w(page-detail-0 page-detail-1 page-detail-2 decision-history-1 decision-raw-options)
+
+      assert Enum.filter(ids, &(&1 in ordered)) == ordered
+      assert Enum.any?(blocks["actions"]["props"]["actions"], &(&1["key"] == "u"))
+      assert blocks["page-detail-0"]["props"]["title"] == "Authority and status"
+      assert blocks["page-detail-1"]["props"]["title"] == "Scope and reversibility"
+      assert blocks["page-detail-2"]["props"]["title"] == "Usage and enforcement"
+      fields = blocks["decision-history-1"]["props"]["fields"]
+
+      assert Enum.any?(
+               fields,
+               &(&1["label"] == "Option 1 (recommended)" and &1["value"] == "Use files")
+             )
+
+      assert Enum.any?(fields, &(&1["label"] == "Rationale" and &1["value"] =~ "easy to inspect"))
+
+      assert Enum.any?(
+               fields,
+               &(&1["label"] == "Details" and &1["value"] == "Keep the example as local files.")
+             )
+
+      assert Enum.any?(
+               fields,
+               &(&1["label"] == "Rule" and &1["value"] == "Store the private example in files.")
+             )
+
+      assert Enum.any?(
+               fields,
+               &(&1["label"] == "Consequences" and
+                   &1["value"] == "Create the private example files.")
+             )
+
+      assert Enum.any?(fields, &(&1["value"] == "Earlier context"))
+      assert Enum.any?(fields, &(&1["value"] == "platform"))
+      assert Enum.any?(fields, &(&1["value"] == "D-early"))
+      refute blocks["decision-history-2"]
+
+      assert blocks["decision-raw-options"]["props"]["fields"] |> hd() |> Map.fetch!("value") ==
+               @text
+
+      assert blocks["decision-raw-option_history"]["props"]["fields"]
+             |> hd()
+             |> Map.fetch!("value") == history
+
+      assert Enum.any?(page.markup, &(get_in(&1, ["props", "role"]) == "details"))
+      refute Enum.any?(page.markup, &(get_in(&1, ["props", "collapsible"]) == true))
+
+      refute Enum.any?(
+               Map.get(page, :console_actions, []),
+               &(&1.operation["name"] == "sections_toggle")
+             )
+    end
+
+    legacy =
+      current(nil)
+      |> Map.put("key", "D-private")
+      |> update_in(
+        ["values"],
+        &Map.merge(&1, %{
+          "status" => "accepted",
+          "decision" => "The recorded rule",
+          "context" => "The recorded context",
+          "consequences" => "The recorded consequences",
+          "option_history" => "not JSON"
+        })
+      )
+
+    reads = AtlasControl.Pages.reads(route, m)
+    answers = [%{"fact" => legacy} | for(_ <- tl(reads), do: %{"facts" => []})]
+    page = AtlasControl.Pages.render(route, m, answers)
+    blocks = Map.new(page.blocks, &{&1["id"], &1})
+    assert blocks["header"]["props"]["title"] == "Example"
+    assert blocks["decision-decision"]["props"]["text"] == "The recorded rule"
+    assert blocks["decision-consequences"]["props"]["text"] == "The recorded consequences"
+    refute Enum.any?(page.blocks, &(&1["type"] in ["option", "answers"]))
+
+    fields = blocks["item"]["props"]["fields"]
+    assert Enum.any?(fields, &(&1["value"] == "The recorded context"))
+    refute Enum.any?(fields, &(&1["value"] in ["The recorded rule", "The recorded consequences"]))
+
+    refute blocks["decision-history-1"]
+    refute blocks["page-detail-1"]
+    refute blocks["decision-raw-options"]
+    assert hd(blocks["decision-raw-option_history"]["props"]["fields"])["value"] == "not JSON"
+  end
+
+  test "read-only decisions keep useful details and controls without repeating their content" do
+    m = AtlasControl.Model.catalog(Model.AtlasEyra)
+    route = {:item, "decision", "D-private"}
+
+    for options <- [nil, @text] do
+      fact =
+        current(options)
+        |> Map.put("key", "D-private")
+        |> put_in(["values", "status"], "accepted")
+        |> update_in(
+          ["values"],
+          &Map.merge(&1, %{
+            "decision" => "A recorded rule",
+            "context" => "Important context",
+            "consequences" => "—",
+            "enforced_by" => "—",
+            "scope" => "platform"
+          })
+        )
+        |> put_in(["links", "decided_by"], ["ada"])
+
+      reads = AtlasControl.Pages.reads(route, m)
+      answers = [%{"fact" => fact} | for(_ <- tl(reads), do: %{"facts" => []})]
+      page = AtlasControl.Pages.render(route, m, answers, %{by: "ada", by_kind: "person"})
+      blocks = Map.new(page.blocks, &{&1["id"], &1})
+      fields = for block <- page.blocks, field <- block["props"]["fields"] || [], do: field
+
+      refute blocks["decision-consequences"]
+      refute Enum.any?(fields, &(&1["value"] == "—"))
+      refute Enum.any?(fields, &(&1["label"] == "Id"))
+      assert Enum.any?(fields, &(&1["value"] == "Important context"))
+      assert Enum.any?(fields, &(&1["value"] == "ada"))
+      assert Enum.any?(page.markup, &(get_in(&1, ["props", "role"]) == "details"))
+      assert Enum.any?(blocks["actions"]["props"]["actions"], &(&1["key"] == "u"))
+
+      if options == nil do
+        refute Enum.any?(fields, &(&1["value"] in ["Example", "A recorded rule"]))
+        assert blocks["decision-decision"]["props"]["text"] == "A recorded rule"
+      else
+        assert Enum.any?(fields, &(&1["value"] == "Example"))
+        assert blocks["header"]["props"]["title"] != "Example"
+      end
+
+      message = %{
+        "path" => "/k/decision/D-private",
+        "blocks" => page.blocks,
+        "markup" => page.markup
+      }
+
+      assert {:ok, projected} =
+               AtlasControl.Console.project(message, Model.AtlasEyra.shell(%{})["tabs"])
+
+      assert {:ok, _} = AtlasBFFContract.Console.compile(projected)
+    end
+  end
+
+  test "unselected current offers use full content identity, not definition text" do
+    m = AtlasControl.Model.catalog(Model.AtlasEyra)
+    route = {:item, "decision", "D-private"}
+
+    fact =
+      current() |> Map.put("key", "D-private") |> put_in(["values", "context"], "Current context")
+
+    old = put_in(fact, ["values", "context"], "Earlier context")
+
+    entry = fn item ->
+      %{
+        "definition" => @text,
+        "revision" => Options.revision(@rule, @text, item),
+        "values" =>
+          Map.take(item["values"], @rule["content"])
+          |> Map.reject(fn {_, v} -> v in [nil, ""] end),
+        "links" =>
+          Map.new(@rule["content_links"], &{&1, Enum.sort(get_in(item, ["links", &1]) || [])})
+      }
+    end
+
+    fact = put_in(fact, ["values", "option_history"], JSON.encode!([entry.(old), entry.(fact)]))
+    reads = AtlasControl.Pages.reads(route, m)
+    answers = [%{"fact" => fact} | for(_ <- tl(reads), do: %{"facts" => []})]
+    blocks = Map.new(AtlasControl.Pages.render(route, m, answers).blocks, &{&1["id"], &1})
+
+    assert Enum.any?(
+             blocks["decision-history-1"]["props"]["fields"],
+             &(&1["value"] == "Earlier context")
+           )
+
+    refute blocks["decision-history-2"]
+  end
+
+  test "detail group metadata rejects malformed declarations before Control starts" do
+    description = Model.AtlasEyra.__rela__(:description)
+    path = ["entities", "decision", "decision_options", "details"]
+
+    for malformed <- [
+          %{},
+          "wrong",
+          [%{}],
+          [%{"title" => "Group"}],
+          [%{"title" => "", "fields" => []}],
+          [%{"title" => "Group", "fields" => "scope"}],
+          [%{"title" => "Group", "fields" => [42]}]
+        ] do
+      extension = put_in(description.extension, path, malformed)
+      problems = RelaDSL.Description.Check.check(description.schema, extension)
+
+      assert Enum.any?(problems, fn
+               {_where, %RelaDSL.Problem{} = problem} ->
+                 match?({:decision_details, _}, RelaDSL.Problem.key(problem))
+
+               _ ->
+                 false
+             end),
+             inspect(malformed)
+    end
+  end
+
   # The page a TUI opens from Assigned to you, as Control serves it to a Console client:
   # its blocks besides console actions, and how a key resolves on it.
-  defp served(text, values \\ %{}, state \\ "for_person") do
+  defp served(text, values \\ %{}, state \\ "for_person", viewer \\ "ada") do
     m = AtlasControl.Model.catalog(Model.AtlasEyra)
     decide = Enum.find(Model.AtlasEyra.subflows(:test), &(&1.name() == "decide"))
 
@@ -462,8 +708,11 @@ defmodule Model.DecisionOptionsTest do
       [%{"fact" => fact}] ++
         for(_ <- 2..(length(reads) - 1)//1, do: %{"facts" => []}) ++ [%{"fact" => assignment}]
 
-    form = %{by: "ada", by_kind: "person"}
+    form = %{by: viewer, by_kind: "person"}
     page = AtlasControl.Pages.render(route, m, answers, form)
+
+    assert Enum.any?(page.markup, &(get_in(&1, ["props", "role"]) == "details"))
+    refute Enum.any?(page.markup, &(get_in(&1, ["props", "collapsible"]) == true))
 
     message = %{
       "path" => "/k/decision/D-private",
@@ -492,6 +741,30 @@ defmodule Model.DecisionOptionsTest do
   end
 
   defp answers_of(blocks), do: Enum.find(blocks, &(&1["id"] == "answers"))["props"]["answers"]
+
+  test "a pending decision without an options document shows its rule before the answers" do
+    {blocks, _resolve, _note} =
+      served(nil, %{
+        "title" => "UI work",
+        "context" => "Why",
+        "decision" => "Separate work",
+        "consequences" => "Independent priority"
+      })
+
+    by_id = Map.new(blocks, &{&1["id"], &1})
+    assert by_id["header"]["props"]["title"] == "UI work"
+    assert by_id["why"]["props"]["text"] == "Why"
+    fields = by_id["decision"]["props"]["fields"]
+    assert Enum.any?(fields, &(&1["label"] == "Rule" and &1["value"] == "Separate work"))
+
+    assert Enum.any?(
+             fields,
+             &(&1["label"] == "Consequences" and &1["value"] == "Independent priority")
+           )
+
+    assert Enum.any?(answers_of(blocks), &(&1["key"] == "a"))
+    refute by_id["todo"]
+  end
 
   # The decider's own answers below the options (D-0106), each quiet but Decline, each with
   # what it does by name and in full: Ask, and Delegate, whose form chooses the proposer
@@ -529,6 +802,31 @@ defmodule Model.DecisionOptionsTest do
            ] = note.(to)
   end
 
+  test "a non-owner sees the actual offer without answer actions" do
+    {blocks, _resolve, _note} = served(@text, %{}, "for_person", "bob")
+    choice = JSON.decode!(@text)
+    header = Enum.find(blocks, &(&1["id"] == "header"))
+    assert header["props"]["title"] == choice["question"]
+    assert Enum.find(blocks, &(&1["id"] == "why"))["props"]["text"] == choice["rationale"]
+    cards = Enum.filter(blocks, &String.starts_with?(&1["id"], "option-"))
+    assert Enum.all?(cards, &(&1["type"] == "item"))
+
+    titles =
+      Enum.with_index(choice["options"], 1) |> Enum.map(fn {o, n} -> "#{n}. #{o["text"]}" end)
+
+    assert Enum.map(cards, & &1["props"]["title"]) == titles
+
+    for {card, option} <- Enum.zip(cards, choice["options"]) do
+      assert card["props"]["actions"] == []
+
+      for field <- ~w(details rule consequences) do
+        assert Enum.any?(card["props"]["fields"], &(&1["value"] == option[field]))
+      end
+    end
+
+    refute Enum.any?(blocks, &(&1["type"] == "answers"))
+  end
+
   test "the details show no field a main block already shows, and no title of their own" do
     definition = JSON.decode!(@text)
     [files | _] = definition["options"]
@@ -542,7 +840,6 @@ defmodule Model.DecisionOptionsTest do
       })
 
     {[item], main} = Enum.split_with(blocks, &(&1["id"] == "item"))
-    labels = Enum.map(item["props"]["fields"], & &1["label"])
     values = Enum.map(item["props"]["fields"], & &1["value"])
 
     shown =
@@ -559,7 +856,8 @@ defmodule Model.DecisionOptionsTest do
     end
 
     # What only the details show stays there.
-    assert "interface" in values or "Interface" in values, inspect(labels)
+    usage = Enum.find(blocks, &(&1["id"] == "page-detail-2"))
+    assert Enum.any?(usage["props"]["fields"], &(&1["value"] in ["interface", "Interface"]))
     assert item["props"]["title"] == ""
   end
 
@@ -707,6 +1005,83 @@ defmodule Model.DecisionOptionsTest do
       assert %{"text" => "Use the database we have", "badge" => ^badge} = card
       assert for(f <- card["fields"], do: f["label"]) == labels
     end
+  end
+
+  test "stored D-0105 offers only its adoption and preserves its original definition" do
+    {blocks, _, _} = served(@legacy)
+
+    assert %{"props" => %{"title" => "Should a contract version difference block a client?"}} =
+             Enum.find(blocks, &(&1["id"] == "header"))
+
+    assert [%{"props" => %{"text" => "Tolerant clients; a version difference is a warning"}}] =
+             Enum.filter(blocks, &(&1["type"] == "option"))
+
+    fact = Map.put(current(@legacy), "key", "D-0105")
+    decide = Enum.find(Model.AtlasEyra.subflows(:test), &(&1.name() == "decide"))
+
+    presentation =
+      decide.present("for_person", fact["values"])
+      |> Map.merge(%{"owner" => ["ada"], "actionable" => true})
+
+    parts = %{"assignment" => %{"presentation" => presentation}}
+    viewer = %{key: "ada", kind: "person"}
+    item = %{"fact" => fact, "parts" => parts}
+    todo = Model.AtlasEyra.todo("decision", fact, parts, viewer)
+
+    assert todo.choice["question"] == "Should a contract version difference block a client?"
+    assert Enum.map(todo.choice["options"], & &1["id"]) == ["tolerant"]
+    assert Enum.map(todo.answers, & &1.key) == ~w(1 f q l)
+    [choice | _] = todo.answers
+    assert {:write, semantic} = Model.AtlasEyra.answer("decision", choice.name, item, viewer)
+
+    assert {:ok, %{"values" => values}, _} =
+             AtlasControl.Answers.change(semantic, "D-0105", "ada", "", ~U[2026-11-16 12:00:00Z])
+
+    assert values["selected_option"] == "tolerant"
+    assert values["selected_definition"] == @legacy
+    assert :ok == check(fact, values)
+    legacy_option = @legacy |> JSON.decode!() |> Map.fetch!("options") |> List.last()
+    forged = Options.values(@rule, @legacy, legacy_option, fact)
+    forged = Map.put(forged, "decided_at", "2026-11-16T12:00:00Z")
+    assert {:refuse, _} = check(fact, forged)
+
+    [chosen] =
+      Model.AtlasEyra.with_change(
+        "decision",
+        %{"op" => "change", "key" => "D-0105", "values" => values, "links" => %{}},
+        %{"current" => fn -> fact end}
+      )
+
+    assert [%{"definition" => @legacy}] = JSON.decode!(chosen["values"]["option_history"])
+
+    assert {:refuse, _} =
+             Model.AtlasEyra.answer(
+               "decision",
+               choice.name,
+               put_in(item, ["fact", "values", "force"], "guardrail"),
+               viewer
+             )
+
+    assert {:refuse, _} = check(fact, %{"options" => @legacy})
+
+    assert {:write, declined} = Model.AtlasEyra.answer("decision", "f", item, viewer)
+
+    assert {:ok, change, _} =
+             AtlasControl.Answers.change(
+               declined,
+               "D-0105",
+               "ada",
+               "Another approach",
+               ~U[2026-11-16 12:00:00Z]
+             )
+
+    assert :ok == check(fact, change["values"])
+    change = Map.merge(change, %{"op" => "change", "key" => "D-0105", "by" => "ada"})
+    [written] = Model.AtlasEyra.with_change("decision", change, %{"current" => fn -> fact end})
+    assert [%{"definition" => @legacy}] = JSON.decode!(written["values"]["option_history"])
+    revised = JSON.decode!(written["values"]["options"])
+    assert Enum.map(revised["options"], & &1["id"]) == ~w(tolerant gate alternative)
+    assert List.last(revised["options"])["text"] == "Another approach"
   end
 
   test "owner projection separates semantic answer identity from numeric shortcuts" do

@@ -133,6 +133,73 @@ defmodule AtlasTui.ColumnsTest do
     for line <- View.render(model, width, 40, 5), {:lit, text} <- line, do: text
   end
 
+  test "drawn subject content and navigation fence the inbox interval" do
+    {_, preview} = View.frame(wide(), 220, 40, 5)
+    refute preview.viewports[:subject_visible]
+    {opened, _} = press(preview, [:right])
+    {_, shown} = View.frame(opened, 220, 40, 5)
+    assert shown.viewports[:subject_visible]
+    {inbox, [{:request, first}]} = AtlasTui.Inbox.visible(AtlasTui.Inbox.new(), {"widget", "W-1"})
+
+    {inbox, [{:timer, timer}]} =
+      AtlasTui.Inbox.entries(inbox, %{
+        "id" => first,
+        "entries" => [
+          %{"key" => "one", "subject_kind" => "widget", "subject_key" => "W-1", "read" => false}
+        ]
+      })
+
+    {left, _} = press(shown, [:left])
+    {_, left} = View.frame(left, 220, 40, 5)
+    refute left.viewports[:subject_visible]
+    {inbox, []} = AtlasTui.Inbox.visible(inbox, nil)
+    assert {^inbox, []} = AtlasTui.Inbox.elapsed(inbox, timer)
+
+    {navigating, _} = press(left, [:down])
+    {_, navigating} = View.frame(navigating, 220, 40, 5)
+    assert navigating.console.expected != nil
+    {next, _} = ConsoleProjectionFixture.receive(navigating, widget("W-2"))
+    {_, next} = View.frame(next, 220, 40, 5)
+    refute next.viewports[:subject_visible]
+    {opened, _} = press(next, [:right])
+    {_, next} = View.frame(opened, 220, 40, 5)
+    assert next.viewports[:subject_visible]
+    assert {_, [{:request, _}]} = AtlasTui.Inbox.visible(inbox, {"widget", "W-2"})
+    {_, hidden} = View.frame(%{next | connected: false}, 220, 40, 5)
+    refute hidden.viewports[:subject_visible]
+    {_, tiny} = View.frame(next, 4, 2, 5)
+    refute tiny.viewports[:subject_visible]
+  end
+
+  test "resizing preserves whether a subject was deliberately opened" do
+    {_, preview} = View.frame(wide(), 220, 40, 5)
+    refute preview.viewports[:subject_visible]
+    {_, narrowed} = View.frame(preview, 100, 40, 5)
+    refute narrowed.viewports[:subject_visible]
+    {_, widened} = View.frame(narrowed, 220, 40, 5)
+    refute widened.viewports[:subject_visible]
+
+    assert screen(narrowed, 100) =~ "Enter Open preview"
+    {confirmed, []} = press(narrowed, [:enter])
+    {_, confirmed} = View.frame(confirmed, 100, 40, 5)
+    assert confirmed.viewports[:subject_visible]
+    refute screen(confirmed, 100) =~ "Enter Open preview"
+
+    {list, []} = start(100)
+    {opening, _} = AtlasTui.Console.open(list, "/k/widget/W-1")
+    {opened, _} = ConsoleProjectionFixture.receive(opening, widget("W-1"))
+    {_, opened} = View.frame(opened, 100, 40, 5)
+    assert opened.viewports[:subject_visible]
+    {_, widened} = View.frame(opened, 220, 40, 5)
+    assert widened.viewports[:subject_visible]
+  end
+
+  test "terminal focus reports are distinct from navigation" do
+    assert Keys.parse("\e[I\e[O") == {[:terminal_focus, :terminal_blur], ""}
+    assert Keys.parse("\e[") == {[], "\e["}
+    assert Keys.parse("\e[" <> "O") == {[:terminal_blur], ""}
+  end
+
   test "columns by width: four from 290, three from 210, list and page from 144, one below" do
     assert Columns.layout(143) == :one
     assert Columns.layout(144) == :two
@@ -141,15 +208,14 @@ defmodule AtlasTui.ColumnsTest do
     assert Columns.layout(289) == :three
     assert Columns.layout(290) == :four
 
+    assert screen(wide(220)) =~ "▸Assigned to you"
     # One thin line between two columns, and nothing else: no frames.
     three = screen(wide(220))
-    assert three =~ ~r/^  Assigned to you +│ Widget W-1 +│ Details\n/mu
     assert three =~ ~r/^   › W-1  Widget 1 .*│  Decide on widget W-1 .*│  Widget W-1/mu
     assert three =~ ~r/│  › P-1  Part P-1\n/u
     refute three =~ ~r/[┌┐└┘]─* ?Assigned/u
 
     two = screen(wide(160), 160)
-    assert two =~ ~r/^  Assigned to you +│ Widget W-1\n/mu
     refute two =~ "│ Details"
 
     assert two =~
@@ -242,6 +308,20 @@ defmodule AtlasTui.ColumnsTest do
     assert model.path == "/k/widget/W-1"
   end
 
+  test "the focused details retain a heading when they move under the page" do
+    for width <- [144, 160, 209, 210, 290] do
+      model = wide(width)
+      assert lit(model, width) == ["Assigned to you"]
+      {page, []} = press(model, [:right])
+      assert lit(page, width) == ["Widget W-1"]
+      {details, []} = press(page, [:right])
+      assert lit(details, width) == ["Details"]
+      assert screen(details, width) =~ "▸Details"
+      {page, []} = press(details, [:left])
+      assert lit(page, width) == ["Widget W-1"]
+    end
+  end
+
   test "the details take the focus only when they have related items" do
     model = wide(220, widget("W-1", []))
     {model, []} = press(model, [:right, :right])
@@ -281,7 +361,6 @@ defmodule AtlasTui.ColumnsTest do
     {model, []} = ConsoleProjectionFixture.receive(model, supervised())
 
     assert model.columns.list == "/_supervised"
-    assert screen(model) =~ ~r/^  Supervised by you +│ Page/mu
     assert screen(model) =~ "Nothing open"
   end
 

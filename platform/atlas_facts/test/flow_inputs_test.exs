@@ -566,7 +566,8 @@ defmodule AtlasFacts.FlowInputsTest do
     assert stale["values"]["source_version"] == c.v["source_version"]
   end
 
-  test "captured strict append with verdict replays its request but rejects an identical new one", c do
+  test "captured strict append with verdict replays its request but rejects an identical new one",
+       c do
     d =
       c.d
       |> put_in(["flow_runtime", "selection"], %{
@@ -588,6 +589,7 @@ defmodule AtlasFacts.FlowInputsTest do
     {:ok, snapshot} = Rela.get(c.rela, "boxes", "B-1")
     first = %{Envelope.new("fact", "box") | sender: "control/session-test"}
     second = %{Envelope.new("fact", "box") | sender: "control/session-test"}
+
     content = %{
       "op" => "change",
       "key" => "B-1",
@@ -599,6 +601,7 @@ defmodule AtlasFacts.FlowInputsTest do
 
     assert {:error, :subject_changed} =
              FlowInputs.capture(c.rela, d, first, Map.delete(content, "version"))
+
     assert {:capture, request} = FlowInputs.capture(c.rela, d, first, content)
     assert {:ok, input} = submit(%{c | d: d}, request["values"])
     assert {:capture, ^request} = FlowInputs.capture(c.rela, d, first, content)
@@ -612,7 +615,8 @@ defmodule AtlasFacts.FlowInputsTest do
     assert subject.properties["verdict"] == "answered"
   end
 
-  test "captured strict append refuses an unrelated write even when changed fields are untouched", c do
+  test "captured strict append refuses an unrelated write even when changed fields are untouched",
+       c do
     d =
       put_in(c.d, ["flow_runtime", "selection"], %{
         "sort" => %{"subject" => "box", "choices" => ["choice"]}
@@ -622,6 +626,7 @@ defmodule AtlasFacts.FlowInputsTest do
       Rela.change(c.rela, "boxes", "B-1", %{"phase" => "later"}, c.v["source_version"], %{})
 
     envelope = %{Envelope.new("fact", "box") | sender: "control/session-test"}
+
     content = %{
       "op" => "change",
       "key" => "B-1",

@@ -11,7 +11,7 @@ defmodule Model.UseCase do
       (`order`: they are built in that order), and "Accept it" (`accepting`) goes to the
       supervisor, who changes or removes any by hand (the use case's page offers no Create
       of an issue, which Plan makes) and accepts the break-down. Its run ends there and
-      hands the use case on (`phase: accept`). "Decline", with a note
+      hands the use case on (`phase: accept`). "Not accepted", with a note
       (`supervisor_note`), throws the proposal away: Flow deletes the issues it made (those
       added by hand stay; `creates: [discard: true]`) and the run goes back to its
       break-down, whose agent reads the note.
@@ -54,7 +54,12 @@ defmodule Model.UseCase do
     """ do
     icon(:route)
     field(:title, :string, required: true, description: "Without the code (Flux: name)")
-    field(:description, :string, description: "The text (Flux: description)", multiline: true)
+
+    field(:description, :string,
+      description: "The text (Flux: description)",
+      multiline: true,
+      syntax: "markdown"
+    )
 
     field(:flux_id, :string,
       unique: true,
@@ -173,6 +178,41 @@ defmodule Model.UseCase do
             record: :proposal
           ]
         ]
+      ]
+    )
+
+    page(
+      state: [:phase, :status],
+      intro: [field: :description],
+      sections: [:design, :note, :supervisor_note, :questions, :answers],
+      items: [
+        relation: :in_use_case,
+        empty: [
+          pick_up: "Once someone picks up Plan, its agent proposes the issues here.",
+          break_down:
+            "Plan's agent is working out the issues; they show here once it proposes them.",
+          clarifying:
+            "Plan's agent asked its producer questions first; once they are answered, it proposes the issues.",
+          accepting: "Plan proposed no issues: decline it with a note to try again.",
+          building: "Plan starts again to propose its issues."
+        ]
+      ],
+      details: [
+        [title: "People", relations: [:produced_by, :assigned_to, :accepted_by]],
+        [
+          title: "Progress",
+          fields: [
+            :phase,
+            :status,
+            :children,
+            :open_children,
+            :verdict,
+            :task_result,
+            :pass_result,
+            :gate_result
+          ]
+        ],
+        [title: "Use case", fields: [:flux_id]]
       ]
     )
   end
@@ -299,7 +339,7 @@ defmodule Model.UseCase do
           ],
           [
             key: "n",
-            label: "Decline",
+            label: "Not accepted",
             help: "Say why not: its agent's issues are removed and it proposes again",
             prompt: "What should Plan propose instead?",
             note: true,

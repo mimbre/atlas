@@ -6,10 +6,8 @@ import SwiftUI
 /// A `header` block, on the page itself (no card): the icon of its fact's kind (`KindIcon`,
 /// grey; none for a kind this app does not know), the eyebrow and the key in small caps in
 /// the accent's text colour ("TO DO FOR YOU · TD-12"), then the title as the page's title;
-/// `actions`, the page's own (`PageActions.ofPage`), beside it as `PageHeader` has them;
-/// under it, muted, its state line with its age (`HeaderState`, as a row card's state line),
-/// the age kept current. What else can be done with its subject is in the window's toolbar
-/// (`ItemToolbar`).
+/// `actions`, the page's own (`PageActions.ofPage`), beside it as `PageHeader` has them.
+/// What else can be done with its subject is in the window's toolbar (`ItemToolbar`).
 struct HeaderBlockView: View {
     let block: HeaderBlock
     var actions: [ActionModel] = []
@@ -27,7 +25,7 @@ struct HeaderBlockView: View {
                 }
             }
             PageHeader(title: block.title ?? "", actions: actions, act: act)
-            if block.detail?.isEmpty == false {
+            if block.detail?.isEmpty == false || block.since?.isEmpty == false {
                 TimelineView(.periodic(from: .now, by: 60)) { context in
                     Text(HeaderState.line(block, now: context.date) ?? "")
                         .prism(Prism.Typography.caption)
@@ -48,49 +46,50 @@ struct HeaderBlockView: View {
     }
 }
 
-/// A `text` block (`TextLook`), on the page itself, muted: "the old key leaked. · 3h ago"
+/// A `text` block, on the page itself, muted: "the old key leaked. · 3h ago"
 /// (`TextLine`), its age kept current. With role `error` (something went wrong), as
-/// Prism's `MessageBar` in its danger tone: its label as a heading, its text under it. With
-/// role `context` (what is already there), in a calm card of its own as an `instruction`'s
-/// (`PanelCard`, without the keys' focus): its label as a small-caps eyebrow, its text under it.
+/// Prism's `MessageBar` in its danger tone: its label as a heading, its text under it.
 struct TextBlockView: View {
     let block: TextBlock
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
-            switch TextLook.of(block) {
-            case .error:
+            if block.role == "error" {
                 PrismMessageBar(tone: .danger) {
                     VStack(spacing: Prism.Spacing.px6) {
                         if let label = block.label {
                             Text(label).prism(Prism.Typography.label)
                                 .accessibilityAddTraits(.isHeader)
                         }
-                        Text(TextLine.text(block, now: context.date))
-                            .fixedSize(horizontal: false, vertical: true)
+                        if TextLine.isMarkdown(block) {
+                            MarkdownText(source: block.text ?? "")
+                            if let age = block.since.flatMap({ TextLine.age(since: $0, now: context.date) }) {
+                                Text(age)
+                            }
+                        } else {
+                            Text(TextLine.text(block, now: context.date))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
                 .textSelection(.enabled)
                 .padding(.horizontal, Prism.Spacing.px15)
                 .accessibilityElement(children: .contain)
-            case .context:
-                VStack(alignment: .leading, spacing: Prism.Spacing.px6) {
-                    if let label = block.label, !label.isEmpty {
-                        Text(label.uppercased()).tracking(0.8).prism(Prism.Typography.labelsmall)
-                            .foregroundStyle(PrismDarkGap.muted(scheme))
-                            .accessibilityAddTraits(.isHeader)
+            } else {
+                Group {
+                    if TextLine.isMarkdown(block) {
+                        VStack(alignment: .leading, spacing: Prism.Spacing.px6) {
+                            if let label = block.label { Text(label) }
+                            MarkdownText(source: block.text ?? "")
+                            if let age = block.since.flatMap({ TextLine.age(since: $0, now: context.date) }) {
+                                Text(age)
+                            }
+                        }
+                    } else {
+                        Text(TextLine.line(block, now: context.date))
                     }
-                    Text(TextLine.text(block, now: context.date)).prism(Prism.Typography.bodysmall)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .textSelection(.enabled)
-                .lineLimit(nil)
-                .modifier(PanelCard(focusable: false))
-                .accessibilityElement(children: .contain)
-            case .line:
-                Text(TextLine.line(block, now: context.date))
                     .prism(Prism.Typography.bodysmall)
                     .foregroundStyle(PrismDarkGap.muted(scheme))
                     .textSelection(.enabled)
@@ -204,6 +203,7 @@ struct CardStack: View {
 struct OptionView: View {
     let block: OptionBlock
     var room = true
+    var detailHeading = false
     let act: (ActionModel) -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.pendingAction) private var pending
@@ -213,7 +213,7 @@ struct OptionView: View {
         VStack(alignment: .leading, spacing: Prism.Spacing.px10) {
             HStack(alignment: .firstTextBaseline, spacing: Prism.Spacing.px13) {
                 if let n = Option.number(block) { StepNumber(n: n) }
-                Text(block.text ?? "").prism(Prism.Typography.title7)
+                Text(block.text ?? "").prism(detailHeading ? Prism.Typography.title6 : Prism.Typography.title5)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let badge = block.badge, !badge.isEmpty {
@@ -223,7 +223,7 @@ struct OptionView: View {
             ForEach(Array(Option.fields(block).enumerated()), id: \.offset) { _, field in
                 VStack(alignment: .leading, spacing: Prism.Spacing.px3) {
                     Text(field.label ?? "").prism(Prism.Typography.label).foregroundStyle(PrismDarkGap.muted(scheme))
-                    Text(field.value ?? "—").prism(Prism.Typography.bodysmall)
+                    FormattedText(text: field.value ?? "—", syntax: field.syntax).prism(Prism.Typography.bodysmall)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -283,9 +283,9 @@ struct PrismActionButton: View {
 
     var body: some View {
         Button(action: take) {
-            // Its icon in the primary colour (on a `primary` button, filled in that colour,
-            // its label's), every symbol fitted in one square (one size for all, whatever the
-            // symbol's own) and centred on the label's line; its label as Prism's button text.
+            // Its icon in the primary colour, every symbol fitted in one square (one size
+            // for all, whatever the symbol's own) and centred on the label's line; its
+            // label as Prism's button text.
             if let icon {
                 HStack(alignment: .center, spacing: Prism.Spacing.px6) {
                     Image(systemName: icon).resizable().scaledToFit()
@@ -301,19 +301,18 @@ struct PrismActionButton: View {
         .buttonStyle(PrismDarkGap.buttonStyle(variant, tone: tone, padded: padded, loading: pending,
                                               icon: icon != nil, scheme: scheme))
         .textSelection(.disabled)
+        .pointingHand()
         .disabled(pending)
         .help(help)
     }
 }
 
-/// An `answers` block, on the page itself: a button per answer, in Control's order, each
-/// taking its answer as the page's action of that key (`Panel.action`), as Prism's buttons
-/// by the weight Control gives each (`AnswerLook`). On the opened item (`toolbar`) only
-/// the main answer and the decline: its `other` answers are in the window's toolbar
-/// (`PageActions.toolbar`).
+/// An `answers` block, with primary answers before other answers. On the opened item
+/// the `other` answers are in the window's toolbar (`PageActions.toolbar`).
 struct AnswersView: View {
     let block: AnswersBlock
     var toolbar = false
+    var followsCardsBeforeDetails = false
     let act: (ActionModel) -> Void
     @Environment(\.pendingAction) private var pending
     @Environment(\.colorScheme) private var scheme
@@ -336,13 +335,13 @@ struct AnswersView: View {
         .textSelection(.disabled)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Prism.Spacing.px15)
-        .padding(.bottom, Prism.Spacing.px10)
+        .padding(.bottom, followsCardsBeforeDetails ? Prism.Spacing.px22 : Prism.Spacing.px10)
     }
 
     /// The answers the page shows: all of them, or on the opened item (`toolbar`) those
     /// that are not the toolbar's (`PageActions.inToolbar`).
     static func shown(_ block: AnswersBlock, toolbar: Bool) -> [PanelAnswerModel] {
-        (block.answers ?? []).filter { !toolbar || !PageActions.inToolbar($0) }
+        AnswerLook.ordered((block.answers ?? []).filter { !toolbar || !PageActions.inToolbar($0) })
     }
 
     /// Each answer's explanation, after its label ("Decline: Keeps one block per kind").
@@ -387,42 +386,44 @@ struct OtherActionsView: View {
                 } else {
                     Image(systemName: ActionIcon.symbol(action.icon) ?? "ellipsis.circle")
                         .resizable().scaledToFit()
-                        .foregroundStyle(action.icon == "delete" ? Prism.Colors.error : PrismDarkGap.icon(scheme))
+                        .foregroundStyle(action.icon == "delete" || action.icon == "remove" ? Prism.Colors.error : PrismDarkGap.icon(scheme))
                 }
             }
             .frame(width: 16, height: 16)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .pointingHand()
         .disabled(busy)
         .help(PageActions.tooltip(action))
         .accessibilityLabel(AnswerLook.label(action))
     }
 }
 
-/// Toolbar actions as quiet toolbar items, never the system's prominent capsule: the opened
-/// item's (`PageActions.toolbar`: its actions, Update first, then its `other` answers,
-/// Delete last) in the window's toolbar at its right, and the index page's own
-/// (`PageActions.listToolbar`: Create to-do) above the list. At the same spacing: each its
-/// icon (`ActionIcon`) in the primary colour, Delete's in the danger colour (it opens
-/// Control's confirm first); Update, Delete and Create icon-only, every other its short
-/// label (`button`) beside its icon (`PageActions.iconOnly`), whatever the toolbar's
-/// display setting; each Control's `help`, else its label, as its tooltip. None when there
-/// are none.
+/// Quiet icon-only toolbar actions with descriptive tooltips and accessibility labels.
+/// Delete and remove use the danger colour and open Control's confirm first.
 public struct ItemToolbar: ToolbarContent {
     let actions: [ActionModel]
     let pending: SessionState.Pending?
+    /// Nil keeps the list's section; a page chooses its edge from its actual layout.
+    let trailing: Bool?
     let act: (ActionModel) -> Void
 
-    public init(actions: [ActionModel], pending: SessionState.Pending?, act: @escaping (ActionModel) -> Void) {
+    public init(actions: [ActionModel], pending: SessionState.Pending?, trailing: Bool?, act: @escaping (ActionModel) -> Void) {
         self.actions = actions
         self.pending = pending
+        self.trailing = trailing
         self.act = act
     }
 
     public var body: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
+        ToolbarItemGroup(placement: .automatic) {
+            // Keep the list's toolbar section even when it has no actions, so the page
+            // section starts at the page column rather than the window's trailing edge.
+            if trailing == nil && actions.isEmpty { Spacer() }
+            if trailing == true && !actions.isEmpty { Spacer() }
             ForEach(Array(actions.enumerated()), id: \.offset) { _, action in button(action) }
+            if trailing == false && !actions.isEmpty { Spacer() }
         }
     }
 
@@ -431,17 +432,13 @@ public struct ItemToolbar: ToolbarContent {
         // A view of its own, not a `Label`: the toolbar's display setting neither hides
         // nor adds a title.
         return Button { act(action) } label: {
-            HStack(spacing: Prism.Spacing.px6) {
-                if busy {
-                    ProgressView().progressViewStyle(.prism(.accent, size: .size16))
-                } else {
-                    ToolbarIcon(icon: action.icon)
-                }
-                if !PageActions.iconOnly(action) {
-                    Text(AnswerLook.label(action))
-                }
+            if busy {
+                ProgressView().progressViewStyle(.prism(.accent, size: .size16))
+            } else {
+                ToolbarIcon(icon: action.icon)
             }
         }
+        .pointingHand()
         .disabled(busy)
         .help(PageActions.tooltip(action))
         .accessibilityLabel(AnswerLook.label(action))
@@ -449,14 +446,14 @@ public struct ItemToolbar: ToolbarContent {
 }
 
 /// A toolbar action's icon: in the primary colour (its dark-appearance text colour in
-/// dark), Delete's in the danger colour.
+/// dark), delete and remove in the danger colour.
 private struct ToolbarIcon: View {
     let icon: String?
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Image(systemName: ActionIcon.symbol(icon) ?? "ellipsis.circle")
-            .foregroundStyle(icon == "delete" ? Prism.Colors.error : PrismDarkGap.icon(scheme))
+            .foregroundStyle(icon == "delete" || icon == "remove" ? Prism.Colors.error : PrismDarkGap.icon(scheme))
     }
 }
 
@@ -489,7 +486,7 @@ struct RouteLine: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        FlowLayout(spacing: Prism.Spacing.px6) {
+        FlowLayout(spacing: Prism.Spacing.px6, wrapOversized: true) {
             Text("⌘").foregroundStyle(PrismDarkGap.muted(scheme))
             ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
                 HStack(spacing: Prism.Spacing.px6) {
@@ -505,6 +502,7 @@ struct RouteLine: View {
 
     private func label(_ part: String) -> some View {
         Text(part).textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(PrismDarkGap.routeText(scheme))
             .padding(.horizontal, Prism.Spacing.px6)
             .padding(.vertical, 3)
@@ -532,12 +530,13 @@ struct CommandBlock: View {
                 .fixedSize(horizontal: false, vertical: true)
             Button(action: copy) {
                 Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                    .resizable().scaledToFit()
+                    .fontWeight(.semibold)
                     .foregroundStyle(PrismDarkGap.icon(scheme))
                     .frame(width: 16, height: 16)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .pointingHand()
             .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
             .help(copied ? "Copied" : "Copy")
             .accessibilityLabel(copied ? "Copied" : "Copy")

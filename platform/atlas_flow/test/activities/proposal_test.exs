@@ -121,7 +121,14 @@ defmodule AtlasFlow.Activities.ProposalTest.Bench do
           instructions: "Sort the crate.",
           fields: [:title, :suggestions],
           snapshot: [field: :suggestions, into: :designed_suggestions, known: :snapshot_known],
-          creates: [kind: :item, file: "items.json", fields: [:size], values: [origin: "robot"], identity: :proposal_id],
+          creates: [
+            kind: :item,
+            file: "items.json",
+            fields: [:size],
+            values: [origin: "robot"],
+            identity: :proposal_id,
+            discard: true
+          ],
           records: [kind: "task", relation: "task_of"],
           machinery: "robot",
           on: [completed: :sorted, check_failed: :sorted, stuck: :stuck, abandoned: :stuck]
@@ -131,6 +138,7 @@ defmodule AtlasFlow.Activities.ProposalTest.Bench do
       final :sorted do
         set(phase: "sorted")
       end
+
       final(:stuck)
     end
 
@@ -266,7 +274,7 @@ defmodule AtlasFlow.Activities.ProposalTest do
   alias AtlasFlow.WorkSource
   alias AtlasFlow.Activities.ProposalTest.Bench
   alias AtlasFlow.FakeFacts.Leasing, as: L
-  alias AtlasFlow.Runs.Store
+  alias AtlasFlow.Runs.{Clock, Store}
 
   @epoch ~U[2026-11-17 12:00:00Z]
   @repository "example.org/acme/proposal"
@@ -324,7 +332,7 @@ defmodule AtlasFlow.Activities.ProposalTest do
 
   defp reconcile(c, key) do
     {:ok, %{runs: known}} = Store.plan(c.runner.config, c.runner.flows)
-    now = AtlasFlow.Runs.Clock.now(c.clock)
+    now = Clock.now(c.clock)
 
     {:ok, runs} =
       Store.reconcile_subjects(c.runner.config, c.runner.flows, now, known, [{"crate", key}])
@@ -376,10 +384,18 @@ defmodule AtlasFlow.Activities.ProposalTest do
     # Its result is asked of Bases first; nothing moves until Bases has it.
     assert reconcile(c, key)["state"] == working(phase)
     assert_receive {:reconcile, "crate", ^key}, 2_000
+
     if lose_ack do
       FakeFacts.lose_ack(lose_ack)
       {:ok, %{runs: known}} = Store.plan(c.runner.config, c.runner.flows)
-      Store.reconcile_subjects(c.runner.config, c.runner.flows, AtlasFlow.Runs.Clock.now(c.clock), known, [{"crate", key}])
+
+      Store.reconcile_subjects(
+        c.runner.config,
+        c.runner.flows,
+        Clock.now(c.clock),
+        known,
+        [{"crate", key}]
+      )
     else
       reconcile(c, key)
     end
@@ -404,9 +420,12 @@ defmodule AtlasFlow.Activities.ProposalTest do
     sorted = finish(c, "C-21", [{"items.json", "[]"}])
     assert sorted["state"] == "sorted"
     values = FakeFacts.get("crate", "C-21")["values"]
+
     assert Enum.any?(FakeFacts.sent(), fn w ->
-      w["key"] == "C-21" and w["values"] == %{"designed_suggestions" => nil, "snapshot_known" => true}
-    end)
+             w["key"] == "C-21" and
+               w["values"] == %{"designed_suggestions" => nil, "snapshot_known" => true}
+           end)
+
     assert values["designed_suggestions"] == nil
     assert values["snapshot_known"] == true
   end
@@ -416,7 +435,11 @@ defmodule AtlasFlow.Activities.ProposalTest do
     fact = FakeFacts.get(c.runner.config["kind"], run["key"])
     pending = JSON.decode!(fact["values"]["pending"])
     pending = update_in(pending, ["task"], &Map.delete(&1, "snapshot"))
-    FakeFacts.put(c.runner.config["kind"], put_in(fact, ["values", "pending"], JSON.encode!(pending)))
+
+    FakeFacts.put(
+      c.runner.config["kind"],
+      put_in(fact, ["values", "pending"], JSON.encode!(pending))
+    )
 
     finish(c, "C-22", [{"items.json", "[]"}])
     assert FakeFacts.get("crate", "C-22")["values"]["snapshot_known"] == false
@@ -424,13 +447,29 @@ defmodule AtlasFlow.Activities.ProposalTest do
 
   test "a lost create acknowledgement replays the durable outbox before snapshot", c do
     run = intended(c, "C-23", "first", "frozen")
-    assert {:error, _} = finish(c, "C-23", [{"items.json", ~s([{"title":"One"}])}], "first", "item")
+
+    assert {:error, _} =
+             finish(c, "C-23", [{"items.json", ~s([{"title":"One"}])}], "first", "item")
+
     fact = FakeFacts.get(c.runner.config["kind"], run["key"])
     {:ok, stored} = Store.decode(c.runner.config, fact)
     writes = stored["pending"]["writes"]
     create = Enum.find_index(writes, &(&1["kind"] == "item"))
-    snapshot = Enum.find_index(writes, &(get_in(&1, ["content", "values", "snapshot_known"]) == true))
-    destination = Enum.find_index(writes, &(get_in(&1, ["content", "values", "phase"]) == "sorted"))
+
+    snapshot =
+      Enum.find_index(writes, &(get_in(&1, ["content", "values", "snapshot_known"]) == true))
+
+    proposal = Enum.at(writes, create)["content"]
+    assert [%{"made_guards" => [guard]}] = stored["pending"]["tasks"]
+
+    assert guard == %{
+             "values" => %{"proposal_id" => proposal["values"]["proposal_id"]},
+             "links" => %{"in_crate" => ["C-23"]}
+           }
+
+    destination =
+      Enum.find_index(writes, &(get_in(&1, ["content", "values", "phase"]) == "sorted"))
+
     assert is_integer(destination) and snapshot < destination
     assert is_integer(create) and is_integer(snapshot) and create < snapshot
     assert Enum.at(writes, snapshot)["content"]["values"]["designed_suggestions"] == "frozen"
@@ -451,17 +490,28 @@ defmodule AtlasFlow.Activities.ProposalTest do
     pending = JSON.decode!(cursor["values"]["pending"])
     write = Enum.find(pending["writes"], &(&1["kind"] == "item"))
     legacy = update_in(write, ["content", "values"], &Map.delete(&1, "proposal_id"))
-    pending = update_in(pending, ["writes"], fn writes ->
-      Enum.map(writes, &if(&1["id"] == write["id"], do: legacy, else: &1))
-    end)
-    FakeFacts.put(c.runner.config["kind"], put_in(cursor, ["values", "pending"], JSON.encode!(pending)))
+
+    pending =
+      update_in(pending, ["writes"], fn writes ->
+        Enum.map(writes, &if(&1["id"] == write["id"], do: legacy, else: &1))
+      end)
+
+    FakeFacts.put(
+      c.runner.config["kind"],
+      put_in(cursor, ["values", "pending"], JSON.encode!(pending))
+    )
+
     item = FakeFacts.get("item", legacy["content"]["key"])
     FakeFacts.put("item", update_in(item, ["values"], &Map.delete(&1, "proposal_id")))
     :ok = GenServer.call(FakeFacts, :legacy_identity_check)
     :sys.replace_state(FakeFacts, &%{&1 | ledger: Map.delete(&1.ledger, legacy["id"])})
+
     assert {:refused, _, "identity_unproven"} =
              AtlasFlow.Talk.put("item", legacy["content"], legacy["id"], code: true)
-    {:ok, snapshot} = Store.decode(c.runner.config, FakeFacts.get(c.runner.config["kind"], run["key"]))
+
+    {:ok, snapshot} =
+      Store.decode(c.runner.config, FakeFacts.get(c.runner.config["kind"], run["key"]))
+
     fact = FakeFacts.get("item", legacy["content"]["key"])
     {snapshot, legacy, fact}
   end
@@ -469,12 +519,19 @@ defmodule AtlasFlow.Activities.ProposalTest do
   test "a legacy committed create stays pending after the ledger answer was lost", c do
     {run, write, fact} = legacy_collision(c, "C-25")
     {:ok, %{runs: known}} = Store.plan(c.runner.config, c.runner.flows)
+
     assert {:error, {:pending, {:identity_unproven, details}}} =
-             Store.reconcile_subjects(c.runner.config, c.runner.flows, @epoch, known, [{"crate", "C-25"}])
+             Store.reconcile_subjects(c.runner.config, c.runner.flows, @epoch, known, [
+               {"crate", "C-25"}
+             ])
+
     assert details.run == run["key"] and details.write == write["id"]
     assert details.key == write["content"]["key"] and details.kind == "item"
     assert details.guidance =~ "Do not delete, adopt or renumber"
-    assert {:ok, ^run} = Store.decode(c.runner.config, FakeFacts.get(c.runner.config["kind"], run["key"]))
+
+    assert {:ok, ^run} =
+             Store.decode(c.runner.config, FakeFacts.get(c.runner.config["kind"], run["key"]))
+
     assert FakeFacts.get("item", write["content"]["key"]) == fact
     assert FakeFacts.get("item", "IT-02") == nil
   end
@@ -485,19 +542,31 @@ defmodule AtlasFlow.Activities.ProposalTest do
     fact = put_in(fact, ["origins"], %{"in_crate" => %{"by" => "someone-else"}})
     FakeFacts.put("item", fact)
     {:ok, %{runs: known}} = Store.plan(c.runner.config, c.runner.flows)
+
     assert {:error, {:pending, {:identity_unproven, _}}} =
-             Store.reconcile_subjects(c.runner.config, c.runner.flows, @epoch, known, [{"crate", "C-26"}])
-    assert {:ok, ^run} = Store.decode(c.runner.config, FakeFacts.get(c.runner.config["kind"], run["key"]))
+             Store.reconcile_subjects(c.runner.config, c.runner.flows, @epoch, known, [
+               {"crate", "C-26"}
+             ])
+
+    assert {:ok, ^run} =
+             Store.decode(c.runner.config, FakeFacts.get(c.runner.config["kind"], run["key"]))
+
     assert FakeFacts.get("item", write["content"]["key"]) == fact
     assert FakeFacts.get("item", "IT-02") == nil
   end
 
   test "an identical stranger at a newly allocated key is not adopted", c do
     intended(c, "C-24", "first", "frozen")
+
     FakeFacts.hook("item", "IT-01", "flow", :before, fn _ ->
-      %{"key" => "IT-01", "values" => %{"title" => "One", "origin" => "robot", "proposal_id" => "another"},
-        "links" => %{"in_crate" => ["C-24"], "made_by" => ["ada"]}, "origins" => %{}}
+      %{
+        "key" => "IT-01",
+        "values" => %{"title" => "One", "origin" => "robot", "proposal_id" => "another"},
+        "links" => %{"in_crate" => ["C-24"], "made_by" => ["ada"]},
+        "origins" => %{}
+      }
     end)
+
     sorted = finish(c, "C-24", [{"items.json", ~s([{"title":"One"}])}])
     assert FakeFacts.get("item", "IT-01")["values"]["proposal_id"] == "another"
     assert FakeFacts.get("item", "IT-02")["values"]["proposal_id"] != "another"
@@ -529,9 +598,40 @@ defmodule AtlasFlow.Activities.ProposalTest do
 
     assert run["pending"]["task"]["work"]["instructions"] =~ "its `size`"
     assert one["links"]["in_crate"] == ["C-1"]
-    assert Map.delete(FakeFacts.get("item", "IT-09")["values"], "proposal_id") == %{"title" => "Two", "origin" => "robot"}
+
+    assert Map.delete(FakeFacts.get("item", "IT-09")["values"], "proposal_id") == %{
+             "title" => "Two",
+             "origin" => "robot"
+           }
+
     assert is_binary(one["values"]["proposal_id"])
     refute one["values"]["proposal_id"] == FakeFacts.get("item", "IT-09")["values"]["proposal_id"]
+
+    identities =
+      for index <- 0..1 do
+        AtlasBus.Digest.of_term([
+          run["key"],
+          run["pending"]["task"]["key"],
+          "proposal",
+          "#{index}"
+        ])
+        |> String.replace_prefix("sha256:", "")
+      end
+
+    assert identities == [
+             one["values"]["proposal_id"],
+             FakeFacts.get("item", "IT-09")["values"]["proposal_id"]
+           ]
+
+    assert [%{"made_guards" => guards}] = sorted["pending"]["tasks"]
+
+    assert guards ==
+             Enum.map(identities, fn identity ->
+               %{
+                 "values" => %{"proposal_id" => identity},
+                 "links" => %{"in_crate" => ["C-1"]}
+               }
+             end)
 
     # Each is produced by the run's supervisor, ada, in the same create, by Flow.
     for key <- ["IT-08", "IT-09"],
@@ -565,6 +665,17 @@ defmodule AtlasFlow.Activities.ProposalTest do
 
     # The task's result names the keys they were made under, so a discard deletes those.
     assert [%{"made" => [["item", "IT-09"], ["item", "IT-10"]]}] = sorted["pending"]["tasks"]
+    assert [%{"made_guards" => guards}] = sorted["pending"]["tasks"]
+
+    assert guards ==
+             Enum.map(["IT-09", "IT-10"], fn key ->
+               %{
+                 "values" => %{
+                   "proposal_id" => FakeFacts.get("item", key)["values"]["proposal_id"]
+                 },
+                 "links" => %{"in_crate" => ["C-7"]}
+               }
+             end)
   end
 
   test "a task that proposes nothing ends stuck, and nothing is made", c do
@@ -634,7 +745,7 @@ defmodule AtlasFlow.Activities.ProposalTest do
 
   defp reconcile_item(c, key) do
     {:ok, %{runs: known}} = Store.plan(c.runner.config, c.runner.flows)
-    now = AtlasFlow.Runs.Clock.now(c.clock)
+    now = Clock.now(c.clock)
 
     {:ok, runs} =
       Store.reconcile_subjects(c.runner.config, c.runner.flows, now, known, [{"item", key}])

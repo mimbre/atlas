@@ -1,4 +1,5 @@
 import AtlasControlKit
+import ControlSession
 import Prism
 import SwiftUI
 
@@ -13,7 +14,7 @@ import SwiftUI
 /// `answers` blocks are on the page too, each `instruction` and each `option` in a card of
 /// its own. On the opened item (`header`) its other actions (its `actions` blocks) and its
 /// answers of weight `other` are not on the page but in the window's toolbar
-/// (`PageActions.toolbar`, `ItemToolbar`, put there by its container) and in its context
+/// (`PageActions.toolbar`, `ItemToolbar`) and in its context
 /// menu (`ItemActionsMenu`): its bottom keeps only the main answer and the decline. Another
 /// page shows them where Control put them.
 public struct PageView: View {
@@ -26,13 +27,17 @@ public struct PageView: View {
     let selectedPath: String?
     let open: (String) -> Void
     let act: (ActionModel) -> Void
+    let filter: (String) -> Void
+    let selectedGroup: String?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.pendingAction) private var pending
     /// Whether the list has the keys: its selected card shows Prism's tint, else calm grey.
     @FocusState private var listFocused: Bool
 
     public init(page: PageMessage, header: Bool = false, selectedPath: String? = nil,
                 open: @escaping (String) -> Void,
-                act: @escaping (ActionModel) -> Void = { _ in }) {
+                act: @escaping (ActionModel) -> Void = { _ in },
+                filter: ((String) -> Void)? = nil, selectedGroup: String? = nil) {
         presentation = PagePresentation(page)
         pageActions = PageActions.ofPage(page)
         itemActions = header ? PageActions.toolbar(page) : []
@@ -40,6 +45,8 @@ public struct PageView: View {
         self.selectedPath = selectedPath
         self.open = open
         self.act = act
+        self.filter = filter ?? open
+        self.selectedGroup = selectedGroup
     }
 
     /// The page from the left of its column (`WindowLayout.columns`): its main blocks at most
@@ -48,32 +55,41 @@ public struct PageView: View {
     /// (`RecessedCard`). What is left over is at the right, after the last column.
     public var body: some View {
         GeometryReader { room in
-            columns(WindowLayout.columns(width: room.size.width))
+            let layout = WindowLayout.columns(width: room.size.width)
+            columns(layout)
+                .toolbar {
+                    if header {
+                        ItemToolbar(actions: itemActions, pending: pending,
+                                    trailing: presentation.details == nil || layout.details == nil, act: act)
+                    }
+                }
         }
         .navigationTitle(presentation.title)
     }
 
     @ViewBuilder
     private func columns(_ columns: WindowLayout.Columns) -> some View {
-        let main = PageLine.lines(presentation, header: header)
+        let main = lines(presentation.groups, header: header)
         if let details = presentation.details, let width = columns.details {
             HStack(alignment: .top, spacing: 0) {
                 list(main).frame(width: columns.page)
                 ScrollView {
-                    detailsView(details).padding(.vertical, Prism.Spacing.px10)
+                    detailsView(details)
+                        .padding(.top, Prism.Spacing.px22)
+                        .padding(.bottom, Prism.Spacing.px10)
                 }
                 .contentMargins(.bottom, Prism.Spacing.px30, for: .scrollContent)
                 .frame(width: width)
                 Spacer(minLength: 0)
             }
         } else {
-            list(main + (presentation.details.map { [PageLine(id: "\u{0}details", content: .details($0))] } ?? []))
+            list(main + (presentation.details.map { [Line(id: "\u{0}details", content: .details($0))] } ?? []))
                 .frame(width: columns.page)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private func list(_ lines: [PageLine]) -> some View {
+    private func list(_ lines: [Line]) -> some View {
         // The list selects a row by its id (the line's), never by a tag inside it; the row
         // selected is the first whose `to` is `selectedPath`, and selecting one opens its `to`.
         List(selection: Binding(
@@ -84,7 +100,7 @@ public struct PageView: View {
             // One flat run of rows, each with an id of its own: the list keeps a row's view
             // by its id, so two lists' rows must never share one (a second list showed the
             // first one's rows).
-            ForEach(lines) { line in
+            ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
                 switch line.content {
                 case .header:
                     still(PageHeader(title: presentation.title, actions: pageActions, act: act))
@@ -103,14 +119,20 @@ public struct PageView: View {
                     still(Text(empty).prism(Prism.Typography.caption).foregroundStyle(.secondary)
                         .padding(.horizontal, header ? Prism.Spacing.px15 : 0))
                 case .row(let row):
-                    RowCard(row: row, selected: line.to == selectedPath, focused: listFocused)
+                    RowCard(row: row, selected: line.to == selectedPath, focused: listFocused, raised: !listPage)
+                        .pointingHand(enabled: line.to != nil)
+                        .allowRowShadowOverflow()
                         .listRowInsets(EdgeInsets())
                         .listRowSeparator(.hidden)
-                        .listRowBackground(PrismDarkGap.listGround(scheme))
+                        .listRowBackground(listPage ? PrismDarkGap.listGround(scheme) : .clear)
                 case .actions(let actions):
                     still(ActionsView(actions: actions, act: act))
                 case .entry(let entry):
-                    still(entryView(entry))
+                    let betweenCardsAndDetails = index > 0 && index + 1 < lines.count
+                        && { if case .cards = lines[index - 1].content,
+                                case .details = lines[index + 1].content { return true }
+                             return false }()
+                    still(entryView(entry, followsCardsBeforeDetails: betweenCardsAndDetails))
                 case .section(let section):
                     still(sectionView(section))
                 case .cards(let items):
@@ -126,30 +148,99 @@ public struct PageView: View {
         // view at any window height.
         .contentMargins(.bottom, Prism.Spacing.px30, for: .scrollContent)
         .focused($listFocused)
-        // A page of lists (no panel, no details) lies on the list's ground, so its row
-        // cards stand out from it; another keeps the system's.
+        // Only the overview list has its own ground; rows embedded in an opened page
+        // share that page's background.
         .scrollContentBackground(listPage ? .hidden : .automatic)
         .background(listPage ? PrismDarkGap.listGround(scheme) : .clear)
     }
 
-    private var listPage: Bool {
-        presentation.details == nil && !presentation.hasPanel
+    var listPage: Bool {
+        !header && !presentation.hasHeader && presentation.details == nil && !presentation.hasPanel
     }
 
-    /// The details, in one recessed card beside or under the page: their title as a label, then their
-    /// blocks, without cards of their own (no card inside a card).
+    /// A row of the page's list: the page's header, a list block's title, its empty text,
+    /// one of its rows (the page's selection), its actions; cards that follow each other
+    /// (steps, options: one stack); or any other block, or a section, as one row.
+    private struct Line: Identifiable {
+        enum Content {
+            case header
+            case title(String)
+            case heading(String, aside: String?)
+            case empty(String)
+            case row(RowModel)
+            case actions([ActionModel])
+            case entry(PagePresentation.Entry)
+            case cards([PagePresentation.Item])
+            case section(PagePresentation.Section)
+            case details(PagePresentation.Details)
+        }
+
+        let id: String
+        let content: Content
+
+        /// The page a row opens; nil for any other line.
+        var to: String? {
+            if case .row(let row) = content { row.to } else { nil }
+        }
+    }
+
     private func detailsView(_ details: PagePresentation.Details) -> some View {
         VStack(alignment: .leading, spacing: Prism.Spacing.px10) {
-            Text(details.title).prism(Prism.Typography.label)
+            Text(details.title).prism(Prism.Typography.title6)
                 .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, Prism.Spacing.px15)
             ForEach(details.groups) { group in
                 switch group {
-                case .entry(let entry): entryView(entry, inDetails: true)
-                case .section(let section): sectionView(section, inDetails: true)
+                case .entry(let entry): entryView(entry, detailHeading: true)
+                case .section(let section): sectionView(section, detailHeading: true)
                 }
             }
         }
-        .modifier(RecessedCard())
+    }
+
+    /// The rows of `groups`, top down, each id made of its block's (the header's, which no
+    /// block's id can be, its own); cards that follow each other are one row, by the first's.
+    private func lines(_ groups: [PagePresentation.Group], header: Bool) -> [Line] {
+        var blocks: [Line] = []
+        for group in groups {
+            switch group {
+            case .section(let section):
+                blocks.append(Line(id: group.id, content: .section(section)))
+            case .entry(let entry) where CardStack.stacks(entry.item):
+                if let last = blocks.last, case .cards(let cards) = last.content {
+                    blocks[blocks.count - 1] = Line(id: last.id, content: .cards(cards + [entry.item]))
+                } else {
+                    blocks.append(Line(id: group.id, content: .cards([entry.item])))
+                }
+            case .entry(let entry):
+                switch entry.item {
+                case .list(let list):
+                    if (header && list.title != nil) || list.aside != nil {
+                        blocks.append(Line(id: group.id + "/title",
+                                           content: .heading(list.title ?? "", aside: list.aside)))
+                    } else if let title = list.title {
+                        blocks.append(Line(id: group.id + "/title", content: .title(title)))
+                    }
+                    let rows = list.rows ?? []
+                    if rows.isEmpty, let empty = list.empty {
+                        blocks.append(Line(id: group.id + "/empty", content: .empty(empty)))
+                    }
+                    for (offset, row) in rows.enumerated() {
+                        blocks.append(Line(id: group.id + "/row/\(offset)", content: .row(row)))
+                    }
+                    let actions = PageActions.ofBlock(list.actions)
+                    if !actions.isEmpty {
+                        blocks.append(Line(id: group.id + "/actions", content: .actions(actions)))
+                    }
+                case .actions where header:
+                    break
+                default:
+                    blocks.append(Line(id: group.id, content: .entry(entry)))
+                }
+            }
+        }
+        let own = header && !presentation.hasPanel && !presentation.hasHeader
+        return own ? [Line(id: "\u{0}header", content: .header)] + blocks : blocks
     }
 
     /// The page's actions a panel shows at its bottom: on a page with a header, which a
@@ -167,24 +258,30 @@ public struct PageView: View {
     /// A row of the page that is not one of its selection.
     private func still(_ content: some View) -> some View {
         content
+            .allowRowShadowOverflow()
             .frame(maxWidth: .infinity, alignment: .leading)
             .selectionDisabled()
             .listRowSeparator(.hidden)
     }
 
-    @ViewBuilder private func entryView(_ entry: PagePresentation.Entry, inDetails: Bool = false) -> some View {
+    @ViewBuilder private func entryView(_ entry: PagePresentation.Entry, inDetails: Bool = false,
+                                        detailHeading: Bool = false, followsCardsBeforeDetails: Bool = false,
+                                        sectionIndent: CGFloat = 0) -> some View {
         switch entry.item {
-        case .list(let list): ListBlockView(list: list, selectedPath: selectedPath, open: open, act: act)
-        case .item(let item): ItemBlockView(item: item, inDetails: inDetails, act: act)
-        case .option(let option): OptionView(block: option, act: act)
+        case .list(let list):
+            ListBlockView(list: list, selectedPath: selectedPath, open: open, act: act, emptyIndent: sectionIndent)
+        case .groups(let groups): GroupFilters(groups: groups, selected: selectedGroup, filter: filter)
+        case .item(let item): ItemBlockView(item: item, inDetails: inDetails, detailHeading: detailHeading, act: act)
+        case .option(let option): OptionView(block: option, detailHeading: detailHeading, act: act)
         case .panel(let panel):
             // A view of its own per page: a selection never stays for another page.
-            PanelView(block: panel, others: panelActions, open: open, act: act).id(presentation.path)
+            PanelView(block: panel, others: panelActions, detailHeading: detailHeading, open: open, act: act).id(presentation.path)
         case .header(let block):
             HeaderBlockView(block: block, actions: headerActions, act: act)
         case .text(let text): TextBlockView(block: text)
         case .instruction(let instruction): InstructionView(block: instruction)
-        case .answers(let answers): AnswersView(block: answers, toolbar: header, act: act)
+        case .answers(let answers):
+            AnswersView(block: answers, toolbar: header, followsCardsBeforeDetails: followsCardsBeforeDetails, act: act)
         // The opened item's are in the window's toolbar.
         case .actions where header:
             EmptyView()
@@ -203,112 +300,24 @@ public struct PageView: View {
         }
     }
 
-    private func blocks(_ section: PagePresentation.Section, inDetails: Bool) -> some View {
+    private func blocks(_ section: PagePresentation.Section, inDetails: Bool, detailHeading: Bool) -> some View {
         VStack(alignment: .leading, spacing: Prism.Spacing.px15) {
-            ForEach(section.entries) { entryView($0, inDetails: inDetails) }
+            ForEach(section.entries) {
+                entryView($0, inDetails: inDetails, detailHeading: detailHeading,
+                          sectionIndent: inDetails ? 0 : Prism.Spacing.px10)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder private func sectionView(_ section: PagePresentation.Section, inDetails: Bool = false) -> some View {
-        if section.collapsible {
-            DisclosureGroup(isExpanded: expansion(section)) {
-                blocks(section, inDetails: inDetails).padding(.top, Prism.Spacing.px10)
-            } label: {
-                Text(section.title).prism(Prism.Typography.label)
-            }
-        } else {
-            VStack(alignment: .leading, spacing: Prism.Spacing.px10) {
-                Text(section.title).prism(Prism.Typography.label)
-                    .accessibilityAddTraits(.isHeader)
-                Divider()
-                blocks(section, inDetails: inDetails)
-            }
+    private func sectionView(_ section: PagePresentation.Section, inDetails: Bool = false,
+                             detailHeading: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: Prism.Spacing.px10) {
+            Text(section.title).prism(Prism.Typography.title6)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.leading, inDetails ? 0 : Prism.Spacing.px10)
+            blocks(section, inDetails: inDetails, detailHeading: detailHeading)
         }
-    }
-
-    /// Unfolded sections, keyed by page path and start block: another page's section,
-    /// or this one after the app restarts, starts folded.
-    @State private var expanded: Set<String> = []
-
-    private func expansion(_ section: PagePresentation.Section) -> Binding<Bool> {
-        let key = presentation.path + "\u{0}" + section.id
-        return Binding(get: { expanded.contains(key) },
-                       set: { if $0 { expanded.insert(key) } else { expanded.remove(key) } })
-    }
-}
-
-/// A row of a page's list (`PageView`): the page's header, a list block's title (the list
-/// column's, `title`; on an opened item's page, `heading`, with its `aside` beside it), its
-/// empty text, one of its rows (the page's selection: the list column's row cards, wherever
-/// the list is), its actions; cards that follow each other (steps, options: one stack); or
-/// any other block, or a section, as one row.
-struct PageLine: Identifiable, Equatable {
-    enum Content: Equatable {
-        case header
-        case title(String)
-        case heading(String, aside: String?)
-        case empty(String)
-        case row(RowModel)
-        case actions([ActionModel])
-        case entry(PagePresentation.Entry)
-        case cards([PagePresentation.Item])
-        case section(PagePresentation.Section)
-        case details(PagePresentation.Details)
-    }
-
-    let id: String
-    let content: Content
-
-    /// The page a row opens; nil for any other line.
-    var to: String? {
-        if case .row(let row) = content { row.to } else { nil }
-    }
-
-    /// The rows of the page's `groups` but its details, top down, each id made of its
-    /// block's (the header's, which no block's id can be, its own); cards that follow each
-    /// other are one row, by the first's. `header`: the page is the opened item's.
-    static func lines(_ presentation: PagePresentation, header: Bool) -> [PageLine] {
-        var blocks: [PageLine] = []
-        for group in presentation.groups {
-            switch group {
-            case .section(let section):
-                blocks.append(PageLine(id: group.id, content: .section(section)))
-            case .entry(let entry) where CardStack.stacks(entry.item):
-                if let last = blocks.last, case .cards(let cards) = last.content {
-                    blocks[blocks.count - 1] = PageLine(id: last.id, content: .cards(cards + [entry.item]))
-                } else {
-                    blocks.append(PageLine(id: group.id, content: .cards([entry.item])))
-                }
-            case .entry(let entry):
-                switch entry.item {
-                case .list(let list):
-                    if header, list.title != nil || list.aside != nil {
-                        blocks.append(PageLine(id: group.id + "/title",
-                                               content: .heading(list.title ?? "", aside: list.aside)))
-                    } else if let title = list.title {
-                        blocks.append(PageLine(id: group.id + "/title", content: .title(title)))
-                    }
-                    let rows = list.rows ?? []
-                    if rows.isEmpty, let empty = list.empty {
-                        blocks.append(PageLine(id: group.id + "/empty", content: .empty(empty)))
-                    }
-                    for (offset, row) in rows.enumerated() {
-                        blocks.append(PageLine(id: group.id + "/row/\(offset)", content: .row(row)))
-                    }
-                    let actions = PageActions.ofBlock(list.actions)
-                    if !actions.isEmpty {
-                        blocks.append(PageLine(id: group.id + "/actions", content: .actions(actions)))
-                    }
-                case .actions where header:
-                    break
-                default:
-                    blocks.append(PageLine(id: group.id, content: .entry(entry)))
-                }
-            }
-        }
-        let own = header && !presentation.hasPanel && !presentation.hasHeader
-        return own ? [PageLine(id: "\u{0}header", content: .header)] + blocks : blocks
     }
 }
 
@@ -318,15 +327,24 @@ struct ListBlockView: View {
     let selectedPath: String?
     let open: (String) -> Void
     let act: (ActionModel) -> Void
+    var emptyIndent: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: Prism.Spacing.px3) {
-            if let title = list.title {
-                Text(title).prism(Prism.Typography.title7)
-                    .padding(.bottom, Prism.Spacing.px5)
+            if list.title != nil || list.aside != nil {
+                HStack(alignment: .firstTextBaseline, spacing: Prism.Spacing.px10) {
+                    if let title = list.title {
+                        Text(title).prism(Prism.Typography.title7)
+                    }
+                    if let aside = list.aside {
+                        Text(aside).prism(Prism.Typography.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.bottom, Prism.Spacing.px5)
             }
             if (list.rows ?? []).isEmpty, let empty = list.empty {
                 Text(empty).prism(Prism.Typography.caption).foregroundStyle(.secondary)
+                    .padding(.leading, emptyIndent)
             }
             ForEach(Array((list.rows ?? []).enumerated()), id: \.offset) { _, row in
                 ListRowView(row: row, selected: row.to == selectedPath, open: open)
@@ -346,9 +364,10 @@ struct ListRowView: View {
         // The button owns its card. Future nested controls must be siblings of this
         // button, with no overlay or parent tap gesture.
         Button { if let to = row.to { open(to) } } label: {
-            RowCard(row: row, selected: selected, focused: true)
+            RowCard(row: row, selected: selected, focused: true, raised: true)
         }
         .buttonStyle(.plain)
+        .pointingHand()
         .disabled(row.to == nil)
     }
 }
@@ -359,16 +378,16 @@ struct ListRowView: View {
 /// two, the whole of it in a tooltip); under that, muted, its state when Control sends one
 /// (`Decide it · Deadline 2026-12-01 17:00`, on a line of its own so the kind and key never
 /// crowd it out), and whether a write to it is being processed. No status dot: the state
-/// says where it stands in words. The card follows its title's height; it is a little
-/// lighter than the list's ground, rounded, without a shadow (list cards are an overview).
+/// says where it stands in words. The card follows its title's height and uses the same
+/// compact treatment in overview and related lists.
 /// Selected: Prism's light primary tint with a thin primary border, and the kind's icon in
-/// primary, while the list has the focus (`focused`), calm grey without it. The card covers
-/// its whole row with the list's ground around it, so the system's own selection never shows.
+/// primary, while the list has the focus (`focused`), calm grey without it.
 struct RowCard: View {
     let row: RowModel
     let selected: Bool
     /// Whether the list the card is in has the keys.
     let focused: Bool
+    var raised = false
     @State private var hovering = false
     @Environment(\.colorScheme) private var scheme
 
@@ -380,18 +399,20 @@ struct RowCard: View {
             .padding(.horizontal, Prism.Spacing.px13)
             .padding(.vertical, Prism.Spacing.px10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PrismDarkGap.listCard(scheme, selected: selected, focused: focused, hovering: hovering),
-                        in: shape)
+            .background {
+                shape.fill(PrismDarkGap.listCard(scheme, selected: selected, focused: focused, hovering: hovering))
+                    .prismShadow(raised ? Prism.Shadows.prismCard : PrismShadow(color: .clear, y: 0, blur: 0))
+            }
             .overlay {
                 if selected { shape.strokeBorder(PrismDarkGap.listCardEdge(scheme, focused: focused), lineWidth: 1) }
             }
             .contentShape(shape)
             .onHover { hovering = $0 }
-            .padding(.vertical, Prism.Spacing.px3)
             .padding(.horizontal, Prism.Spacing.px10)
-            .background(PrismDarkGap.listGround(scheme))
+            .padding(.vertical, raised ? Prism.Spacing.px10 : Prism.Spacing.px3)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(selected ? [.isSelected] : [])
+            .accessibilityValue(RowCardText.readState(row.unread) ?? "")
     }
 
     private var content: some View {
@@ -402,7 +423,7 @@ struct RowCard: View {
             // Centred: the icon sits on the middle of the line's text at any size; the line's
             // texts share one typography, so their baselines still line up.
             HStack(alignment: .center, spacing: Prism.Spacing.px6) {
-                KindIcon(symbol: top.symbol, selected: selected && focused)
+                KindIcon(symbol: top.symbol, selected: row.unread == true || (selected && focused))
                 Text(top.text ?? "").tracking(0.6)
                     .prism(Prism.Typography.caption)
                 Spacer(minLength: Prism.Spacing.px6)
@@ -415,8 +436,9 @@ struct RowCard: View {
             .truncationMode(.tail)
             Text(row.label ?? "")
                 .prism(Prism.Typography.title7)
+                .fontWeight(row.unread == true ? .bold : nil)
                 .lineSpacing(Prism.Spacing.px3)
-                .foregroundStyle(tone == .done ? muted : PrismDarkGap.text(scheme))
+                .foregroundStyle(row.unread == false || (row.unread == nil && tone == .done) ? muted : PrismDarkGap.text(scheme))
                 .lineLimit(RowCardText.titleLines)
                 .truncationMode(.tail)
                 .multilineTextAlignment(.leading)
@@ -465,13 +487,15 @@ struct KindIcon: View {
 struct ItemBlockView: View {
     let item: ItemBlock
     var inDetails = false
+    var detailHeading = false
     let act: (ActionModel) -> Void
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let content = VStack(alignment: .leading, spacing: Prism.Spacing.px10) {
             if let title = item.title, !title.isEmpty {
-                Text(title).prism(inDetails ? Prism.Typography.label : Prism.Typography.title7)
+                Text(title).prism(inDetails ? Prism.Typography.label
+                                  : detailHeading ? Prism.Typography.title6 : Prism.Typography.title5)
             }
             // The actions first: the next step is in reach without scrolling.
             ActionsView(actions: PageActions.ofBlock(item.actions), act: act)
@@ -481,7 +505,7 @@ struct ItemBlockView: View {
                         Text(label).prism(Prism.Typography.label)
                             .foregroundStyle(inDetails ? AnyShapeStyle(PrismDarkGap.muted(scheme)) : AnyShapeStyle(.secondary))
                     }
-                    Text(field.value ?? "—").prism(Prism.Typography.bodysmall)
+                    FormattedText(text: field.value ?? "—", syntax: field.syntax).prism(Prism.Typography.bodysmall)
                         .foregroundStyle(inDetails ? AnyShapeStyle(PrismDarkGap.muted(scheme)) : AnyShapeStyle(.primary))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -541,3 +565,34 @@ struct FallbackView: View {
         }
     }
 }
+
+#if DEBUG
+struct NestedListPreview: PreviewProvider {
+    static var previews: some View {
+        let blocks: [JSONValue] = [
+            .object(["id": .string("card"), "type": .string("item"), "props": .object([
+                "title": .string("Decision"), "fields": .array([
+                    .object(["label": .string("Status"), "value": .string("Accepted")])
+                ])
+            ])]),
+            .object(["id": .string("verdicts"), "type": .string("list"), "props": .object([
+                "rows": .array([
+                    .object(["label": .string("accept_decision"), "kind": .string("Gate verdict"),
+                             "key": .string("GV-0178"), "to": .string("/verdict/1")]),
+                    .object(["label": .string("accept_decision"), "kind": .string("Gate verdict"),
+                             "key": .string("GV-0177"), "to": .string("/verdict/2")])
+                ])
+            ])])
+        ]
+        let markup: [JSONValue] = [
+            .object(["kind": .string("section"), "start": .string("verdicts"), "end": .string("verdicts"),
+                     "props": .object(["title": .string("Gate verdicts")])])
+        ]
+        return PageView(page: PageMessage(blocks: blocks.map(Block.init(raw:)),
+                                          markup: markup.map(MarkupEntry.init(raw:)),
+                                          path: "/preview", title: "Decision"),
+                        header: true, open: { _ in })
+            .frame(width: 700, height: 500)
+    }
+}
+#endif

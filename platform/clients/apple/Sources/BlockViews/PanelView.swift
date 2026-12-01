@@ -15,6 +15,7 @@ import SwiftUI
 struct PanelView: View {
     let block: PanelBlock
     let others: [ActionModel]
+    let detailHeading: Bool
     let open: (String) -> Void
     let act: (ActionModel) -> Void
 
@@ -25,10 +26,11 @@ struct PanelView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.panelKeys) private var panelKeys
 
-    init(block: PanelBlock, others: [ActionModel] = [], open: @escaping (String) -> Void,
+    init(block: PanelBlock, others: [ActionModel] = [], detailHeading: Bool = false, open: @escaping (String) -> Void,
          act: @escaping (ActionModel) -> Void) {
         self.block = block
         self.others = others
+        self.detailHeading = detailHeading
         self.open = open
         self.act = act
         _panel = State(initialValue: Panel(block))
@@ -37,7 +39,7 @@ struct PanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Prism.Spacing.px15) {
             PanelHeading(eyebrow: block.heading ?? "", title: block.title ?? "", key: block.key, trailing: block.aside,
-                         icon: block.icon)
+                         icon: block.icon, detailHeading: detailHeading)
             if let byline = block.byline, !byline.isEmpty {
                 // The ages keep current.
                 TimelineView(.periodic(from: .now, by: 60)) { context in
@@ -102,7 +104,7 @@ struct PanelView: View {
     /// page's other actions, each with its key.
     private var buttons: some View {
         FlowLayout(spacing: Prism.Spacing.px10) {
-            ForEach(panel.answers, id: \.key) { answer in
+            ForEach(AnswerLook.ordered(panel.answers), id: \.key) { answer in
                 AnswerButton(answer: answer, pending: PageActions.isPending(Panel.action(answer), pending)) {
                     apply(panel.answer(answer))
                 }
@@ -144,6 +146,7 @@ struct PanelHeading: View {
     let key: String?
     let trailing: String?
     var icon: String? = nil
+    var detailHeading = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -156,7 +159,7 @@ struct PanelHeading: View {
             HStack(alignment: .firstTextBaseline, spacing: Prism.Spacing.px13) {
                 (Text(title) + Text(key.map { "   " + $0 } ?? "").font(Prism.Typography.label.emphasis(.data).font)
                     .foregroundColor(PrismDarkGap.muted(scheme)))
-                    .prism(Prism.Typography.title7)
+                    .prism(detailHeading ? Prism.Typography.title6 : Prism.Typography.title5)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let trailing, !trailing.isEmpty {
                     Text(trailing).prism(Prism.Typography.caption).foregroundStyle(PrismDarkGap.muted(scheme))
@@ -197,6 +200,7 @@ struct PanelRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .pointingHand()
         .background(PrismDarkGap.row(scheme, selected: marker, hovering: hovering),
                     in: RoundedRectangle(cornerRadius: Prism.radius))
         .onHover { hovering = $0 }
@@ -292,10 +296,8 @@ struct Framed: ViewModifier {
     }
 }
 
-/// An answer as Prism's button (`AnswerLabelButton`), styled by the weight Control gives
-/// it (`AnswerLook`), never by whether it asks a note, with the icon Control names
-/// (`ActionIcon`: Ask, Delegate) in the primary colour, as other plain buttons. Its
-/// tooltip says what it does in full (`AnswerLook.tooltip`).
+/// An answer as Prism's button, styled by Control's weight. Only non-primary
+/// answers show their icon. Its tooltip says what it does in full.
 struct AnswerButton: View {
     let answer: PanelAnswerModel
     let pending: Bool
@@ -304,7 +306,8 @@ struct AnswerButton: View {
     var body: some View {
         let look = AnswerLook.of(answer)
         PrismActionButton(label: AnswerLook.label(answer), help: AnswerLook.tooltip(answer), pending: pending,
-                          variant: look.variant, tone: look.tone, icon: ActionIcon.symbol(answer.icon), take: take)
+                          variant: look.variant, tone: look.tone,
+                          icon: answer.weight == "main" ? nil : ActionIcon.symbol(answer.icon), take: take)
     }
 }
 
@@ -315,6 +318,11 @@ struct AnswerButton: View {
 /// stays `secondary` next to Accept. Its label is what Control says a button shows (`button`,
 /// else `label`): nothing of what follows its click; one asking a note opens the note form.
 public enum AnswerLook {
+    /// Primary answers precede the rest, preserving Control's order within each group.
+    public static func ordered(_ answers: [PanelAnswerModel]) -> [PanelAnswerModel] {
+        answers.filter { $0.weight == "main" } + answers.filter { $0.weight != "main" }
+    }
+
     public static func of(_ answer: PanelAnswerModel) -> (variant: PrismButtonVariant, tone: PrismButtonTone) {
         switch answer.weight {
         case "main": (.primary, .accent)
@@ -355,6 +363,7 @@ public enum ActionIcon {
         switch name {
         case "edit": "pencil"
         case "delete": "trash"
+        case "remove": "trash"
         case "hand_over": "person.and.arrow.left.and.arrow.right"
         case "question": "questionmark.bubble"
         case "delegate": "arrow.uturn.backward"

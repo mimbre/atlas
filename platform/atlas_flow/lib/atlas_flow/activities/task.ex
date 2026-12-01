@@ -199,7 +199,8 @@ defmodule AtlasFlow.Activities.Task do
       Enum.all?(Map.keys(creates), &(&1 in ~w(kind file fields values order discard identity))) and
         text?(kind) and text?(file) and texts?(creates["fields"] || []) and
         is_map(creates["values"] || %{}) and (creates["order"] == nil or text?(creates["order"])) and
-        (creates["identity"] == nil or text?(creates["identity"])) and creates["discard"] in [nil, true]
+        (creates["identity"] == nil or text?(creates["identity"])) and
+        creates["discard"] in [nil, true]
 
   defp creates?(_creates), do: false
 
@@ -230,10 +231,16 @@ defmodule AtlasFlow.Activities.Task do
   defp asks?(_spec), do: true
 
   defp snapshot?(%{"snapshot" => nil}), do: true
-  defp snapshot?(%{"snapshot" => %{"field" => field, "into" => into, "known" => known} = s} = spec),
-    do: map_size(s) == 3 and Enum.all?([field, into, known], &text?/1) and
-      (spec["writes"] != nil or (spec["creates"] != nil and text?(spec["creates"]["identity"]))) and
-      field in (spec["fields"] || [])
+
+  defp snapshot?(
+         %{"snapshot" => %{"field" => field, "into" => into, "known" => known} = s} = spec
+       ),
+       do:
+         map_size(s) == 3 and Enum.all?([field, into, known], &text?/1) and
+           (spec["writes"] != nil or
+              (spec["creates"] != nil and text?(spec["creates"]["identity"]))) and
+           field in (spec["fields"] || [])
+
   defp snapshot?(%{"snapshot" => _}), do: false
   defp snapshot?(_), do: true
 
@@ -829,9 +836,13 @@ defmodule AtlasFlow.Activities.Task do
       # (`creates: [discard: true]`) deletes those and nothing added by hand. Questions
       # (`asked`) made nothing: their write is the subject's own field.
       result =
-        if made != [] and spec["creates"] != nil and next != "asked",
-          do: Map.put(result, "made", for(w <- made, do: [w["kind"], w["content"]["key"]])),
-          else: result
+        if made != [] and spec["creates"] != nil and next != "asked" do
+          result
+          |> Map.put("made", for(w <- made, do: [w["kind"], w["content"]["key"]]))
+          |> proposal_guards(spec["creates"], made, run, ctx)
+        else
+          result
+        end
 
       {:result, next, result,
        [change(run, intent, spec, ["result"], values) | made ++ follow_ups] ++
@@ -841,19 +852,26 @@ defmodule AtlasFlow.Activities.Task do
     end
   end
 
-  defp snapshot_write(%{"snapshot" => %{"into" => into, "known" => known}}, "completed", run, intent) do
+  defp snapshot_write(
+         %{"snapshot" => %{"into" => into, "known" => known}},
+         "completed",
+         run,
+         intent
+       ) do
     values =
       case intent["snapshot"] do
         %{"value" => value} -> %{into => value, known => true}
         _ -> %{known => false}
       end
 
-    [write(run, intent["key"], ["snapshot"], run["subject_kind"], %{
-      "op" => "change",
-      "key" => run["subject_key"],
-      "values" => values,
-      "by" => "flow"
-    })]
+    [
+      write(run, intent["key"], ["snapshot"], run["subject_kind"], %{
+        "op" => "change",
+        "key" => run["subject_key"],
+        "values" => values,
+        "by" => "flow"
+      })
+    ]
   end
 
   defp snapshot_write(_spec, _outcome, _run, _intent), do: []
@@ -887,9 +905,11 @@ defmodule AtlasFlow.Activities.Task do
   defp proposal_format(%{"creates" => %{"kind" => kind, "file" => file} = creates} = spec) do
     kind = String.replace(kind, "_", " ")
     more = Enum.map_join(creates["fields"] || [], "", &", its `#{&1}` (as the instructions say)")
-    empty = if spec["snapshot"], do: " If nothing new is needed, write an empty list `[]`.", else: ""
 
-    "\n\n## Your proposal\n\nWrite the #{kind}s you propose to the file `#{file}` at the top of the repository: a JSON list with one object per #{kind}, in order, each with its `title` (one line, without a code) and its `description` (what it asks, and how to tell it is done)#{more}. Atlas makes them from that file; write nothing into Atlas yourself.#{empty}"
+    empty =
+      if spec["snapshot"], do: " If nothing new is needed, write an empty list `[]`.", else: ""
+
+    "\n\n## Your proposal\n\nWrite the #{kind}s you propose to the file `#{file}` at the top of the repository: a JSON list with one object per #{kind}, in order, each with its `title` (one line, without a code) and its `description` (what it asks, and how to tell it is done)#{more}. Where the description supports Markdown, use it to structure longer text; keep concise descriptions plain. Atlas makes them from that file; write nothing into Atlas yourself.#{empty}"
   end
 
   defp proposal_format(%{"writes" => %{"field" => field, "file" => file}}) do
@@ -910,7 +930,7 @@ defmodule AtlasFlow.Activities.Task do
   # What a review with follow-ups (`follow_ups`) asks its agent: to split what it found.
   defp follow_ups_format(%{"follow_ups" => kind}),
     do:
-      "\n\n## Follow-ups\n\nSplit what you find. Your `findings` are only what blocks: what must change for the result to do what the #{kind} asks, within its scope; they go to one fix, and only they decide your verdict. Anything outside its scope (a nice-to-have, hardening, an edge case, a neighbouring improvement) is a follow-up: add it to your JSON block as \"follow_ups\": [{\"title\": \"…\", \"description\": \"…\"}], each with its `title` (one line, without a code) and its `description` (what it asks, and how to tell it is done). Atlas makes each a new #{kind} beside this one; it is not fixed now, and a result with only follow-ups is approved."
+      "\n\n## Follow-ups\n\nSplit what you find. Your `findings` are only what blocks: what must change for the result to do what the #{kind} asks, within its scope; they go to one fix, and only they decide your verdict. Anything outside its scope (a nice-to-have, hardening, an edge case, a neighbouring improvement) is a follow-up: add it to your JSON block as \"follow_ups\": [{\"title\": \"…\", \"description\": \"…\"}], each with its `title` (one line, without a code) and its `description` (what it asks, and how to tell it is done). Where the description supports Markdown, use it to structure longer text; keep concise descriptions plain. Atlas makes each a new #{kind} beside this one; it is not fixed now, and a result with only follow-ups is approved."
 
   defp follow_ups_format(_spec), do: ""
 
@@ -967,7 +987,13 @@ defmodule AtlasFlow.Activities.Task do
          ctx
        ) do
     with {:ok, entries} <-
-           proposal(run, repository(spec), intent["key"], spec["creates"], spec["snapshot"] != nil),
+           proposal(
+             run,
+             repository(spec),
+             intent["key"],
+             spec["creates"],
+             spec["snapshot"] != nil
+           ),
          [relation] <-
            for([r, to] <- (ctx[:parents] || %{})[kind] || [], to == run["subject_kind"], do: r),
          {:ok, made} <-
@@ -987,14 +1013,6 @@ defmodule AtlasFlow.Activities.Task do
       :no_proposal -> {"stuck", []}
       _ -> :unavailable
     end
-  end
-
-  defp proposal_identity(made, nil, _run, _intent), do: made
-
-  defp proposal_identity(made, field, run, intent) do
-    Enum.with_index(made, fn write, index ->
-      put_in(write, ["content", "values", field], id(run, intent["key"], ["proposal", Integer.to_string(index)]))
-    end)
   end
 
   # A completed task that writes a field of its subject (`writes`): the text of its file,
@@ -1029,6 +1047,45 @@ defmodule AtlasFlow.Activities.Task do
   end
 
   defp proposed(_spec, outcome, _run, _intent, _ctx), do: {outcome, []}
+
+  defp proposal_guards(
+         result,
+         %{"discard" => true, "identity" => field, "kind" => kind},
+         made,
+         run,
+         ctx
+       ) do
+    [relation] =
+      for [relation, to] <- (ctx[:parents] || %{})[kind] || [],
+          to == run["subject_kind"],
+          do: relation
+
+    guards =
+      for write <- made do
+        content = write["content"]
+
+        %{
+          "values" => %{field => content["values"][field]},
+          "links" => %{relation => content["links"][relation]}
+        }
+      end
+
+    Map.put(result, "made_guards", guards)
+  end
+
+  defp proposal_guards(result, _creates, _made, _run, _ctx), do: result
+
+  defp proposal_identity(made, nil, _run, _intent), do: made
+
+  defp proposal_identity(made, field, run, intent) do
+    Enum.with_index(made, fn write, index ->
+      put_in(
+        write,
+        ["content", "values", field],
+        id(run, intent["key"], ["proposal", Integer.to_string(index)])
+      )
+    end)
+  end
 
   # A review's follow-ups (a spec's `follow_ups` names their kind), whatever its verdict:
   # outside the subject's scope, so never fixed now; one fact of that kind per follow-up,

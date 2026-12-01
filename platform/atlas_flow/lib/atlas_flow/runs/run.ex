@@ -877,29 +877,30 @@ defmodule AtlasFlow.Runs.Run do
       })
   end
 
-  # A task state whose proposal is discarded when it is entered again (`creates` with
-  # `discard: true`; its supervisor did not accept it): one delete, by Flow, of each fact
-  # the run's last task result made (`made`), so what was added by hand stays. That result
-  # is marked `discarded`, so it is never deleted twice (a later proposal may reuse its
-  # keys). A run without one (its first entry, or after a Retry) deletes nothing.
+  # A declined proposal discards only what its last task made. Identity-bearing proposals
+  # retain their original identity and parent as a delete guard; older results without
+  # that evidence cannot safely be discarded. Other proposal kinds keep their usual delete.
   defp discards(run, flow, state_name) do
     tasks = (run["pending"] || %{})["tasks"] || []
 
-    with {:task, %{"creates" => %{"discard" => true}}} <- flow.mechanism(state_name),
+    with {:task, %{"creates" => %{"discard" => true} = creates}} <- flow.mechanism(state_name),
          %{"made" => [_ | _] = made} = last when not is_map_key(last, "discarded") <-
            List.last(tasks) do
       deletes =
-        for {[kind, key], index} <- Enum.with_index(made) do
+        for {[kind, key], index} <- Enum.with_index(made),
+            {:ok, guard} <- [discard_guard(creates, last, index, run)] do
+          content = %{
+            "op" => "delete",
+            "key" => key,
+            "values" => %{},
+            "by" => "flow",
+            "cause" => "Declined: proposed by #{last["key"]}, discarded"
+          }
+
           %{
             "id" => digest({run["key"], run["entry"] + 1, "discard", index}),
             "kind" => kind,
-            "content" => %{
-              "op" => "delete",
-              "key" => key,
-              "values" => %{},
-              "by" => "flow",
-              "cause" => "Declined: proposed by #{last["key"]}, discarded"
-            }
+            "content" => if(guard, do: Map.put(content, "delete_if", guard), else: content)
           }
         end
 
@@ -909,6 +910,19 @@ defmodule AtlasFlow.Runs.Run do
       _ -> {run, []}
     end
   end
+
+  defp discard_guard(%{"identity" => field}, last, index, run) when is_binary(field) do
+    case Enum.at(last["made_guards"] || [], index) do
+      %{"values" => %{^field => id}, "links" => links} = guard
+      when is_binary(id) and id != "" and is_map(links) and map_size(links) == 1 ->
+        if Map.values(links) == [[run["subject_key"]]], do: {:ok, guard}, else: :unproven
+
+      _ ->
+        :unproven
+    end
+  end
+
+  defp discard_guard(_creates, _last, _index, _run), do: {:ok, nil}
 
   defp timer_origin(%{"since" => field}, subject, _now) when is_binary(field),
     do: parse!(subject["values"][field])

@@ -123,8 +123,15 @@ defmodule AtlasControl.Pages do
       {:ok, page, p} when page in [:pick_up, :hand_over, :retry, :remove_item] ->
         {page, p.kind, p.key, p.run}
 
-      {:ok, page, params} when page in [:workers, :health, :worker, :worker_guidance] ->
+      {:ok, page, params} when page in [:health, :worker, :worker_guidance] ->
         {:worker_page, page, params}
+
+      # The Workers board's path shows the Machines page (deprecated, 0.43.0).
+      {:ok, page, _} when page in [:machines, :workers] ->
+        {:machine_page, :machines, %{}}
+
+      {:ok, page, params} when page in [:machine, :machine_upgrade] ->
+        {:machine_page, page, params}
 
       {:ok, :kinds, _} ->
         :kinds
@@ -220,7 +227,8 @@ defmodule AtlasControl.Pages do
   """
   def unprefixed_kinds(m), do: for(k <- kinds(m), k.id.prefixes == [], do: k.name)
 
-  defp kind_of_key(m, key) do
+  @doc "The kind whose id prefix `key` has (the longest wins), or nil (`resolve/2`)."
+  def kind_of_key(m, key) do
     matches =
       for k <- kinds(m),
           prefix <- k.id.prefixes,
@@ -324,6 +332,12 @@ defmodule AtlasControl.Pages do
   def submit_route(:retry, p), do: {:retry, p.kind, p.key, p.run}
   def submit_route(:remove_item, p), do: {:remove_item, p.kind, p.key, p.run}
 
+  def submit_route(:upgrade_machine, p),
+    do: {:machine_page, :machine_upgrade, %{machine: p.machine}}
+
+  @doc "The names of the machines the Machines page shows (`AtlasControl.Model`), or nil."
+  def machines(m), do: Map.get(m, :machines)
+
   @doc """
   The `call` (the contract's `call` model) that submits the form or confirm of `route`:
   its submit endpoint by name and its parameters, as a form's `submit_to` holds it.
@@ -386,6 +400,7 @@ defmodule AtlasControl.Pages do
 
   def path({:hand_over, kind, key, run, _by}), do: path({:hand_over, kind, key, run})
   def path({:worker_page, page, params}), do: Blocks.path(page, params)
+  def path({:machine_page, page, params}), do: Blocks.path(page, params)
   def path(:kinds), do: Blocks.path(:kinds)
   def path({:list, kind}), do: Blocks.path(:list, kind: kind)
   def path({:new, kind}), do: Blocks.path(:new, kind: kind)
@@ -446,6 +461,7 @@ defmodule AtlasControl.Pages do
   def kind_of(:home), do: :all
   def kind_of(:unknown), do: nil
   def kind_of({:worker_page, _, _}), do: nil
+  def kind_of({:machine_page, _, _}), do: nil
   def kind_of({:unavailable, _path, _failed}), do: nil
   def kind_of(:kinds), do: nil
   def kind_of({screen, _by}) when screen in [:open_for_you, :supervised_by_you], do: nil
@@ -472,6 +488,7 @@ defmodule AtlasControl.Pages do
 
   @doc "The reads a route needs: `[{kind, content}]`."
   def reads({:worker_page, _, _}, _m), do: []
+  def reads({:machine_page, _, _}, _m), do: []
 
   def reads(:home, m) do
     case top_kinds(m) do
@@ -551,7 +568,7 @@ defmodule AtlasControl.Pages do
           do: {part_kind, presented(m, part_kind, %{"key" => part_key(component, key)})}
 
     [{kind, presented(m, kind, %{"key" => key})} | children] ++
-      causes ++ parts ++ titled_reads(m, kind) ++ candidate_reads(m, kind)
+      causes ++ parts ++ candidate_reads(m, kind)
   end
 
   # A fact's secondary menu offers what its page would: it reads as the page does.
@@ -583,27 +600,6 @@ defmodule AtlasControl.Pages do
 
   def reads(:unknown, _), do: []
   def reads(:kinds, _), do: []
-
-  # A page its kind declares (`page`) names what its details' relations point at with
-  # their titles: it reads every fact of each kind they point at (a relation of the kind's
-  # own; a component's shows its keys).
-  defp titled_reads(m, kind), do: for(to <- titled_kinds(m, kind), do: {to, %{}})
-
-  defp titled_kinds(m, kind) do
-    case kind(m, kind) do
-      %{page: %{"details" => details}} ->
-        for name <- details,
-            r = rel(m, name),
-            is_map(r),
-            kind in r.from,
-            to <- r.to,
-            uniq: true,
-            do: to
-
-      _ ->
-        []
-    end
-  end
 
   # A read of a kind whose work is presented asks Facts for each fact's presentation.
   defp presented(m, kind, read) do
@@ -893,7 +889,6 @@ defmodule AtlasControl.Pages do
 
     list =
       Blocks.list(
-        title: rule.title || "",
         rows:
           work_order(
             for {from, fact, link} = item <- items do
@@ -950,34 +945,6 @@ defmodule AtlasControl.Pages do
   end
 
   defp instant(_), do: nil
-
-  @doc """
-  A page's technical details (the worker pages'): `{content, markup}` to add to the page,
-  one pair per row in list order in an `item` `details` titled "Technical details" inside a
-  collapsible `section` titled "Details"; nothing when there are no pairs. A page with
-  them offers `details_action/0`.
-  """
-  def technical_details([]), do: {[], []}
-
-  def technical_details(pairs) do
-    {[{"details", Blocks.item(title: "Technical details", fields: pairs)}],
-     [Blocks.section("details", "details", title: "Details", collapsible: true)]}
-  end
-
-  @doc """
-  The console action that folds or unfolds a page's collapsible sections (`sections_toggle`,
-  key d): the one every page with a Details section offers.
-  """
-  def details_action,
-    do: %{
-      label: "Show or hide details",
-      keys: ["d"],
-      operation: %{"name" => "sections_toggle"},
-      on: nil,
-      row: nil,
-      available: true,
-      reason: nil
-    }
 
   # Open work's Overview: how many (`main`), and how many of those are late or blocked, and
   # any `more` counts (only when some are).
@@ -1272,8 +1239,8 @@ defmodule AtlasControl.Pages do
   The groups of a screen, from the model alone, each a filter of it: `[{key, label}]`.
   What is assigned (`:assigned`) per kind of the facts the assignments are components of
   (else per kind they start at); Open for you and Supervised by you per supervised span,
-  keyed `{subflow, span}`. A group's page is `{:group, screen, key, by}`; the shell offers
-  the same groups under the page's tab (`AtlasControl.Shell`).
+  keyed `{subflow, span}`. A group's page is `{:group, screen, key, by}`; list pages
+  expose these destinations in their `groups` blocks.
   """
   def groups(m, :assigned) do
     case assigned_rule(m) do
@@ -1784,6 +1751,7 @@ defmodule AtlasControl.Pages do
     Blocks.action(
       label: label,
       key: key,
+      icon: if(verb == :remove_item, do: "remove"),
       to: path(route),
       button: button(label),
       help: @supervision_help[verb]
@@ -1831,8 +1799,7 @@ defmodule AtlasControl.Pages do
 
   defp waiting_pair(_p), do: []
 
-  # Open for you, calm: its groups and one list per span, titled with the span's flow; on a
-  # group's page (`active`, `{subflow, span}`) only that span's list.
+  # Open for you is one list; its groups filter the work rather than adding sections.
   defp open_for_you(m, by, answers, active) do
     case Enum.find(answers, &match?(%{"error" => _}, &1)) do
       nil ->
@@ -1841,23 +1808,17 @@ defmodule AtlasControl.Pages do
         counts = Map.new(per_span, fn {s, facts} -> {{s.subflow, s.span}, length(facts)} end)
         shown = for {s, _} = group <- per_span, active in [nil, {s.subflow, s.span}], do: group
 
-        lists =
-          for {s, facts} <- shown do
-            {"list:#{s.subflow}:#{s.span}",
-             Blocks.list(
-               title: span_title(m, s),
-               rows:
-                 work_order(
-                   for {kind, fact, work} <- facts do
-                     {screen_row(m, kind, fact, work, by, false),
-                      deadline(m, [{written_on(s), work}, {kind, fact}])}
-                   end
-                 ),
-               empty: rule.empty
-             )}
-          end
+        rows =
+          Enum.flat_map(shown, fn {s, facts} ->
+            for {kind, fact, work} <- facts do
+              {screen_row(m, kind, fact, work, by, false),
+               deadline(m, [{written_on(s), work}, {kind, fact}])}
+            end
+          end)
+          |> work_order()
 
-        grouped_page(m, {:open_for_you, nil}, counts, active, rule.title || "", lists)
+        list = Blocks.list(rows: rows, empty: rule.empty)
+        grouped_page(m, {:open_for_you, nil}, counts, active, rule.title || "", [{"list", list}])
 
       failed ->
         unavailable(failed, "/")
@@ -1894,9 +1855,16 @@ defmodule AtlasControl.Pages do
         nil -> {title, nil}
       end
 
+    {blocks, actions} =
+      case groups do
+        [_] -> {blocks, []}
+        _ -> {[{"groups", Blocks.groups(groups: groups)} | blocks], group_actions(groups)}
+      end
+
     title
-    |> page(back, [{"groups", Blocks.groups(groups: groups)} | blocks])
-    |> Map.put(:console_actions, group_actions(groups))
+    |> page(back, blocks)
+    |> Map.put(:console_actions, actions)
+    |> Map.put(:group_total, Enum.sum(Map.values(counts)))
   end
 
   # The Console's way through a page's groups: `[` opens the previous, `]` the next.
@@ -2205,110 +2173,6 @@ defmodule AtlasControl.Pages do
       else: list_page(kind, k, m, answers, form)
   end
 
-  # A fact whose kind declares its page (`page`) as a stack of simple blocks (D-0104): its
-  # header (what it is, its key and title, and where it stands since when: the page's
-  # `state` fields), its intro (the page's `intro` field, without the part under its
-  # `context` heading, which is a calm block of its own), the facts under it through the
-  # page's `items` relation as rows, with how many are done and, while there are none,
-  # what comes next in the state its work is in (`empty`; `pick_up` while it waits for
-  # one), then its one main answer, its other actions, and its details: the fields and
-  # relations the page names that are filled, those it points at with their titles.
-  defp page(
-         {:item, kind, key},
-         kind,
-         %{page: %{} = spec} = k,
-         m,
-         [%{"fact" => %{} = fact} = answer | rest],
-         form
-       ) do
-    parts = item_parts(m, kind, rest)
-    work = work_presentation(m, kind, fact, parts)
-    todo = m.module.todo(kind, fact, parts_by_kind(parts), viewer(form))
-    offers = offers(m, kind, fact, parts, form)
-    {next, more} = offered(m, kind, k, fact, rest, form)
-
-    {_tone, since} =
-      status(fact, for({_, _, part, _} <- parts, do: part) ++ [fact], form[:by])
-
-    # One main answer: the owner's answers, else Pick up while the work waits for someone
-    # to pick it up, else what the state offers the viewer as whom the fact links. The
-    # flow's other next steps (Retry, the restart) go with the other actions.
-    owners = for a <- (todo && todo.answers) || [], do: a.key
-    offered = for a <- offers, do: a.key
-
-    next =
-      if items_problem(m, kind, [%{"fact" => fact} | rest]),
-        do: Enum.reject(next, &(&1["key"] in (owners ++ offered))),
-        else: next
-
-    {own, others} = Enum.split_with(next, &(&1["key"] in owners))
-    {suggested, steps} = Enum.split_with(others, &(&1["key"] in offered))
-    {picks, rest_next} = Enum.split_with(steps, &String.contains?(&1["to"], "/pick_up/"))
-
-    main =
-      cond do
-        own != [] -> own
-        picks != [] -> picks
-        true -> suggested
-      end
-
-    waits = picks != [] and main == picks
-
-    {intro, context} =
-      case spec["intro"] do
-        %{"field" => name} = intro ->
-          apart(to_text(fact["values"][name]), intro["context"])
-
-        _ ->
-          {"", nil}
-      end
-
-    content =
-      [
-        {"header",
-         Blocks.header(
-           eyebrow: String.upcase(k.label),
-           key: key,
-           title: label(k, fact),
-           icon: kind_icon(m, kind),
-           detail: state_line(k, fact, spec["state"]),
-           since: since
-         )}
-      ] ++
-        if(intro == "", do: [], else: [{"intro", Blocks.text(text: intro)}]) ++
-        if(context,
-          do: [
-            {"context", Blocks.text(label: context.label, text: context.text, role: "context")}
-          ],
-          else: []
-        ) ++
-        section_block(todo) ++
-        items_block(
-          m,
-          kind,
-          spec["items"],
-          rest,
-          if(waits, do: "pick_up", else: work["state"]),
-          form
-        ) ++
-        if(main == [],
-          do: [],
-          else: [
-            {"answers",
-             answers_block(
-               main ++ if(own != [], do: suggested, else: []),
-               ((todo && todo.answers) || []) ++
-                 if(own != [], do: Enum.map(offers, &Map.put(&1, :weight, "other")), else: offers)
-             )}
-          ]
-        ) ++
-        others_block(more ++ rest_next ++ if(waits, do: [], else: picks)) ++
-        [{"item", Blocks.item(title: "", fields: page_details(m, kind, fact, parts, spec, rest))}]
-
-    markup = [Blocks.part("item", "item", title: "Details", role: "details")]
-    page("#{k.label} #{key}", path(owner(m, kind, answer) || up(m, kind, fact)), content, markup)
-  end
-
   defp page({:item, kind, key}, kind, k, m, [answer | child_answers], form) do
     case answer do
       %{"fact" => nil} ->
@@ -2321,8 +2185,14 @@ defmodule AtlasControl.Pages do
         work = work_presentation(m, kind, fact, parts)
         todo = m.module.todo(kind, fact, parts_by_kind(parts), viewer(form))
         {next, more} = offered(m, kind, k, fact, child_answers, form)
+
+        next =
+          readable_item_actions(m, kind, fact, parts, form, todo, [answer | child_answers], next)
+
         {child_answers, rest} = Enum.split(child_answers, length(relations))
         {cause_answers, _part_answers} = Enum.split(rest, length(cause_fields(m)))
+
+        target_map = related_targets([answer | child_answers] ++ rest)
 
         fields =
           [Blocks.pair(label: "Id", value: key)] ++
@@ -2403,15 +2273,17 @@ defmodule AtlasControl.Pages do
             Enum.all?(rel(m, name).to, fn to -> Enum.any?(parts, &(elem(&1, 0) == to)) end)
         end
 
+        parents = parent_lists(m, kind, fact, target_map, form[:by])
+
         references =
           Enum.map(lists, &elem(&1, 1)) ++
             cause_lists(m, key, cause_answers, form[:by]) ++
-            Enum.reject(parent_lists(m, kind, fact), &component.(elem(&1, 0))) ++
+            Enum.reject(parents, &component.(elem(&1, 0))) ++
             if(deciding,
               do: [],
               else:
                 Enum.flat_map(parts, fn {part_kind, _k, part, _made} ->
-                  parent_lists(m, part_kind, part)
+                  parent_lists(m, part_kind, part, target_map, form[:by])
                 end)
             )
 
@@ -2436,15 +2308,154 @@ defmodule AtlasControl.Pages do
           )
         end
 
-        details_markup =
-          [
-            Blocks.part("item", List.last(["item" | Enum.map(lists, &elem(&1, 0))]),
-              title: "Details",
-              role: "details"
-            )
-          ] ++ sections
-
         cond do
+          is_map(Map.get(k, :page)) and Map.drop(k.page, ["details"]) != %{} ->
+            spec = k.page
+
+            {_tone, since} =
+              status(fact, for({_, _, part, _} <- parts, do: part) ++ [fact], form[:by])
+
+            state =
+              for name <- List.wrap(spec["state"]),
+                  f = field(k, name),
+                  f != nil,
+                  value = fact["values"][name],
+                  value not in [nil, ""],
+                  do: show(f, value)
+
+            intro = get_in(spec, ["intro", "field"])
+            text = if intro, do: to_text(fact["values"][intro]), else: ""
+            related = Enum.zip(relations, child_answers)
+            item_relation = get_in(spec, ["items", "relation"])
+
+            item_state =
+              if in_span?(m, kind, work) and supervisor(work) == [] and
+                   work["waiting_for"] == nil,
+                 do: "pick_up",
+                 else: work["state"]
+
+            {primary, remaining} =
+              related
+              |> Enum.map(fn {{relation, from, r} = rel, child_answer} ->
+                {title, list} = child_list(m, rel, child_answer, false, form[:by])
+                id = list_id(relation, from, r)
+                rows = list["props"]["rows"]
+
+                list =
+                  if relation == item_relation do
+                    empty =
+                      if match?(%{"facts" => facts} when is_list(facts), child_answer),
+                        do:
+                          get_in(spec, ["items", "empty", item_state]) || list["props"]["empty"],
+                        else: list["props"]["empty"]
+
+                    list
+                    |> put_in(["props", "title"], title)
+                    |> put_in(["props", "empty"], empty)
+                    |> put_in(
+                      ["props", "aside"],
+                      if(rows == [],
+                        do: nil,
+                        else:
+                          "#{Enum.count(rows, &(&1["tone"] == "done"))} of #{length(rows)} done"
+                      )
+                    )
+                  else
+                    list
+                  end
+
+                {relation == item_relation, {id, {title, list}}}
+              end)
+              |> Enum.split_with(&elem(&1, 0))
+
+            primary = Enum.map(primary, &elem(&1, 1))
+
+            remaining =
+              Enum.map(remaining, &elem(&1, 1)) ++
+                cause_lists(m, key, cause_answers, form[:by]) ++
+                parent_lists(m, kind, fact, target_map, form[:by]) ++
+                Enum.flat_map(parts, fn {part_kind, _k, part, _made} ->
+                  parent_lists(m, part_kind, part, target_map, form[:by])
+                end)
+
+            header =
+              Blocks.header(
+                eyebrow: String.upcase(k.label),
+                key: key,
+                title: label(k, fact),
+                icon: kind_icon(m, kind),
+                detail: if(state == [], do: nil, else: Enum.join(state, " · ")),
+                since: since
+              )
+
+            {panel_blocks, remaining_next} =
+              readable_panel_blocks(
+                {items_problem(m, kind, [answer | child_answers]), m},
+                kind,
+                key,
+                fact,
+                todo,
+                panel,
+                related,
+                next
+              )
+
+            todo_blocks = if todo && !panel, do: [{"todo", todo_item(todo)}], else: []
+
+            answer_blocks =
+              page_answer_blocks(
+                remaining_next,
+                todo,
+                offers(m, kind, fact, parts, form),
+                panel_blocks
+              )
+
+            item =
+              item
+              |> without_page_content(k, spec, fact)
+              |> without_page_answers(panel, next)
+
+            detail_blocks = page_details_with_actions(m, k, spec, item)
+
+            content =
+              [{"header", header}] ++
+                if(text == "",
+                  do: [],
+                  else: [
+                    {"intro",
+                     Blocks.text(text: text, syntax: Map.get(field(k, intro) || %{}, :syntax))}
+                  ]
+                ) ++
+                for(
+                  name <- List.wrap(spec["sections"]),
+                  f = field(k, name),
+                  f != nil,
+                  value = fact["values"][name],
+                  value not in [nil, ""],
+                  do:
+                    {"section-" <> name,
+                     Blocks.text(
+                       label: f.label,
+                       text: to_text(value),
+                       syntax: Map.get(f, :syntax)
+                     )}
+                ) ++
+                todo_blocks ++
+                for({id, {_title, list}} <- primary, do: {id, list}) ++
+                panel_blocks ++
+                answer_blocks ++
+                others_block(more) ++
+                detail_blocks ++
+                for({id, {_title, list}} <- remaining, do: {id, list})
+
+            markup =
+              details_part(
+                detail_blocks ++ for({id, {_title, list}} <- remaining, do: {id, list})
+              ) ++
+                for({id, {title, _list}} <- remaining, do: Blocks.section(id, id, title: title))
+
+            page("#{k.label} #{key}", back, content, markup)
+
           deciding and todo.section[:steps] != nil ->
             # A to-do with steps, as a stack of simple blocks: its header, why, each step,
             # its answers and the page's next steps; what is judged; then the details,
@@ -2462,15 +2473,22 @@ defmodule AtlasControl.Pages do
               end)
               |> put_in(["props", "actions"], [])
 
+            detail_blocks =
+              if is_list(get_in(k, [:page, "details"])),
+                do: page_detail_blocks(m, k, k.page, item),
+                else: [{"item", item}]
+
+            detail_markup = details_part(detail_blocks ++ lists) ++ sections
+
             content =
               head ++
                 others_block(more) ++
                 for({id, {_title, list}} <- judged, do: {id, list}) ++
-                [{"item", item}] ++ lists
+                detail_blocks ++ lists
 
             markup =
               for({id, {title, _list}} <- judged, do: Blocks.section(id, id, title: title)) ++
-                details_markup
+                detail_markup
 
             page("#{k.label} #{key}", back, content, markup)
 
@@ -2506,43 +2524,41 @@ defmodule AtlasControl.Pages do
                    put_in(item, ["props", "actions"], [])}
 
                 nil ->
-                  {decide_blocks(todo, next), judged, put_in(item, ["props", "actions"], [])}
+                  {fallback_decide_blocks(k, fact, key, todo, next), judged,
+                   put_in(item, ["props", "actions"], [])}
               end
+
+            detail_item = details.(item, head)
+            {detail_item, detail_blocks, technical} = decision_details(m, k, fact, detail_item)
+
+            groups = panel && panel["detail_groups"]
+
+            detail_content =
+              if is_list(groups),
+                do:
+                  panel_detail_blocks(m, k, groups, detail_item) ++
+                    detail_blocks ++ lists ++ technical,
+                else: [{"item", detail_item}] ++ detail_blocks ++ lists ++ technical
+
+            detail_markup = details_part(detail_content) ++ sections
 
             content =
               iconed(head, kind_icon(m, kind)) ++
                 others_block(more) ++
                 for({id, {_title, list}} <- judged, do: {id, list}) ++
-                [{"item", details.(item, head)}] ++
-                lists
+                detail_content
 
             markup =
               for({id, {title, _list}} <- judged, do: Blocks.section(id, id, title: title)) ++
-                details_markup
+                detail_markup
 
             page("#{k.label} #{key}", back, content, markup)
 
           true ->
-            ids = for {id, _} <- references, do: id
-            others = others_block(more)
+            head = decision_read_blocks(k, fact, key) |> iconed(kind_icon(m, kind))
 
-            main =
-              Blocks.part("item", if(others == [], do: "item", else: "actions"),
-                title: "Content",
-                role: "main"
-              )
-
-            markup =
-              case ids do
-                [] ->
-                  [main]
-
-                [first | _] ->
-                  [main, Blocks.part(first, List.last(ids), title: "References", role: "related")] ++
-                    sections
-              end
-
-            content = [{"item", item} | others] ++ lists
+            {content, markup} =
+              read_item_page(m, k, fact, item, head, others_block(more), lists, sections)
 
             # Its owner's part first: what to do (IS-Atlas-54).
             {content, markup} =
@@ -2661,7 +2677,8 @@ defmodule AtlasControl.Pages do
 
   defp page({:answer, kind, key, name} = route, kind, _k, m, answers, form) do
     back = path({:item, kind, key})
-    form = Map.update(form, :errors, items_read_errors(m, kind, answers), &(&1 ++ items_read_errors(m, kind, answers)))
+    errors = items_read_errors(m, kind, answers)
+    form = Map.update(form, :errors, errors, &(&1 ++ errors))
 
     case renderable_answer(m, kind, name, answers, form) do
       nil ->
@@ -3121,89 +3138,6 @@ defmodule AtlasControl.Pages do
     )
   end
 
-  # A text without the part under `heading` (a line that starts with it, `#` or not, to
-  # the next heading line), and that part as a block of its own: `{text, %{label, text}}`,
-  # or `{text, nil}` when it has none.
-  defp apart(text, heading) when is_binary(heading) and heading != "" do
-    lines = String.split(text, "\n")
-    unheaded = &(&1 |> String.trim_leading() |> String.trim_leading("#") |> String.trim_leading())
-    starts? = &String.starts_with?(String.downcase(unheaded.(&1)), String.downcase(heading))
-
-    case Enum.split_while(lines, &(not starts?.(&1))) do
-      {_, []} ->
-        {String.trim(text), nil}
-
-      {before, [first | after_heading]} ->
-        first =
-          first
-          |> unheaded.()
-          |> String.slice(String.length(heading)..-1//1)
-          |> String.trim_leading(":")
-
-        {body, later} = Enum.split_while(after_heading, &(not String.match?(&1, ~r/^\s*#/)))
-
-        case [first | body] |> Enum.join("\n") |> String.trim() do
-          "" ->
-            {String.trim(text), nil}
-
-          part ->
-            {(before ++ later) |> Enum.join("\n") |> String.trim(), %{label: heading, text: part}}
-        end
-    end
-  end
-
-  defp apart(text, _heading), do: {String.trim(text), nil}
-
-  # Where a fact stands, as its page's `state` fields say it ("Break down · Refine"); nil
-  # when none of them holds anything.
-  defp state_line(k, fact, names) do
-    shown =
-      for name <- List.wrap(names),
-          f = field(k, name),
-          f != nil,
-          value = fact["values"][name],
-          value not in [nil, ""],
-          do: show(f, value)
-
-    if shown == [], do: nil, else: Enum.join(shown, " · ")
-  end
-
-  # The facts under it through the page's `items` relation, as a list titled as on its
-  # other pages, with how many of them are done beside its title, and with none, what
-  # comes next in `state` (the page's `empty` text for it, else the list's own).
-  defp items_block(m, kind, %{"relation" => name} = items, answers, state, form) do
-    relations = child_relations(m, kind)
-
-    case Enum.find_index(relations, &(elem(&1, 0) == name)) do
-      nil ->
-        []
-
-      i ->
-        answer = Enum.at(answers, i)
-        {title, list} = child_list(m, Enum.at(relations, i), answer, false, form[:by])
-
-        rows = list["props"]["rows"]
-        done = Enum.count(rows, &(&1["tone"] == "done"))
-
-        empty =
-          if match?(%{"facts" => facts} when is_list(facts), answer),
-            do: (items["empty"] || %{})[state] || list["props"]["empty"],
-            else: list["props"]["empty"]
-
-        [
-          {"items",
-           Blocks.list(
-             title: title,
-             rows: rows,
-             empty: empty,
-             aside: if(rows != [], do: "#{done} of #{length(rows)} done")
-           )}
-        ]
-    end
-  end
-
-  defp items_block(_m, _kind, _items, _answers, _state, _form), do: []
-
   @doc "Why answers cannot be given when a page's configured items could not be read."
   def items_problem(m, kind, [_fact | answers]) do
     with %{page: %{"items" => %{"relation" => name}}} <- kind(m, kind),
@@ -3219,6 +3153,18 @@ defmodule AtlasControl.Pages do
 
   def items_problem(_m, _kind, _answers), do: nil
 
+  defp readable_item_actions(m, kind, fact, parts, form, todo, answers, next) do
+    if items_problem(m, kind, answers) do
+      blocked =
+        Enum.map((todo && todo.answers) || [], & &1.key) ++
+          Enum.map(offers(m, kind, fact, parts, form), & &1.key)
+
+      Enum.reject(next, &(&1["key"] in blocked))
+    else
+      next
+    end
+  end
+
   defp items_read_errors(m, kind, [_fact | answers]) do
     with %{page: %{"items" => %{"relation" => name}}} <- kind(m, kind),
          i when is_integer(i) <-
@@ -3231,64 +3177,6 @@ defmodule AtlasControl.Pages do
   end
 
   defp items_read_errors(_, _, _), do: []
-
-  defp section_block(%{section: %{heading: heading, text: text}})
-       when is_binary(text) and text != "" do
-    [{"section", Blocks.text(label: heading, text: text)}]
-  end
-
-  defp section_block(_), do: []
-
-  # The details its page names, those that hold something: a field with its label; a
-  # relation of its own with each fact it points at by key and title; one of a component
-  # (its Assignment's) by keys; each relation with the fact that set it.
-  defp page_details(m, kind, fact, parts, spec, answers) do
-    k = kind(m, kind)
-
-    skip =
-      length(child_relations(m, kind)) + length(cause_fields(m)) + length(components(m, kind))
-
-    titled =
-      Enum.zip(titled_kinds(m, kind), Enum.drop(answers, skip))
-      |> Enum.flat_map(fn {to, read} ->
-        for %{"key" => key} = f <- read["facts"] || [], do: {key, label(kind(m, to), f)}
-      end)
-      |> Map.new()
-
-    holders = [{kind, fact} | for({part_kind, _k, part, _} <- parts, do: {part_kind, part})]
-
-    Enum.flat_map(List.wrap(spec["details"]), fn name ->
-      case {field(k, name), rel(m, name)} do
-        {%{} = f, _} ->
-          case fact["values"][name] do
-            value when value in [nil, ""] -> []
-            value -> [Blocks.pair(label: f.label, value: show(f, value))]
-          end
-
-        {nil, %{} = r} ->
-          for {holder_kind, holder} <- holders,
-              holder_kind in r.from,
-              keys = get_in(holder, ["links", name]) || [],
-              keys != [] do
-            origin = get_in(holder, ["origins", name])
-
-            Blocks.pair(
-              label: String.capitalize(r.label),
-              value:
-                Enum.map_join(keys, "\n", fn key ->
-                  Enum.join([key | List.wrap(titled[key])], " ")
-                end),
-              origin:
-                origin &&
-                  Blocks.origin(since: origin["since"], by: origin["by"], cause: origin["cause"])
-            )
-          end
-
-        _ ->
-          []
-      end
-    end)
-  end
 
   defp list_page(kind, k, m, [answer | rest], form) do
     # The only top kind's list is the start page; there is nothing to go back to.
@@ -3550,9 +3438,11 @@ defmodule AtlasControl.Pages do
             link_actions(m, part_kind, part, form)
           end)
 
+    offered_answers = picked_up_offers(m, kind, fact, parts, form, work)
+
     answers =
       answer_actions(kind, fact, todo, handing) ++
-        answer_actions(kind, fact, %{answers: offers(m, kind, fact, parts, form)}, [])
+        answer_actions(kind, fact, %{answers: offered_answers}, [])
 
     answered = Enum.map(answers, & &1["label"])
 
@@ -3572,6 +3462,12 @@ defmodule AtlasControl.Pages do
 
     keys = Enum.map(next, & &1["key"])
     {next, Enum.reject(more, &(&1["key"] in keys))}
+  end
+
+  defp picked_up_offers(m, kind, fact, parts, form, work) do
+    if in_span?(m, kind, work) and supervisor(work) == [] and work["waiting_for"] == nil,
+      do: [],
+      else: offers(m, kind, fact, parts, form)
   end
 
   # The answers the state of the work on the fact offers the viewer as whom it links.
@@ -3809,6 +3705,351 @@ defmodule AtlasControl.Pages do
     parent || {:list, kind}
   end
 
+  defp without_page_content(item, k, spec, fact) do
+    names = [k.primary, get_in(spec, ["intro", "field"]) | List.wrap(spec["sections"])]
+
+    shown =
+      for name <- names,
+          f = field(k, name),
+          f != nil,
+          fact["values"][name] not in [nil, ""],
+          do: f.label
+
+    absent =
+      for group <- List.wrap(spec["details"]),
+          name <- List.wrap(group["fields"]),
+          f = field(k, name),
+          f != nil,
+          fact["values"][name] in [nil, ""],
+          do: f.label
+
+    update_in(item, ["props", "fields"], fn fields ->
+      Enum.reject(fields, fn pair ->
+        pair["label"] in shown or (pair["label"] in absent and is_nil(pair["origin"]))
+      end)
+    end)
+  end
+
+  defp without_page_answers(item, %{"choose" => true}, _next),
+    do: put_in(item, ["props", "actions"], [])
+
+  defp without_page_answers(item, _panel, next) do
+    keys = Enum.map(next, & &1["key"])
+
+    update_in(
+      item,
+      ["props", "actions"],
+      &Enum.reject(&1 || [], fn action -> action["key"] in keys end)
+    )
+  end
+
+  defp details_part([]), do: []
+
+  defp details_part(blocks) do
+    [{first, _} | _] = blocks
+    {last, _} = List.last(blocks)
+    [Blocks.part(first, last, title: "Details", role: "details")]
+  end
+
+  # A declared page may group its existing pairs; anything not named stays in the item.
+  defp page_details_with_actions(m, k, %{"details" => groups}, item) when is_list(groups),
+    do: panel_detail_blocks(m, k, groups, item)
+
+  defp page_details_with_actions(m, k, spec, item) do
+    [{"item", block}] = page_detail_blocks(m, k, spec, item)
+    [{"item", put_in(block, ["props", "actions"], item["props"]["actions"])}]
+  end
+
+  defp page_detail_blocks(m, k, %{"details" => groups}, item) when is_list(groups) do
+    {blocks, rest} =
+      groups
+      |> Enum.with_index()
+      |> Enum.map_reduce(item["props"]["fields"] || [], fn {group, index}, fields ->
+        labels =
+          for name <- List.wrap(group["fields"]),
+              f = field(k, name),
+              f != nil,
+              do: f.label
+
+        labels =
+          labels ++
+            for name <- List.wrap(group["relations"]),
+                r = rel(m, name),
+                r != nil,
+                do: String.capitalize(r.label)
+
+        {selected, remaining} = Enum.split_with(fields, &(&1["label"] in labels))
+
+        block =
+          if selected == [],
+            do: [],
+            else: [
+              {"page-detail-#{index}", Blocks.item(title: group["title"], fields: selected)}
+            ]
+
+        {block, remaining}
+      end)
+
+    other =
+      item
+      |> put_in(["props", "title"], "Other details")
+      |> put_in(["props", "fields"], rest)
+      |> put_in(["props", "actions"], [])
+
+    remaining =
+      if rest == [] and item["props"]["links"] in [nil, []], do: [], else: [{"item", other}]
+
+    List.flatten(blocks) ++ remaining
+  end
+
+  defp page_detail_blocks(_m, _k, _spec, item),
+    do: [{"item", item |> put_in(["props", "title"], "") |> put_in(["props", "actions"], [])}]
+
+  defp panel_detail_blocks(m, k, groups, item) do
+    blocks = page_detail_blocks(m, k, %{"details" => groups}, item)
+    actions = item["props"]["actions"] || []
+
+    case Enum.find_index(blocks, &(elem(&1, 0) == "item")) do
+      nil ->
+        other =
+          item
+          |> put_in(["props", "title"], "Other details")
+          |> put_in(["props", "fields"], [])
+
+        blocks ++ [{"item", other}]
+
+      index ->
+        List.update_at(blocks, index, fn {id, block} ->
+          {id, put_in(block, ["props", "actions"], actions)}
+        end)
+    end
+  end
+
+  defp read_item_page(m, %{decision_options: %{}} = k, fact, item, head, others, lists, sections),
+    do: decision_read_page(m, k, fact, item, head, others, lists, sections)
+
+  defp read_item_page(m, k, fact, item, head, others, lists, sections) do
+    main =
+      Blocks.part(decision_start(head), if(others == [], do: "item", else: "actions"),
+        title: "Content",
+        role: "main"
+      )
+
+    markup =
+      case lists do
+        [] ->
+          [main]
+
+        [{first, _} | _] ->
+          {last, _} = List.last(lists)
+          [main, Blocks.part(first, last, title: "References", role: "related")] ++ sections
+      end
+
+    {item, detail_blocks, technical} = decision_details(m, k, fact, item)
+
+    {head ++ [{"item", item} | others] ++ lists ++ detail_blocks ++ technical,
+     markup ++ details_part(detail_blocks ++ technical)}
+  end
+
+  defp decision_read_page(m, k, fact, item, head, others, lists, sections) do
+    shown = shown_texts(head)
+
+    item =
+      item
+      |> put_in(["props", "title"], "Other details")
+      |> update_in(["props", "fields"], fn fields ->
+        Enum.reject(fields, fn pair ->
+          pair["label"] == "Id" or
+            (is_nil(pair["origin"]) and normalize_text(pair["value"]) in ["", "—"]) or
+            normalize_text(pair["value"]) in shown
+        end)
+      end)
+
+    {item, groups, technical} = decision_details(m, k, fact, item)
+    props = item["props"]
+
+    other =
+      if props["fields"] == [] and props["actions"] in [nil, []] and props["links"] in [nil, []],
+        do: [],
+        else: [{"item", item}]
+
+    details = other ++ groups ++ technical ++ lists
+    {head ++ others ++ details, details_part(details) ++ sections}
+  end
+
+  # The model names the groups and the exact offer records.
+  defp decision_details(m, k, fact, item) do
+    case Map.get(k, :decision_options) do
+      %{"details" => groups} = rule when is_list(groups) ->
+        raw_names = Enum.map(~w(definition snapshot revision history), &rule[&1])
+        raw_labels = for f <- k.fields, f.name in raw_names, do: f.label
+        grouped_names = Enum.flat_map(groups, & &1["fields"]) ++ [rule["selected"]]
+
+        absent_labels =
+          for f <- k.fields,
+              f.name in grouped_names,
+              fact["values"][f.name] in [nil, ""],
+              do: f.label
+
+        fields =
+          Enum.reject(
+            item["props"]["fields"] || [],
+            &(&1["label"] in (raw_labels ++ absent_labels))
+          )
+
+        groups =
+          groups
+          |> Enum.with_index()
+          |> Enum.map(fn
+            {first, 0} -> Map.update!(first, "fields", &(&1 ++ [rule["selected"]]))
+            {group, _} -> group
+          end)
+
+        grouped_item = put_in(item, ["props", "fields"], fields)
+        grouped = page_detail_blocks(m, k, %{"details" => groups}, grouped_item)
+
+        remaining =
+          case List.keyfind(grouped, "item", 0) do
+            nil -> []
+            {_, block} -> block["props"]["fields"]
+          end
+
+        blocks = Enum.reject(grouped, &(elem(&1, 0) == "item"))
+
+        history_blocks = decision_history(k, rule, fact)
+
+        technical =
+          for name <- raw_names,
+              value = get_in(fact, ["values", name]),
+              value not in [nil, ""],
+              field = Enum.find(k.fields, &(&1.name == name)),
+              field != nil do
+            {"decision-raw-#{name}",
+             Blocks.item(
+               title: field.label,
+               fields: [Blocks.pair(label: field.label, value: value)]
+             )}
+          end
+
+        {put_in(item, ["props", "fields"], remaining), blocks ++ history_blocks, technical}
+
+      _ ->
+        {item, [], []}
+    end
+  end
+
+  defp decision_history(k, rule, fact) do
+    text = get_in(fact, ["values", rule["history"]])
+
+    current = %{
+      "definition" => get_in(fact, ["values", rule["definition"]]),
+      "values" =>
+        Map.take(fact["values"] || %{}, rule["content"] || [])
+        |> Map.reject(fn {_, value} -> value in [nil, ""] end),
+      "links" =>
+        Map.new(rule["content_links"] || [], fn relation ->
+          {relation, Enum.sort(get_in(fact, ["links", relation]) || [])}
+        end)
+    }
+
+    selected_revision = get_in(fact, ["values", rule["revision"]])
+
+    with true <- is_binary(text),
+         {:ok, entries} when is_list(entries) <- JSON.decode(text) do
+      entries
+      |> Enum.with_index(1)
+      |> Enum.flat_map(fn
+        {%{} = entry, index} ->
+          same =
+            if is_binary(selected_revision) and selected_revision != "",
+              do: entry["revision"] == selected_revision,
+              else: Map.take(entry, ~w(definition values links)) == current
+
+          fields = if same, do: [], else: history_fields(k, entry)
+
+          if fields == [],
+            do: [],
+            else: [
+              {"decision-history-#{index}",
+               Blocks.item(title: "Earlier offer #{index}", fields: fields)}
+            ]
+
+        _ ->
+          []
+      end)
+    else
+      _ -> []
+    end
+  end
+
+  defp history_fields(k, entry) do
+    offer =
+      case entry["definition"] do
+        text when is_binary(text) ->
+          case JSON.decode(text) do
+            {:ok, %{} = decoded} -> decoded
+            _ -> %{}
+          end
+
+        _ ->
+          %{}
+      end
+
+    intro = history_pairs([{"Question", offer["question"]}, {"Rationale", offer["rationale"]}])
+
+    options =
+      offer["options"]
+      |> List.wrap()
+      |> Enum.with_index(1)
+      |> Enum.flat_map(fn
+        {%{} = option, index} ->
+          recommended = is_binary(offer["recommended"]) and option["id"] == offer["recommended"]
+          label = "Option #{index}" <> if(recommended, do: " (recommended)", else: "")
+
+          history_pairs([
+            {label, option["text"]},
+            {"Details", option["details"]},
+            {"Rule", option["rule"]},
+            {"Consequences", option["consequences"]}
+          ])
+
+        _ ->
+          []
+      end)
+
+    values =
+      for {name, value} <- Enum.sort(if(is_map(entry["values"]), do: entry["values"], else: %{})),
+          is_binary(value) or is_number(value) or is_boolean(value),
+          value not in [nil, ""] do
+        field = Enum.find(k.fields, &(&1.name == name))
+        Blocks.pair(label: if(field, do: field.label, else: name), value: to_text(value))
+      end
+
+    links =
+      for {name, keys} <- Enum.sort(if(is_map(entry["links"]), do: entry["links"], else: %{})),
+          is_list(keys),
+          keys != [],
+          Enum.all?(keys, &is_binary/1) do
+        relation = Enum.find(k.relations, &(&1.name == name))
+
+        Blocks.pair(
+          label: if(relation, do: String.capitalize(relation.label), else: name),
+          value: Enum.join(keys, ", ")
+        )
+      end
+
+    intro ++ options ++ values ++ links
+  end
+
+  defp history_pairs(pairs),
+    do:
+      for(
+        {label, value} <- pairs,
+        is_binary(value),
+        value != "",
+        do: Blocks.pair(label: label, value: value)
+      )
+
   # The facts this one belongs under: `[{label, keys}]`.
   defp parents(m, kind, fact) do
     for r <- relations(m),
@@ -3828,7 +4069,13 @@ defmodule AtlasControl.Pages do
 
       # A field only a connector or the system fills shows only once it has a value.
       if f.name not in made and (f.settable or value not in [nil, ""]),
-        do: [Blocks.pair(label: f.label, value: show(f, value) <> late(k, fact, f.name))],
+        do: [
+          Blocks.pair(
+            label: f.label,
+            value: show(f, value) <> late(k, fact, f.name),
+            syntax: Map.get(f, :syntax)
+          )
+        ],
         else: []
     end)
   end
@@ -3854,6 +4101,21 @@ defmodule AtlasControl.Pages do
            Blocks.instruction(n: s.n, lines: for(line <- s.lines, do: instruction_line(line)))}
       ) ++
       [{"answers", answers_block(actions, todo.answers)}]
+  end
+
+  defp page_answer_blocks([], _todo, _offers, _panel_blocks), do: []
+
+  defp page_answer_blocks(next, todo, offers, panel_blocks) do
+    owner_answers = (todo && todo.answers) || []
+
+    other_answers =
+      Enum.map(offers, fn answer ->
+        if owner_answers == [] and panel_blocks == [],
+          do: answer,
+          else: Map.put(answer, :weight, "other")
+      end)
+
+    [{"answers", answers_block(next, owner_answers ++ other_answers, panel_blocks == [])}]
   end
 
   # The page's `actions` as what the viewer can answer, each on its key, as the to-do's
@@ -3922,6 +4184,109 @@ defmodule AtlasControl.Pages do
       )
   end
 
+  defp fallback_decide_blocks(%{decision_options: rule} = k, fact, key, todo, next)
+       when is_map(rule),
+       do: legacy_decision_blocks(k, fact, key, todo, next)
+
+  defp fallback_decide_blocks(_k, _fact, _key, todo, next), do: decide_blocks(todo, next)
+
+  # A pending decision made without an options document still has a rule to decide.
+  defp legacy_decision_blocks(k, fact, key, todo, next) do
+    rule = k.decision_options
+
+    fields =
+      for {label, property} <- [{"Rule", "rule"}, {"Consequences", "consequences"}],
+          name = get_in(rule, ["adopt", property]),
+          value = get_in(fact, ["values", name]),
+          normalize_text(to_text(value)) not in ["", "—"],
+          do: Blocks.pair(label: label, value: to_text(value))
+
+    context = get_in(fact, ["values", "context"])
+
+    [{"header", Blocks.header(eyebrow: "YOUR DECISION", key: key, title: label(k, fact))}] ++
+      if(normalize_text(to_text(context)) in ["", "—"],
+        do: [],
+        else: [{"why", Blocks.text(text: context)}]
+      ) ++
+      if(fields == [],
+        do: [],
+        else: [{"decision", Blocks.item(title: "Decision", fields: fields)}]
+      ) ++
+      if(next == [], do: [], else: [{"answers", answers_block(next, todo.answers)}])
+  end
+
+  defp decision_start([{id, _} | _]), do: id
+  defp decision_start([]), do: "item"
+
+  # Read-only choices come from the stored offer, never from an answer or a fallback.
+  defp decision_read_blocks(%{decision_options: rule} = k, fact, key) when is_map(rule) do
+    text = get_in(fact, ["values", rule["definition"]])
+
+    case RelaDSL.DecisionOptions.decode_stored(rule, text) do
+      {:ok, choice} ->
+        options = RelaDSL.DecisionOptions.ordered(choice)
+        alone? = length(options) == 1
+
+        [
+          {"header", Blocks.header(key: key, title: choice["question"])},
+          {"why", Blocks.text(text: choice["rationale"])}
+        ] ++
+          for {option, n} <- Enum.with_index(options, 1),
+              do: decision_read_option(option, n, choice["recommended"], alone?)
+
+      _ ->
+        [{"header", Blocks.header(key: key, title: label(k, fact))}] ++
+          decision_recorded_outcome(k, fact, rule)
+    end
+  end
+
+  defp decision_read_blocks(_k, _fact, _key), do: []
+
+  defp decision_recorded_outcome(k, fact, rule) do
+    for property <- ~w(rule consequences),
+        name = get_in(rule, ["adopt", property]),
+        f = field(k, name),
+        f != nil,
+        value = get_in(fact, ["values", name]),
+        normalize_text(to_text(value)) not in ["", "—"],
+        do:
+          {"decision-#{name}",
+           Blocks.text(label: f.label, text: to_text(value), syntax: Map.get(f, :syntax))}
+  end
+
+  defp decision_read_option(option, n, recommended, alone?) do
+    fields =
+      for {label, field} <- [{"Rule", "rule"}, {"Consequences", "consequences"}],
+          is_binary(option[field]) and String.trim(option[field]) != "",
+          do: Blocks.pair(label: label, value: option[field])
+
+    {badge, _tone} = decision_read_badge(option, recommended, alone?, fields)
+    fields = [Blocks.pair(label: "Details", value: option["details"]) | fields]
+    fields = if badge, do: [Blocks.pair(label: "Note", value: badge) | fields], else: fields
+    title = if alone?, do: option["text"], else: "#{n}. #{option["text"]}"
+
+    {"option-#{n}", Blocks.item(title: title, fields: fields, actions: [])}
+  end
+
+  defp decision_read_badge(option, recommended, alone?, fields) do
+    cond do
+      alone? ->
+        {nil, nil}
+
+      option["id"] == recommended ->
+        {"★ Recommended", "success"}
+
+      is_binary(option["by"]) and fields == [] ->
+        {"#{option["by"]}'s alternative, to be worked out by the proposer", nil}
+
+      is_binary(option["by"]) ->
+        {"#{option["by"]}'s alternative", nil}
+
+      true ->
+        {nil, nil}
+    end
+  end
+
   # A decision's choice (`todo.choice`): the question, why, then each alternative to adopt
   # with its rule and what follows from it, one added from whoever declined marked as
   # theirs (`by`, D-0106): until its proposer works it out it has neither, and shows none.
@@ -3956,6 +4321,31 @@ defmodule AtlasControl.Pages do
       todo
     )
   end
+
+  defp readable_panel_blocks({nil, m}, kind, key, fact, todo, panel, related, next),
+    do: page_panel_blocks(m, kind, key, fact, todo, panel, related, next)
+
+  defp readable_panel_blocks({_problem, _m}, _kind, _key, _fact, _todo, _panel, _related, next),
+    do: {[], next}
+
+  defp page_panel_blocks(m, kind, key, fact, todo, %{"choose" => true} = panel, related, next) do
+    blocks =
+      stuck_blocks(m, kind, key, fact, todo, panel, related, next)
+      |> Enum.map(fn
+        {"header", block} -> {"decision-header", block}
+        other -> other
+      end)
+
+    {blocks, []}
+  end
+
+  defp page_panel_blocks(m, kind, key, fact, todo, %{} = panel, related, next) do
+    {block, _listed} = panel_block(m, kind, key, fact, todo, panel, related)
+    keys = for answer <- block["props"]["answers"] || [], do: answer["key"]
+    {[{"panel", block}], Enum.reject(next, &(&1["key"] in keys))}
+  end
+
+  defp page_panel_blocks(_m, _kind, _key, _fact, _todo, nil, _related, next), do: {[], next}
 
   # Stuck work, as the model's `panel` with `choose` declares it: its title as the
   # question, its byline, what went wrong (its `box`), then each answer as an option, the
@@ -4802,7 +5192,7 @@ defmodule AtlasControl.Pages do
   end
 
   # The facts this one points at, as lists to open them from: `[{id, {title, list}}]`.
-  defp parent_lists(m, kind, fact) do
+  defp parent_lists(m, kind, fact, related, by) do
     for r <- relations(m),
         kind in r.from,
         r.to != [],
@@ -4818,12 +5208,43 @@ defmodule AtlasControl.Pages do
 
       rows =
         for key <- Enum.sort_by(keys, &key_order/1), to = kind_of.(key), to != nil do
-          Blocks.row(id: key, label: singular(m, to), to: path({:item, to, key}))
+          parent_row(m, to, key, related[{to, key}], by)
         end
 
       {"parent:" <> r.name, {String.capitalize(r.label), Blocks.list(rows: rows)}}
     end
   end
+
+  defp related_targets(answers) do
+    for answer <- answers,
+        target <- answer["related"] || [],
+        into: %{},
+        do: {{target["kind"], target["key"]}, target["answer"]}
+  end
+
+  defp parent_row(m, to, key, target, by) do
+    to_kind = kind(m, to) || unknown_kind(to)
+    fact = if is_map(target), do: target["fact"]
+    {tone, since} = if is_map(fact), do: status(fact, [fact], by), else: {nil, nil}
+
+    Blocks.row(
+      id: key,
+      label: if(is_map(fact), do: label(to_kind, fact), else: singular(m, to)),
+      detail: parent_detail(to_kind, fact, target),
+      kind: singular(m, to),
+      icon: kind_icon(m, to),
+      to: path({:item, to, key}),
+      tone: tone,
+      since: since || if(is_map(target), do: target["work_since"])
+    )
+  end
+
+  defp parent_detail(k, %{} = fact, target),
+    do: join_detail(detail(k, fact), if(is_map(target), do: target["work_error"]))
+
+  defp parent_detail(_k, _fact, %{"error" => error}) when is_binary(error), do: error
+  defp parent_detail(_k, _fact, %{"fact" => nil}), do: "Not found"
+  defp parent_detail(_k, _fact, _target), do: nil
 
   # The fact's web address, opened outside the client: its first field the model marks as
   # a URL, when it has a value. A client opens only http and https, and Control offers
