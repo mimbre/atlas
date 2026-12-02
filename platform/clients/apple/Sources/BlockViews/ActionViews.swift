@@ -484,7 +484,8 @@ struct ConfirmView: View {
 /// value. An input with `shown_when` is shown, required and sent only while the input it
 /// names holds that value (`shown`). Save stays disabled until every shown required input
 /// has a value (`complete`). A required choice without a value starts with none chosen,
-/// as radio buttons; each choice's `help` is its tooltip.
+/// as radio buttons; each choice's `help` is its tooltip. An input's `hint` (the model's
+/// description of its field) is shown under it, small and muted, wrapped when long.
 struct FormView: View {
     let block: FormBlock
     let draft: [String: String]
@@ -503,7 +504,15 @@ struct FormView: View {
             }
             Form {
                 ForEach(Self.shown(block, draft), id: \.name) { input in
-                    field(input)
+                    VStack(alignment: .leading, spacing: Prism.Spacing.px5) {
+                        field(input)
+                        if let hint = Self.hint(input) {
+                            Text(hint)
+                                .prism(Prism.Typography.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -565,6 +574,12 @@ struct FormView: View {
         input.kind == "choice" && input.required == true && input.value == nil
     }
 
+    /// What an input's hint says under it: its text, or nothing when it has none.
+    static func hint(_ input: InputModel) -> String? {
+        guard let hint = input.hint?.trimmingCharacters(in: .whitespacesAndNewlines), !hint.isEmpty else { return nil }
+        return hint
+    }
+
     private func binding(_ input: InputModel) -> Binding<String> {
         let name = input.name ?? ""
         return Binding(get: { Self.value(input, draft) }, set: { edit(name, $0) })
@@ -583,16 +598,14 @@ struct FormView: View {
             Picker(label(input), selection: binding(input)) { choices(input) }
                 .pointingHand()
                 .radioGroup()
-                .help(input.hint ?? "")
         case "choice", "boolean":
             Picker(label(input), selection: binding(input)) { choices(input) }
                 .pointingHand()
-                .help(input.hint ?? "")
         case "multiline":
-            TextField(label(input), text: binding(input), prompt: input.hint.map(Text.init), axis: .vertical)
+            TextField(label(input), text: binding(input), axis: .vertical)
                 .lineLimit(3...12)
         default:
-            TextField(label(input), text: binding(input), prompt: input.hint.map(Text.init))
+            TextField(label(input), text: binding(input))
         }
     }
 

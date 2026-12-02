@@ -654,9 +654,10 @@ defmodule AtlasControl.Pages do
             "#{r.name}: to #{Enum.join(r.to, " or ")}#{limit}#{how}"
           end
 
-        # A parent relation is a field a change sets too: it moves the fact.
+        # A parent relation is a field a change sets too: it moves the fact. Each field with
+        # the model's description after its type, so `atlas help` says what goes in it.
         fields =
-          for(f <- k.fields, do: "#{f.name}: #{field_text(f, f.name in ask)}") ++
+          for(f <- k.fields, do: "#{f.name}: #{field_text(f, f.name in ask)}#{described(f)}") ++
             for relation <- Kinds.parent_relations(m, kind),
                 do:
                   "#{relation}: the key of a #{Kinds.parent_of(m, relation)}; a change moves it there"
@@ -874,6 +875,9 @@ defmodule AtlasControl.Pages do
 
     Enum.join([field_kind(f) | notes], "; ")
   end
+
+  defp described(%{hint: hint}) when is_binary(hint) and hint != "", do: " — " <> hint
+  defp described(_f), do: ""
 
   defp field_kind(f) do
     cond do
