@@ -48,7 +48,7 @@ defmodule Model.ToDo do
     field(:instructions, :string,
       required: true,
       description:
-        "What to do, where, and what counts as done. Start with a line \"Why: …\", then numbered steps \"1.\", \"2.\", each one action in a sentence or two. In a step, a line starting \"$ \" is a command the reader can copy; a line starting \"> \" is a route, the way to something in an app, its parts separated by \" > \" (shown as navigation); a line that is only an http or https address is a link, opened in the browser",
+        "What to do, where, and what counts as done. Start with a line \"Why: …\", then numbered steps \"1.\", \"2.\", each one action in a sentence or two. In a step, a line starting \"$ \" is a command the reader can copy; a line starting \"> \" is a route, the way to something in an app, its parts separated by \" > \" (shown as navigation)",
       multiline: true
     )
 
