@@ -2238,6 +2238,7 @@ defmodule AtlasControl.PagesTest do
   Why: the old key leaked.
 
   1. Make a new key.
+     https://console.example.com/keys
   2. Drop the old tags.
      $ git tag -d v12
      $ git tag -d v13
@@ -2284,7 +2285,10 @@ defmodule AtlasControl.PagesTest do
     # Every step whole, its lines in the order written; none is current or done.
     assert blocks["step-1"] == %{
              "n" => 1,
-             "lines" => [%{"kind" => "text", "text" => "Make a new key."}]
+             "lines" => [
+               %{"kind" => "text", "text" => "Make a new key."},
+               %{"kind" => "link", "text" => "https://console.example.com/keys"}
+             ]
            }
 
     assert blocks["step-2"]["lines"] == [

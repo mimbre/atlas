@@ -15,8 +15,9 @@ defmodule Model.ToDo do
     * `open` presents "Do it" to its owner, with its `instructions` (required) shown in
       full under "Instructions", so the page, the TUI and an agent's guidance carry them;
       as its steps, each in full: a lead paragraph (`Why: …`), numbered steps (`1.`, `2.`
-      at a line's start) and in a step its commands (lines starting `$ `) and routes
-      (lines starting `> `); text without numbered steps is one step;
+      at a line's start) and in a step its commands (lines starting `$ `), routes (lines
+      starting `> `) and links (a line that is only an http or https address); text
+      without numbered steps is one step;
     * only that owner moves it (the role `assignee`, made by the Assignment's
       `assigned_to`): Done with a note on how it was done, or Won't do with a note on why
       not. Facts refuses either without a note (`requires`), and refuses the choice from
@@ -48,7 +49,7 @@ defmodule Model.ToDo do
     field(:instructions, :string,
       required: true,
       description:
-        "What to do, where, and what counts as done. Start with a line \"Why: …\", then numbered steps \"1.\", \"2.\", each one action in a sentence or two. In a step, a line starting \"$ \" is a command the reader can copy; a line starting \"> \" is a route, the way to something in an app, its parts separated by \" > \" (shown as navigation)",
+        "What to do, where, and what counts as done. Start with a line \"Why: …\", then numbered steps \"1.\", \"2.\", each one action in a sentence or two. In a step, a line starting \"$ \" is a command the reader can copy; a line starting \"> \" is a route, the way to something in an app, its parts separated by \" > \" (shown as navigation); a line that is only an http or https address is a link, opened in the browser",
       multiline: true
     )
 

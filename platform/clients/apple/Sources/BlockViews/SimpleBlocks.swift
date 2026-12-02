@@ -45,6 +45,14 @@ public enum Instruction {
     public static func shown(_ line: InstructionLineModel) -> String {
         line.kind == "route" ? (line.parts ?? []).joined(separator: " › ") : line.text ?? ""
     }
+
+    /// The address a `link` line opens: an http or https one with a host
+    /// (`MarkdownDocument.allows`), else nil, and the line is shown as text.
+    public static func link(_ line: InstructionLineModel) -> URL? {
+        guard line.kind == "link", let url = (line.text?.trimmingCharacters(in: .whitespaces)).flatMap(URL.init(string:)),
+              MarkdownDocument.allows(url) else { return nil }
+        return url
+    }
 }
 
 /// An `option` block as it is answered: its button takes its answer as the page's action of

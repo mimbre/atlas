@@ -36,7 +36,7 @@ Mac app and `atlas get`. Write the instructions in this form:
 ```text
 Why: the hosting bill goes to this account.
 1. Open the account.
-$ open https://example.com/billing
+https://example.com/billing
 2. Download the receipt.
 > Billing > Invoices > "November > December"
 3. Save the receipt in the shared folder.
@@ -48,7 +48,7 @@ $ cp ~/Downloads/receipt.pdf ~/Shared/
 - Numbered lines (`1.`, `2.`, …) start the steps. Text without numbered steps is
   one step.
 
-A step has three kinds of line, shown in the order they are written:
+A step has four kinds of line, shown in the order they are written:
 
 - **Text**: any other line, the step's own words.
 - **Command**: a line starting with `$ `, something to run. It is shown without the
@@ -59,6 +59,10 @@ A step has three kinds of line, shown in the order they are written:
   shows a route as a muted `⌘`, then each part bold in a light colour with a muted `›`
   between them, and wraps a long route at a `›`. The Mac app shows each part as a small
   label with `›` between them. A route is never copied.
+- **Link**: a line that is only an http or https address, `https://example.com/billing`.
+  An address within other words stays text, as does any other scheme. The TUI shows a
+  link as a muted `↗` and its address in the route colour; the Mac app shows it in a
+  command's box with an open icon after it, which opens it in the default browser.
 
 Control sends the page as a stack of simple blocks, each client stacking them as it
 likes: a `header` (TO DO FOR YOU, the key and the title), a `text` (the why and its
@@ -67,17 +71,19 @@ Won't do, each with a note), the page's other actions (`actions`, quieter), then
 pages.
 
 In the TUI every step is open, one under the other, their numbers in one column. ↑ and
-↓ move a selection (▸) from command to command across all steps:
+↓ move a selection (▸) from command or link to the next across all steps:
 
 | Key | Does |
 | --- | --- |
-| ↓ / ↑ | selects the next or previous command |
-| `c` | copies the selected command |
+| ↓ / ↑ | selects the next or previous command or link |
+| `c` | copies the selected command or link |
 | `y` | copies all commands of the To-Do, one per line |
+| `o` | opens the selected link in the browser |
 | `x` / `n` | Done / Won't do, with a note |
 
 The Mac app shows the header on the page, then each step as a card of its own, each
-command with a copy icon right after it, then the answers as buttons.
+command with a copy icon right after it, each link with an open icon, then the answers
+as buttons.
 
 Beside the steps in a wide terminal (under them when narrower, and always under them
 in the Mac app, as a recessed card) are the To-Do's details: its key, status, for whom

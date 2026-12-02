@@ -1099,11 +1099,13 @@ defmodule AtlasTui.View do
         do: [{:plain, "   "} | line]
   end
 
-  # One numbered step, in full, in a card: a mark column (▸ beside the selected command of
-  # the page), a number column as wide as the page's widest number, so every step's number
-  # and text line up, then its lines in the order written, a blank line where the kind
-  # changes. Text is bold; a command is plain behind a bar, the selected one highlighted; a
-  # route is a muted ⌘ and its parts (`route_rows/2`). The same in both themes.
+  # One numbered step, in full, in a card: a mark column (▸ beside the selected command or
+  # link of the page), a number column as wide as the page's widest number, so every
+  # step's number and text line up, then its lines in the order written, a blank line where
+  # the kind changes. Text is bold; a command is plain behind a bar, the selected one
+  # highlighted; a link is a muted ↗ and its address in `:route` (`link_rows/3`), the
+  # selected one highlighted; a route is a muted ⌘ and its parts (`route_rows/2`). The
+  # same in both themes.
   defp block(%Instruction{} = step, _at, model, width, _room) do
     widest = Enum.max([step.n | for(%Instruction{n: n} <- model.blocks, do: n)])
     numbers = display_width("#{widest}. ")
@@ -1120,6 +1122,9 @@ defmodule AtlasTui.View do
         Enum.flat_map_reduce(run, at, fn
           %{kind: "command", text: command}, at ->
             {command_rows(command, at == selected, text_width), at + 1}
+
+          %{kind: "link", text: url}, at ->
+            {link_rows(url, at == selected, text_width), at + 1}
 
           line, at ->
             {for(row <- instruction_rows(line, text_width), do: {false, row}), at}
@@ -1145,7 +1150,7 @@ defmodule AtlasTui.View do
   # What the viewer can answer, each on its key as far as Control projects it, the main
   # one first, then the no, then the rest (`by_weight/1`; one given with a note says so),
   # then, muted, the page's other actions (its `actions` block), then the keys of the
-  # page's commands: ↑↓, c and y.
+  # page's commands and links: ↑↓, c, y and o.
   defp block(%Answers{} = block, _at, model, width, _room) do
     keys = projected_keys(model)
 
@@ -1156,12 +1161,15 @@ defmodule AtlasTui.View do
 
     others = for %Actions{} = actions <- model.blocks, item <- other_keys(actions, keys), do: item
 
+    picks = Model.commands(model)
+    commands? = Enum.any?(picks, &match?({"command", _}, &1))
+    links? = Enum.any?(picks, &match?({"link", _}, &1))
+
     copies =
-      case Model.commands(model) do
-        [] -> []
-        [_] -> [{"c", "copy"}, {"y", "copy all"}]
-        _ -> [{"↑↓", "command"}, {"c", "copy"}, {"y", "copy all"}]
-      end
+      if(length(picks) > 1, do: [{"↑↓", if(links?, do: "select", else: "command")}], else: []) ++
+        if(picks != [], do: [{"c", "copy"}], else: []) ++
+        if(commands?, do: [{"y", "copy all"}], else: []) ++
+        if(links?, do: [{"o", "open link"}], else: [])
 
     copies = for {key, what} <- copies, do: [{:key, key}, {:dim, " " <> what}]
 
@@ -1343,6 +1351,17 @@ defmodule AtlasTui.View do
 
     for {line, i} <- Enum.with_index(detail_wrap(command || "", max(width - 2, 1))),
         do: {selected and i == 0, [{:border, "▎ "}, {style, line}]}
+  end
+
+  # A link of an instruction, as `{marked, row}`: a muted ↗, then its address in `:route`
+  # (the selected one highlighted, its first row marked ▸), wrapped under itself.
+  defp link_rows(url, selected, width) do
+    style = if selected, do: :selected, else: :route
+
+    for {line, i} <- Enum.with_index(detail_wrap(url || "", max(width - 2, 1))),
+        do:
+          {selected and i == 0,
+           [if(i == 0, do: {:dim, "↗ "}, else: {:plain, "  "}), {style, line}]}
   end
 
   defp instruction_rows(%{kind: "route", parts: parts}, width), do: route_rows(parts || [], width)
