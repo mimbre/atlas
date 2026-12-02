@@ -8,6 +8,7 @@ defmodule AtlasControl.Session.Delivery do
   alias AtlasControl.PageReads
   alias AtlasControl.Pages
   alias AtlasControl.Session.Client
+  alias AtlasControl.Session.Inbox
   alias AtlasControl.Session.Page
   alias AtlasControl.Session.Reads
   alias AtlasControl.Session.Routing
@@ -64,7 +65,7 @@ defmodule AtlasControl.Session.Delivery do
     flagged = deliver_marked(state, message, set.row_keys, welcome)
     recent = Recent.viewed(state.recent, message["path"], entry(route, set, message, flagged))
     state = seen(%{state | route: route, form: form, recent: recent}, set.as_of)
-    AtlasControl.Session.read_inbox_page(state, route, message, set.row_keys)
+    Inbox.read_inbox_page(state, route, message, set.row_keys)
   end
 
   # A recent page off screen, read again and pushed (reason "hint"), without the form or
@@ -80,7 +81,7 @@ defmodule AtlasControl.Session.Delivery do
 
     if state.inbox_page && state.inbox_page.route == route &&
          state.inbox_page.message["path"] == path,
-       do: AtlasControl.Session.read_inbox_page(state, route, message, set.row_keys),
+       do: Inbox.read_inbox_page(state, route, message, set.row_keys),
        else: state
   end
 
