@@ -11,6 +11,7 @@ defmodule AtlasTui.InstructionsTest do
   defp text(text), do: %{"kind" => "text", "text" => text}
   defp command(command), do: %{"kind" => "command", "text" => command}
   defp route(parts), do: %{"kind" => "route", "parts" => parts}
+  defp link(url), do: %{"kind" => "link", "text" => url}
 
   defp step(n, lines),
     do: %{"id" => "step-#{n}", "type" => "instruction", "props" => %{"n" => n, "lines" => lines}}
@@ -252,6 +253,30 @@ defmodule AtlasTui.InstructionsTest do
     assert Enum.any?(rows, &(&1 =~ "⌘ Keychain Access › login › My Certificates"))
     assert Enum.any?(rows, &(&1 =~ ~r/^ +› Developer ID Application: A > B \(TEAMID\)/))
     refute Enum.any?(rows, &(&1 =~ ~r/Certificates › Developer/))
+  end
+
+  test "a link shows ↗ and its address in the route colour; selected, o opens it in the browser" do
+    url = "https://example.com/billing"
+    model = model(steps: [step(1, [text("Open the account"), link(url), command("make pay")])])
+    lines = for line <- View.render(model, 90, 60, 30), do: Enum.map(line, &on_page/1)
+
+    [row] = Enum.filter(lines, &Enum.any?(&1, fn segment -> elem(segment, 1) == url end))
+    assert [{:dim, "↗ "}, {:selected, ^url} | _] = Enum.drop_while(row, &(&1 != {:dim, "↗ "}))
+    assert [marked] = marked(model)
+    assert marked =~ "↗ " <> url
+    assert screen(model) =~ "↑↓ select · c copy · y copy all · o open link"
+
+    {opened, effects} = press(model, [{:char, "o"}])
+    assert effects == [{:open_url, url}]
+    assert screen(opened) =~ "Opened #{url} in the browser"
+    assert {_, [{:copy, ^url}]} = press(model, [{:char, "c"}])
+    assert {_, [{:copy, "make pay"}]} = press(model, [{:char, "y"}])
+
+    # On the command o opens nothing; an unselected link stays in the route colour.
+    {on_command, []} = press(model, [:down])
+    assert {_, []} = press(on_command, [{:char, "o"}])
+    lines = for line <- View.render(on_command, 90, 60, 30), do: Enum.map(line, &on_page/1)
+    assert Enum.any?(lines, &({:route, url} in &1))
   end
 
   test "the details stand beside the steps on a wide terminal, under the answers otherwise" do

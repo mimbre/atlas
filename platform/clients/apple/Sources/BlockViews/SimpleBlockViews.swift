@@ -104,13 +104,15 @@ struct TextBlockView: View {
 /// An `instruction` block, one step, in a calm card of its own (`PanelCard`, without the
 /// keys' focus), shown in full: its number in a badge, then its lines in the order written:
 /// text with its breaks, a route as its parts with › between them, a command in a light
-/// inset with a copy icon right after it. Without `room`, its stack gives its shadow room
-/// (`CardStack`).
+/// inset with a copy icon right after it, a link in the same inset with an icon that opens
+/// it (http and https only; another is text). Without `room`, its stack gives its shadow
+/// room (`CardStack`).
 struct InstructionView: View {
     let block: InstructionBlock
     var room = true
     @State private var copied: String?
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Prism.Spacing.px13) {
@@ -131,13 +133,17 @@ struct InstructionView: View {
 
     @ViewBuilder
     private func lineView(_ line: InstructionLineModel) -> some View {
-        switch line.kind {
-        case "command":
+        if line.kind == "command" {
             let command = line.text ?? ""
-            CommandBlock(command: command, copied: copied == command) { copy(command) }
-        case "route":
+            let done = copied == command
+            InsetLine(text: command, kind: "Command", symbol: done ? "checkmark" : "doc.on.doc",
+                      help: done ? "Copied" : "Copy") { copy(command) }
+        } else if line.kind == "route" {
             RouteLine(parts: line.parts ?? [])
-        default:
+        } else if let url = Instruction.link(line) {
+            InsetLine(text: line.text ?? "", kind: "Link", symbol: "arrow.up.right.square",
+                      help: "Open in browser") { openURL(url) }
+        } else {
             Text(Instruction.shown(line)).prism(Prism.Typography.bodysmall).textSelection(.enabled)
         }
     }
@@ -508,24 +514,28 @@ struct RouteLine: View {
     }
 }
 
-/// One command in a light inset that hugs it (grey5 with a thin grey4 edge in light, a
-/// step below the card in dark; no shadow), in Prism's `monosmall` (16/24, as the step's
-/// `bodysmall`), so no larger than the step's text; selectable, wrapping at the card's width, with a copy icon
-/// right after it, in primary blue (clickable) at the action icons' 16pt; for a moment after a copy the icon is
-/// a checkmark, blue too.
-struct CommandBlock: View {
-    let command: String
-    let copied: Bool
-    let copy: () -> Void
+/// One command or link in a light inset that hugs it (grey5 with a thin grey4 edge in light,
+/// a step below the card in dark; no shadow), in Prism's `monosmall` (16/24, as the step's
+/// `bodysmall`), so no larger than the step's text; selectable, wrapping at the card's width,
+/// with its icon right after it, in primary blue (clickable) at the action icons' 16pt: a
+/// command's copies it (for a moment after a copy a checkmark, blue too), a link's opens it
+/// in the default browser.
+struct InsetLine: View {
+    let text: String
+    /// What it is, for accessibility: "Command", "Link".
+    let kind: String
+    let symbol: String
+    let help: String
+    let action: () -> Void
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Prism.Spacing.px10) {
-            Text(command).prism(Prism.Typography.monosmall).textSelection(.enabled)
+            Text(text).prism(Prism.Typography.monosmall).textSelection(.enabled)
                 .foregroundStyle(PrismDarkGap.text(scheme))
                 .fixedSize(horizontal: false, vertical: true)
-            Button(action: copy) {
-                Image(systemName: copied ? "checkmark" : "doc.on.doc")
+            Button(action: action) {
+                Image(systemName: symbol)
                     .fontWeight(.semibold)
                     .foregroundStyle(PrismDarkGap.icon(scheme))
                     .frame(width: 16, height: 16)
@@ -534,8 +544,8 @@ struct CommandBlock: View {
             .buttonStyle(.plain)
             .pointingHand()
             .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
-            .help(copied ? "Copied" : "Copy")
-            .accessibilityLabel(copied ? "Copied" : "Copy")
+            .help(help)
+            .accessibilityLabel(help)
         }
         .prism(Prism.Typography.bodysmall)
         .padding(.horizontal, Prism.Spacing.px10)
@@ -544,6 +554,6 @@ struct CommandBlock: View {
         .overlay(RoundedRectangle(cornerRadius: Prism.radius)
             .strokeBorder(PrismDarkGap.insetEdge(scheme)))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Command: \(command)")
+        .accessibilityLabel("\(kind): \(text)")
     }
 }
