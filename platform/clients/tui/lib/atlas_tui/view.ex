@@ -31,7 +31,10 @@ defmodule AtlasTui.View do
   alias AtlasTui.{Columns, Model, Text}
   alias AtlasTui.View.Footer
 
-  @label_width 16
+  import AtlasTui.View.Cells
+
+  @label_width AtlasTui.View.Cells.label_width()
+
   # Beside the label of a row Control marks pending (docs/design/page-freshness.md §2.3).
   @pending_mark "  ⋯ being processed"
   # How such a row looks: muted (faint), muted inside the highlight when selected; the
@@ -626,11 +629,6 @@ defmodule AtlasTui.View do
   defp inside(node), do: [node]
 
   defp count(n, noun), do: "#{n} #{noun}#{if n == 1, do: "", else: "s"}"
-
-  defp pad_line(line, width) do
-    used = Enum.reduce(line, 0, fn {_, text}, used -> used + display_width(text) end)
-    line ++ [{:plain, String.duplicate(" ", max(width - used, 0))}]
-  end
 
   # A tolerant reader (D-0105): a block that cannot be drawn as its type (a property it
   # needs is missing) is drawn plainly, and markup that cannot be drawn leaves its blocks
@@ -1407,17 +1405,6 @@ defmodule AtlasTui.View do
     Enum.reverse([row | rows])
   end
 
-  # List prefixes and part frames can leave fewer than ten columns. Use the
-  # actual budget; Text.wrap's reading/editor defaults remain unchanged.
-  defp list_wrap(text, width) do
-    text
-    |> String.split("\n")
-    |> Enum.flat_map(fn line ->
-      for {start, length} <- Text.rows(line, max(width, 1)),
-          do: line |> String.slice(start, length) |> String.trim_trailing()
-    end)
-  end
-
   defp state_line(header, model, width) do
     text =
       [single_line(header.detail), age(header.since, model.now || DateTime.utc_now())]
@@ -1537,8 +1524,6 @@ defmodule AtlasTui.View do
       []
     end
   end
-
-  defp text_lines(text, width), do: Enum.map(detail_wrap(text, max(width, 1)), &[{:plain, &1}])
 
   # The keys the page's actions take now.
   defp projected_keys(model) do
@@ -1694,27 +1679,6 @@ defmodule AtlasTui.View do
   defp by_weight(answers),
     do: Enum.sort_by(answers, &Map.get(%{"main" => 0, "decline" => 1, "no" => 1}, &1.weight, 2))
 
-  # `label` before the first line of `text`, the rest under it; under the label when
-  # too little room is left beside it.
-  defp hanging(label, text, width, label_style, text_style) do
-    room = width - display_width(label)
-
-    if room >= 12 do
-      indent = String.duplicate(" ", display_width(label))
-      [first | rest] = detail_wrap(text, room)
-
-      [
-        [{label_style, label}, {text_style, first}]
-        | Enum.map(rest, &[{:plain, indent}, {text_style, &1}])
-      ]
-    else
-      [
-        [{label_style, String.trim_trailing(label)}]
-        | Enum.map(detail_wrap(text, width), &[{text_style, &1}])
-      ]
-    end
-  end
-
   @step_marks %{
     "proposed" => {:ok, "[✓]"},
     "dropped" => {:dim, "[ ]"},
@@ -1783,8 +1747,6 @@ defmodule AtlasTui.View do
       {row, _} -> [{:plain, indent <> row}]
     end)
   end
-
-  defp title(text, width), do: Enum.map(Text.wrap(text, width - 2), &[{:bold, " " <> &1}])
 
   defp text_row("#" <> _ = row), do: {:bold, row}
   defp text_row(row), do: {:plain, row}
@@ -2054,25 +2016,6 @@ defmodule AtlasTui.View do
     {summary_room, summary_gap, min(titles, max(available - summary_room - summary_gap, 0))}
   end
 
-  # How long a row has been where it stands (Control's `since`), compact: `15d`, `6h`,
-  # `46m`, `today` (under a minute); empty without a time.
-  defp age(since, now) do
-    case DateTime.from_iso8601(since || "") do
-      {:ok, at, _} ->
-        seconds = max(DateTime.diff(now, at), 0)
-
-        cond do
-          seconds >= 86_400 -> "#{div(seconds, 86_400)}d"
-          seconds >= 3_600 -> "#{div(seconds, 3_600)}h"
-          seconds >= 60 -> "#{div(seconds, 60)}m"
-          true -> "today"
-        end
-
-      _ ->
-        ""
-    end
-  end
-
   defp cursor_line?(line), do: Enum.any?(line, &match?({:cursor, _}, &1))
 
   defp selected_line?(line), do: Enum.any?(line, fn {style, _} -> selected_style?(style) end)
@@ -2084,39 +2027,6 @@ defmodule AtlasTui.View do
   defp selected_style?({surface, style}) when surface in @surfaces, do: selected_style?(style)
   defp selected_style?(_style), do: false
 
-  defp fit(segments, width) do
-    {fitted, _} =
-      Enum.reduce(segments, {[], width}, fn {style, text}, {acc, left} ->
-        text = cell_take(text, max(left, 0))
-        {[{style, text} | acc], left - display_width(text)}
-      end)
-
-    Enum.reverse(fitted)
-  end
-
-  defp pad(text, n), do: String.pad_trailing(String.slice(text, 0, n), n)
-
-  # Keep paragraph/list wrapping, then fit by terminal cells without dropping text.
-  defp detail_wrap(text, width) do
-    text |> Text.wrap(width) |> Enum.flat_map(&detail_cell_rows(&1, width))
-  end
-
-  defp detail_cell_rows("", _width), do: [""]
-
-  defp detail_cell_rows(text, width) do
-    first = cell_take(text, width)
-
-    {first, rest} =
-      if first == "",
-        do: String.next_grapheme(text),
-        else: {first, binary_part(text, byte_size(first), byte_size(text) - byte_size(first))}
-
-    if rest == "", do: [first], else: [first | detail_cell_rows(rest, width)]
-  end
-
-  defp single_line(nil), do: ""
-  defp single_line(text), do: text |> String.replace(~r/\s+/u, " ") |> String.trim()
-
   # Control appends provenance as " · since …", followed by the cause. Keep the
   # supplied summary (including owner/progress) without inferring workflow state.
   # The complete detail stays in the model and the item's detail presentation.
@@ -2127,49 +2037,6 @@ defmodule AtlasTui.View do
       {at, _} -> detail |> binary_part(0, at) |> single_line()
       :nomatch -> single_line(detail)
     end
-  end
-
-  defp cell_pad(text, width) do
-    text = cell_cut(text, width)
-    text <> String.duplicate(" ", max(width - display_width(text), 0))
-  end
-
-  # Use the same native cell widths as OTP's terminal driver, keeping grapheme
-  # clusters intact. Joined emoji may reserve extra cells rather than overflow.
-  defp display_width(text), do: display_width(text, 0)
-  defp display_width("", width), do: width
-
-  defp display_width(text, width) do
-    {grapheme, rest} = String.next_grapheme(text)
-    display_width(rest, width + grapheme_width(grapheme))
-  end
-
-  defp grapheme_width(grapheme) do
-    {width, emoji} =
-      for <<cp::utf8 <- grapheme>>, reduce: {0, false} do
-        {width, emoji} -> {width + :prim_tty.npwcwidth(cp), emoji or cp in [0xFE0F, 0x20E3]}
-      end
-
-    if emoji, do: max(width, 2), else: width
-  end
-
-  defp cell_cut(_text, width) when width <= 0, do: ""
-
-  defp cell_cut(text, width) do
-    taken = cell_take(text, width)
-    if byte_size(taken) == byte_size(text), do: text, else: cell_take(taken, width - 1) <> "…"
-  end
-
-  defp cell_take(text, width), do: binary_part(text, 0, cell_bytes(text, width, 0))
-  defp cell_bytes("", _width, bytes), do: bytes
-
-  defp cell_bytes(text, width, bytes) do
-    {grapheme, rest} = String.next_grapheme(text)
-    cells = grapheme_width(grapheme)
-
-    if cells <= width,
-      do: cell_bytes(rest, width - cells, bytes + byte_size(grapheme)),
-      else: bytes
   end
 
   @doc "A link's origin in a line: `since 3 Nov 15:10 · by melle · why`; empty without one."
