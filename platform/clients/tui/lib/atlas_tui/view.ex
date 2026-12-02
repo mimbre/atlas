@@ -28,7 +28,8 @@ defmodule AtlasTui.View do
 
   alias AtlasTui.Blocks.List, as: ListBlock
   alias AtlasTui.Blocks.Text, as: TextBlock
-  alias AtlasTui.{Columns, Console, Model, Text}
+  alias AtlasTui.{Columns, Model, Text}
+  alias AtlasTui.View.Footer
 
   @label_width 16
   # Beside the label of a row Control marks pending (docs/design/page-freshness.md §2.3).
@@ -102,8 +103,8 @@ defmodule AtlasTui.View do
     height = max(height, 1)
     model = put_in(model.console.viewport, {width, height})
     header = AtlasTui.ConsoleView.header(model, width)
-    help = footer_help(model)
-    status = status(model, reconcile_seconds, width)
+    help = Footer.footer_help(model)
+    status = Footer.status(model, reconcile_seconds, width)
     room = max(height - length(header) - 2 - length(status) - length(help), 1)
 
     {body, viewports} =
@@ -118,7 +119,7 @@ defmodule AtlasTui.View do
       end
 
     footer =
-      help ++ [[{:dim, String.duplicate("─", width)}], console_notice(model)] ++ status
+      help ++ [[{:dim, String.duplicate("─", width)}], Footer.console_notice(model)] ++ status
 
     rows = Enum.map(Enum.take(header ++ body ++ footer, height), &fit(&1, width))
 
@@ -168,7 +169,7 @@ defmodule AtlasTui.View do
   # Body
 
   # Without Control's content the body stays empty: nothing old is shown as if it were
-  # current, and the status line says why and what happens next (`status/2`).
+  # current, and the status line says why and what happens next (`Footer.status/2`).
   defp body(%Model{connected: false, closed: true}, _width, _room), do: []
 
   # Waiting for a page that is not shown yet; a page kept for it (back, a tab) shows.
@@ -1983,63 +1984,6 @@ defmodule AtlasTui.View do
 
   defp window(lines, _model, _room), do: {lines, nil}
 
-  defp console_notice(%Model{console: %{action_error: error}}) when is_binary(error),
-    do: [{:error, " Console: " <> error}]
-
-  defp console_notice(%Model{console: %{key_buffer: buffer}}) when buffer != "",
-    do: [{:dim, "Shortcut: #{buffer} · Enter to select · Esc to cancel"}]
-
-  defp console_notice(%Model{console: %{key_prefix: prefix}}) when prefix != "",
-    do: [{:dim, "#{prefix} … · Esc to cancel"}]
-
-  # Closed by Control: its words are the status line's (`status/2`), not said twice.
-  defp console_notice(%Model{connected: false, closed: true}), do: []
-
-  defp console_notice(model), do: notice(model)
-
-  # Footer
-
-  defp footer_help(%Model{console: %{expected: target, restoring: false}, path: path})
-       when target != nil and target != path,
-       do: []
-
-  defp footer_help(%Model{console: %{legend: legend}}) when legend != nil, do: []
-
-  defp footer_help(%Model{ask: text}) when is_binary(text),
-    do: [[{:bold, " Request "}, {:plain, text}, {:cursor, " "}]]
-
-  # In columns, the keys of the column with the focus, and the legend's own key.
-  defp footer_help(model) when is_map(model) do
-    if Columns.narrow_preview?(model) do
-      [
-        [{:dim, " "}, {:key, "Enter"}, {:dim, " Open preview"}] ++
-          List.flatten(AtlasTui.LegendView.affordance(model))
-      ]
-    else
-      column_footer_help(model)
-    end
-  end
-
-  defp column_footer_help(model) do
-    if Columns.shown?(model) and AtlasTui.Interactions.content_context(model) == "browse" do
-      legend =
-        case AtlasTui.Legend.opener(model) do
-          nil -> []
-          action -> [{Enum.join(action["props"]["keys"], ", "), action["props"]["label"]}]
-        end
-
-      keys =
-        (Columns.keys(model) ++ legend)
-        |> Enum.map(fn {key, label} -> [{:key, key}, {:dim, " " <> label}] end)
-        |> Enum.intersperse([{:dim, " · "}])
-        |> Enum.concat()
-
-      [[{:dim, " "} | keys]]
-    else
-      AtlasTui.LegendView.affordance(model)
-    end
-  end
-
   defp tone_label(tone, false) when is_map_key(@tone_styles, tone), do: "[#{tone}] "
   defp tone_label(_tone, _truecolor), do: ""
 
@@ -2139,122 +2083,6 @@ defmodule AtlasTui.View do
   defp selected_style?({:selected, _}), do: true
   defp selected_style?({surface, style}) when surface in @surfaces, do: selected_style?(style)
   defp selected_style?(_style), do: false
-
-  defp notice(%Model{notice: nil}), do: []
-
-  defp notice(%Model{notice: notice}) do
-    tone =
-      if notice[:tone] in ["ok", "error", "pending", "info"],
-        do: String.to_atom(notice.tone),
-        else: :info
-
-    icon = %{ok: "✓", error: "✗", pending: "…", info: "i"}[tone]
-    [{tone, " #{icon} #{notice.text}"}]
-  end
-
-  # The connection, compact and in plain words, as lines: connected (what the page on
-  # screen is and how it stays current), or not, with why and what happens next, wrapped
-  # when it does not fit, so what to do is never cut off.
-  defp status(%Model{connected: true} = model, reconcile_seconds, _width) do
-    updated =
-      case model.updated do
-        nil ->
-          ""
-
-        u ->
-          " · #{reason(u.reason)} at #{u.at}" <>
-            if(u.position, do: " · position #{u.position}", else: "")
-      end
-
-    hint =
-      case model.last_hint do
-        %{reason: "hint"} = h when h != model.updated -> " · last hint at #{h.at}"
-        _ -> ""
-      end
-
-    [
-      [{:ok, " ● connected"} | versions(model)] ++
-        [{:dim, waiting(model) <> updated <> hint <> " · reconciles every #{reconcile_seconds}s"}]
-    ]
-  end
-
-  defp status(model, _reconcile_seconds, width) do
-    {why, retries} = offline(model)
-    retries = if retries, do: " · retries every #{div(Console.retry_ms(), 1_000)}s", else: ""
-    mark = "○ not connected"
-
-    [first | rest] = Text.wrap("#{mark} · #{why}#{retries}", width - 1)
-
-    first =
-      case String.split_at(first, String.length(mark)) do
-        {^mark, after_mark} -> [{:error, " " <> mark}, {:dim, after_mark}]
-        _ -> [{:error, " " <> first}]
-      end
-
-    [first | Enum.map(rest, &[{:dim, " " <> &1}])]
-  end
-
-  defp waiting(%Model{console: %{error: error}}) when is_binary(error),
-    do: " · the tabs could not be refreshed (#{error}); the last ones stay and are asked again"
-
-  defp waiting(%Model{blocks: []}), do: " · waiting for Control's first page"
-  defp waiting(_model), do: ""
-
-  # Why there is no Control content, and what happens next; and whether it is tried again
-  # every few seconds (a Control that answered but refused this TUI is not asked again until
-  # it restarts).
-  defp offline(%Model{closed: true, notice: %{text: text}}), do: {text, true}
-
-  defp offline(%Model{offline: :no_tunnel}),
-    do: {"the tunnel to Control is closed; any atlas command opens it", true}
-
-  defp offline(%Model{offline: :unreachable}),
-    do: {"Control cannot be reached; connects by itself once it answers", true}
-
-  defp offline(%Model{offline: :silent}),
-    do: {"Control is down or restarting; connects once it answers", true}
-
-  defp offline(%Model{offline: :refused, env: env}),
-    do: {"Control #{env} refused this TUI as its Console; connects once Control restarts", false}
-
-  defp offline(_model), do: {"connecting to Control", false}
-
-  # Different contract versions are informational; the session remains usable.
-  @doc false
-  def versions(%Model{connected: true, control_spec: theirs, env: env})
-      when is_binary(theirs) do
-    ours = AtlasTui.Protocol.version()
-
-    cond do
-      theirs == ours ->
-        []
-
-      AtlasTui.Console.newer?(theirs) ->
-        [
-          {:warning,
-           " · #{env} speaks #{short(theirs)}, this TUI #{short(ours)} · some parts may look plain"}
-        ]
-
-      true ->
-        [{:warning, " · this TUI is newer than #{env} (#{short(ours)} vs #{short(theirs)})"}]
-    end
-  end
-
-  def versions(_model), do: []
-
-  # A version in short: 0.33.0 is 0.33.
-  defp short(version), do: String.replace_suffix(version, ".0", "")
-
-  defp reason("open"), do: "opened"
-  defp reason("hint"), do: "updated by hint"
-  defp reason("reconcile"), do: "reconciled"
-  defp reason("stored"), do: "stored"
-  defp reason("refused"), do: "refused"
-  defp reason("cache"), do: "from cache"
-  defp reason("pending"), do: "updated"
-  defp reason(other), do: to_string(other)
-
-  # Text
 
   defp fit(segments, width) do
     {fitted, _} =
