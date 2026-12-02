@@ -18,6 +18,8 @@ defmodule LateFrameModel do
   start_page(assigned: [relation: :tended_by, title: "Assigned", count: "{count} assigned"])
 end
 
+AtlasFacts.TestModel.boundary(LateFrameModel)
+
 defmodule LateFrameDiagnosis do
   use ExUnit.Case, async: false
   alias AtlasFacts.FakeRela

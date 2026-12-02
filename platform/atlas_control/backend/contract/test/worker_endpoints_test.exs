@@ -1,6 +1,8 @@
 defmodule AtlasBFFContract.WorkerEndpointsTest.Root do
   @moduledoc false
-  use AtlasBFF.Targets.Protocol, contract: AtlasBFFContract.Contract, channel: :control
+  use AtlasControl.Backend.Targets.Protocol,
+    contract: AtlasBFFContract.Contract,
+    channel: :control
 end
 
 defmodule AtlasBFFContract.WorkerEndpointsTest do

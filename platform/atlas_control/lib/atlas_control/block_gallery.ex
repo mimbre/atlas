@@ -2,9 +2,11 @@ defmodule AtlasControl.BlockGallery do
   @moduledoc "Read-only examples derived from the shared block contract."
   require AtlasControl.Blocks, as: Blocks
 
+  alias AtlasControl.Backend.Targets.Fixtures.Variants
+
   @schema AtlasBFFContract.Contract.__schema__()
   @models Map.new(@schema.models, &{&1.name, &1.fields})
-  @entries AtlasBFF.Targets.Fixtures.Variants.entries(@schema.blocks, @models)
+  @entries Variants.entries(@schema.blocks, @models)
 
   def render(:block_gallery) do
     rows =

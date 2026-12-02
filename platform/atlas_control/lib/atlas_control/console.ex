@@ -2,6 +2,7 @@ defmodule AtlasControl.Console do
   @moduledoc "Opt-in action projection. Native pages and existing authorization remain shared."
   require AtlasControl.Blocks, as: Blocks
   alias AtlasBFFContract.Console, as: Contract
+  alias AtlasControl.Backend.Markup
 
   @max_actions 256
   @max_bytes 3_000_000
@@ -96,7 +97,7 @@ defmodule AtlasControl.Console do
 
         ids = Enum.map(native, & &1["id"]) ++ Enum.map(content, &elem(&1, 0))
 
-        with :ok <- AtlasBFF.Markup.check(ids, markup),
+        with :ok <- Markup.check(ids, markup),
              true <- valid_commands?(content) do
           vm = Blocks.view_model(Enum.map(native, &{&1["id"], &1}) ++ content, markup)
 
@@ -181,7 +182,7 @@ defmodule AtlasControl.Console do
   defp complete_panes?(page) do
     ids = Enum.map(page["blocks"], & &1["id"])
 
-    case AtlasBFF.Markup.tree(ids, page["markup"] || []) do
+    case Markup.tree(ids, page["markup"] || []) do
       [_, _ | _] = nodes ->
         Enum.all?(nodes, &match?({:markup, %{"kind" => "part"}, _}, &1))
 

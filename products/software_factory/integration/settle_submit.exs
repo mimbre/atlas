@@ -6,6 +6,7 @@
 # clocks': Flow's, and Control's held waits.
 # From products/software_factory/: MIX_ENV=test mix run integration/settle_submit.exs
 ExUnit.start(seed: 0)
+AtlasFacts.TestModel.boundary(AtlasFlow.Workshop)
 
 defmodule SettleSubmitTest do
   use ExUnit.Case, async: false

@@ -86,7 +86,8 @@ defmodule AtlasControl.HealthPage do
     all = rows.core ++ rows.syncs ++ rows.runtimes
     late = Enum.count(all, & &1.late)
 
-    summary = Pages.summary([{"Checks", length(all)}, {"Late", late}], [machines_action()])
+    summary =
+      Pages.WorkScreens.summary([{"Checks", length(all)}, {"Late", late}], [machines_action()])
 
     blocks =
       [{"summary", summary}] ++

@@ -90,6 +90,7 @@ var censusNotHome = map[string]string{
 	"com.mimbre.atlas-runtime": "the Runtime's launch agent label, as its file name in ~/Library/LaunchAgents",
 	"com.mimbre.atlas-code":    "the Code service's launch agent label, as its file name in ~/Library/LaunchAgents",
 	"BUILD":                    "a Runtime release folder (~/.local/share/atlas-runtime/releases/<build>): the build's name",
+	"service":                  "a Runtime release folder (service/bin/atlas_runtime_service): the Runtime service's compiled OTP release (#837)",
 	".local":                   "user home (~/.local/state/atlas-runtime, the default Runtime home)",
 	"state":                    "user home (~/.local/state/atlas-runtime, the default Runtime home)",
 	"atlas-runtime":            "user home (~/.local/state/atlas-runtime, the default Runtime home)",

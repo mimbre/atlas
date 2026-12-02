@@ -2,9 +2,12 @@ defmodule AtlasControl.ConsoleTest do
   use ExUnit.Case, async: false
   alias AtlasControl.FakeStore
   alias AtlasBFFContract.Console
+  alias AtlasControl.Backend.Markup
 
   defmodule Protocol do
-    use AtlasBFF.Targets.Protocol, contract: AtlasBFFContract.Contract, channel: :control
+    alias AtlasControl.Backend.Targets.Protocol, as: BackendProtocol
+
+    use BackendProtocol, contract: AtlasBFFContract.Contract, channel: :control
   end
 
   setup do
@@ -93,7 +96,7 @@ defmodule AtlasControl.ConsoleTest do
     assert %{"props" => %{"title" => "Alerts", "fields" => [%{"label" => "Flow"}]}} =
              Enum.find(page["blocks"], &(&1["id"] == "alerts"))
 
-    assert :ok = AtlasBFF.Markup.check(Enum.map(page["blocks"], & &1["id"]), page["markup"])
+    assert :ok = Markup.check(Enum.map(page["blocks"], & &1["id"]), page["markup"])
 
     assert Enum.any?(actions(page), &(get_in(&1, ["props", "operation", "to"]) == "/health")),
            inspect(Enum.map(actions(page), & &1["props"]["operation"]))
@@ -128,7 +131,7 @@ defmodule AtlasControl.ConsoleTest do
                  &1["props"]["keys"] == ["Tab"])
            )
 
-    assert :ok = AtlasBFF.Markup.check(Enum.map(page["blocks"], & &1["id"]), page["markup"])
+    assert :ok = Markup.check(Enum.map(page["blocks"], & &1["id"]), page["markup"])
     # A reconcile sends the page again once Facts is past what the session saw.
     :ok = AtlasBus.drop_hints(1)
     FakeStore.hint("widget", "W-9", [])

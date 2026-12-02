@@ -41,6 +41,7 @@ The BEAM side runs the system. rela describes it. Entities, schemas, flows and t
 | `bin/atlas-dev` | Development and test tooling, run from the checkout and never installed. |
 | `bin/generate` | Writes every generated target from its contract, with the pinned toolchain. |
 | `bin/check` | Runs what CI's Linux jobs run (`.github/workflows/ci.yml`), tests included, offline: green here is green in CI. |
+| `bin/hotspots` | Ranks the busiest sources (lines × commits in the last 30 days, top 10) and warns, never fails, when a change grows one. |
 | `skills/` | Instructions for the agent roles that work on Atlas. |
 | `docs/` | Architecture, guides, contracts and decisions. |
 
@@ -51,6 +52,8 @@ You need Erlang and Elixir at the versions in `.tool-versions`, and Go for the R
 Generated targets (the model's Rela project and diagrams, Control's `blocks.json` and Swift package, the Runtime's and Code's JSON) are build output: they are not kept in git and nothing compares them. `bin/generate` writes them all from this checkout's contracts, `bin/generate model atlas` only those; run it after a fresh clone and after changing a contract or the model. The model's needs the pinned rela, which it installs into `${XDG_CACHE_HOME:-~/.cache}/atlas/rela-<version>` when missing. A deploy, `atlas-ops restart`, `bin/atlas-dev` and `bin/check` run it themselves.
 
 `bin/check` runs every Linux job of CI here, in about 7 minutes on the Mac mini, offline: run it before handing work over (`bin/check beam` for one job, `bin/check --fast` for the static checks only). It needs what an agent's sandbox cannot install: the pinned rela in `~/.cache/atlas`, `rg`, and the Python packages of `platform/atlas_facts/rela/scripts/requirements.txt`; it says which is missing.
+
+`bin/hotspots` prints the top 10 sources by lines × commits in the last 30 days on `origin/develop`, so the list is relative to the repository, with no size limit. `bin/check` and the agents' shared pre-commit hook (`bin/hotspots --staged`) print a warning when a change adds lines to one of them; the warning never fails a check or a commit.
 
 Credo's locked dependencies are isolated from the applications. From the repository root:
 
@@ -93,6 +96,22 @@ bin/atlas-dev e2e --env test                               # the end-to-end test
 node --test platform/ops/ci/tested-tree.test.mjs           # CI's tested-tree record (Node 18+)
 ```
 
+Git-agent pre-push can run `ruby platform/ops/dialyzer/check.rb` after `bin/generate`.
+It analyzes tracked Mix projects in the dev environment, with the platform apps
+analyzed together in the software factory umbrella. The dependency-only Credo tool is
+skipped while it has no application source. Dialyxir and its dependencies are
+locked separately under `platform/ops/dialyzer`; project dependencies must be available
+from Hex (or its offline cache). Install the Erlang/OTP and Elixir versions in
+`.tool-versions`, including Erlang's Dialyzer application, and provide writable Mix home
+and project build directories. Dialyxir keeps core PLTs in Mix home and per-project PLTs
+in the build directories; the first run takes longer. Pass tracked Mix project paths after
+`check.rb` to analyze only those projects.
+
+The per-project `.dialyzer_ignore.exs` files record only specific recursive `MapSet`
+opaque-type false positives ([upstream issue](https://github.com/elixir-lang/elixir/issues/15673)).
+Unlisted findings and unused ignore entries fail the check. This does not change Runtime's
+`bin/check` or install a Git hook.
+
 ### Shared Control fixtures
 
 For offline client presentation work, run the read-only JSON-lines Control endpoint from
@@ -111,10 +130,10 @@ For every block, markup and model it includes required-only and all-present spec
 each optional field present alone and absent alone, and per-field representative values
 against the all-present specimen: short/normal/long intent-bearing strings, empty/one/
 three-member lists and maps, both booleans and zero/one integers. The JSON also records
-each entry's optional field names. `AtlasBFF.Targets.Fixtures.Variants.combinations(entry)`
+each entry's optional field names. `AtlasControl.Backend.Targets.Fixtures.Variants.combinations(entry)`
 lazily enumerates all $2^n$ local presence masks; `combine(entry, present, overrides)`
 constructs one mask and can select generated value cases for several fields at once.
-For nested interactions, `AtlasBFF.Targets.Fixtures.Combinations.stream(schema, kind, name)`
+For nested interactions, `AtlasControl.Backend.Targets.Fixtures.Combinations.stream(schema, kind, name)`
 lazily combines optional fields and finite value choices recursively, including each
 member of a 0/1/3-element list or map independently. In the contract project, for example,
 `mix atlas.fixtures --kind block --name item --offset 0 --limit 20` emits JSON lines; kinds

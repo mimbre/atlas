@@ -15,7 +15,7 @@ What you can do: read in one file every page Control serves and every call a cli
 ## What changed for this
 
 - **The contract** (`platform/atlas_control/backend/contract/lib/contract.ex`, composing the existing 0.14.0 contract): `pages.ex` declares pages, `endpoints.ex` declares other calls, and `models/presentation.ex` declares session payloads (`hello`, `welcome`, `bye`, `notice`, `ask`, `run`) and the `call` used by `submit_to`/`confirm_to`.
-- **The generator**: `defpage` and `defendpoint`, the rules of paths (`AtlasBFF.Paths`), a map type (`{:map, :string}`); the targets give `pages`, `match`, `path`, `endpoints`, `endpoint`.
+- **The generator**: `defpage` and `defendpoint`, the rules of paths (`AtlasControl.Backend.Paths`), a map type (`{:map, :string}`); the targets give `pages`, `match`, `path`, `endpoints`, `endpoint`.
 - **Control** serves exactly the contract's pages, takes submits only at its submit endpoints, and records the version in each hello (since D-0105 it refuses none for it).
 - **The end-to-end test**: `products/software_factory/e2e/scenarios/uc-atlas-35.exs` follows this guide.
 

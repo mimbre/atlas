@@ -135,7 +135,7 @@ defmodule Model.RunPresentationTest do
       end
 
     assert %{"self" => "accepted_by", "values" => values} =
-             Pages.self_answer(@m, "scene", "accepted_by", answers)
+             Pages.Links.self_answer(@m, "scene", "accepted_by", answers)
 
     # What it writes is what the decider's Accept writes: the run goes to accepted.
     assert values == %{"verdict" => "accept"}
@@ -161,6 +161,6 @@ defmodule Model.RunPresentationTest do
         other -> other
       end)
 
-    assert Pages.self_answer(@m, "scene", "accepted_by", answers) == nil
+    assert Pages.Links.self_answer(@m, "scene", "accepted_by", answers) == nil
   end
 end

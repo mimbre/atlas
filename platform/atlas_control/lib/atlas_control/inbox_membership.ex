@@ -20,8 +20,10 @@ defmodule AtlasControl.InboxMembership do
   """
   def snapshot(catalog, read) do
     with {:ok, human_kinds} <- human_kinds(catalog),
-         {:ok, assigned_targets} <- viewer_kinds(catalog, Pages.assigned_rule(catalog)),
-         {:ok, supervised_targets} <- viewer_kinds(catalog, Pages.supervised_rule(catalog)),
+         {:ok, assigned_targets} <-
+           viewer_kinds(catalog, Pages.WorkScreens.assigned_rule(catalog)),
+         {:ok, supervised_targets} <-
+           viewer_kinds(catalog, Pages.WorkScreens.supervised_rule(catalog)),
          assigned_kinds = Enum.filter(assigned_targets, &(&1 in human_kinds)),
          supervised_kinds = Enum.filter(supervised_targets, &(&1 in human_kinds)),
          kinds = Enum.uniq(assigned_kinds ++ supervised_kinds),
@@ -34,9 +36,10 @@ defmodule AtlasControl.InboxMembership do
   end
 
   defp human_kinds(catalog) do
-    rule = Pages.supervised_rule(catalog) || Pages.open_for_you_rule(catalog)
+    rule =
+      Pages.WorkScreens.supervised_rule(catalog) || Pages.WorkScreens.open_for_you_rule(catalog)
 
-    case {rule, Pages.assigned_rule(catalog)} do
+    case {rule, Pages.WorkScreens.assigned_rule(catalog)} do
       {nil, nil} -> {:ok, []}
       {nil, _} -> {:error, :missing_person_kind}
       {rule, _} -> viewer_kinds(catalog, rule)
@@ -79,10 +82,10 @@ defmodule AtlasControl.InboxMembership do
   defp valid_answer?(_), do: false
 
   defp open(catalog, read) do
-    if Pages.open_for_you_rule(catalog) do
+    if Pages.WorkScreens.open_for_you_rule(catalog) do
       with {:ok, answers} <- answers(read, Pages.reads({:open_for_you, nil}, catalog)) do
         rows =
-          for {_span, items} <- Pages.open_for_you_facts(catalog, answers),
+          for {_span, items} <- Pages.WorkScreens.open_for_you_facts(catalog, answers),
               item <- items,
               do: item
 
@@ -115,7 +118,7 @@ defmodule AtlasControl.InboxMembership do
 
   defp assigned(catalog, read, viewer, true) do
     with {:ok, answers} <- answers(read, Pages.reads({:assigned, viewer}, catalog)) do
-      {:ok, entries("assigned", viewer, Pages.assigned_facts(catalog, answers))}
+      {:ok, entries("assigned", viewer, Pages.WorkScreens.assigned_facts(catalog, answers))}
     end
   end
 
@@ -123,7 +126,7 @@ defmodule AtlasControl.InboxMembership do
 
   defp supervised(catalog, read, viewer, true) do
     with {:ok, answers} <- answers(read, Pages.reads({:supervised_by_you, viewer}, catalog)) do
-      {rows, _running} = Pages.supervised_facts(catalog, viewer, answers)
+      {rows, _running} = Pages.WorkScreens.supervised_facts(catalog, viewer, answers)
       {:ok, entries("supervised", viewer, rows)}
     end
   end

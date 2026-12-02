@@ -3,6 +3,28 @@ alias AtlasRuntime.Integrations.AtlasServer.Lifecycle
 
 [dir] = System.argv()
 
+# Run by a compiled release (#837), this VM got the release's variables and its ERTS first on
+# PATH. The processes the Runtime starts (native workers, after-checks, an update) must find the
+# Mac's own tools and never boot this release, so they go before anything starts (as
+# AtlasCode.Dependencies does for mix): PATH entries under the release, and RELEASE_*, ROOTDIR,
+# BINDIR, EMU and PROGNAME.
+if root = System.get_env("RELEASE_ROOT") do
+  roots = Enum.reject([root, System.get_env("ROOTDIR")], &is_nil/1)
+  inside? = fn entry -> Enum.any?(roots, &(entry == &1 or String.starts_with?(entry, &1 <> "/"))) end
+
+  path =
+    (System.get_env("PATH") || "")
+    |> String.split(":")
+    |> Enum.reject(inside?)
+    |> Enum.join(":")
+
+  System.put_env("PATH", path)
+
+  for {name, _} <- System.get_env(),
+      String.starts_with?(name, "RELEASE_") or name in ~w(ROOTDIR BINDIR EMU PROGNAME),
+      do: System.delete_env(name)
+end
+
 # This Service's home, for the reads that are not handed it (the history contract's): the
 # host leaves $ATLAS_RUNTIME_HOME unset for the default home.
 Application.put_env(:atlas_runtime, :runtime_home, dir, persistent: true)

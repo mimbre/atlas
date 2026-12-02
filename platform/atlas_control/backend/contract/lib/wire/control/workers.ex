@@ -1,6 +1,6 @@
 defmodule AtlasBFFContract.Wire.Control.Workers do
   @moduledoc "Worker reads, durable guidance and bounded ephemeral output; no lifecycle controls."
-  use AtlasBFF.Schema
+  use AtlasControl.Backend.Schema
   version "0.1.0"
   models_from(AtlasBFFContract.Models.Workers)
 
@@ -151,7 +151,7 @@ defmodule AtlasBFFContract.Wire.Control.Workers do
 end
 
 defmodule AtlasBFFContract.Wire.Control.Workers.Protocol do
-  use AtlasBFF.Targets.Protocol,
+  use AtlasControl.Backend.Targets.Protocol,
     contract: AtlasBFFContract.Wire.Control.Workers,
     channel: :control
 end

@@ -146,9 +146,6 @@ defmodule AtlasRuntime.Agent do
               )},
            else: {:error, :unsupported}
 
-      {:error, reason} ->
-        error(reason)
-
       _ ->
         {:error, :unsupported}
     end

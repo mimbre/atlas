@@ -10,7 +10,7 @@ defmodule RelaDSL.Header do
   after the opening brace (`_` sorts before the lower-case keys the writer uses, so
   the keys stay sorted).
 
-  Copied in spirit from the BFF's header (`AtlasBFF.Header`); two small copies do not
+  Copied in spirit from the BFF's header (`AtlasControl.Backend.Header`); two small copies do not
   yet justify a shared dependency.
   """
 

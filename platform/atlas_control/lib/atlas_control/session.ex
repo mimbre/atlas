@@ -526,7 +526,7 @@ defmodule AtlasControl.Session do
               request["kind"]
             end
 
-          if is_binary(kind) and Pages.kind?(state.model, kind) do
+          if is_binary(kind) and Pages.Kinds.kind?(state.model, kind) do
             content =
               if request["key"],
                 do: %{"key" => request["key"], "plain" => true},
@@ -813,7 +813,8 @@ defmodule AtlasControl.Session do
             {Map.put(tab, "count", count), missing}
 
           _ ->
-            {tab, if(Pages.groups(model, screen) == [], do: missing, else: [to | missing])}
+            {tab,
+             if(Pages.WorkScreens.groups(model, screen) == [], do: missing, else: [to | missing])}
         end
       end)
 
@@ -928,7 +929,7 @@ defmodule AtlasControl.Session do
   # `{:ok, kind}`; else the first failed read when one failed (it may have been that kind);
   # else nil.
   defp kind_holding(key, state) do
-    Enum.reduce_while(Pages.unprefixed_kinds(state.model), nil, fn kind, failed ->
+    Enum.reduce_while(Pages.Kinds.unprefixed_kinds(state.model), nil, fn kind, failed ->
       case ask(kind, %{"key" => key}) do
         %{"fact" => %{}} -> {:halt, {:ok, kind}}
         %{"error" => _} = answer -> {:cont, failed || answer}
@@ -992,9 +993,9 @@ defmodule AtlasControl.Session do
 
   defp submit({:edit, kind, key} = route, raw, state) do
     # The field the id was made from is shown, never changed.
-    k = Pages.kind_view(state.model, kind)
-    {parents, fields} = Map.split(raw, Pages.parent_relations(state.model, kind))
-    values = Pages.values_for(k, Map.drop(fields, List.wrap(k && k.id.from)))
+    k = Pages.Kinds.kind_view(state.model, kind)
+    {parents, fields} = Map.split(raw, Pages.Kinds.parent_relations(state.model, kind))
+    values = Pages.Forms.values_for(k, Map.drop(fields, List.wrap(k && k.id.from)))
     state = %{state | route: route, form: Map.put(state.form, :values, raw)}
     was = state.form[:parents] || %{}
 
@@ -1019,7 +1020,7 @@ defmodule AtlasControl.Session do
 
       seen =
         Map.merge(
-          Map.new(Map.keys(values) ++ Pages.guards(k), &{&1, read[&1]}),
+          Map.new(Map.keys(values) ++ Pages.Kinds.guards(k), &{&1, read[&1]}),
           Map.merge(
             Map.new(linked, fn {relation, keys} -> {relation, List.wrap(keys)} end),
             Map.new(links, fn {relation, _} -> {relation, List.wrap(was[relation])} end)
@@ -1059,7 +1060,7 @@ defmodule AtlasControl.Session do
   # A kind that is never deleted: its page says why; nothing goes to Facts (which refuses
   # a delete of it too).
   defp submit({:delete, kind, key} = route, _raw, state) do
-    case Pages.kind_view(state.model, kind) do
+    case Pages.Kinds.kind_view(state.model, kind) do
       %{delete_error: why} when is_binary(why) -> not_sent(%{state | route: route}, route, [why])
       _ -> delete(route, kind, key, state)
     end
@@ -1070,19 +1071,22 @@ defmodule AtlasControl.Session do
   defp submit({:links, kind, key, relation} = route, raw, state) do
     state = %{state | route: route, form: Map.put(state.form, :values, raw)}
 
-    keys = Pages.link_keys(raw["to"])
+    keys = Pages.Links.link_keys(raw["to"])
     note = String.trim(raw["note"] || "")
-    change = Pages.change_action(state.model, relation)
+    change = Pages.Links.change_action(state.model, relation)
 
     state =
-      case Pages.change_cause(change || %{}, keys, state.by, note) do
+      case Pages.Links.change_cause(change || %{}, keys, state.by, note) do
         nil -> state
         cause -> %{state | cause: cause}
       end
 
     # What the change also asks (`with`) goes in the same change as the link.
     with_fields = if change, do: change.with, else: []
-    values = Pages.values_for(Pages.kind_view(state.model, kind), Map.take(raw, with_fields))
+
+    values =
+      Pages.Forms.values_for(Pages.Kinds.kind_view(state.model, kind), Map.take(raw, with_fields))
+
     content = %{link(key, relation, keys) | "values" => values}
     put_fact(state, kind, content, {:item, kind, key})
   end
@@ -1090,7 +1094,10 @@ defmodule AtlasControl.Session do
   defp submit({:answer, kind, key, "_restart-" <> run} = route, _raw, state) do
     answers = page_answers(route, state.model)
 
-    case Pages.restart_offer(state.model, kind, answers, %{by: state.by, by_kind: state.by_kind}) do
+    case Pages.AnswerPage.restart_offer(state.model, kind, answers, %{
+           by: state.by,
+           by_kind: state.by_kind
+         }) do
       %{run: ^run, inputs: inputs} ->
         content = %{
           "op" => "restart",
@@ -1106,17 +1113,25 @@ defmodule AtlasControl.Session do
 
   defp submit({:answer, kind, key, name} = route, raw, state) do
     answers = page_answers(route, state.model)
-    item = Pages.answer_item(state.model, kind, answers)
-    viewer = %{key: state.by, kind: state.by_kind, assists: viewer(state).assists}
+    item = Pages.AnswerPage.answer_item(state.model, kind, answers)
+    viewer = Pages.AnswerPage.answer_viewer(state.model, viewer(state))
     state = %{state | route: route, form: Map.put(state.form, :values, raw)}
 
-    case Pages.declared_answer(state.model, kind, name, answers, viewer(state)) do
-      %{hand_over: true, choices: %{}} = answer ->
-        delegation = Pages.delegation(state.model, kind, answer, answers, viewer(state))
-        delegate(delegation, route, kind, key, item, viewer, raw, state)
+    case Pages.AnswerPage.items_problem(state.model, kind, answers) do
+      nil ->
+        case Pages.AnswerPage.declared_answer(state.model, kind, name, answers, viewer(state)) do
+          %{hand_over: true, choices: %{}} = answer ->
+            delegation =
+              Pages.AnswerPage.delegation(state.model, kind, answer, answers, viewer(state))
 
-      _ ->
-        answer(route, kind, key, name, item, viewer, raw, state)
+            delegate(delegation, route, kind, key, item, viewer, raw, state)
+
+          _ ->
+            answer(route, kind, key, name, item, viewer, raw, state)
+        end
+
+      problem ->
+        not_sent(state, route, [problem])
     end
   end
 
@@ -1124,12 +1139,12 @@ defmodule AtlasControl.Session do
   defp submit({:set, kind, key, relation} = route, _raw, state) do
     answers = page_answers(route, state.model)
 
-    case Pages.set_problem(state.model, route, answers) do
+    case Pages.Links.set_problem(state.model, route, answers) do
       nil ->
         # In a state whose answer sets it, as that answer does: the run moves as when the
         # owner answers (Accept writes its verdict with the link).
         content =
-          case Pages.self_answer(state.model, kind, relation, answers) do
+          case Pages.Links.self_answer(state.model, kind, relation, answers) do
             nil ->
               link(key, relation, [state.by])
 
@@ -1171,8 +1186,8 @@ defmodule AtlasControl.Session do
     state = %{state | route: route, cause: nil}
     answers = page_answers(route, state.model)
 
-    case {Pages.pick_up_problem(state.model, route, answers, viewer(state)),
-          Pages.inputs_kind(state.model)} do
+    case {Pages.Supervision.pick_up_problem(state.model, route, answers, viewer(state)),
+          Pages.Supervision.inputs_kind(state.model)} do
       {nil, inputs} when is_binary(inputs) ->
         values = %{"run" => run, "request_id" => Envelope.new("fact", inputs).id}
         put_fact(state, inputs, %{"op" => "pickup", "values" => values}, {:item, kind, key})
@@ -1194,10 +1209,10 @@ defmodule AtlasControl.Session do
     answers = page_answers(route, state.model)
     to = raw["hand_to"]
 
-    case {Pages.hand_over_problem(state.model, route, answers, viewer(state)),
-          Pages.inputs_kind(state.model)} do
+    case {Pages.Supervision.hand_over_problem(state.model, route, answers, viewer(state)),
+          Pages.Supervision.inputs_kind(state.model)} do
       {nil, inputs} when is_binary(inputs) ->
-        if to in Pages.hand_over_targets(state.model, kind, answers, state.by) do
+        if to in Pages.Supervision.hand_over_targets(state.model, kind, answers, state.by) do
           values = %{
             "run" => run,
             "request_id" => Envelope.new("fact", inputs).id,
@@ -1224,8 +1239,8 @@ defmodule AtlasControl.Session do
     state = %{state | route: route, cause: nil}
     answers = page_answers(route, state.model)
 
-    case {Pages.retry_problem(state.model, route, answers, viewer(state)),
-          Pages.inputs_kind(state.model)} do
+    case {Pages.Supervision.retry_problem(state.model, route, answers, viewer(state)),
+          Pages.Supervision.inputs_kind(state.model)} do
       {nil, inputs} when is_binary(inputs) ->
         values = %{"run" => run, "request_id" => Envelope.new("fact", inputs).id}
         put_fact(state, inputs, %{"op" => "retry", "values" => values}, {:item, kind, key})
@@ -1246,8 +1261,8 @@ defmodule AtlasControl.Session do
     state = %{state | route: route, cause: nil}
     answers = page_answers(route, state.model)
 
-    with nil <- Pages.remove_problem(state.model, route, answers, viewer(state)),
-         :ok <- delete_all(state, Pages.work_of(state.model, hd(answers))) do
+    with nil <- Pages.Supervision.remove_problem(state.model, route, answers, viewer(state)),
+         :ok <- delete_all(state, Pages.Supervision.work_of(state.model, hd(answers))) do
       delete(route, kind, key, state)
     else
       problem when is_binary(problem) -> not_sent(state, route, [problem])
@@ -1262,7 +1277,14 @@ defmodule AtlasControl.Session do
   defp answer(route, kind, key, name, item, viewer, raw, state) do
     with {:write, answer} <- state.model.module.answer(kind, name, item, viewer),
          {:ok, content, cause} <-
-           AtlasControl.Answers.change(answer, key, state.by, raw["note"], DateTime.utc_now()) do
+           AtlasControl.Answers.change(
+             answer,
+             key,
+             state.by,
+             raw["note"],
+             DateTime.utc_now(),
+             get_in(item, ["fact", "version"])
+           ) do
       put_fact(%{state | cause: cause}, kind, content, {:item, kind, key})
     else
       {:refuse, why} -> not_sent(state, route, [why])
@@ -1270,17 +1292,17 @@ defmodule AtlasControl.Session do
     end
   end
 
-  # Delegate (D-0106), as its form chose (`Pages.delegate_submit/2`): to the proposer, the
+  # Delegate (D-0106), as its form chose (`Pages.AnswerPage.delegate_submit/2`): to the proposer, the
   # answer's own change; to someone else, the page's own hand-over of the work to them,
   # as Hand to… gives it. Nothing is sent without a choice the form offered.
   defp delegate(d, route, kind, key, item, viewer, raw, state) do
-    case Pages.delegate_submit(d, raw) do
+    case Pages.AnswerPage.delegate_submit(d, raw) do
       {:answer, name} ->
         answer(route, kind, key, name, item, viewer, raw, state)
 
       {:link, part_kind, part_key, relation, whom} ->
-        change = Pages.change_action(state.model, relation)
-        cause = Pages.change_cause(change || %{}, [whom], state.by, "")
+        change = Pages.Links.change_action(state.model, relation)
+        cause = Pages.Links.change_cause(change || %{}, [whom], state.by, "")
         state = if cause, do: %{state | cause: cause}, else: state
         put_fact(state, part_kind, link(part_key, relation, [whom]), {:item, kind, key})
 
@@ -1289,7 +1311,7 @@ defmodule AtlasControl.Session do
     end
   end
 
-  # Each of `facts` (`[{kind, key}]`) deleted, after what is under it (`Pages.under/3`):
+  # Each of `facts` (`[{kind, key}]`) deleted, after what is under it (`Pages.Supervision.under/3`):
   # `:ok`, or the reasons the first that was not deleted gives. One gone already is done.
   # A delete makes Flow and Facts busy (a run ends, a task is cancelled), so each is waited
   # for as long as a stored write is (`@first_resend`), and one whose answer did not come
@@ -1297,7 +1319,7 @@ defmodule AtlasControl.Session do
   defp delete_all(state, facts) do
     Enum.reduce_while(facts, :ok, fn {kind, key}, :ok ->
       with %{"fact" => %{}} = answer <- ask(kind, %{"key" => key}),
-           :ok <- delete_all(state, Pages.under(state.model, kind, answer)),
+           :ok <- delete_all(state, Pages.Supervision.under(state.model, kind, answer)),
            %{"fact" => %{"version" => version}} <- ask(kind, %{"key" => key}),
            content = %{"op" => "delete", "key" => key, "values" => %{}, "version" => version},
            {:stored, _} <- fact_now(kind, Map.put(content, "by", state.by), @first_resend) do
@@ -1385,9 +1407,9 @@ defmodule AtlasControl.Session do
   # that names it is refused before anything is sent. So is the one who proposes it
   # (`create.proposer`, D-0106).
   defp create(route, kind, raw, links, state) do
-    k = Pages.kind_view(state.model, kind)
+    k = Pages.Kinds.kind_view(state.model, kind)
 
-    case Pages.put_in_by(state.model, kind, raw, viewer(state)) do
+    case Pages.Forms.put_in_by(state.model, kind, raw, viewer(state)) do
       {:refuse, reasons} ->
         not_sent(%{state | route: route, form: %{values: raw}}, route, reasons)
 
@@ -1429,7 +1451,7 @@ defmodule AtlasControl.Session do
         _ -> []
       end
 
-    {key, number} = Pages.next_key(k, keys)
+    {key, number} = Pages.Forms.next_key(k, keys)
     content = new_fact(state, kind, key, raw, links)
     state = %{state | route: route, form: %{values: raw}}
     put_fact(state, kind, content, {:item, kind, key}, %{number: number, tries: 1, skipped: []})
@@ -1439,7 +1461,7 @@ defmodule AtlasControl.Session do
     answer = ask(kind, %{"key" => key})
 
     held =
-      Pages.children(state.model, kind, answer)
+      Pages.Supervision.children(state.model, kind, answer)
       |> Enum.reject(fn {_, keys} -> keys == [] end)
 
     case answer do
@@ -1490,7 +1512,7 @@ defmodule AtlasControl.Session do
     content = %{
       "op" => "create",
       "key" => key,
-      "values" => Pages.create_values(state.model, kind, raw),
+      "values" => Pages.Forms.create_values(state.model, kind, raw),
       "version" => nil
     }
 
@@ -1499,7 +1521,10 @@ defmodule AtlasControl.Session do
 
   defp retry_create(state, pending) do
     kind = pending.envelope.kind
-    {key, number} = Pages.next_key(Pages.kind_view(state.model, kind), [], pending.retry.number)
+
+    {key, number} =
+      Pages.Forms.next_key(Pages.Kinds.kind_view(state.model, kind), [], pending.retry.number)
+
     content = %{pending.content | "key" => key}
     skipped = pending.retry.skipped ++ [pending.content["key"]]
     retry = %{number: number, tries: pending.retry.tries + 1, skipped: skipped}
@@ -1572,7 +1597,7 @@ defmodule AtlasControl.Session do
   end
 
   defp inbox_viewer?(state),
-    do: state.client == "tui" and state.by_kind in Pages.supervisor_kinds(state.model)
+    do: state.client == "tui" and state.by_kind in Pages.Supervision.supervisor_kinds(state.model)
 
   defp inbox_scope({:assigned, _}), do: "assigned"
   defp inbox_scope({:open_for_you, _}), do: "open"
@@ -1617,7 +1642,7 @@ defmodule AtlasControl.Session do
     by_name =
       cond do
         by_kind == nil -> nil
-        fact != nil -> Pages.label(Pages.kind_view(state.model, by_kind), fact)
+        fact != nil -> Pages.Values.label(Pages.Kinds.kind_view(state.model, by_kind), fact)
         by_kind == state.by_kind and state.by_name != nil -> state.by_name
         true -> state.by
       end
@@ -1755,7 +1780,7 @@ defmodule AtlasControl.Session do
     form =
       case {route, answers} do
         {{:edit, kind, _}, [%{"fact" => %{"version" => version} = fact} | _]} ->
-          parents = Pages.parent_values(state.model, kind, fact)
+          parents = Pages.Forms.parent_values(state.model, kind, fact)
 
           Map.merge(state.form, %{
             version: version,
@@ -1984,7 +2009,7 @@ defmodule AtlasControl.Session do
   # or scheduled for them (D-0100). The page is read again when an alert may come or go
   # (`AtlasControl.HealthPage.until/2`), a reconcile reading it then.
   defp with_alerts(state, route, page, answers, set) do
-    decider = Pages.decider(state.model)
+    decider = Pages.AnswerPage.decider(state.model)
 
     if start_route?(route) and is_binary(decider) and state.by == decider do
       now = DateTime.utc_now()
@@ -2293,7 +2318,7 @@ defmodule AtlasControl.Session do
   # `/` for a client that is a fact of a kind the start's relation points at:
   # what is assigned to it, when the model has such a start page.
   defp start(:home, state) do
-    if Pages.assigned_start?(state.model, state.by_kind),
+    if Pages.WorkScreens.assigned_start?(state.model, state.by_kind),
       do: {:assigned, state.by},
       else: :home
   end
@@ -2305,7 +2330,7 @@ defmodule AtlasControl.Session do
   # A group of a screen reads for the client as its screen does; what is assigned
   # only for a client that has it (`start(:home, state)`).
   defp start({:group, :assigned, key, _by}, state) do
-    if Pages.assigned_start?(state.model, state.by_kind),
+    if Pages.WorkScreens.assigned_start?(state.model, state.by_kind),
       do: {:group, :assigned, key, state.by},
       else: :unknown
   end
@@ -2326,13 +2351,13 @@ defmodule AtlasControl.Session do
     do: %{
       state
       | count: %{
-          text: Pages.assigned_count(state.model, answers, Map.keys(state.marks)),
+          text: Pages.WorkScreens.assigned_count(state.model, answers, Map.keys(state.marks)),
           set: set
         }
     }
 
   defp count(%{count: %{set: nil}} = state, _route, _answers, _set) do
-    if Pages.assigned_start?(state.model, state.by_kind) do
+    if Pages.WorkScreens.assigned_start?(state.model, state.by_kind) do
       route = {:assigned, state.by}
       answers = page_answers(route, state.model)
       set = ReadSet.of(PageReads.roles(route, state.model), answers, [])

@@ -11,12 +11,12 @@ Prism (github.com/novasoftwarefoundation/prism) separates the same concerns into
 ## Decision
 
 1. **Three parts under `platform/atlas_control/backend/`.**
-   - `platform/atlas_control/backend/generator/` is its own Mix project (`atlas_bff`). It holds the DSL (`AtlasBFF.Schema`), the rules of markup (`AtlasBFF.Markup`), the header (`AtlasBFF.Header`), the targets and `mix atlas.gen`, and none of Atlas's values.
+   - `platform/atlas_control/backend/generator/` is its own Mix project (`atlas_bff`). It holds the DSL (`AtlasControl.Backend.Schema`), the rules of markup (`AtlasControl.Backend.Markup`), the header (`AtlasControl.Backend.Header`), the targets and `mix atlas.gen`, and none of Atlas's values.
    - `platform/atlas_control/backend/contract/` is its own Mix project (`atlas_bff_contract`). It depends on the generator by path. `AtlasBFFContract.Contract` composes separate presentation, payload-model and Control/Runtime wire declarations.
    - Generated files go under `platform/atlas_control/backend/targets/<target>/`. They are build output (D-0102): not kept in git, written by `mix atlas.gen` (`bin/generate atlas`) where a build needs them.
-2. **One data function.** A contract compiles to `__schema__/0`, plain data documented in `AtlasBFF.Schema`. Targets read only that. A test fails when anything but the schema module calls into the DSL.
-3. **Elixir consumers read the contract at compile time.** Control and the TUI depend on the contract by path. `use AtlasBFF.Targets.Server` / `use AtlasBFF.Targets.Client` build their modules when they compile, as prism's Phoenix target does. No Elixir code is generated into files, and changing the contract recompiles them.
-4. **Other languages get files.** `AtlasBFF.Targets.Json` writes `platform/atlas_control/backend/targets/json/blocks.json`. A Swift package for iOS will be the next file target, under `platform/atlas_control/backend/targets/swift/`, with its own ADR.
+2. **One data function.** A contract compiles to `__schema__/0`, plain data documented in `AtlasControl.Backend.Schema`. Targets read only that. A test fails when anything but the schema module calls into the DSL.
+3. **Elixir consumers read the contract at compile time.** Control and the TUI depend on the contract by path. `use AtlasControl.Backend.Targets.Server` / `use AtlasControl.Backend.Targets.Client` build their modules when they compile, as prism's Phoenix target does. No Elixir code is generated into files, and changing the contract recompiles them.
+4. **Other languages get files.** `AtlasControl.Backend.Targets.Json` writes `platform/atlas_control/backend/targets/json/blocks.json`. A Swift package for iOS will be the next file target, under `platform/atlas_control/backend/targets/swift/`, with its own ADR.
 5. **Generated files are guarded:**
    - Each one starts with a header naming the command and the contract file (in JSON, the first member `"$comment"`).
    - `mix atlas.gen` never overwrites a file without that header, and removes a file with it that no target writes any more.

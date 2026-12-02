@@ -425,7 +425,7 @@ defmodule AtlasRuntime.Sources.Local do
 
     available =
       if candidates == [] or total <= 0,
-        do: MapSet.new(),
+        do: MapSet.new([]),
         else: candidates |> Enum.map(&need/1) |> Work.available() |> MapSet.new()
 
     candidates

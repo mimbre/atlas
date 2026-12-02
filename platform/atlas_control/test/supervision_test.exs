@@ -25,7 +25,7 @@ defmodule AtlasControl.SupervisionTest do
   @agent %{by: "agent", by_kind: nil, client: "agent"}
   @agent_as_ada %{by: "ada", by_kind: "member", client: "agent"}
 
-  defp span(m \\ @s), do: hd(Pages.open_for_you_rule(m).spans)
+  defp span(m \\ @s), do: hd(Pages.WorkScreens.open_for_you_rule(m).spans)
 
   # How Facts presents the work: the run, its subflow, status, state, supervisor and owner
   # (`manual`: set by hand, not Flow's default).
@@ -60,12 +60,20 @@ defmodule AtlasControl.SupervisionTest do
       if presentation, do: Map.put(fact, "presentation", presentation), else: fact
     end
 
-    case for({relation, "card", spec} <- Pages.components(m, "widget"), do: {relation, spec}) do
+    case for(
+           {relation, "card", spec} <- Pages.Kinds.components(m, "widget"),
+           do: {relation, spec}
+         ) do
       [] ->
         {shown.(widget), nil}
 
       [{relation, spec}] ->
-        card = %{"key" => Pages.part_key(spec, key), "values" => %{"of" => key}, "links" => %{}}
+        card = %{
+          "key" => Pages.Kinds.part_key(spec, key),
+          "values" => %{"of" => key},
+          "links" => %{}
+        }
+
         {put_in(widget, ["links", relation], [card["key"]]), shown.(card)}
     end
   end
@@ -301,7 +309,7 @@ defmodule AtlasControl.SupervisionTest do
 
       jobs = [job("J-1", "W-2", ""), job("J-2", "P-1", nil), job("J-3", "W-2", "ok")]
       route = {:supervised_by_you, "ada"}
-      work = Pages.supervised_rule(m).work
+      work = Pages.WorkScreens.supervised_rule(m).work
       assert {work.kind, %{"linked" => %{work.for => "ada"}}} in Pages.reads(route, m)
 
       answers = screen_answers(route, m, items, jobs)
@@ -309,7 +317,7 @@ defmodule AtlasControl.SupervisionTest do
       list = block(page, "list")["props"]
       assert keys_of(list["rows"]) == ["W-2", "W-5"], span(m).written_on
 
-      {rows, running} = Pages.supervised_facts(m, "ada", answers)
+      {rows, running} = Pages.WorkScreens.supervised_facts(m, "ada", answers)
       assert length(rows) == 2
       assert Enum.map(running, & &1["key"]) == ["J-1", "J-2"], span(m).written_on
 
@@ -477,7 +485,9 @@ defmodule AtlasControl.SupervisionTest do
     for m <- @models do
       item = work(m, "W-1", presented(supervisor: ["ada"]))
       page = Pages.render({:item, "widget", "W-1"}, m, item_answers(m, item, []), @tui_bob)
-      label = String.capitalize(m.relations[Pages.open_for_you_rule(m).relation].label)
+
+      label =
+        String.capitalize(m.relations[Pages.WorkScreens.open_for_you_rule(m).relation].label)
 
       assert %{"value" => "ada"} =
                Enum.find(block(page, "item")["props"]["fields"], &(&1["label"] == label))
@@ -497,7 +507,7 @@ defmodule AtlasControl.SupervisionTest do
       route = {:pick_up, "widget", "W-1", "R-1"}
       members = [member("ada")]
       answers = item_answers(m, work(m, "W-1", presented()), members)
-      assert Pages.pick_up_problem(m, route, answers, @tui_ada) == nil
+      assert Pages.Supervision.pick_up_problem(m, route, answers, @tui_ada) == nil
       page = Pages.render(route, m, answers, @tui_ada)
       assert [%{"type" => "confirm", "props" => %{"confirm_to" => call}}] = page.blocks
       assert {:ok, :pick_up, %{kind: "widget", key: "W-1", run: "R-1"}} = Pages.submit_call(call)
@@ -545,7 +555,7 @@ defmodule AtlasControl.SupervisionTest do
 
       members = [member("ada"), member("bob"), member("cy")]
       answers = hand_over_answers(m, item, members, [part], jobs)
-      assert Pages.hand_over_problem(m, route, answers, @tui_ada) == nil
+      assert Pages.Supervision.hand_over_problem(m, route, answers, @tui_ada) == nil
       page = Pages.render(route, m, answers, @tui_ada)
 
       assert %{"type" => "form", "props" => form} = block(page, "form")
@@ -558,7 +568,10 @@ defmodule AtlasControl.SupervisionTest do
       refute Map.has_key?(form, "note")
 
       # The client's running work on the widget, or on a part of it, will stop.
-      assert Enum.map(Pages.stopping_tasks(m, route, answers), & &1["key"]) == ["J-1", "J-2"]
+      assert Enum.map(Pages.Supervision.stopping_tasks(m, route, answers), & &1["key"]) == [
+               "J-1",
+               "J-2"
+             ]
 
       assert Enum.map(block(page, "stopping")["props"]["rows"], & &1["to"]) ==
                for(k <- ["J-1", "J-2"], do: Pages.path({:item, "job", k}))
@@ -629,7 +642,9 @@ defmodule AtlasControl.SupervisionTest do
   end
 
   test "a model without supervision: no screens' reads, nothing extra on a fact's page" do
-    assert Pages.open_for_you_rule(@plain) == nil and Pages.supervised_rule(@plain) == nil
+    assert Pages.WorkScreens.open_for_you_rule(@plain) == nil and
+             Pages.WorkScreens.supervised_rule(@plain) == nil
+
     assert Pages.reads({:open_for_you, "ada"}, @plain) == []
     assert Pages.reads({:supervised_by_you, "ada"}, @plain) == []
 

@@ -1,6 +1,6 @@
 defmodule AtlasBFFContract.Models.Presentation do
   @moduledoc "Shared block, Console and session payload models."
-  use AtlasBFF.Schema
+  use AtlasControl.Backend.Schema
   version "0.51.0"
 
   models_from(AtlasBFFContract.Models.Workers)

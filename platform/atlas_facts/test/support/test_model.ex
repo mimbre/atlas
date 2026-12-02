@@ -14,6 +14,9 @@ defmodule AtlasFacts.TestModel do
   rela's part, never a hand-written stand-in of it.
   """
 
+  alias AtlasFacts.Boundary.{Contract, Generator}
+  alias RelaDSL.Facts.Served
+
   # What rela's schema holds; everything else is the model's.
   @entity ~w(label plural description id_type id_prefix id_prefixes aliases properties primary)
   @property ~w(type required unique default description values labels)
@@ -31,15 +34,38 @@ defmodule AtlasFacts.TestModel do
     description = Module.get_attribute(env.module, :test_description)
     {schema, extension} = split(description)
 
+    served = Served.of(schema)
+    target = Contract.target(env.module)
+
+    body = Generator.body(served)
+
+    Module.create(target, body, Macro.Env.location(env))
+
     flow_runtime =
       if description["flow_runtime"], do: %{"flow_runtime" => description["flow_runtime"]}
 
     quote do
+      @external_resource unquote(
+                           Path.expand(
+                             "../../boundary/generator/lib/generator.ex",
+                             __DIR__
+                           )
+                         )
       unquote(RelaDSL.Facts.Model.body(schema, extension, flow_runtime))
 
       def guidance, do: unquote(Macro.escape(extension["guidance"]))
       def turn, do: unquote(Macro.escape(get_in(extension, ["runtime", "turn"])))
     end
+  end
+
+  @doc "Compile a separate boundary target for an already compiled neutral test model."
+  def boundary(model) do
+    target = Contract.target(model)
+
+    body = Generator.body(model.rela_schema())
+
+    Module.create(target, body, Macro.Env.location(__ENV__))
+    target
   end
 
   @doc "A description split into rela's schema and the model's additions: `{schema, additions}`."

@@ -103,7 +103,7 @@ defmodule Model.OpenForYouTest do
 
   test "an open issue is open for a person, who picks it up, then supervises it", c do
     m = c.m
-    span = Enum.find(Pages.open_for_you_rule(m).spans, &(&1.subflow == "issue"))
+    span = Enum.find(Pages.WorkScreens.open_for_you_rule(m).spans, &(&1.subflow == "issue"))
     list = "list"
     to = Pages.path({:item, "issue", @issue})
 
@@ -122,8 +122,8 @@ defmodule Model.OpenForYouTest do
     })
 
     Engine.round(c.engine)
-    [spec] = for {_relation, "assignment", spec} <- Pages.components(m, "issue"), do: spec
-    assignment = Pages.part_key(spec, @issue)
+    [spec] = for {_relation, "assignment", spec} <- Pages.Kinds.components(m, "issue"), do: spec
+    assignment = Pages.Kinds.part_key(spec, @issue)
 
     await("assignment", fn ->
       p =
@@ -139,13 +139,13 @@ defmodule Model.OpenForYouTest do
     assert [{:pick_up, "issue", @issue, run} = pick] =
              actions(render({:item, "issue", @issue}, m))
 
-    assert Pages.pick_up_problem(m, pick, answers(pick, m), @ada) == nil
+    assert Pages.Supervision.pick_up_problem(m, pick, answers(pick, m), @ada) == nil
 
     # (3) Picked up (an input of the flow, as the session sends it): once Flow links the
     # run to ada, it is no longer open, and it is ada's to supervise.
     values = %{"run" => run, "request_id" => Envelope.new("fact", "flow_input").id}
-    put(Pages.inputs_kind(m), %{"op" => "pickup", "values" => values, "by" => "ada"})
-    relation = Pages.open_for_you_rule(m).relation
+    put(Pages.Supervision.inputs_kind(m), %{"op" => "pickup", "values" => values, "by" => "ada"})
+    relation = Pages.WorkScreens.open_for_you_rule(m).relation
     await(c.runs, fn -> read(c.runs, %{"key" => run})["fact"]["links"][relation] == ["ada"] end)
 
     assert tos(rows(render({:open_for_you, "ada"}, m), list)) == []
@@ -155,10 +155,10 @@ defmodule Model.OpenForYouTest do
     # (4) Its supervisor may hand it over (to bea), among the page's other actions.
     assert [{:hand_over, "issue", @issue, ^run}] = actions(render({:more, "issue", @issue}, m))
     hand = {:hand_over, "issue", @issue, run, "ada"}
-    assert Pages.hand_over_problem(m, hand, answers(hand, m), @ada) == nil
+    assert Pages.Supervision.hand_over_problem(m, hand, answers(hand, m), @ada) == nil
 
     # (5) Open work still lists the issue's Assignment: what is expected of it is written.
-    [from] = m.relations[Pages.assigned_rule(m).relation].from
+    [from] = m.relations[Pages.WorkScreens.assigned_rule(m).relation].from
     assert to in tos(rows(render({:list, from}, m), "list"))
   end
 
@@ -201,15 +201,18 @@ defmodule Model.OpenForYouTest do
            )
 
     # A pickup of it all the same (an input of the flow) is refused by Flow.
-    [spec] = for {_relation, "assignment", spec} <- Pages.components(m, "issue"), do: spec
+    [spec] = for {_relation, "assignment", spec} <- Pages.Kinds.components(m, "issue"), do: spec
 
     %{"run" => run, "waiting_for" => "IS-Atlas-02"} =
-      read("assignment", %{"key" => Pages.part_key(spec, "IS-Atlas-01"), "presentation" => true})[
+      read("assignment", %{
+        "key" => Pages.Kinds.part_key(spec, "IS-Atlas-01"),
+        "presentation" => true
+      })[
         "fact"
       ]["presentation"]
 
     values = %{"run" => run, "request_id" => Envelope.new("fact", "flow_input").id}
-    put(Pages.inputs_kind(m), %{"op" => "pickup", "values" => values, "by" => "ada"})
+    put(Pages.Supervision.inputs_kind(m), %{"op" => "pickup", "values" => values, "by" => "ada"})
 
     await(c.runs, fn ->
       case get_in(read(c.runs, %{"key" => run})["fact"], ["values", "last_input"]) do

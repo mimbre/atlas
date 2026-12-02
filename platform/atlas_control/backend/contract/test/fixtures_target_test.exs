@@ -1,8 +1,8 @@
 defmodule AtlasBFFContract.FixturesTargetTest do
   use ExUnit.Case, async: true
 
-  alias AtlasBFF.Targets.Fixtures
-  alias AtlasBFF.Targets.Fixtures.Variants
+  alias AtlasControl.Backend.Targets.Fixtures
+  alias AtlasControl.Backend.Targets.Fixtures.Variants
 
   test "the fixture target follows the full contract, including boot and page wire messages" do
     schema = AtlasBFFContract.Contract.__schema__()
@@ -38,7 +38,12 @@ defmodule AtlasBFFContract.FixturesTargetTest do
         if field.required, do: assert(Map.has_key?(props, name), "#{entry["name"]}: #{name}")
 
         if Map.has_key?(props, name) do
-          assert :ok = AtlasBFF.Targets.Protocol.validate_value!(models, field.type, props[name])
+          assert :ok =
+                   AtlasControl.Backend.Targets.Protocol.validate_value!(
+                     models,
+                     field.type,
+                     props[name]
+                   )
         end
       end
     end
@@ -136,7 +141,12 @@ defmodule AtlasBFFContract.FixturesTargetTest do
             if Map.has_key?(props, name),
               do:
                 assert(
-                  :ok = AtlasBFF.Targets.Protocol.validate_value!(models, field.type, props[name])
+                  :ok =
+                    AtlasControl.Backend.Targets.Protocol.validate_value!(
+                      models,
+                      field.type,
+                      props[name]
+                    )
                 )
           end
 

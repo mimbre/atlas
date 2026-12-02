@@ -67,4 +67,29 @@ defmodule AtlasTui.ItemPageBlocksTest do
     assert {_, [{:send, %{"op" => "open", "to" => "/k/part/P-1"}}]} = Model.key(model, :enter)
     for width <- [40, 60, 90, 160], do: assert(length(rendered(model, width)) == 60)
   end
+
+  test "a suggestion answer opens its note form on its key" do
+    answer = %{
+      "id" => "answers",
+      "type" => "answers",
+      "props" => %{
+        "answers" => [
+          %{
+            "label" => "Suggest a part",
+            "key" => "s",
+            "to" => "/k/widget/W-1/answer/s",
+            "note" => true,
+            "weight" => "main",
+            "icon" => "suggest"
+          }
+        ]
+      }
+    }
+
+    page = Map.update!(page([]), "blocks", &(&1 ++ [answer]))
+    model = PanelFixture.projected(page)
+
+    assert {_, [{:send, %{"op" => "open", "to" => "/k/widget/W-1/answer/s"}}]} =
+             Model.key(model, {:char, "s"})
+  end
 end

@@ -1,6 +1,8 @@
 defmodule AtlasBFFContract.Console do
   @moduledoc "Console presentation vocabulary. Operations are data, never dynamic calls."
 
+  alias AtlasControl.Backend.Paths
+
   @contexts ~w(browse form confirm ask plan_planning plan_proposed plan_running plan_done step_form legend)
   @tokens ~w(Tab Shift+Tab Up Down Left Right Home End PageUp PageDown Enter Esc Backspace Space Ctrl+C Ctrl+S)
   @local ~w(list_next list_previous open_selected scroll_up scroll_down submit cancel tab_next tab_previous move_next move_previous select_first select_last page_next page_previous part_next part_previous back refresh quit legend_open legend_close focus_next focus_previous submit_form cancel_form form_enter input_up input_down input_left input_right input_home input_end input_backspace ask_send ask_cancel plan_cancel plan_run plan_toggle plan_edit plan_previous plan_next plan_stop plan_close step_save step_cancel)
@@ -105,10 +107,10 @@ defmodule AtlasBFFContract.Console do
     schema = AtlasBFFContract.Contract.__schema__()
 
     if String.starts_with?(op["to"], "/") do
-      case AtlasBFF.Paths.match(schema.pages, op["to"]) do
+      case Paths.match(schema.pages, op["to"]) do
         {:ok, name, params} ->
           Enum.all?(Map.values(params), &(is_binary(&1) and String.valid?(&1) and &1 != "")) and
-            AtlasBFF.Paths.build(schema.pages, name, params) == op["to"]
+            Paths.build(schema.pages, name, params) == op["to"]
 
         _ ->
           false

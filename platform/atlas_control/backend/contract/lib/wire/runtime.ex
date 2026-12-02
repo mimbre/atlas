@@ -1,6 +1,6 @@
 defmodule AtlasBFFContract.Wire.Runtime do
   @moduledoc "Runtime worker, machine, attachment and ephemeral output wire operations."
-  use AtlasBFF.Schema
+  use AtlasControl.Backend.Schema
   version "0.1.0"
   models_from(AtlasBFFContract.Models.Runtime)
 
@@ -279,29 +279,33 @@ end
 
 defmodule AtlasBFFContract.Wire.Runtime.Protocol do
   @moduledoc "Generated typed Runtime codecs, dispatch and literal CLI command plumbing."
-  use AtlasBFF.Targets.Protocol, contract: AtlasBFFContract.Wire.Runtime, channel: :runtime
+  use AtlasControl.Backend.Targets.Protocol,
+    contract: AtlasBFFContract.Wire.Runtime,
+    channel: :runtime
 end
 
 defmodule AtlasBFFContract.Wire.Runtime.Types do
   @moduledoc "Generated shared data structures for any Atlas client or service adapter."
-  use AtlasBFF.Targets.Client, contract: AtlasBFFContract.Wire.Runtime
+  use AtlasControl.Backend.Targets.Client, contract: AtlasBFFContract.Wire.Runtime
 end
 
 defmodule AtlasBFFContract.Wire.Runtime.MachineProtocol do
   @moduledoc "Generated machine-scoped diagnostics, distinct from worker control."
-  use AtlasBFF.Targets.Protocol,
+  use AtlasControl.Backend.Targets.Protocol,
     contract: AtlasBFFContract.Wire.Runtime,
     channel: :runtime_machine
 end
 
 defmodule AtlasBFFContract.Wire.Runtime.AttachmentProtocol do
   @moduledoc "Generated execution-bound snapshot profile; not a guidance or lifecycle API."
-  use AtlasBFF.Targets.Protocol,
+  use AtlasControl.Backend.Targets.Protocol,
     contract: AtlasBFFContract.Wire.Runtime,
     channel: :runtime_attachment
 end
 
 defmodule AtlasBFFContract.Wire.Runtime.OutputProtocol do
   @moduledoc "Bounded ephemeral output reads; no worker lifecycle or durable history writes."
-  use AtlasBFF.Targets.Protocol, contract: AtlasBFFContract.Wire.Runtime, channel: :runtime_output
+  use AtlasControl.Backend.Targets.Protocol,
+    contract: AtlasBFFContract.Wire.Runtime,
+    channel: :runtime_output
 end

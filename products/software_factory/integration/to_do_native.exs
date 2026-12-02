@@ -165,8 +165,8 @@ try do
   assert form.defaults == %{"status" => "open"}
   kind = Enum.find(Model.AtlasEyra.kinds(), &(&1.name == "to_do"))
   assert %{prefix: "TD-", digits: 2} = kind.id
-  assert Pages.next_key(kind, []) == {"TD-01", 1}
-  assert Pages.next_key(kind, ["TD-01", "TD-07"]) == {"TD-08", 8}
+  assert Pages.Forms.next_key(kind, []) == {"TD-01", 1}
+  assert Pages.Forms.next_key(kind, ["TD-01", "TD-07"]) == {"TD-08", 8}
 
   for {key, owner, owner_kind, status, answer_key} <- [
         {"TD-01", "ada", "person", "done", "x"},

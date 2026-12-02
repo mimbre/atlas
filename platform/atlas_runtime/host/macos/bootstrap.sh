@@ -138,8 +138,8 @@ RELEASE=$SHARE/releases/$B
 note() { echo "install: $*" }
 act() { if [[ -n $DRY ]]; then note "would $1"; return 1; fi; note "$1" }
 
-# Tools the Runtime and its scripts need, on the Runtime's path.
-for t in elixir erl; do PATH=${O[path]} whence -p $t >/dev/null || die "$t is not on --path (install Erlang and Elixir, e.g. with asdf)"; done
+# Tools the Runtime and its scripts need, on the Runtime's path. The release carries its own
+# Erlang runtime (#837): no Erlang or Elixir is needed.
 [[ -z $INFISICAL ]] || PATH=/opt/homebrew/bin:/usr/local/bin:$PATH whence -p infisical >/dev/null || die "the Infisical CLI is not installed (brew install infisical/get-cli/infisical)"
 [[ -z ${O[fly-app]:-} ]] || PATH=/opt/homebrew/bin:/usr/local/bin:$PATH whence -p fly >/dev/null || die "flyctl (fly) is not installed"
 PATH=${O[path]} whence -p codex >/dev/null || PATH=${O[path]} whence -p claude >/dev/null ||

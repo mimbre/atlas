@@ -25,7 +25,7 @@ defmodule ControlFixtures.ProductPagesTest do
         ] do
       page = Map.fetch!(pages, path)
       assert Enum.any?(page["blocks"], &(get_in(&1, ["props", "title"]) == title))
-      assert :ok = AtlasBFF.Markup.check(Enum.map(page["blocks"], & &1["id"]), page["markup"])
+      assert :ok = AtlasControl.Backend.Markup.check(Enum.map(page["blocks"], & &1["id"]), page["markup"])
       assert {:ok, projected} = AtlasControl.Console.project(page, tabs)
       assert {:ok, _} = AtlasBFFContract.Console.compile(projected)
     end

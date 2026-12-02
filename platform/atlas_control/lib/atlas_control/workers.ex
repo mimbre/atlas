@@ -9,6 +9,9 @@ defmodule AtlasControl.Workers do
   `%{"actors" => [key]}`).
   """
 
+  alias AtlasControl.Pages.Kinds
+  alias AtlasControl.Pages.Values
+
   @identity ~w(environment machine worker turn attempt)
   @capabilities ~w(queued_input durable_accept_query consumption_evidence)
   @submission ~w(client_key body cause)
@@ -321,7 +324,7 @@ defmodule AtlasControl.Workers do
          [kind] <- names["on_kinds"] || [],
          {:ok, item} <- fact(read, kind, %{"key" => key, "plain" => true}) do
       %{
-        "title" => AtlasControl.Pages.label(AtlasControl.Pages.kind_view(m, kind), item),
+        "title" => Values.label(Kinds.kind_view(m, kind), item),
         "to" => AtlasControl.Pages.path({:item, kind, key})
       }
     else

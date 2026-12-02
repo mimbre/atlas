@@ -11,7 +11,7 @@ defmodule Mix.Tasks.Atlas.Fixtures do
   use Mix.Task
   @requirements ["compile"]
 
-  alias AtlasBFF.Targets.Fixtures.Combinations
+  alias AtlasControl.Backend.Targets.Fixtures.Combinations
 
   @impl true
   def run(args) do

@@ -1,4 +1,4 @@
-defmodule AtlasBFF.MixProject do
+defmodule AtlasControl.Backend.MixProject do
   use Mix.Project
 
   # The generator of Control's BFF: the DSL a contract is written in, the rules of

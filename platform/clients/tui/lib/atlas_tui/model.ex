@@ -12,6 +12,7 @@ defmodule AtlasTui.Model do
   `{:agent, message}` and replies arrive through `agent/2`.
   """
 
+  alias AtlasControl.Backend.Markup
   alias AtlasTui.{Blocks, Selection, Text}
 
   alias AtlasTui.Blocks.{
@@ -310,7 +311,7 @@ defmodule AtlasTui.Model do
   def parts(%__MODULE__{markup: []}), do: []
 
   def parts(model) do
-    case AtlasBFF.Markup.tree(model.ids, model.markup) do
+    case Markup.tree(model.ids, model.markup) do
       [_, _ | _] = nodes ->
         if Enum.all?(nodes, &part?/1), do: Enum.map(nodes, &ids_in/1), else: []
 
@@ -667,7 +668,7 @@ defmodule AtlasTui.Model do
 
   # Editing a step retains its draft until the declared save or cancel action.
   defp edit_step(model, step) do
-    values = Map.new(step.inputs || [], &{&1.name, &1.value || ""})
+    values = Map.new(step.inputs, &{&1.name, &1.value || ""})
     values = Map.merge(values, model.steps.values[step.n] || %{})
     model = %{model | values: values, focus: 0, cursor: nil}
     {advance_mode(put_in(model.steps.editing, step.n)), []}

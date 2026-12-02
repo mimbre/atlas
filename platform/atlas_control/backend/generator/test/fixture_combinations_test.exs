@@ -1,6 +1,6 @@
-defmodule AtlasBFF.FixtureCombinationsTest do
+defmodule AtlasControl.Backend.FixtureCombinationsTest do
   use ExUnit.Case, async: true
-  alias AtlasBFF.Targets.Fixtures.Combinations, as: FixtureCombinations
+  alias AtlasControl.Backend.Targets.Fixtures.Combinations, as: FixtureCombinations
 
   defp field(name, type, required \\ false), do: %{name: name, type: type, required: required}
 

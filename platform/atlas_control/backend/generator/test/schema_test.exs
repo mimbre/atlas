@@ -1,8 +1,11 @@
-defmodule AtlasBFF.SchemaTest do
+defmodule AtlasControl.Backend.SchemaTest do
   use ExUnit.Case, async: true
 
+  alias AtlasControl.Backend.Example
+  alias AtlasControl.Backend.Targets.Json
+
   test "a contract compiles to plain data, in the order written" do
-    schema = AtlasBFF.Example.__schema__()
+    schema = Example.__schema__()
     assert %{version: "1.0.0", file: file} = schema
     assert String.ends_with?(file, "test/support/example.ex")
     assert Enum.map(schema.models, & &1.name) == [:link, :greeting]
@@ -18,12 +21,12 @@ defmodule AtlasBFF.SchemaTest do
   end
 
   test "text intent and supported syntax reach schema data and the JSON target" do
-    schema = AtlasBFF.Example.__schema__()
+    schema = Example.__schema__()
     assert %{intent: :label} = hd(hd(schema.models).fields)
     assert %{intent: :title} = hd(hd(schema.blocks).fields)
     assert %{intent: :body, syntax: :markdown} = hd(Enum.at(schema.blocks, 1).fields)
 
-    [{"blocks.json", json}] = AtlasBFF.Targets.Json.files(schema)
+    [{"blocks.json", json}] = Json.files(schema)
     data = JSON.decode!(json)
     assert %{"intent" => "label"} = hd(hd(data["models"])["fields"])
     assert %{"intent" => "title"} = hd(hd(data["blocks"])["fields"])
@@ -34,7 +37,7 @@ defmodule AtlasBFF.SchemaTest do
     refute Map.has_key?(Enum.at(hd(data["blocks"])["fields"], 1), "intent")
     [{module, _}] = spec("defblock :a do field :errors, {:list, :string}, intent: :body end")
     assert %{intent: :body, type: {:list, :string}} = hd(hd(module.__schema__().blocks).fields)
-    [{"blocks.json", list_json}] = AtlasBFF.Targets.Json.files(module.__schema__())
+    [{"blocks.json", list_json}] = Json.files(module.__schema__())
 
     assert %{"intent" => "body", "type" => "list of string"} =
              list_json
@@ -62,7 +65,7 @@ defmodule AtlasBFF.SchemaTest do
   describe "a mistake fails at compile time" do
     test "shared model imports retain validation and reject duplicates" do
       assert_raise CompileError, ~r/:link is defined twice/, fn ->
-        spec("models_from AtlasBFF.Example\ndefmodel :link do field :x, :string end")
+        spec("models_from AtlasControl.Backend.Example\ndefmodel :link do field :x, :string end")
       end
     end
 
@@ -120,7 +123,7 @@ defmodule AtlasBFF.SchemaTest do
 
     test "a missing version" do
       assert_raise CompileError, ~r/needs a version/, fn ->
-        Code.compile_string("defmodule NoVersion do use AtlasBFF.Schema end")
+        Code.compile_string("defmodule NoVersion do use AtlasControl.Backend.Schema end")
       end
     end
 
@@ -183,7 +186,7 @@ defmodule AtlasBFF.SchemaTest do
     assert [%{name: :x} = kept, %{name: :y, deprecated: "use x"}] = new.fields
     refute Map.has_key?(kept, :deprecated)
 
-    json = AtlasBFF.Targets.Json.files(module.__schema__()) |> hd() |> elem(1) |> JSON.decode!()
+    json = Json.files(module.__schema__()) |> hd() |> elem(1) |> JSON.decode!()
     assert [%{"name" => "old", "deprecated" => "use new"}, new_json] = json["blocks"]
 
     assert [%{"name" => "x"} = x_json, %{"name" => "y", "deprecated" => "use x"}] =
@@ -196,7 +199,7 @@ defmodule AtlasBFF.SchemaTest do
     Code.compile_string(
       """
       defmodule Spec#{System.unique_integer([:positive])} do
-        use AtlasBFF.Schema
+        use AtlasControl.Backend.Schema
         version "0"
         #{body}
       end

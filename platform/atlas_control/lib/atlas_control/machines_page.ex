@@ -160,7 +160,7 @@ defmodule AtlasControl.MachinesPage do
             Enum.join(Enum.reject([state(fact, runtime, c), build(runtime)], &is_nil/1), " · "),
           to: machine_path(fact["key"]),
           kind: "Machine",
-          icon: Pages.kind_icon(c.m, c.n["kind"])
+          icon: Pages.Kinds.kind_icon(c.m, c.n["kind"])
         )
       end
 
@@ -183,7 +183,7 @@ defmodule AtlasControl.MachinesPage do
          eyebrow: "MACHINE",
          key: key,
          title: name(fact, c),
-         icon: Pages.kind_icon(c.m, c.n["kind"])
+         icon: Pages.Kinds.kind_icon(c.m, c.n["kind"])
        )},
       {"state",
        Blocks.text(
@@ -530,7 +530,7 @@ defmodule AtlasControl.MachinesPage do
         detail: entry["profile"] && "needs " <> String.replace(entry["profile"], "_", " "),
         to: if(subject, do: Pages.path({:item, entry["subject_kind"], subject}), else: "/"),
         kind: kind_label(c, entry["subject_kind"]),
-        icon: Pages.kind_icon(c.m, entry["subject_kind"]),
+        icon: Pages.Kinds.kind_icon(c.m, entry["subject_kind"]),
         since: entry["since"],
         tone: "waiting"
       )
@@ -598,7 +598,7 @@ defmodule AtlasControl.MachinesPage do
         detail: step_text(v, u),
         to: Pages.path({:item, u["kind"], up["key"]}),
         kind: kind_label(c, u["kind"]),
-        icon: Pages.kind_icon(c.m, u["kind"]),
+        icon: Pages.Kinds.kind_icon(c.m, u["kind"]),
         since: created(up, u),
         tone:
           case v[u["step"]] do
@@ -704,11 +704,11 @@ defmodule AtlasControl.MachinesPage do
       {:ok,
        %{
          key: key,
-         title: Pages.label(Pages.kind_view(c.m, kind), fact),
+         title: Pages.Values.label(Pages.Kinds.kind_view(c.m, kind), fact),
          stage: work["stage"] && stage(task["values"][work["stage"]]),
          to: Pages.path({:item, kind, key}),
          kind_label: kind_label(c, kind),
-         icon: Pages.kind_icon(c.m, kind)
+         icon: Pages.Kinds.kind_icon(c.m, kind)
        }}
     else
       _ -> :none
@@ -717,7 +717,7 @@ defmodule AtlasControl.MachinesPage do
 
   defp subject_kind(c, key) do
     kinds = (c.m.relations[c.n["work"]["of"]] || %{to: []}).to
-    kind = Pages.kind_of_key(c.m, key)
+    kind = Pages.Kinds.kind_of_key(c.m, key)
     if kind in kinds, do: kind
   end
 
@@ -785,10 +785,10 @@ defmodule AtlasControl.MachinesPage do
 
   defp created(up, u), do: get_in(up, ["origins", u["of"], "since"])
 
-  defp name(fact, c), do: Pages.label(Pages.kind_view(c.m, c.n["kind"]), fact)
+  defp name(fact, c), do: Pages.Values.label(Pages.Kinds.kind_view(c.m, c.n["kind"]), fact)
 
   defp kind_label(c, kind) do
-    case kind && Pages.kind_view(c.m, kind) do
+    case kind && Pages.Kinds.kind_view(c.m, kind) do
       %{label: label} -> label
       _ -> nil
     end
