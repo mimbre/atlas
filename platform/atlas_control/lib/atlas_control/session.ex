@@ -49,8 +49,9 @@ defmodule AtlasControl.Session do
   alias AtlasBus.Envelope
   alias AtlasControl.{Faults, PageReads, Pages}
   alias AtlasControl.Freshness.{Affected, Batch, Marks, ReadSet, Recent, RowKey}
+  alias AtlasControl.Session.Client
+  alias AtlasControl.Session.Reads
 
-  @read_attempts 3
   @first_resend 5_000
   @last_resend 60_000
   # A fact Facts refused as not ready yet (`not_ready`: it is starting, during a restart)
@@ -65,9 +66,6 @@ defmodule AtlasControl.Session do
   @position "_position"
   # Who answers how far Flow has settled (`_settled`).
   @flow "flow"
-  # Who answers what Flow says about its health (`_health`, AtlasFlow.Health); a setting
-  # (`health_endpoint`) for tests.
-  @flow_health "flow/health"
   # How many recent pages, besides the one on screen, one batch of hints pushes.
   @pushes 3
 
@@ -151,7 +149,7 @@ defmodule AtlasControl.Session do
 
         _ ->
           {:noreply,
-           notice(state, "error", "Control could not read: #{String.slice(line, 0, 80)}")}
+           Client.notice(state, "error", "Control could not read: #{String.slice(line, 0, 80)}")}
       end
 
     case result do
@@ -202,7 +200,7 @@ defmodule AtlasControl.Session do
          %{inbox_generation: ^generation, view: view} = entry <- Recent.get(state.recent, path),
          updated = AtlasControl.InboxOverlay.apply(message, scope, answer),
          true <- updated["blocks"] != view["blocks"] do
-      updated = %{updated | "reason" => "hint", "at" => now()}
+      updated = %{updated | "reason" => "hint", "at" => Client.now()}
       flagged = deliver_marked(state, updated, row_keys, nil)
       recent = Recent.sent(state.recent, path, %{entry | view: updated, marked: flagged})
       {:noreply, %{state | recent: recent}}
@@ -223,7 +221,11 @@ defmodule AtlasControl.Session do
             _ -> %{"error" => "Inbox read state is unavailable."}
           end
 
-        send_client(state, reply |> Map.put("op", "inbox_entries") |> Map.put("id", client_id))
+        Client.send_client(
+          state,
+          reply |> Map.put("op", "inbox_entries") |> Map.put("id", client_id)
+        )
+
         {:noreply, %{state | inbox_entries_reads: pending}}
     end
   end
@@ -233,7 +235,7 @@ defmodule AtlasControl.Session do
     if MapSet.member?(state.inbox_writes, id) do
       state = %{state | inbox_writes: MapSet.delete(state.inbox_writes, id)}
       result = if class == "stored", do: "stored", else: "refused"
-      send_client(state, %{"op" => "inbox_viewed", "result" => result})
+      Client.send_client(state, %{"op" => "inbox_viewed", "result" => result})
       {:noreply, if(class == "stored", do: read_inbox(state), else: state)}
     else
       {:noreply, if(class == "stored", do: read_inbox(state), else: state)}
@@ -273,7 +275,10 @@ defmodule AtlasControl.Session do
 
         # Its own write is a hint too: the recent pages it changed are pushed once settled.
         hint = %{position: envelope.position, changes: changes}
-        state = seen(%{state | batch: Batch.add(state.batch, hint, now_ms())}, envelope.position)
+
+        state =
+          seen(%{state | batch: Batch.add(state.batch, hint, Client.now_ms())}, envelope.position)
+
         # What it changed is being processed until Flow settles past it: the recent pages
         # that show it say so now, as they were sent.
         state = sync_marks(%{state | marks: Marks.mark(state.marks, envelope.position, changes)})
@@ -294,12 +299,12 @@ defmodule AtlasControl.Session do
 
         if form_shown?(state, state.route) do
           form = Map.put(state.form, :errors, reasons)
-          state = notice(state, "error", "Facts refused it; the form says why.")
+          state = Client.notice(state, "error", "Facts refused it; the form says why.")
           {:noreply, show(%{state | form: form}, state.route, "refused", nil, reasons)}
         else
           # No form to say why (a confirm page, such as an answer without a note): the
           # notice and the page (`refused`) say it.
-          state = notice(state, "error", "Facts refused: " <> Enum.join(reasons, "; "))
+          state = Client.notice(state, "error", "Facts refused: " <> Enum.join(reasons, "; "))
           {:noreply, show(state, state.route, "refused", nil, reasons)}
         end
     end
@@ -309,7 +314,7 @@ defmodule AtlasControl.Session do
   # with it (`:flush`).
   def handle_info({:atlas_bus, %Envelope{class: "stored"} = envelope, content}, state) do
     hint = %{position: envelope.position, changes: content["changes"] || []}
-    now = now_ms()
+    now = Client.now_ms()
     batch = Batch.add(state.batch, hint, now)
     state = cancel_flush(seen(%{state | batch: batch}, envelope.position))
     wait = max(Batch.due(batch, batch_timing()) - now, 0)
@@ -399,7 +404,7 @@ defmodule AtlasControl.Session do
         wait = min(pending.wait * 2, @last_resend)
         timer = AtlasControl.Clock.after_ms({:resend, id}, wait)
         state = put_in(state.pending[id], %{pending | wait: wait, timer: timer})
-        {:noreply, notice(state, "pending", "No answer from Facts yet; sent again.")}
+        {:noreply, Client.notice(state, "pending", "No answer from Facts yet; sent again.")}
     end
   end
 
@@ -429,7 +434,7 @@ defmodule AtlasControl.Session do
   # versions are kept and logged. What a client sends stays checked as for any client.
   defp handle_op(op, _message, %{output_connection: true} = state)
        when op not in ~w(worker_output_subscribe worker_output_next worker_output_unsubscribe),
-       do: bye(state, "This connection is reserved for worker output.")
+       do: Client.bye(state, "This connection is reserved for worker output.")
 
   defp handle_op("hello", message, state) do
     environment = AtlasBus.environment()
@@ -437,13 +442,13 @@ defmodule AtlasControl.Session do
 
     cond do
       message["env"] != environment ->
-        bye(
+        Client.bye(
           state,
           "This is Control #{environment}; it does not serve #{inspect(message["env"])}."
         )
 
       message["surface"] not in [nil, "console"] ->
-        bye(state, "Unsupported Control presentation surface")
+        Client.bye(state, "Unsupported Control presentation surface")
 
       true ->
         welcomed(versions(state, message, version), message, environment, version)
@@ -452,12 +457,12 @@ defmodule AtlasControl.Session do
 
   defp handle_op("machine_discover", message, state) do
     reply = AtlasControl.RuntimeDiscovery.read(message, state.hello)
-    send_client(state, reply)
+    Client.send_client(state, reply)
     {:noreply, state}
   end
 
   defp handle_op(_op, _message, %{hello: false} = state),
-    do: {:noreply, notice(state, "error", "Say hello first.")}
+    do: {:noreply, Client.notice(state, "error", "Say hello first.")}
 
   defp handle_op("inbox_entries", %{"id" => id}, state) when is_binary(id) do
     if inbox_viewer?(state) do
@@ -476,7 +481,7 @@ defmodule AtlasControl.Session do
   end
 
   defp handle_op("inbox_entries", _message, state),
-    do: {:noreply, notice(state, "error", "Inbox read needs an id.")}
+    do: {:noreply, Client.notice(state, "error", "Inbox read needs an id.")}
 
   # The configured TUI identity is not sign-in; never accept a viewer from the message.
   defp handle_op("inbox_viewed", %{"kind" => kind, "key" => key, "occurrences" => ids}, state)
@@ -504,49 +509,8 @@ defmodule AtlasControl.Session do
   defp handle_op("inbox_viewed", _message, state),
     do: inbox_viewed_refused(state)
 
-  defp handle_op("facts_read", message, state) do
-    alias AtlasBFFContract.Wire.Control.Session.Protocol, as: Wire
-
-    reply =
-      case Wire.decode_request(message) do
-        {:ok, :facts_read, request} ->
-          kind =
-            if request["kind"] == "_" and is_binary(request["key"]) do
-              case Pages.resolve({:item, "_", request["key"]}, state.model) do
-                {:item, kind, _} ->
-                  kind
-
-                _ ->
-                  case kind_holding(request["key"], state) do
-                    {:ok, kind} -> kind
-                    _ -> nil
-                  end
-              end
-            else
-              request["kind"]
-            end
-
-          if is_binary(kind) and Pages.Kinds.kind?(state.model, kind) do
-            content =
-              if request["key"],
-                do: %{"key" => request["key"], "plain" => true},
-                else: %{"plain" => true, "linked" => %{}}
-
-            case ask(kind, content) do
-              %{"error" => why} -> Wire.reply(:facts_read, :error, %{error: why})
-              data -> Wire.reply(:facts_read, :result, %{data: data})
-            end
-          else
-            Wire.reply(:facts_read, :error, %{error: "unknown kind or subject"})
-          end
-
-        _ ->
-          Wire.reply(:facts_read, :error, %{error: "invalid facts read"})
-      end
-
-    send_client(state, reply)
-    {:noreply, state}
-  end
+  defp handle_op("facts_read", message, state),
+    do: Reads.facts_read(message, state)
 
   defp handle_op(op, message, state)
        when op in ~w(worker_output_subscribe worker_output_next worker_output_unsubscribe) do
@@ -594,7 +558,7 @@ defmodule AtlasControl.Session do
         timer =
           Process.send_after(self(), {:output_idle, marker}, AtlasControl.Output.idle_timeout())
 
-        send_client(state, reply)
+        Client.send_client(state, reply)
 
         {:noreply,
          %{
@@ -606,7 +570,7 @@ defmodule AtlasControl.Session do
          }}
 
       _ ->
-        send_client(state, %{
+        Client.send_client(state, %{
           "op" => op <> "_error",
           "channel" => "control",
           "version" => "0.1.0",
@@ -666,7 +630,7 @@ defmodule AtlasControl.Session do
           }
       end
 
-    send_client(state, reply)
+    Client.send_client(state, reply)
     {:noreply, state}
   end
 
@@ -686,11 +650,11 @@ defmodule AtlasControl.Session do
          ) do
       {:ok, shell} ->
         {shell, missing} = counted(shell, state.tab_counts, state.model)
-        send_client(state, Map.put(shell, "op", "boot"))
+        Client.send_client(state, Map.put(shell, "op", "boot"))
         {:noreply, candidate |> listen() |> count_later(missing)}
 
       {:error, why} ->
-        send_client(state, %{"op" => "boot", "error" => why})
+        Client.send_client(state, %{"op" => "boot", "error" => why})
         {:noreply, state}
     end
   end
@@ -734,22 +698,22 @@ defmodule AtlasControl.Session do
 
   defp handle_op("turn", _message, state) do
     result =
-      case AtlasControl.Turns.current(state.model, state.by, &ask/2) do
+      case AtlasControl.Turns.current(state.model, state.by, &Reads.ask/2) do
         {:ok, context} -> Map.take(context, ["key", "on", "read_first"])
         {:error, why} -> %{"error" => why}
       end
 
-    send_client(state, Map.put(result, "op", "turn"))
+    Client.send_client(state, Map.put(result, "op", "turn"))
     {:noreply, state}
   end
 
   defp handle_op("turn_end", message, state) do
-    case AtlasControl.Turns.outcome(state.model, state.by, message, &ask/2) do
+    case AtlasControl.Turns.outcome(state.model, state.by, message, &Reads.ask/2) do
       {:ok, kind, content} ->
         {:noreply, put_fact(state, kind, content, {:item, kind, content["key"]})}
 
       {:error, why} ->
-        send_client(state, %{"op" => "turn", "error" => why})
+        Client.send_client(state, %{"op" => "turn", "error" => why})
         {:noreply, state}
     end
   end
@@ -759,7 +723,7 @@ defmodule AtlasControl.Session do
   # written.
   defp handle_op("submit", _message, %{route: route} = state)
        when route == :block_gallery or elem(route, 0) == :block_gallery_sample do
-    {:noreply, notice(state, "error", "Gallery examples cannot submit changes.")}
+    {:noreply, Client.notice(state, "error", "Gallery examples cannot submit changes.")}
   end
 
   defp handle_op("submit", message, state) do
@@ -774,15 +738,15 @@ defmodule AtlasControl.Session do
 
       :error ->
         named = message["endpoint"] || message["to"]
-        {:noreply, notice(state, "error", "Control takes no submit at #{inspect(named)}.")}
+        {:noreply, Client.notice(state, "error", "Control takes no submit at #{inspect(named)}.")}
     end
   end
 
   defp handle_op(op, _message, state),
-    do: {:noreply, notice(state, "error", "Unknown op #{inspect(op)}")}
+    do: {:noreply, Client.notice(state, "error", "Unknown op #{inspect(op)}")}
 
   defp inbox_entries_error(state, id) do
-    send_client(state, %{
+    Client.send_client(state, %{
       "op" => "inbox_entries",
       "id" => id,
       "error" => "Inbox read state is unavailable."
@@ -792,7 +756,7 @@ defmodule AtlasControl.Session do
   end
 
   defp inbox_viewed_refused(state) do
-    send_client(state, %{"op" => "inbox_viewed", "result" => "refused"})
+    Client.send_client(state, %{"op" => "inbox_viewed", "result" => "refused"})
     {:noreply, state}
   end
 
@@ -839,11 +803,6 @@ defmodule AtlasControl.Session do
     end
   end
 
-  defp bye(state, text) do
-    send_client(state, %{"op" => "bye", "text" => text})
-    {:stop, :normal, state}
-  end
-
   defp welcomed(state, message, environment, version) do
     surface = message["surface"]
 
@@ -870,7 +829,7 @@ defmodule AtlasControl.Session do
     if surface == "console" do
       {:noreply, show(state, :home, "open", nil, nil, Map.put(welcome, "surface", "console"))}
     else
-      send_client(state, welcome)
+      Client.send_client(state, welcome)
       {:noreply, show(state, :home, "open", nil)}
     end
   end
@@ -909,7 +868,7 @@ defmodule AtlasControl.Session do
   # `_` in place of a kind, for a key no id prefix claims: the kind without a prefix that
   # has it, asked of Facts (ids made from a name have no prefix).
   defp by_key({page, "_", key}, to, state) when page in [:item, :more, :edit, :delete] do
-    case kind_holding(key, state) do
+    case Reads.kind_holding(key, state) do
       {:ok, kind} -> {page, kind, key}
       %{"error" => _} = failed -> {:unavailable, to, failed}
       nil -> :unknown
@@ -917,7 +876,7 @@ defmodule AtlasControl.Session do
   end
 
   defp by_key({:links, "_", key, relation}, to, state) do
-    case kind_holding(key, state) do
+    case Reads.kind_holding(key, state) do
       {:ok, kind} -> Pages.resolve({:links, kind, key, relation}, state.model)
       %{"error" => _} = failed -> {:unavailable, to, failed}
       nil -> :unknown
@@ -925,18 +884,6 @@ defmodule AtlasControl.Session do
   end
 
   defp by_key(_route, _to, _state), do: :unknown
-
-  # `{:ok, kind}`; else the first failed read when one failed (it may have been that kind);
-  # else nil.
-  defp kind_holding(key, state) do
-    Enum.reduce_while(Pages.Kinds.unprefixed_kinds(state.model), nil, fn kind, failed ->
-      case ask(kind, %{"key" => key}) do
-        %{"fact" => %{}} -> {:halt, {:ok, kind}}
-        %{"error" => _} = answer -> {:cont, failed || answer}
-        _ -> {:cont, failed}
-      end
-    end)
-  end
 
   # Who is on this session. A TUI is the environment's TUI user for now; anything else is
   # an agent. No sign-in yet: a client is what its hello says.
@@ -955,7 +902,7 @@ defmodule AtlasControl.Session do
     case worker_call(state, "worker_submit", request) do
       {:ok, %{"interaction" => interaction}} ->
         state
-        |> notice(
+        |> Client.notice(
           "ok",
           "Guidance stored as #{interaction["key"]}; queued is not delivery or completion."
         )
@@ -977,9 +924,14 @@ defmodule AtlasControl.Session do
   defp submit({:machine_page, :machine_upgrade, %{machine: machine}} = route, _raw, state) do
     actor = %{key: state.by, kind: actor_kind(state)}
 
-    with :ok <- AtlasControl.Workers.authorize(state.model, actor, "submit", &ask/2),
+    with :ok <- AtlasControl.Workers.authorize(state.model, actor, "submit", &Reads.ask/2),
          {:ok, kind, values, links} <-
-           AtlasControl.MachinesPage.upgrade(state.model, machine, &ask/2, ask_health()) do
+           AtlasControl.MachinesPage.upgrade(
+             state.model,
+             machine,
+             &Reads.ask/2,
+             Reads.ask_health()
+           ) do
       create(route, kind, values, links, state)
     else
       {_, why} -> not_sent(%{state | route: route}, route, [why])
@@ -1054,7 +1006,7 @@ defmodule AtlasControl.Session do
         {:error, why} -> {"error", why}
       end
 
-    state |> show(Faults.after_run(on), "open", nil) |> notice(tone, text)
+    state |> show(Faults.after_run(on), "open", nil) |> Client.notice(tone, text)
   end
 
   # A kind that is never deleted: its page says why; nothing goes to Facts (which refuses
@@ -1092,7 +1044,7 @@ defmodule AtlasControl.Session do
   end
 
   defp submit({:answer, kind, key, "_restart-" <> run} = route, _raw, state) do
-    answers = page_answers(route, state.model)
+    answers = Reads.page_answers(route, state.model)
 
     case Pages.AnswerPage.restart_offer(state.model, kind, answers, %{
            by: state.by,
@@ -1112,7 +1064,7 @@ defmodule AtlasControl.Session do
   end
 
   defp submit({:answer, kind, key, name} = route, raw, state) do
-    answers = page_answers(route, state.model)
+    answers = Reads.page_answers(route, state.model)
     item = Pages.AnswerPage.answer_item(state.model, kind, answers)
     viewer = Pages.AnswerPage.answer_viewer(state.model, viewer(state))
     state = %{state | route: route, form: Map.put(state.form, :values, raw)}
@@ -1137,7 +1089,7 @@ defmodule AtlasControl.Session do
 
   # Link the fact to the client itself (Accept), when the page would let it.
   defp submit({:set, kind, key, relation} = route, _raw, state) do
-    answers = page_answers(route, state.model)
+    answers = Reads.page_answers(route, state.model)
 
     case Pages.Links.set_problem(state.model, route, answers) do
       nil ->
@@ -1158,7 +1110,7 @@ defmodule AtlasControl.Session do
         put_fact(%{state | route: route}, kind, content, {:item, kind, key})
 
       problem ->
-        state = notice(state, "error", problem)
+        state = Client.notice(state, "error", problem)
         show(state, route, "refused", nil)
     end
   end
@@ -1184,7 +1136,7 @@ defmodule AtlasControl.Session do
   # refused before anything is sent.
   defp submit({:pick_up, kind, key, run} = route, _raw, state) do
     state = %{state | route: route, cause: nil}
-    answers = page_answers(route, state.model)
+    answers = Reads.page_answers(route, state.model)
 
     case {Pages.Supervision.pick_up_problem(state.model, route, answers, viewer(state)),
           Pages.Supervision.inputs_kind(state.model)} do
@@ -1206,7 +1158,7 @@ defmodule AtlasControl.Session do
   defp submit({:hand_over, kind, key, run}, raw, state) do
     route = {:hand_over, kind, key, run, state.by}
     state = %{state | route: route, cause: nil, form: Map.put(state.form, :values, raw)}
-    answers = page_answers(route, state.model)
+    answers = Reads.page_answers(route, state.model)
     to = raw["hand_to"]
 
     case {Pages.Supervision.hand_over_problem(state.model, route, answers, viewer(state)),
@@ -1237,7 +1189,7 @@ defmodule AtlasControl.Session do
   # them. Flow checks it again and takes the run back to the start of its span.
   defp submit({:retry, kind, key, run} = route, _raw, state) do
     state = %{state | route: route, cause: nil}
-    answers = page_answers(route, state.model)
+    answers = Reads.page_answers(route, state.model)
 
     case {Pages.Supervision.retry_problem(state.model, route, answers, viewer(state)),
           Pages.Supervision.inputs_kind(state.model)} do
@@ -1259,7 +1211,7 @@ defmodule AtlasControl.Session do
   # ends its run (IS-Atlas-16).
   defp submit({:remove_item, kind, key, _run} = route, _raw, state) do
     state = %{state | route: route, cause: nil}
-    answers = page_answers(route, state.model)
+    answers = Reads.page_answers(route, state.model)
 
     with nil <- Pages.Supervision.remove_problem(state.model, route, answers, viewer(state)),
          :ok <- delete_all(state, Pages.Supervision.work_of(state.model, hd(answers))) do
@@ -1270,7 +1222,7 @@ defmodule AtlasControl.Session do
     end
   end
 
-  defp submit(_route, _raw, state), do: notice(state, "error", "Nothing to submit here.")
+  defp submit(_route, _raw, state), do: Client.notice(state, "error", "Nothing to submit here.")
 
   # An agent may give the answers of whom it assists, on their behalf (IS-Atlas-47): the
   # change is the agent's, its cause says for whom.
@@ -1318,9 +1270,9 @@ defmodule AtlasControl.Session do
   # is read again: gone is done.
   defp delete_all(state, facts) do
     Enum.reduce_while(facts, :ok, fn {kind, key}, :ok ->
-      with %{"fact" => %{}} = answer <- ask(kind, %{"key" => key}),
+      with %{"fact" => %{}} = answer <- Reads.ask(kind, %{"key" => key}),
            :ok <- delete_all(state, Pages.Supervision.under(state.model, kind, answer)),
-           %{"fact" => %{"version" => version}} <- ask(kind, %{"key" => key}),
+           %{"fact" => %{"version" => version}} <- Reads.ask(kind, %{"key" => key}),
            content = %{"op" => "delete", "key" => key, "values" => %{}, "version" => version},
            {:stored, _} <- fact_now(kind, Map.put(content, "by", state.by), @first_resend) do
         {:cont, :ok}
@@ -1332,7 +1284,7 @@ defmodule AtlasControl.Session do
           {:halt, refusal_reasons(answer, "Facts refused to delete #{key}")}
 
         {:error, :outcome_unknown} ->
-          case ask(kind, %{"key" => key}) do
+          case Reads.ask(kind, %{"key" => key}) do
             %{"fact" => nil} -> {:cont, :ok}
             _ -> {:halt, ["Facts did not say whether #{key} is deleted; try again."]}
           end
@@ -1446,7 +1398,7 @@ defmodule AtlasControl.Session do
 
   defp create_numbered(route, kind, k, raw, links, state) do
     keys =
-      case ask(kind, %{}) do
+      case Reads.ask(kind, %{}) do
         %{"facts" => facts} -> Enum.map(facts, & &1["key"])
         _ -> []
       end
@@ -1458,7 +1410,7 @@ defmodule AtlasControl.Session do
   end
 
   defp delete(route, kind, key, state) do
-    answer = ask(kind, %{"key" => key})
+    answer = Reads.ask(kind, %{"key" => key})
 
     held =
       Pages.Supervision.children(state.model, kind, answer)
@@ -1490,10 +1442,10 @@ defmodule AtlasControl.Session do
   # as the page's `refused`, so a client without a screen gets the reasons too.
   defp not_sent(state, route, reasons) do
     if form_shown?(state, route) do
-      state = notice(state, "error", "Not sent: the form says why.")
+      state = Client.notice(state, "error", "Not sent: the form says why.")
       show(put_in(state.form[:errors], reasons), route, "refused", nil, reasons)
     else
-      state = notice(state, "error", "Not sent: " <> Enum.join(reasons, "; "))
+      state = Client.notice(state, "error", "Not sent: " <> Enum.join(reasons, "; "))
       show(state, route, "refused", nil, reasons)
     end
   end
@@ -1543,17 +1495,17 @@ defmodule AtlasControl.Session do
     state = put_in(state.pending[id], pending)
 
     if first?,
-      do: notice(state, "pending", "Atlas is restarting; waiting until Facts is ready…"),
+      do: Client.notice(state, "pending", "Atlas is restarting; waiting until Facts is ready…"),
       else: state
   end
 
   defp restarting(state) do
     if form_shown?(state, state.route) do
       form = Map.put(state.form, :errors, [@restarting <> "."])
-      state = notice(state, "error", @restarting)
+      state = Client.notice(state, "error", @restarting)
       show(%{state | form: form}, state.route, "refused", nil, [@restarting <> "."])
     else
-      state = notice(state, "error", @restarting)
+      state = Client.notice(state, "error", @restarting)
       show(state, state.route, "refused", nil, [@restarting <> "."])
     end
   end
@@ -1577,7 +1529,7 @@ defmodule AtlasControl.Session do
     }
 
     state = put_in(state.pending[envelope.id], pending)
-    notice(state, "pending", note || "Sent to Facts; waiting until it is stored…")
+    Client.notice(state, "pending", note || "Sent to Facts; waiting until it is stored…")
   end
 
   # Reads
@@ -1624,7 +1576,7 @@ defmodule AtlasControl.Session do
   defp known_kind(%{by_kind: nil}, found), do: found
 
   defp known_kind(state, nil) do
-    case ask(state.by_kind, %{"key" => state.by}) do
+    case Reads.ask(state.by_kind, %{"key" => state.by}) do
       %{"fact" => nil} -> nil
       _ -> state.by_kind
     end
@@ -1666,7 +1618,7 @@ defmodule AtlasControl.Session do
 
     case resolved do
       {:item, kind, key} ->
-        case ask(kind, %{"key" => key}) do
+        case Reads.ask(kind, %{"key" => key}) do
           %{"fact" => %{} = fact} -> {kind, fact}
           _ -> {nil, nil}
         end
@@ -1678,12 +1630,12 @@ defmodule AtlasControl.Session do
 
   defp worker_call(state, operation, request) do
     actor = %{key: state.by, kind: actor_kind(state)}
-    AtlasControl.Workers.handle(operation, request, state.model, actor, &ask/2, &fact_now/2)
+    AtlasControl.Workers.handle(operation, request, state.model, actor, &Reads.ask/2, &fact_now/2)
   end
 
   # A fact sent and its answer waited for: `{:stored, answer}`, `{:refused, answer}` or
   # `{:error, :outcome_unknown}`.
-  defp fact_now(kind, content, timeout \\ read_timeout()) do
+  defp fact_now(kind, content, timeout \\ Reads.read_timeout()) do
     envelope = Envelope.new("fact", kind)
     :ok = AtlasBus.send(envelope, content)
     id = envelope.id
@@ -1714,44 +1666,6 @@ defmodule AtlasControl.Session do
     do: Enum.map(value, &compact_worker_reply/1)
 
   defp compact_worker_reply(value), do: value
-
-  defp ask(kind, content), do: ask(kind, content, @read_attempts, read_timeout())
-
-  defp ask(kind, content, attempts, timeout),
-    do: await_read(Envelope.new("read", kind), content, attempts, timeout)
-
-  defp await_read(_envelope, _content, 0, _timeout), do: %{"error" => "Facts did not answer"}
-
-  # Each try waits `timeout` from its send (`AtlasControl.Clock`); answers to other reads do
-  # not stretch it. An answer cancels the try's timer, and drops its message if it came.
-  defp await_read(envelope, content, attempts, timeout) do
-    :ok = AtlasBus.send(envelope, content)
-    id = envelope.id
-    timer = AtlasControl.Clock.after_ms({:read_expired, id, attempts}, timeout)
-
-    receive do
-      {:atlas_bus, %Envelope{id: ^id, class: "answer"}, answer} ->
-        Process.cancel_timer(timer)
-
-        receive do
-          {:read_expired, ^id, ^attempts} -> answer
-        after
-          0 -> answer
-        end
-
-      {:read_expired, ^id, ^attempts} ->
-        await_read(envelope, content, attempts - 1, timeout)
-    end
-  end
-
-  # How long a read waits for Facts' answer before it asks again (a setting for tests).
-  defp read_timeout, do: Application.get_env(:atlas_control, :read_timeout_ms, 2_000)
-
-  defp page_answers(route, m) do
-    PageReads.answers(route, m, fn kind, content, budget ->
-      ask(kind, content, @read_attempts, read_timeout() * budget)
-    end)
-  end
 
   defp show(state, route, reason, position, refused \\ nil, welcome \\ nil) do
     route = start(route, state)
@@ -1867,7 +1781,7 @@ defmodule AtlasControl.Session do
     |> Enum.take(@pushes)
     |> Enum.reduce(state, fn {path, entry}, state ->
       message =
-        %{entry.view | "reason" => "pending", "at" => now()}
+        %{entry.view | "reason" => "pending", "at" => Client.now()}
         |> then(&if(text = count_text(state), do: Map.put(&1, "count", text), else: &1))
 
       flagged = deliver_marked(state, message, entry.row_keys, nil)
@@ -1902,7 +1816,7 @@ defmodule AtlasControl.Session do
       not (is_map(entry) and entry.route == route and pushable?(entry)) -> :missed
       not is_integer(entry.as_of) -> :missed
       due?(entry.until) -> :timed
-      past?(ask(@position, %{}), state.seen) -> :missed
+      past?(Reads.ask(@position, %{}), state.seen) -> :missed
       true -> :current
     end
   end
@@ -1946,7 +1860,7 @@ defmodule AtlasControl.Session do
 
   # The page `route` shows, the answers it was read from and what it depended on.
   defp page(state, route, form) do
-    answers = page_answers(route, state.model)
+    answers = Reads.page_answers(route, state.model)
 
     case route do
       route when route == :block_gallery or elem(route, 0) == :block_gallery_sample ->
@@ -1960,10 +1874,10 @@ defmodule AtlasControl.Session do
       # Runtime's last poll and the queue); read again at every reconcile, as it ages.
       {:machine_page, _, _} = machine_route ->
         if workers_reader?(state) do
-          flow = ask_health()
+          flow = Reads.ask_health()
 
           {page, read} =
-            recording(fn ask ->
+            Reads.recording(fn ask ->
               AtlasControl.MachinesPage.render(machine_route, state.model, ask, flow)
             end)
 
@@ -1975,7 +1889,7 @@ defmodule AtlasControl.Session do
 
       {:worker_page, _, _} = worker_route ->
         {page, read} =
-          recording(fn ask ->
+          Reads.recording(fn ask ->
             AtlasControl.WorkerPages.render(
               worker_route,
               state.model,
@@ -2013,7 +1927,7 @@ defmodule AtlasControl.Session do
 
     if start_route?(route) and is_binary(decider) and state.by == decider do
       now = DateTime.utc_now()
-      report = health_report()
+      report = Reads.health_report()
       view = AtlasControl.HealthPage.alert_view(AtlasControl.HealthPage.alerts(report, now))
 
       page = %{
@@ -2039,7 +1953,7 @@ defmodule AtlasControl.Session do
   # queue is counted on the Bus, without asking Facts.
   defp health_page(state) do
     if workers_reader?(state) do
-      AtlasControl.HealthPage.render(health_report())
+      AtlasControl.HealthPage.render(Reads.health_report())
     else
       AtlasControl.WorkerPages.error("forbidden", "/machines")
     end
@@ -2048,44 +1962,6 @@ defmodule AtlasControl.Session do
   defp workers_reader?(state) do
     readers = get_in(state.model.settings || %{}, ["workers", "read", "actors"])
     is_list(readers) and state.by in readers
-  end
-
-  # What the health page and the decider's alerts are made from.
-  defp health_report,
-    do: %{flow: ask_health(), facts_waiting: AtlasBus.waiting(AtlasBus.store())}
-
-  defp ask_health do
-    address = Application.get_env(:atlas_control, :health_endpoint, @flow_health)
-    envelope = %{Envelope.new("request", "_health") | address: address}
-    :ok = AtlasBus.send(envelope, %{})
-    id = envelope.id
-    timeout = Application.get_env(:atlas_control, :health_timeout_ms, 1_000)
-
-    receive do
-      {:atlas_bus, %Envelope{id: ^id, class: "answer"}, answer} -> answer
-    after
-      timeout -> nil
-    end
-  end
-
-  # `fun` given a read that notes each read and its answer: `{fun's result, [{kind,
-  # answer}]}`, for a page that reads as it renders.
-  defp recording(fun) do
-    key = {__MODULE__, :reads}
-    Process.put(key, [])
-
-    ask = fn kind, content ->
-      answer = ask(kind, content)
-      Process.put(key, [{kind, answer} | Process.get(key, [])])
-      answer
-    end
-
-    try do
-      result = fun.(ask)
-      {result, Enum.reverse(Process.get(key, []))}
-    after
-      Process.delete(key)
-    end
   end
 
   # `view`: the page as it was sent, without its flags; `marked`: the marked keys its
@@ -2099,7 +1975,7 @@ defmodule AtlasControl.Session do
       marked: marked,
       as_of: set.as_of,
       until: set.until,
-      last_sent: now_ms()
+      last_sent: Client.now_ms()
     }
 
   # A refusal's reasons go with the page (`refused`) unless the page has a form, whose
@@ -2118,7 +1994,7 @@ defmodule AtlasControl.Session do
       "markup" => page.markup,
       "reason" => reason,
       "position" => position,
-      "at" => now()
+      "at" => Client.now()
     }
     |> then(&if(refused, do: Map.put(&1, "refused", refused), else: &1))
     |> then(&if(text = count_text(state), do: Map.put(&1, "count", text), else: &1))
@@ -2146,11 +2022,15 @@ defmodule AtlasControl.Session do
 
     case projected do
       {:ok, message} ->
-        if welcome, do: send_client(state, welcome)
-        send_client(state, message)
+        if welcome, do: Client.send_client(state, welcome)
+        Client.send_client(state, message)
 
       {:error, why} ->
-        send_client(state, %{"op" => "bye", "text" => "Console projection unavailable: #{why}"})
+        Client.send_client(state, %{
+          "op" => "bye",
+          "text" => "Console projection unavailable: #{why}"
+        })
+
         send(self(), :presentation_failed)
     end
   end
@@ -2202,7 +2082,7 @@ defmodule AtlasControl.Session do
 
       case stale? && entry && Affected.first(entry.deps, entry.as_of, changes) do
         {at, change} ->
-          notice(state, "info", "#{change["key"]} was changed elsewhere (position #{at}).")
+          Client.notice(state, "info", "#{change["key"]} was changed elsewhere (position #{at}).")
 
         _ ->
           state
@@ -2250,7 +2130,7 @@ defmodule AtlasControl.Session do
         old ->
           Process.cancel_timer(old.timer)
           state = %{state | settling: nil}
-          if old.stored, do: notice(state, "ok", old.stored.text), else: state
+          if old.stored, do: Client.notice(state, "ok", old.stored.text), else: state
       end
 
     envelope = %{Envelope.new("request", "_settled") | address: @flow}
@@ -2281,7 +2161,7 @@ defmodule AtlasControl.Session do
           state
 
         stored ->
-          state = notice(state, "ok", stored.text)
+          state = Client.notice(state, "ok", stored.text)
           # The count it heads is read with it when the write, or one meanwhile, changed it.
           {state, _} = stale_count(state, Batch.changes(state.batch.hints))
 
@@ -2312,8 +2192,6 @@ defmodule AtlasControl.Session do
       quiet: Application.get_env(:atlas_control, :batch_quiet_ms, 20),
       most: Application.get_env(:atlas_control, :batch_most_ms, 100)
     ]
-
-  defp now_ms, do: System.monotonic_time(:millisecond)
 
   # `/` for a client that is a fact of a kind the start's relation points at:
   # what is assigned to it, when the model has such a start page.
@@ -2359,7 +2237,7 @@ defmodule AtlasControl.Session do
   defp count(%{count: %{set: nil}} = state, _route, _answers, _set) do
     if Pages.WorkScreens.assigned_start?(state.model, state.by_kind) do
       route = {:assigned, state.by}
-      answers = page_answers(route, state.model)
+      answers = Reads.page_answers(route, state.model)
       set = ReadSet.of(PageReads.roles(route, state.model), answers, [])
       count(state, route, answers, set)
     else
@@ -2376,18 +2254,4 @@ defmodule AtlasControl.Session do
   defp current_path(:unknown), do: "/"
   defp current_path({:unavailable, path, _failed}), do: path
   defp current_path(route), do: Pages.path(route)
-
-  defp notice(state, tone, text) do
-    send_client(state, %{"op" => "notice", "tone" => tone, "text" => text, "at" => now()})
-    state
-  end
-
-  defp send_client(state, message) do
-    case :gen_tcp.send(state.socket, [JSON.encode!(message), "\n"]) do
-      :ok -> :ok
-      {:error, reason} -> Logger.debug("Control could not reach its client: #{inspect(reason)}")
-    end
-  end
-
-  defp now, do: NaiveDateTime.local_now() |> NaiveDateTime.to_time() |> Time.to_iso8601()
 end
