@@ -9,12 +9,13 @@ defmodule AtlasControl.Session.Submit do
   alias AtlasControl.Session.Identity
   alias AtlasControl.Session.PendingFacts
   alias AtlasControl.Session.Reads
+  alias AtlasControl.Session.WorkerOps
 
   @doc false
   def submit({:worker_page, :worker_guidance, params} = route, raw, state) do
     request = %{"execution" => AtlasControl.WorkerPages.target(params), "guidance" => raw}
 
-    case AtlasControl.Session.worker_call(state, "worker_submit", request) do
+    case WorkerOps.worker_call(state, "worker_submit", request) do
       {:ok, %{"interaction" => interaction}} ->
         state
         |> Client.notice(
@@ -438,7 +439,7 @@ defmodule AtlasControl.Session.Submit do
            %{"fact" => %{"version" => version}} <- Reads.ask(kind, %{"key" => key}),
            content = %{"op" => "delete", "key" => key, "values" => %{}, "version" => version},
            {:stored, _} <-
-             AtlasControl.Session.fact_now(
+             WorkerOps.fact_now(
                kind,
                Map.put(content, "by", state.by),
                PendingFacts.first_resend()
