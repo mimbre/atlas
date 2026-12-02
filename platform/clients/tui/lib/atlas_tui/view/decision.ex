@@ -6,6 +6,7 @@ defmodule AtlasTui.View.Decision do
   alias AtlasTui.Blocks.Panel
   alias AtlasTui.Blocks.PanelItem
   alias AtlasTui.Model
+  alias AtlasTui.View.Blocks
   alias AtlasTui.View.Card
   alias AtlasTui.View.KeyLines
 
@@ -106,8 +107,8 @@ defmodule AtlasTui.View.Decision do
 
     body = indent.(byline) ++ Enum.flat_map(sections, &if(&1 == [], do: [], else: [[] | &1]))
 
-    AtlasTui.View.heading(
-      AtlasTui.View.keyed(panel.heading, panel.key),
+    Blocks.heading(
+      Blocks.keyed(panel.heading, panel.key),
       panel.title,
       panel.aside,
       width,

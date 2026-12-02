@@ -881,7 +881,7 @@ defmodule AtlasTuiTest do
     at = Enum.find_index(lines, &(&1 =~ "Linked to"))
     assert Enum.at(lines, at) =~ "ada"
     assert Enum.at(lines, at + 1) =~ ~r/since 3 Nov \d\d:10 · by ada · tested/
-    assert View.origin_text(nil) == ""
+    assert AtlasTui.View.Blocks.origin_text(nil) == ""
   end
 
   test "a page longer than the screen scrolls, and keeps a selected row in sight" do
