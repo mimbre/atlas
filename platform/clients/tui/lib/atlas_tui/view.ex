@@ -1788,9 +1788,9 @@ defmodule AtlasTui.View do
   defp text_row("#" <> _ = row), do: {:bold, row}
   defp text_row(row), do: {:plain, row}
 
-  # A form's shown inputs (`Model.shown/2`), then its buttons: Submit dim until every
-  # required one has a value (`Model.ready?/2`). Under them the focused input's hint, or
-  # what its chosen choice means (`help`).
+  # A form's shown inputs (`Model.shown/2`), each with its hint under it, then its buttons:
+  # Submit dim until every required one has a value (`Model.ready?/2`). Under them what the
+  # focused choice's chosen value means (`help`).
   defp form_lines(%Form{} = form, model, width, rows) do
     items = Model.focusable(form, model.values)
     focus = min(model.focus, length(items) - 1)
@@ -1813,7 +1813,7 @@ defmodule AtlasTui.View do
           focused,
           field_width(width),
           rows
-        )
+        ) ++ hint_lines(input, width)
       end)
 
     buttons = [
@@ -1829,11 +1829,8 @@ defmodule AtlasTui.View do
       ]
     ]
 
-    hint =
+    help =
       case Enum.at(items, focus) do
-        %Input{hint: hint} when is_binary(hint) ->
-          Enum.map(Text.wrap(hint, width - 6), &[{:dim, "   " <> &1}])
-
         %Input{choices: [_ | _] = choices, name: name} ->
           case Enum.find(choices, &(&1.value == model.values[name])) do
             %{help: help} when is_binary(help) ->
@@ -1849,8 +1846,16 @@ defmodule AtlasTui.View do
 
     title(form.title, width) ++
       [[]] ++
-      errors ++ if(errors == [], do: [], else: [[]]) ++ inputs ++ [[]] ++ buttons ++ [[]] ++ hint
+      errors ++ if(errors == [], do: [], else: [[]]) ++ inputs ++ [[]] ++ buttons ++ [[]] ++ help
   end
+
+  # An input's hint (the model's description of its field), dim under the field, wrapped.
+  defp hint_lines(%Input{hint: hint}, width) when is_binary(hint) and hint != "" do
+    indent = String.duplicate(" ", @label_width + 3)
+    Enum.map(Text.wrap(hint, field_width(width)), &[{:dim, indent <> &1}])
+  end
+
+  defp hint_lines(_input, _width), do: []
 
   # The width inside a text field's brackets.
   defp field_width(width), do: max(width - @label_width - 6, 12)

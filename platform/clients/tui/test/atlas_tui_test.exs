@@ -646,6 +646,26 @@ defmodule AtlasTuiTest do
     assert screen(m) |> String.split("abcdefghij") |> length() == 13
   end
 
+  test "each input's hint shows under it, wrapped, whether it is focused or not" do
+    hint = "What to do, where, and what counts as done; numbered steps, one action each"
+
+    form =
+      update_in(@form, ["blocks", Access.at(0), "props", "inputs"], fn [key, state] ->
+        [Map.put(key, "hint", "The thing's own key"), Map.put(state, "hint", hint)]
+      end)
+
+    lines = model(form) |> tall() |> String.split("\n") |> Enum.map(&String.trim_trailing/1)
+    at = fn text -> Enum.find_index(lines, &String.contains?(&1, text)) end
+
+    # Under its field, indented past the labels; the second wraps in the field's width.
+    assert at.("The thing's own key") == at.("Id *") + 1
+    assert at.("What to do, where") == at.("State") + 1
+    assert Enum.at(lines, at.("What to do, where") + 1) =~ ~r/^\s{19}\S/
+    assert lines |> Enum.join(" ") |> String.replace(~r/\s+/, " ") =~ hint
+    # Not again under the buttons.
+    assert lines |> Enum.filter(&(&1 =~ "The thing's own key")) |> length() == 1
+  end
+
   # Its required id filled in, so it may be sent.
   @notes_form update_in(@form, ["blocks", Access.at(0), "props", "inputs"], fn [key | rest] ->
                 [Map.put(key, "value", "T-1") | rest] ++
