@@ -47,30 +47,17 @@ defmodule AtlasControl.Session do
   require Logger
 
   alias AtlasBus.Envelope
-  alias AtlasControl.{Faults, PageReads, Pages}
-  alias AtlasControl.Freshness.{Affected, Batch, Marks, ReadSet, Recent, RowKey}
+  alias AtlasControl.{Faults, Pages}
+  alias AtlasControl.Freshness.{Batch, Marks, Recent}
   alias AtlasControl.Session.Client
+  alias AtlasControl.Session.Delivery
+  alias AtlasControl.Session.Hints
   alias AtlasControl.Session.Identity
   alias AtlasControl.Session.Page
+  alias AtlasControl.Session.PendingFacts
   alias AtlasControl.Session.Reads
   alias AtlasControl.Session.Routing
-
-  @first_resend 5_000
-  @last_resend 60_000
-  # A fact Facts refused as not ready yet (`not_ready`: it is starting, during a restart)
-  # is sent again after this, with the same id, until Facts takes it or the restart wait
-  # runs out; then the client is told Atlas is restarting.
-  @not_ready_resend 1_000
-  @restart_wait 30_000
-  @restarting "Atlas is restarting, try again in a moment"
-  # How often a create tries the next number when its key turns out to be taken.
-  @key_tries 10
-  # What Facts answers with how far it is: its position alone.
-  @position "_position"
-  # Who answers how far Flow has settled (`_settled`).
-  @flow "flow"
-  # How many recent pages, besides the one on screen, one batch of hints pushes.
-  @pushes 3
+  alias AtlasControl.Session.Settling
 
   def start_link({socket, model}), do: GenServer.start_link(__MODULE__, {socket, model})
 
@@ -204,7 +191,7 @@ defmodule AtlasControl.Session do
          updated = AtlasControl.InboxOverlay.apply(message, scope, answer),
          true <- updated["blocks"] != view["blocks"] do
       updated = %{updated | "reason" => "hint", "at" => Client.now()}
-      flagged = deliver_marked(state, updated, row_keys, nil)
+      flagged = Delivery.deliver_marked(state, updated, row_keys, nil)
       recent = Recent.sent(state.recent, path, %{entry | view: updated, marked: flagged})
       {:noreply, %{state | recent: recent}}
     else
@@ -246,72 +233,8 @@ defmodule AtlasControl.Session do
   end
 
   def handle_info({:atlas_bus, %Envelope{class: class, id: id} = envelope, content}, state)
-      when is_map_key(state.pending, id) and class in ["stored", "refused"] do
-    {pending, rest} = Map.pop(state.pending, id)
-    Process.cancel_timer(pending.timer)
-    state = %{state | pending: rest}
-    not_ready? = class == "refused" and content["code"] == "not_ready"
-    if pending.restart && not not_ready?, do: Process.cancel_timer(pending.restart)
-
-    # A key this client made up was taken by someone else: try the next one.
-    retry? =
-      content["code"] in ["exists", "reserved"] and pending.retry != nil and
-        pending.retry.tries < @key_tries
-
-    case class do
-      "stored" ->
-        state = %{state | form: %{}}
-        changes = content["changes"] || []
-
-        text =
-          case pending do
-            %{content: %{"op" => "create", "key" => key}, retry: %{skipped: [_ | _] = skipped}} ->
-              "Stored as #{key} (position #{envelope.position}); " <>
-                "#{Enum.join(skipped, ", ")} #{if length(skipped) == 1, do: "was", else: "were"} taken."
-
-            %{content: %{"op" => "create", "key" => key}} ->
-              "Stored as #{key} (position #{envelope.position})."
-
-            _ ->
-              "Stored by Facts (position #{envelope.position})."
-          end
-
-        # Its own write is a hint too: the recent pages it changed are pushed once settled.
-        hint = %{position: envelope.position, changes: changes}
-
-        state =
-          seen(%{state | batch: Batch.add(state.batch, hint, Client.now_ms())}, envelope.position)
-
-        # What it changed is being processed until Flow settles past it: the recent pages
-        # that show it say so now, as they were sent.
-        state = sync_marks(%{state | marks: Marks.mark(state.marks, envelope.position, changes)})
-        keys = changes |> Enum.map(& &1["key"]) |> Enum.uniq() |> length()
-        stored = %{after: pending.after, text: text, opened: false, keys: keys}
-        {:noreply, settle(state, envelope.position, settle_ms(), stored)}
-
-      "refused" when retry? ->
-        {:noreply, retry_create(state, pending)}
-
-      # Not a refusal on the merits: Facts is not ready yet. The fact waits, and is sent
-      # again, as it was, until Facts is ready or the restart wait runs out.
-      "refused" when not_ready? ->
-        {:noreply, wait_for_facts(state, id, pending)}
-
-      "refused" ->
-        reasons = refusal_reasons(content, "Facts refused it")
-
-        if form_shown?(state, state.route) do
-          form = Map.put(state.form, :errors, reasons)
-          state = Client.notice(state, "error", "Facts refused it; the form says why.")
-          {:noreply, show(%{state | form: form}, state.route, "refused", nil, reasons)}
-        else
-          # No form to say why (a confirm page, such as an answer without a note): the
-          # notice and the page (`refused`) say it.
-          state = Client.notice(state, "error", "Facts refused: " <> Enum.join(reasons, "; "))
-          {:noreply, show(state, state.route, "refused", nil, reasons)}
-        end
-    end
-  end
+      when is_map_key(state.pending, id) and class in ["stored", "refused"],
+      do: PendingFacts.answered(envelope, content, state)
 
   # A hint: facts were stored, by anyone. Collected, and handled with the hints that come
   # with it (`:flush`).
@@ -319,8 +242,8 @@ defmodule AtlasControl.Session do
     hint = %{position: envelope.position, changes: content["changes"] || []}
     now = Client.now_ms()
     batch = Batch.add(state.batch, hint, now)
-    state = cancel_flush(seen(%{state | batch: batch}, envelope.position))
-    wait = max(Batch.due(batch, batch_timing()) - now, 0)
+    state = Hints.cancel_flush(Delivery.seen(%{state | batch: batch}, envelope.position))
+    wait = max(Batch.due(batch, Hints.batch_timing()) - now, 0)
     {:noreply, %{state | flush_timer: AtlasControl.Clock.after_ms(:flush, wait)}}
   end
 
@@ -345,13 +268,13 @@ defmodule AtlasControl.Session do
     state =
       case state.settling do
         %{id: ^id, position: position} when is_integer(settled) and settled >= position ->
-          settled(state)
+          Settling.settled(state)
 
         _ ->
           state
       end
 
-    {:noreply, sync_marks(state)}
+    {:noreply, Delivery.sync_marks(state)}
   end
 
   def handle_info({:atlas_bus, _envelope, _content}, state), do: {:noreply, state}
@@ -369,7 +292,7 @@ defmodule AtlasControl.Session do
 
     if Batch.empty?(state.batch),
       do: {:noreply, state},
-      else: {:noreply, state |> flush() |> ask_settled()}
+      else: {:noreply, state |> Hints.flush() |> Settling.ask_settled()}
   end
 
   # Flow did not say it settled in time: the page goes out as Facts has it now. Flow's
@@ -382,7 +305,7 @@ defmodule AtlasControl.Session do
       )
     end
 
-    {:noreply, settled(state)}
+    {:noreply, Settling.settled(state)}
   end
 
   def handle_info({:settle_timeout, _ref}, state), do: {:noreply, state}
@@ -390,44 +313,13 @@ defmodule AtlasControl.Session do
   def handle_info({:count_tabs, tos}, state),
     do: {:noreply, Enum.reduce(tos, %{state | counting: false}, &count_tabs(&2, &1))}
 
-  def handle_info({:resend, id}, state) do
-    case state.pending[id] do
-      nil ->
-        {:noreply, state}
-
-      # Waiting for Facts to be ready: sent again quietly; a lost answer is sent again
-      # after the usual wait.
-      %{restart: restart} = pending when restart != nil ->
-        :ok = AtlasBus.send(pending.envelope, pending.content)
-        timer = AtlasControl.Clock.after_ms({:resend, id}, @first_resend)
-        {:noreply, put_in(state.pending[id], %{pending | wait: @first_resend, timer: timer})}
-
-      pending ->
-        :ok = AtlasBus.send(pending.envelope, pending.content)
-        wait = min(pending.wait * 2, @last_resend)
-        timer = AtlasControl.Clock.after_ms({:resend, id}, wait)
-        state = put_in(state.pending[id], %{pending | wait: wait, timer: timer})
-        {:noreply, Client.notice(state, "pending", "No answer from Facts yet; sent again.")}
-    end
-  end
+  def handle_info({:resend, id}, state),
+    do: PendingFacts.resend(id, state)
 
   # Facts was not ready within the restart wait: the fact is no longer sent, and the client
   # is told why, without "Facts refused it": nothing was refused on its merits.
-  def handle_info({:restart_wait, id}, state) do
-    case Map.pop(state.pending, id) do
-      {%{restart: restart} = pending, rest} when restart != nil ->
-        Process.cancel_timer(pending.timer)
-
-        Logger.warning(
-          "control: Facts not ready within #{@restart_wait} ms; #{id} not sent again"
-        )
-
-        {:noreply, restarting(%{state | pending: rest})}
-
-      _ ->
-        {:noreply, state}
-    end
-  end
+  def handle_info({:restart_wait, id}, state),
+    do: PendingFacts.restart_wait(id, state)
 
   # Protocol
 
@@ -674,7 +566,7 @@ defmodule AtlasControl.Session do
           state
       end
 
-    {:noreply, show(%{state | form: %{}}, Routing.route(to, state), "open", nil)}
+    {:noreply, Delivery.show(%{state | form: %{}}, Routing.route(to, state), "open", nil)}
   end
 
   defp handle_op("refresh", _message, state) do
@@ -689,14 +581,14 @@ defmodule AtlasControl.Session do
       if Pages.form?(route) do
         state
       else
-        case reconcile(state, route) do
+        case Hints.reconcile(state, route) do
           :current -> state
-          :timed -> show(state, route, "reconcile", nil)
-          :missed -> show(missed(state), route, "reconcile", nil)
+          :timed -> Delivery.show(state, route, "reconcile", nil)
+          :missed -> Delivery.show(Hints.missed(state), route, "reconcile", nil)
         end
       end
 
-    {:noreply, ask_settled(state)}
+    {:noreply, Settling.ask_settled(state)}
   end
 
   defp handle_op("turn", _message, state) do
@@ -713,7 +605,7 @@ defmodule AtlasControl.Session do
   defp handle_op("turn_end", message, state) do
     case AtlasControl.Turns.outcome(state.model, state.by, message, &Reads.ask/2) do
       {:ok, kind, content} ->
-        {:noreply, put_fact(state, kind, content, {:item, kind, content["key"]})}
+        {:noreply, PendingFacts.put_fact(state, kind, content, {:item, kind, content["key"]})}
 
       {:error, why} ->
         Client.send_client(state, %{"op" => "turn", "error" => why})
@@ -831,10 +723,11 @@ defmodule AtlasControl.Session do
     welcome = %{"op" => "welcome", "env" => environment, "spec" => version}
 
     if surface == "console" do
-      {:noreply, show(state, :home, "open", nil, nil, Map.put(welcome, "surface", "console"))}
+      {:noreply,
+       Delivery.show(state, :home, "open", nil, nil, Map.put(welcome, "surface", "console"))}
     else
       Client.send_client(state, welcome)
-      {:noreply, show(state, :home, "open", nil)}
+      {:noreply, Delivery.show(state, :home, "open", nil)}
     end
   end
 
@@ -864,7 +757,7 @@ defmodule AtlasControl.Session do
           "Guidance stored as #{interaction["key"]}; queued is not delivery or completion."
         )
         |> then(
-          &show(
+          &Delivery.show(
             %{&1 | form: %{}},
             {:worker_page, :worker, params},
             "stored",
@@ -874,7 +767,7 @@ defmodule AtlasControl.Session do
 
       {:error, reason} ->
         form = Map.merge(state.form, %{values: raw, errors: [reason]})
-        show(%{state | form: form}, route, "refused", nil, [reason])
+        Delivery.show(%{state | form: form}, route, "refused", nil, [reason])
     end
   end
 
@@ -891,7 +784,7 @@ defmodule AtlasControl.Session do
            ) do
       create(route, kind, values, links, state)
     else
-      {_, why} -> not_sent(%{state | route: route}, route, [why])
+      {_, why} -> PendingFacts.not_sent(%{state | route: route}, route, [why])
     end
   end
 
@@ -949,9 +842,9 @@ defmodule AtlasControl.Session do
           do: content,
           else: Map.merge(content, %{"links" => links, "cause" => moved(links, was)})
 
-      put_fact(state, kind, content, {:item, kind, key})
+      PendingFacts.put_fact(state, kind, content, {:item, kind, key})
     else
-      {:error, reasons} -> not_sent(state, route, reasons)
+      {:error, reasons} -> PendingFacts.not_sent(state, route, reasons)
     end
   end
 
@@ -963,15 +856,18 @@ defmodule AtlasControl.Session do
         {:error, why} -> {"error", why}
       end
 
-    state |> show(Faults.after_run(on), "open", nil) |> Client.notice(tone, text)
+    state |> Delivery.show(Faults.after_run(on), "open", nil) |> Client.notice(tone, text)
   end
 
   # A kind that is never deleted: its page says why; nothing goes to Facts (which refuses
   # a delete of it too).
   defp submit({:delete, kind, key} = route, _raw, state) do
     case Pages.Kinds.kind_view(state.model, kind) do
-      %{delete_error: why} when is_binary(why) -> not_sent(%{state | route: route}, route, [why])
-      _ -> delete(route, kind, key, state)
+      %{delete_error: why} when is_binary(why) ->
+        PendingFacts.not_sent(%{state | route: route}, route, [why])
+
+      _ ->
+        delete(route, kind, key, state)
     end
   end
 
@@ -997,7 +893,7 @@ defmodule AtlasControl.Session do
       Pages.Forms.values_for(Pages.Kinds.kind_view(state.model, kind), Map.take(raw, with_fields))
 
     content = %{link(key, relation, keys) | "values" => values}
-    put_fact(state, kind, content, {:item, kind, key})
+    PendingFacts.put_fact(state, kind, content, {:item, kind, key})
   end
 
   defp submit({:answer, kind, key, "_restart-" <> run} = route, _raw, state) do
@@ -1013,10 +909,10 @@ defmodule AtlasControl.Session do
           "values" => %{"run" => run, "request_id" => Envelope.new("fact", inputs).id}
         }
 
-        put_fact(%{state | cause: nil}, inputs, content, {:item, kind, key})
+        PendingFacts.put_fact(%{state | cause: nil}, inputs, content, {:item, kind, key})
 
       _ ->
-        not_sent(state, route, ["This run cannot be restarted by you now."])
+        PendingFacts.not_sent(state, route, ["This run cannot be restarted by you now."])
     end
   end
 
@@ -1052,7 +948,7 @@ defmodule AtlasControl.Session do
         end
 
       problem ->
-        not_sent(state, route, [problem])
+        PendingFacts.not_sent(state, route, [problem])
     end
   end
 
@@ -1076,11 +972,11 @@ defmodule AtlasControl.Session do
               content
           end
 
-        put_fact(%{state | route: route}, kind, content, {:item, kind, key})
+        PendingFacts.put_fact(%{state | route: route}, kind, content, {:item, kind, key})
 
       problem ->
         state = Client.notice(state, "error", problem)
-        show(state, route, "refused", nil)
+        Delivery.show(state, route, "refused", nil)
     end
   end
 
@@ -1091,10 +987,15 @@ defmodule AtlasControl.Session do
 
     cond do
       note == "" ->
-        not_sent(state, route, ["a note is required: why"])
+        PendingFacts.not_sent(state, route, ["a note is required: why"])
 
       true ->
-        put_fact(%{state | cause: note}, kind, link(key, relation, []), {:item, kind, key})
+        PendingFacts.put_fact(
+          %{state | cause: note},
+          kind,
+          link(key, relation, []),
+          {:item, kind, key}
+        )
     end
   end
 
@@ -1111,13 +1012,19 @@ defmodule AtlasControl.Session do
           Pages.Supervision.inputs_kind(state.model)} do
       {nil, inputs} when is_binary(inputs) ->
         values = %{"run" => run, "request_id" => Envelope.new("fact", inputs).id}
-        put_fact(state, inputs, %{"op" => "pickup", "values" => values}, {:item, kind, key})
+
+        PendingFacts.put_fact(
+          state,
+          inputs,
+          %{"op" => "pickup", "values" => values},
+          {:item, kind, key}
+        )
 
       {nil, _} ->
-        not_sent(state, route, ["This model declares no supervision."])
+        PendingFacts.not_sent(state, route, ["This model declares no supervision."])
 
       {problem, _} ->
-        not_sent(state, route, [problem])
+        PendingFacts.not_sent(state, route, [problem])
     end
   end
 
@@ -1144,16 +1051,21 @@ defmodule AtlasControl.Session do
             "hand_to" => to
           }
 
-          put_fact(state, inputs, %{"op" => "hand_over", "values" => values}, {:item, kind, key})
+          PendingFacts.put_fact(
+            state,
+            inputs,
+            %{"op" => "hand_over", "values" => values},
+            {:item, kind, key}
+          )
         else
-          not_sent(state, route, ["Choose someone else to hand it over to."])
+          PendingFacts.not_sent(state, route, ["Choose someone else to hand it over to."])
         end
 
       {nil, _} ->
-        not_sent(state, route, ["This model declares no supervision."])
+        PendingFacts.not_sent(state, route, ["This model declares no supervision."])
 
       {problem, _} ->
-        not_sent(state, route, [problem])
+        PendingFacts.not_sent(state, route, [problem])
     end
   end
 
@@ -1168,13 +1080,19 @@ defmodule AtlasControl.Session do
           Pages.Supervision.inputs_kind(state.model)} do
       {nil, inputs} when is_binary(inputs) ->
         values = %{"run" => run, "request_id" => Envelope.new("fact", inputs).id}
-        put_fact(state, inputs, %{"op" => "retry", "values" => values}, {:item, kind, key})
+
+        PendingFacts.put_fact(
+          state,
+          inputs,
+          %{"op" => "retry", "values" => values},
+          {:item, kind, key}
+        )
 
       {nil, _} ->
-        not_sent(state, route, ["This model declares no supervision."])
+        PendingFacts.not_sent(state, route, ["This model declares no supervision."])
 
       {problem, _} ->
-        not_sent(state, route, [problem])
+        PendingFacts.not_sent(state, route, [problem])
     end
   end
 
@@ -1191,8 +1109,8 @@ defmodule AtlasControl.Session do
          :ok <- delete_all(state, Pages.Supervision.work_of(state.model, hd(answers))) do
       delete(route, kind, key, state)
     else
-      problem when is_binary(problem) -> not_sent(state, route, [problem])
-      reasons -> not_sent(state, route, reasons)
+      problem when is_binary(problem) -> PendingFacts.not_sent(state, route, [problem])
+      reasons -> PendingFacts.not_sent(state, route, reasons)
     end
   end
 
@@ -1211,10 +1129,10 @@ defmodule AtlasControl.Session do
              DateTime.utc_now(),
              get_in(item, ["fact", "version"])
            ) do
-      put_fact(%{state | cause: cause}, kind, content, {:item, kind, key})
+      PendingFacts.put_fact(%{state | cause: cause}, kind, content, {:item, kind, key})
     else
-      {:refuse, why} -> not_sent(state, route, [why])
-      {:error, problem} -> not_sent(state, route, [problem])
+      {:refuse, why} -> PendingFacts.not_sent(state, route, [why])
+      {:error, problem} -> PendingFacts.not_sent(state, route, [problem])
     end
   end
 
@@ -1230,10 +1148,16 @@ defmodule AtlasControl.Session do
         change = Pages.Links.change_action(state.model, relation)
         cause = Pages.Links.change_cause(change || %{}, [whom], state.by, "")
         state = if cause, do: %{state | cause: cause}, else: state
-        put_fact(state, part_kind, link(part_key, relation, [whom]), {:item, kind, key})
+
+        PendingFacts.put_fact(
+          state,
+          part_kind,
+          link(part_key, relation, [whom]),
+          {:item, kind, key}
+        )
 
       {:error, why} ->
-        not_sent(state, route, [why])
+        PendingFacts.not_sent(state, route, [why])
     end
   end
 
@@ -1248,14 +1172,15 @@ defmodule AtlasControl.Session do
            :ok <- delete_all(state, Pages.Supervision.under(state.model, kind, answer)),
            %{"fact" => %{"version" => version}} <- Reads.ask(kind, %{"key" => key}),
            content = %{"op" => "delete", "key" => key, "values" => %{}, "version" => version},
-           {:stored, _} <- fact_now(kind, Map.put(content, "by", state.by), @first_resend) do
+           {:stored, _} <-
+             fact_now(kind, Map.put(content, "by", state.by), PendingFacts.first_resend()) do
         {:cont, :ok}
       else
         %{"fact" => nil} ->
           {:cont, :ok}
 
         {:refused, answer} ->
-          {:halt, refusal_reasons(answer, "Facts refused to delete #{key}")}
+          {:halt, PendingFacts.refusal_reasons(answer, "Facts refused to delete #{key}")}
 
         {:error, :outcome_unknown} ->
           case Reads.ask(kind, %{"key" => key}) do
@@ -1271,11 +1196,6 @@ defmodule AtlasControl.Session do
       end
     end)
   end
-
-  # A refusal's reasons; without any, what it says instead (its code), never nothing.
-  defp refusal_reasons(%{"reasons" => [_ | _] = reasons}, _what), do: reasons
-  defp refusal_reasons(%{"code" => code}, what) when is_binary(code), do: ["#{what} (#{code})."]
-  defp refusal_reasons(_answer, what), do: ["#{what}."]
 
   defp link(key, relation, keys),
     do: %{
@@ -1326,7 +1246,7 @@ defmodule AtlasControl.Session do
 
     case Pages.Forms.put_in_by(state.model, kind, raw, Identity.viewer(state)) do
       {:refuse, reasons} ->
-        not_sent(%{state | route: route, form: %{values: raw}}, route, reasons)
+        PendingFacts.not_sent(%{state | route: route, form: %{values: raw}}, route, reasons)
 
       {:ok, put_in, on_behalf} ->
         links = Map.merge(links, put_in)
@@ -1352,10 +1272,10 @@ defmodule AtlasControl.Session do
     case state.model.module.key(kind, raw) do
       {:ok, key} ->
         content = new_fact(state, kind, key, raw, links)
-        put_fact(state, kind, content, {:item, kind, key})
+        PendingFacts.put_fact(state, kind, content, {:item, kind, key})
 
       {:error, reason} ->
-        not_sent(state, route, [reason])
+        PendingFacts.not_sent(state, route, [reason])
     end
   end
 
@@ -1369,7 +1289,12 @@ defmodule AtlasControl.Session do
     {key, number} = Pages.Forms.next_key(k, keys)
     content = new_fact(state, kind, key, raw, links)
     state = %{state | route: route, form: %{values: raw}}
-    put_fact(state, kind, content, {:item, kind, key}, %{number: number, tries: 1, skipped: []})
+
+    PendingFacts.put_fact(state, kind, content, {:item, kind, key}, %{
+      number: number,
+      tries: 1,
+      skipped: []
+    })
   end
 
   defp delete(route, kind, key, state) do
@@ -1383,7 +1308,7 @@ defmodule AtlasControl.Session do
       %{"fact" => %{"version" => version}} when held == [] ->
         content = %{"op" => "delete", "key" => key, "values" => %{}, "version" => version}
 
-        put_fact(
+        PendingFacts.put_fact(
           %{state | route: route},
           kind,
           content,
@@ -1394,33 +1319,14 @@ defmodule AtlasControl.Session do
       # open page a client without a screen cannot take as an answer.
       %{"fact" => %{}} when elem(route, 0) == :remove_item ->
         under = Enum.map_join(held, " and ", &String.downcase(elem(&1, 0)))
-        not_sent(state, route, ["#{key} still has #{under} under it; remove that first."])
+
+        PendingFacts.not_sent(state, route, [
+          "#{key} still has #{under} under it; remove that first."
+        ])
 
       _ ->
-        show(state, route, "open", nil)
+        Delivery.show(state, route, "open", nil)
     end
-  end
-
-  # Why nothing was sent: in the form's errors, or, on a page without a form (a confirm),
-  # as the page's `refused`, so a client without a screen gets the reasons too.
-  defp not_sent(state, route, reasons) do
-    if form_shown?(state, route) do
-      state = Client.notice(state, "error", "Not sent: the form says why.")
-      show(put_in(state.form[:errors], reasons), route, "refused", nil, reasons)
-    else
-      state = Client.notice(state, "error", "Not sent: " <> Enum.join(reasons, "; "))
-      show(state, route, "refused", nil, reasons)
-    end
-  end
-
-  # Whether the page of `route` has a form to say why, as it was last sent: an answer
-  # without a note is a confirm page, though its route is a form's (`Pages.form?/1`).
-  defp form_shown?(state, route) do
-    Pages.form?(route) and
-      case Recent.get(state.recent, Routing.current_path(route)) do
-        %{view: %{"blocks" => blocks}} -> Enum.any?(blocks, &(&1["type"] == "form"))
-        _ -> true
-      end
   end
 
   defp new_fact(state, kind, key, raw, links) do
@@ -1434,72 +1340,9 @@ defmodule AtlasControl.Session do
     if links == %{}, do: content, else: Map.put(content, "links", links)
   end
 
-  defp retry_create(state, pending) do
-    kind = pending.envelope.kind
-
-    {key, number} =
-      Pages.Forms.next_key(Pages.Kinds.kind_view(state.model, kind), [], pending.retry.number)
-
-    content = %{pending.content | "key" => key}
-    skipped = pending.retry.skipped ++ [pending.content["key"]]
-    retry = %{number: number, tries: pending.retry.tries + 1, skipped: skipped}
-    note = "#{pending.content["key"]} is taken; trying #{key}…"
-    put_fact(state, kind, content, {:item, kind, key}, retry, note)
-  end
-
-  defp wait_for_facts(state, id, pending) do
-    first? = pending.restart == nil
-
-    restart =
-      pending.restart || AtlasControl.Clock.after_ms({:restart_wait, id}, @restart_wait)
-
-    timer = AtlasControl.Clock.after_ms({:resend, id}, @not_ready_resend)
-    pending = %{pending | restart: restart, timer: timer, wait: @not_ready_resend}
-    state = put_in(state.pending[id], pending)
-
-    if first?,
-      do: Client.notice(state, "pending", "Atlas is restarting; waiting until Facts is ready…"),
-      else: state
-  end
-
-  defp restarting(state) do
-    if form_shown?(state, state.route) do
-      form = Map.put(state.form, :errors, [@restarting <> "."])
-      state = Client.notice(state, "error", @restarting)
-      show(%{state | form: form}, state.route, "refused", nil, [@restarting <> "."])
-    else
-      state = Client.notice(state, "error", @restarting)
-      show(state, state.route, "refused", nil, [@restarting <> "."])
-    end
-  end
-
-  defp put_fact(state, kind, content, after_route, retry \\ nil, note \\ nil) do
-    content = Map.put(content, "by", state.by)
-    content = if state.cause, do: Map.put(content, "cause", state.cause), else: content
-    envelope = Envelope.new("fact", kind)
-    :ok = AtlasBus.send(envelope, content)
-    timer = AtlasControl.Clock.after_ms({:resend, envelope.id}, @first_resend)
-
-    pending = %{
-      envelope: envelope,
-      content: content,
-      after: after_route,
-      retry: retry,
-      wait: @first_resend,
-      timer: timer,
-      # The restart wait, while Facts is not ready to take it (`wait_for_facts/3`).
-      restart: nil
-    }
-
-    state = put_in(state.pending[envelope.id], pending)
-    Client.notice(state, "pending", note || "Sent to Facts; waiting until it is stored…")
-  end
-
-  # Reads
-
   # Listen for hints of every kind of the model, and find out which kind of fact the
   # client is: once, at its hello. The model is compiled in and never changes under a
-  # running session; which kind the client is, a hint about it says (`flush/1`).
+  # running session; which kind the client is, a hint about it says (`Hints.flush/1`).
   defp describe(state) do
     state = listen(state)
     %{state | by_kind: Identity.known_kind(state, Identity.actor_kind(state))}
@@ -1572,56 +1415,9 @@ defmodule AtlasControl.Session do
 
   defp compact_worker_reply(value), do: value
 
-  defp show(state, route, reason, position, refused \\ nil, welcome \\ nil) do
-    route = Routing.start(route, state)
-
-    state =
-      case route do
-        {:worker_page, :worker_guidance, _} ->
-          %{
-            state
-            | form:
-                Map.put_new_lazy(state.form, :worker_client_key, fn ->
-                  :crypto.strong_rand_bytes(18) |> Base.url_encode64(padding: false)
-                end)
-          }
-
-        _ ->
-          state
-      end
-
-    {page, answers, set} = Page.page(state, route, state.form)
-    state = count(state, route, answers, set)
-
-    # Remember the version a change form was made from, so the change names it; the values
-    # it was read with, so only a change to the same fields refuses it; and the parents the
-    # fact had, so only a parent that differs moves it.
-    form =
-      case {route, answers} do
-        {{:edit, kind, _}, [%{"fact" => %{"version" => version} = fact} | _]} ->
-          parents = Pages.Forms.parent_values(state.model, kind, fact)
-
-          Map.merge(state.form, %{
-            version: version,
-            parents: parents,
-            was: fact["values"] || %{},
-            links: fact["links"] || %{}
-          })
-
-        _ ->
-          state.form
-      end
-
-    as_of = position || Enum.find_value(answers, & &1["position"])
-    message = message(state, route, page, reason, as_of, refused)
-    flagged = deliver_marked(state, message, set.row_keys, welcome)
-    recent = Recent.viewed(state.recent, message["path"], entry(route, set, message, flagged))
-    state = seen(%{state | route: route, form: form, recent: recent}, set.as_of)
-    read_inbox_page(state, route, message, set.row_keys)
-  end
-
   # Keep the last inbox while its item is open; its path-tagged hints update cached lists.
-  defp read_inbox_page(state, route, message, row_keys) do
+  @doc false
+  def read_inbox_page(state, route, message, row_keys) do
     scope = inbox_scope(route)
 
     if scope && inbox_viewer?(state) do
@@ -1645,362 +1441,4 @@ defmodule AtlasControl.Session do
       state
     end
   end
-
-  # A recent page off screen, read again and pushed (reason "hint"), without the form or
-  # the route on screen.
-  defp push(state, path, position) do
-    %{route: route} = Recent.get(state.recent, path)
-    {page, _answers, set} = Page.page(state, route, %{})
-    message = message(state, route, page, "hint", position, nil)
-    flagged = deliver_marked(state, message, set.row_keys, nil)
-    recent = Recent.sent(state.recent, path, entry(route, set, message, flagged))
-    state = seen(%{state | recent: recent}, set.as_of)
-
-    if state.inbox_page && state.inbox_page.route == route &&
-         state.inbox_page.message["path"] == path,
-       do: read_inbox_page(state, route, message, set.row_keys),
-       else: state
-  end
-
-  # A page as it goes out: its rows flagged by the session's marks. Returns the marked
-  # keys the flags stand for; the page is kept without them.
-  defp deliver_marked(state, message, row_keys, welcome) do
-    {blocks, flagged} = Marks.overlay(message["blocks"], row_keys, state.marks)
-    deliver(state, %{message | "blocks" => blocks}, welcome)
-    flagged
-  end
-
-  # The recent pages whose flags, as the client has them, differ from the marks now: each
-  # sent again as it was last sent, with the same position, flagged anew (`reason:
-  # "pending"`), at most `@pushes`, the most recently viewed first. No read; a form is
-  # left as it is.
-  defp sync_marks(state) do
-    state.recent
-    |> Recent.paths()
-    |> Enum.map(&{&1, Recent.get(state.recent, &1)})
-    |> Enum.filter(fn {_path, entry} ->
-      not Pages.form?(entry.route) and
-        Marks.flagged(entry.view["blocks"], entry.row_keys, state.marks) !=
-          Map.get(entry, :marked, [])
-    end)
-    |> Enum.take(@pushes)
-    |> Enum.reduce(state, fn {path, entry}, state ->
-      message =
-        %{entry.view | "reason" => "pending", "at" => Client.now()}
-        |> then(&if(text = count_text(state), do: Map.put(&1, "count", text), else: &1))
-
-      flagged = deliver_marked(state, message, entry.row_keys, nil)
-      %{state | recent: Recent.sent(state.recent, path, %{entry | marked: flagged})}
-    end)
-  end
-
-  # A page off screen that can be read again as it is: none that holds what is typed or
-  # what the session only has while on it.
-  defp pushable?(%{route: route}) do
-    not Pages.form?(route) and
-      not match?({tag, _, _} when tag in [:worker_page, :machine_page, :fault], route) and
-      not match?({tag, _} when tag in [:faults], route) and
-      not match?({:unavailable, _, _}, route) and route != :unknown
-  end
-
-  # How far the session has seen: a hint at `position`, or a page read at it.
-  defp seen(state, position) when is_integer(position),
-    do: %{state | seen: max(state.seen, position)}
-
-  defp seen(state, _position), do: state
-
-  # Whether the page on screen, `route`, is to be read again at a reconcile: `:current`
-  # (it is as Facts has it: Facts is not past what the session has seen, and no value on
-  # it changed by time since), `:timed` (a value changed by time alone) or `:missed`
-  # (Facts is past it, the page was read at no position, or it says nothing of what it
-  # depended on). Only the first asks Facts anything: its position.
-  defp reconcile(state, route) do
-    entry = route == state.route && Recent.get(state.recent, Routing.current_path(route))
-
-    cond do
-      not (is_map(entry) and entry.route == route and pushable?(entry)) -> :missed
-      not is_integer(entry.as_of) -> :missed
-      due?(entry.until) -> :timed
-      past?(Reads.ask(@position, %{}), state.seen) -> :missed
-      true -> :current
-    end
-  end
-
-  defp past?(%{"position" => position}, seen) when is_integer(position), do: position > seen
-  defp past?(_answer, _seen), do: true
-
-  defp due?(nil), do: false
-
-  defp due?(until) do
-    case DateTime.from_iso8601(until) do
-      {:ok, at, _} -> DateTime.compare(DateTime.utc_now(), at) != :lt
-      _ -> true
-    end
-  end
-
-  # Facts is past what the session saw: a hint may have been lost, so what it would have
-  # said is found again, the kind of fact the client is and the header's count too.
-  defp missed(state) do
-    state = put_in(state.count.set, nil)
-    %{state | by_kind: Identity.known_kind(state, Identity.actor_kind(state)), tab_counts: %{}}
-  end
-
-  # `view`: the page as it was sent, without its flags; `marked`: the marked keys its
-  # flags stood for.
-  defp entry(route, set, message, marked),
-    do: %{
-      route: route,
-      deps: set.deps,
-      row_keys: set.row_keys,
-      view: message,
-      marked: marked,
-      as_of: set.as_of,
-      until: set.until,
-      last_sent: Client.now_ms()
-    }
-
-  # A refusal's reasons go with the page (`refused`) unless the page has a form, whose
-  # errors say them: a client that submits without opening the page first (an agent) gets
-  # a confirm page, which says nothing by itself.
-  defp message(state, route, page, reason, position, refused) do
-    blocks = RowKey.put(page.blocks)
-    refused = if refused && not Enum.any?(blocks, &(&1["type"] == "form")), do: refused
-
-    %{
-      "op" => "page",
-      "path" => Routing.current_path(route),
-      "title" => page.title,
-      "back" => page.back,
-      "blocks" => blocks,
-      "markup" => page.markup,
-      "reason" => reason,
-      "position" => position,
-      "at" => Client.now()
-    }
-    |> then(&if(refused, do: Map.put(&1, "refused", refused), else: &1))
-    |> then(&if(text = count_text(state), do: Map.put(&1, "count", text), else: &1))
-    |> Map.put(:console_actions, Map.get(page, :console_actions, []))
-  end
-
-  defp deliver(state, message, welcome) do
-    {console_actions, message} = Map.pop(message, :console_actions)
-
-    projected =
-      if state.surface == "console" do
-        with {:ok, shell} <-
-               AtlasControl.Shell.boot(
-                 state.model,
-                 state.by_kind,
-                 nil,
-                 nil,
-                 state.by_name
-               ),
-             {:ok, page} <- AtlasControl.Console.project(message, shell["tabs"], console_actions),
-             do: {:ok, page}
-      else
-        {:ok, message}
-      end
-
-    case projected do
-      {:ok, message} ->
-        if welcome, do: Client.send_client(state, welcome)
-        Client.send_client(state, message)
-
-      {:error, why} ->
-        Client.send_client(state, %{
-          "op" => "bye",
-          "text" => "Console projection unavailable: #{why}"
-        })
-
-        send(self(), :presentation_failed)
-    end
-  end
-
-  # Hints
-
-  # The hints collected so far, handled at once: each page they made stale is read once.
-  # The page on screen is sent again (a form gets a notice); up to `@pushes` other recent
-  # pages are pushed, the most recently viewed first; the other stale ones are forgotten,
-  # and read when they are opened again.
-  defp flush(state) do
-    state = cancel_flush(state)
-    {hints, batch} = Batch.take(state.batch)
-    state = %{state | batch: batch}
-
-    if hints == [] do
-      state
-    else
-      changes = Batch.changes(hints)
-      position = Batch.position(hints)
-      {state, count?} = stale_count(state, changes)
-      state = stale_tab_counts(state, changes)
-      {state, kind?} = Identity.client_kind(state, changes)
-      screen = Routing.current_path(state.route)
-      stale = Affected.affected(state.recent, changes)
-      state = screen(state, screen, kind? or screen in stale, count? or kind?, changes, position)
-
-      {pushed, dropped} =
-        stale
-        |> List.delete(screen)
-        |> Enum.split_with(&pushable?(Recent.get(state.recent, &1)))
-        |> then(fn {pushable, unpushable} ->
-          {first, rest} = Enum.split(pushable, @pushes)
-          {first, rest ++ unpushable}
-        end)
-
-      state = Enum.reduce(pushed, state, &push(&2, &1, position))
-      %{state | recent: Recent.drop(state.recent, dropped)}
-    end
-  end
-
-  # The page on screen after hints: sent again when what it, or its header's count,
-  # depended on changed; a form only says so.
-  defp screen(state, _path, false, false, _changes, _position), do: state
-
-  defp screen(state, path, stale?, _count?, changes, position) do
-    if Pages.form?(state.route) do
-      entry = Recent.get(state.recent, path)
-
-      case stale? && entry && Affected.first(entry.deps, entry.as_of, changes) do
-        {at, change} ->
-          Client.notice(state, "info", "#{change["key"]} was changed elsewhere (position #{at}).")
-
-        _ ->
-          state
-      end
-    else
-      show(state, state.route, "hint", position)
-    end
-  end
-
-  # The header's count, made due when what it was read from changed: `{state, changed?}`.
-  defp stale_count(%{count: %{set: %ReadSet{} = set}} = state, changes) do
-    if Affected.stale?(set.deps, set.as_of, changes),
-      do: {put_in(state.count.set, nil), true},
-      else: {state, false}
-  end
-
-  defp stale_count(state, _changes), do: {state, false}
-
-  defp stale_tab_counts(state, changes) do
-    fresh =
-      for {_to, %{set: set}} = entry <- state.tab_counts,
-          not Affected.stale?(set.deps, set.as_of, changes),
-          into: %{},
-          do: entry
-
-    %{state | tab_counts: fresh}
-  end
-
-  defp cancel_flush(%{flush_timer: nil} = state), do: state
-
-  defp cancel_flush(state) do
-    Process.cancel_timer(state.flush_timer)
-    %{state | flush_timer: nil}
-  end
-
-  # Wait for Flow to have settled past `position`, at most `budget` ms; then show the
-  # stored page (`stored`), if any, and handle the hints collected meanwhile. A wait still
-  # running gives way: a stored page it held is not shown, its notice is.
-  defp settle(state, position, budget, stored) do
-    state =
-      case state.settling do
-        nil ->
-          state
-
-        old ->
-          Process.cancel_timer(old.timer)
-          state = %{state | settling: nil}
-          if old.stored, do: Client.notice(state, "ok", old.stored.text), else: state
-      end
-
-    envelope = %{Envelope.new("request", "_settled") | address: @flow}
-    _ = AtlasBus.send(envelope, %{"position" => position})
-    ref = make_ref()
-    timer = AtlasControl.Clock.after_ms({:settle_timeout, ref}, budget)
-
-    settling = %{
-      id: envelope.id,
-      ref: ref,
-      timer: timer,
-      position: position,
-      budget: budget,
-      stored: stored
-    }
-
-    %{state | settling: settling}
-  end
-
-  # Flow settled, or the wait ran out: the stored page, then the hints.
-  defp settled(%{settling: settling} = state) do
-    Process.cancel_timer(settling.timer)
-    state = %{state | settling: nil}
-
-    state =
-      case settling.stored do
-        nil ->
-          state
-
-        stored ->
-          state = Client.notice(state, "ok", stored.text)
-          # The count it heads is read with it when the write, or one meanwhile, changed it.
-          {state, _} = stale_count(state, Batch.changes(state.batch.hints))
-
-          if stored.opened,
-            do: state,
-            else: show(state, stored.after, "stored", settling.position)
-      end
-
-    flush(state)
-  end
-
-  # While marks are held and nothing is waited for, Flow is asked again, briefly
-  # (`hint_settle_ms`), whether it settled past them; its answer clears them. Hints are not
-  # held back by it.
-  defp ask_settled(%{settling: nil} = state) do
-    if Marks.held?(state.marks),
-      do: settle(state, Marks.lowest(state.marks), hint_settle_ms(), nil),
-      else: state
-  end
-
-  defp ask_settled(state), do: state
-
-  defp settle_ms, do: Application.get_env(:atlas_control, :settle_ms, 1_000)
-  defp hint_settle_ms, do: Application.get_env(:atlas_control, :hint_settle_ms, 250)
-
-  defp batch_timing,
-    do: [
-      quiet: Application.get_env(:atlas_control, :batch_quiet_ms, 20),
-      most: Application.get_env(:atlas_control, :batch_most_ms, 100)
-    ]
-
-  # The header's count: from the page when it is the start page of assignments (or one of
-  # its groups, which reads the same), else read with the page when what it was read from
-  # changed (its own read set) or it was never read.
-  defp count(state, {:group, :assigned, _key, by}, answers, set),
-    do: count(state, {:assigned, by}, answers, set)
-
-  defp count(state, {:assigned, _} = _route, answers, set),
-    do: %{
-      state
-      | count: %{
-          text: Pages.WorkScreens.assigned_count(state.model, answers, Map.keys(state.marks)),
-          set: set
-        }
-    }
-
-  defp count(%{count: %{set: nil}} = state, _route, _answers, _set) do
-    if Pages.WorkScreens.assigned_start?(state.model, state.by_kind) do
-      route = {:assigned, state.by}
-      answers = Reads.page_answers(route, state.model)
-      set = ReadSet.of(PageReads.roles(route, state.model), answers, [])
-      count(state, route, answers, set)
-    else
-      %{state | count: %{text: nil, set: ReadSet.none()}}
-    end
-  end
-
-  defp count(state, _route, _answers, _set), do: state
-
-  defp count_text(%{count: %{text: text}}), do: text
 end
