@@ -48,13 +48,15 @@ defmodule AtlasControl.Session do
 
   alias AtlasBus.Envelope
   alias AtlasControl.{Faults, Pages}
-  alias AtlasControl.Freshness.{Affected, Batch, Marks, ReadSet, Recent}
+  alias AtlasControl.Freshness.{Batch, Marks, Recent}
   alias AtlasControl.Session.Client
   alias AtlasControl.Session.Delivery
+  alias AtlasControl.Session.Hints
   alias AtlasControl.Session.Identity
   alias AtlasControl.Session.Page
   alias AtlasControl.Session.Reads
   alias AtlasControl.Session.Routing
+  alias AtlasControl.Session.Settling
 
   @first_resend 5_000
   @last_resend 60_000
@@ -66,10 +68,6 @@ defmodule AtlasControl.Session do
   @restarting "Atlas is restarting, try again in a moment"
   # How often a create tries the next number when its key turns out to be taken.
   @key_tries 10
-  # What Facts answers with how far it is: its position alone.
-  @position "_position"
-  # Who answers how far Flow has settled (`_settled`).
-  @flow "flow"
 
   def start_link({socket, model}), do: GenServer.start_link(__MODULE__, {socket, model})
 
@@ -294,7 +292,7 @@ defmodule AtlasControl.Session do
 
         keys = changes |> Enum.map(& &1["key"]) |> Enum.uniq() |> length()
         stored = %{after: pending.after, text: text, opened: false, keys: keys}
-        {:noreply, settle(state, envelope.position, settle_ms(), stored)}
+        {:noreply, Settling.settle(state, envelope.position, Settling.settle_ms(), stored)}
 
       "refused" when retry? ->
         {:noreply, retry_create(state, pending)}
@@ -326,8 +324,8 @@ defmodule AtlasControl.Session do
     hint = %{position: envelope.position, changes: content["changes"] || []}
     now = Client.now_ms()
     batch = Batch.add(state.batch, hint, now)
-    state = cancel_flush(Delivery.seen(%{state | batch: batch}, envelope.position))
-    wait = max(Batch.due(batch, batch_timing()) - now, 0)
+    state = Hints.cancel_flush(Delivery.seen(%{state | batch: batch}, envelope.position))
+    wait = max(Batch.due(batch, Hints.batch_timing()) - now, 0)
     {:noreply, %{state | flush_timer: AtlasControl.Clock.after_ms(:flush, wait)}}
   end
 
@@ -352,7 +350,7 @@ defmodule AtlasControl.Session do
     state =
       case state.settling do
         %{id: ^id, position: position} when is_integer(settled) and settled >= position ->
-          settled(state)
+          Settling.settled(state)
 
         _ ->
           state
@@ -376,7 +374,7 @@ defmodule AtlasControl.Session do
 
     if Batch.empty?(state.batch),
       do: {:noreply, state},
-      else: {:noreply, state |> flush() |> ask_settled()}
+      else: {:noreply, state |> Hints.flush() |> Settling.ask_settled()}
   end
 
   # Flow did not say it settled in time: the page goes out as Facts has it now. Flow's
@@ -389,7 +387,7 @@ defmodule AtlasControl.Session do
       )
     end
 
-    {:noreply, settled(state)}
+    {:noreply, Settling.settled(state)}
   end
 
   def handle_info({:settle_timeout, _ref}, state), do: {:noreply, state}
@@ -696,14 +694,14 @@ defmodule AtlasControl.Session do
       if Pages.form?(route) do
         state
       else
-        case reconcile(state, route) do
+        case Hints.reconcile(state, route) do
           :current -> state
           :timed -> Delivery.show(state, route, "reconcile", nil)
-          :missed -> Delivery.show(missed(state), route, "reconcile", nil)
+          :missed -> Delivery.show(Hints.missed(state), route, "reconcile", nil)
         end
       end
 
-    {:noreply, ask_settled(state)}
+    {:noreply, Settling.ask_settled(state)}
   end
 
   defp handle_op("turn", _message, state) do
@@ -1507,7 +1505,7 @@ defmodule AtlasControl.Session do
 
   # Listen for hints of every kind of the model, and find out which kind of fact the
   # client is: once, at its hello. The model is compiled in and never changes under a
-  # running session; which kind the client is, a hint about it says (`flush/1`).
+  # running session; which kind the client is, a hint about it says (`Hints.flush/1`).
   defp describe(state) do
     state = listen(state)
     %{state | by_kind: Identity.known_kind(state, Identity.actor_kind(state))}
@@ -1606,205 +1604,4 @@ defmodule AtlasControl.Session do
       state
     end
   end
-
-  # A page off screen that can be read again as it is: none that holds what is typed or
-  # what the session only has while on it.
-  defp pushable?(%{route: route}) do
-    not Pages.form?(route) and
-      not match?({tag, _, _} when tag in [:worker_page, :machine_page, :fault], route) and
-      not match?({tag, _} when tag in [:faults], route) and
-      not match?({:unavailable, _, _}, route) and route != :unknown
-  end
-
-  # Whether the page on screen, `route`, is to be read again at a reconcile: `:current`
-  # (it is as Facts has it: Facts is not past what the session has seen, and no value on
-  # it changed by time since), `:timed` (a value changed by time alone) or `:missed`
-  # (Facts is past it, the page was read at no position, or it says nothing of what it
-  # depended on). Only the first asks Facts anything: its position.
-  defp reconcile(state, route) do
-    entry = route == state.route && Recent.get(state.recent, Routing.current_path(route))
-
-    cond do
-      not (is_map(entry) and entry.route == route and pushable?(entry)) -> :missed
-      not is_integer(entry.as_of) -> :missed
-      due?(entry.until) -> :timed
-      past?(Reads.ask(@position, %{}), state.seen) -> :missed
-      true -> :current
-    end
-  end
-
-  defp past?(%{"position" => position}, seen) when is_integer(position), do: position > seen
-  defp past?(_answer, _seen), do: true
-
-  defp due?(nil), do: false
-
-  defp due?(until) do
-    case DateTime.from_iso8601(until) do
-      {:ok, at, _} -> DateTime.compare(DateTime.utc_now(), at) != :lt
-      _ -> true
-    end
-  end
-
-  # Facts is past what the session saw: a hint may have been lost, so what it would have
-  # said is found again, the kind of fact the client is and the header's count too.
-  defp missed(state) do
-    state = put_in(state.count.set, nil)
-    %{state | by_kind: Identity.known_kind(state, Identity.actor_kind(state)), tab_counts: %{}}
-  end
-
-  # The hints collected so far, handled at once: each page they made stale is read once.
-  # The page on screen is sent again (a form gets a notice); up to `@pushes` other recent
-  # pages are pushed, the most recently viewed first; the other stale ones are forgotten,
-  # and read when they are opened again.
-  defp flush(state) do
-    state = cancel_flush(state)
-    {hints, batch} = Batch.take(state.batch)
-    state = %{state | batch: batch}
-
-    if hints == [] do
-      state
-    else
-      changes = Batch.changes(hints)
-      position = Batch.position(hints)
-      {state, count?} = stale_count(state, changes)
-      state = stale_tab_counts(state, changes)
-      {state, kind?} = Identity.client_kind(state, changes)
-      screen = Routing.current_path(state.route)
-      stale = Affected.affected(state.recent, changes)
-      state = screen(state, screen, kind? or screen in stale, count? or kind?, changes, position)
-
-      {pushed, dropped} =
-        stale
-        |> List.delete(screen)
-        |> Enum.split_with(&pushable?(Recent.get(state.recent, &1)))
-        |> then(fn {pushable, unpushable} ->
-          {first, rest} = Enum.split(pushable, Delivery.pushes())
-          {first, rest ++ unpushable}
-        end)
-
-      state = Enum.reduce(pushed, state, &Delivery.push(&2, &1, position))
-      %{state | recent: Recent.drop(state.recent, dropped)}
-    end
-  end
-
-  # The page on screen after hints: sent again when what it, or its header's count,
-  # depended on changed; a form only says so.
-  defp screen(state, _path, false, false, _changes, _position), do: state
-
-  defp screen(state, path, stale?, _count?, changes, position) do
-    if Pages.form?(state.route) do
-      entry = Recent.get(state.recent, path)
-
-      case stale? && entry && Affected.first(entry.deps, entry.as_of, changes) do
-        {at, change} ->
-          Client.notice(state, "info", "#{change["key"]} was changed elsewhere (position #{at}).")
-
-        _ ->
-          state
-      end
-    else
-      Delivery.show(state, state.route, "hint", position)
-    end
-  end
-
-  # The header's count, made due when what it was read from changed: `{state, changed?}`.
-  defp stale_count(%{count: %{set: %ReadSet{} = set}} = state, changes) do
-    if Affected.stale?(set.deps, set.as_of, changes),
-      do: {put_in(state.count.set, nil), true},
-      else: {state, false}
-  end
-
-  defp stale_count(state, _changes), do: {state, false}
-
-  defp stale_tab_counts(state, changes) do
-    fresh =
-      for {_to, %{set: set}} = entry <- state.tab_counts,
-          not Affected.stale?(set.deps, set.as_of, changes),
-          into: %{},
-          do: entry
-
-    %{state | tab_counts: fresh}
-  end
-
-  defp cancel_flush(%{flush_timer: nil} = state), do: state
-
-  defp cancel_flush(state) do
-    Process.cancel_timer(state.flush_timer)
-    %{state | flush_timer: nil}
-  end
-
-  # Wait for Flow to have settled past `position`, at most `budget` ms; then show the
-  # stored page (`stored`), if any, and handle the hints collected meanwhile. A wait still
-  # running gives way: a stored page it held is not shown, its notice is.
-  defp settle(state, position, budget, stored) do
-    state =
-      case state.settling do
-        nil ->
-          state
-
-        old ->
-          Process.cancel_timer(old.timer)
-          state = %{state | settling: nil}
-          if old.stored, do: Client.notice(state, "ok", old.stored.text), else: state
-      end
-
-    envelope = %{Envelope.new("request", "_settled") | address: @flow}
-    _ = AtlasBus.send(envelope, %{"position" => position})
-    ref = make_ref()
-    timer = AtlasControl.Clock.after_ms({:settle_timeout, ref}, budget)
-
-    settling = %{
-      id: envelope.id,
-      ref: ref,
-      timer: timer,
-      position: position,
-      budget: budget,
-      stored: stored
-    }
-
-    %{state | settling: settling}
-  end
-
-  # Flow settled, or the wait ran out: the stored page, then the hints.
-  defp settled(%{settling: settling} = state) do
-    Process.cancel_timer(settling.timer)
-    state = %{state | settling: nil}
-
-    state =
-      case settling.stored do
-        nil ->
-          state
-
-        stored ->
-          state = Client.notice(state, "ok", stored.text)
-          # The count it heads is read with it when the write, or one meanwhile, changed it.
-          {state, _} = stale_count(state, Batch.changes(state.batch.hints))
-
-          if stored.opened,
-            do: state,
-            else: Delivery.show(state, stored.after, "stored", settling.position)
-      end
-
-    flush(state)
-  end
-
-  # While marks are held and nothing is waited for, Flow is asked again, briefly
-  # (`hint_settle_ms`), whether it settled past them; its answer clears them. Hints are not
-  # held back by it.
-  defp ask_settled(%{settling: nil} = state) do
-    if Marks.held?(state.marks),
-      do: settle(state, Marks.lowest(state.marks), hint_settle_ms(), nil),
-      else: state
-  end
-
-  defp ask_settled(state), do: state
-
-  defp settle_ms, do: Application.get_env(:atlas_control, :settle_ms, 1_000)
-  defp hint_settle_ms, do: Application.get_env(:atlas_control, :hint_settle_ms, 250)
-
-  defp batch_timing,
-    do: [
-      quiet: Application.get_env(:atlas_control, :batch_quiet_ms, 20),
-      most: Application.get_env(:atlas_control, :batch_most_ms, 100)
-    ]
 end

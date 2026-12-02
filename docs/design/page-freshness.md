@@ -4,7 +4,7 @@ Architect design. No product code changes. Paths are relative to `atlas/`. Platf
 
 ## 0. Problem and decisions
 
-Today (`platform/atlas_control/lib/atlas_control/session.ex`):
+Today (`platform/atlas_control/lib/atlas_control/session.ex`; the hint handling is in `session/hints.ex`):
 
 - Facts sends one `stored` per write. It names only the main fact's kind and `{op, key, by, cause}`. A `replaces` write also changes other facts (`atlas_facts/server.ex` `replace/6`), but sends no hint for them.
 - A session listens to every kind. `Pages.shows?/3` matches a hint against the page on screen *by kind*, interpreting the description (`progress_from`, `completion_from`, `counts`, `components`). Home and the assigned page match every hint.
