@@ -29,6 +29,7 @@ defmodule AtlasTui.View do
   alias AtlasTui.Blocks.List, as: ListBlock
   alias AtlasTui.Blocks.Text, as: TextBlock
   alias AtlasTui.{Columns, Model, Text}
+  alias AtlasTui.View.Card
   alias AtlasTui.View.Footer
 
   import AtlasTui.View.Cells
@@ -703,7 +704,13 @@ defmodule AtlasTui.View do
     heading = if title, do: [[{:bold, single_line(title)}], []], else: []
 
     children = Enum.map(children, &on_card/1)
-    card(heading ++ nodes(children, model, card_width(width), room), width, :card, model)
+
+    Card.card(
+      heading ++ nodes(children, model, Card.card_width(width), room),
+      width,
+      :card,
+      model
+    )
   end
 
   defp markup(%Part{title: title}, children, model, width, room) do
@@ -949,7 +956,7 @@ defmodule AtlasTui.View do
   defp block(%Option{} = option, _at, model, width, _room) do
     options = Model.options(model)
     selected = Enum.at(options, Model.chosen(options, model.choice)) == option
-    content = card_width(width)
+    content = Card.card_width(width)
     # The only proposal (`alone`) has nothing to be told from: no number.
     lead = if option.alone == true, do: "", else: "#{option.n}. "
     indent = String.duplicate(" ", 2 + display_width(lead))
@@ -999,7 +1006,7 @@ defmodule AtlasTui.View do
 
     lines = head ++ fields ++ if(answer == [], do: [], else: [[] | answer])
 
-    card(lines, width, if(selected, do: :card_selected, else: :card), model)
+    Card.card(lines, width, if(selected, do: :card_selected, else: :card), model)
   end
 
   # Control's panel where its owner decides: what is asked of them (`heading`) and the
@@ -1008,7 +1015,7 @@ defmodule AtlasTui.View do
   # mark of its state), a box (an error's heading in the error colour); and the keys there
   # are, as far as Control projects them. Its own rows line up with its cards' text.
   defp block(%Panel{} = panel, _at, model, width, _room) do
-    content = card_width(width)
+    content = Card.card_width(width)
     choices = Model.panel_choices(panel)
     at = Model.panel_chosen(panel, model.choice)
 
@@ -1059,7 +1066,7 @@ defmodule AtlasTui.View do
     label_lines =
       if label == "", do: [], else: [[{if(text.role == "error", do: :error, else: :dim), label}]]
 
-    inner = if text.role == "error", do: card_width(width), else: max(width - 4, 1)
+    inner = if text.role == "error", do: Card.card_width(width), else: max(width - 4, 1)
     lines = AtlasTui.Markdown.render(text.text || "", inner, &display_width/1)
 
     since =
@@ -1070,7 +1077,7 @@ defmodule AtlasTui.View do
       end
 
     if text.role == "error" do
-      card(label_lines ++ lines ++ since, width, :card_error, model)
+      Card.card(label_lines ++ lines ++ since, width, :card_error, model)
     else
       for line <- label_lines ++ lines ++ since, do: [{:plain, "   "} | line]
     end
@@ -1085,8 +1092,8 @@ defmodule AtlasTui.View do
         label -> [[{:error, label}]]
       end
 
-    lines = heading ++ text_lines(text_words(text, model), card_width(width))
-    card(lines, width, :card_error, model)
+    lines = heading ++ text_lines(text_words(text, model), Card.card_width(width))
+    Card.card(lines, width, :card_error, model)
   end
 
   # A paragraph, dim, after its label when it has one and with how long ago its `since` was; its
@@ -1108,7 +1115,7 @@ defmodule AtlasTui.View do
   defp block(%Instruction{} = step, _at, model, width, _room) do
     widest = Enum.max([step.n | for(%Instruction{n: n} <- model.blocks, do: n)])
     numbers = display_width("#{widest}. ")
-    text_width = max(card_width(width) - 2 - numbers, 1)
+    text_width = max(Card.card_width(width) - 2 - numbers, 1)
     selected = Model.command(model)
 
     first =
@@ -1143,7 +1150,7 @@ defmodule AtlasTui.View do
         [mark, {:bold, String.pad_trailing(number, numbers)} | row]
       end
 
-    card(lines, width, :card, model)
+    Card.card(lines, width, :card, model)
   end
 
   # What the viewer can answer, each on its key as far as Control projects it, the main
@@ -1449,54 +1456,6 @@ defmodule AtlasTui.View do
         do: [{:plain, " "} | line]
   end
 
-  # A card: `lines` on a surface of their own (`AtlasTui.Palette`, cards), a column in from
-  # the page's edge, a column of padding left and right, each row filled edge to edge; its
-  # top and bottom rows are straight half blocks in the surface's colour; no lines.
-  # `kind` is `:card`, `:card_selected` (the one selected: the
-  # primary tinted surface) or `:card_error` (what went wrong: a card, its heading in the
-  # error colour and saying so). Where the terminal reports no truecolor
-  # (`console.truecolor`), a card is its lines behind a left bar ▌, or ▉ when selected.
-  # Too narrow for a card: its lines alone. Its lines fit `card_width/1`.
-  defp card([], _width, _kind, _model), do: []
-  defp card(lines, width, _kind, _model) when width < 6, do: lines
-
-  defp card(lines, width, kind, %Model{console: %{truecolor: false}}) do
-    {bar, glyph} =
-      %{
-        card: {:rest_frame, "▌"},
-        card_selected: {:frame, "▉"},
-        card_error: {:error_frame, "▌"}
-      }[kind]
-
-    for line <- lines,
-        do: [{:plain, " "}, {bar, glyph}, {:plain, " "} | fit(line, card_width(width))]
-  end
-
-  defp card(lines, width, kind, _model) do
-    {surface, edge} =
-      if kind == :card_selected,
-        do: {:card_selected, :card_selected_edge},
-        else: {:card, :card_edge}
-
-    inner = card_width(width)
-    fill = width - 1
-    pad = {{surface, :plain}, " "}
-
-    rows =
-      for line <- lines do
-        content =
-          for {style, text} <- pad_line(fit(line, inner), inner), do: {{surface, style}, text}
-
-        [{:plain, " "}, pad | content] ++ [pad]
-      end
-
-    [[{:plain, " "}, {edge, String.duplicate("▄", fill)}]] ++
-      rows ++ [[{:plain, " "}, {edge, String.duplicate("▀", fill)}]]
-  end
-
-  # The width of a card's lines in a card `width` wide (its margin, padding or bar).
-  defp card_width(width), do: max(width - 3, 1)
-
   # A paragraph's text with how long ago its `since` was.
   defp text_words(text, model) do
     words = String.trim(text.text || "")
@@ -1585,7 +1544,7 @@ defmodule AtlasTui.View do
 
   # The details of the selected item, in a card, each under its label.
   defp item_details(%PanelItem{details: [_ | _] = details}, width, model) do
-    inner = card_width(width)
+    inner = Card.card_width(width)
     label_width = Enum.reduce(details, 0, &max(display_width(single_line(&1.label)), &2))
 
     details
@@ -1593,7 +1552,7 @@ defmodule AtlasTui.View do
       label = cell_pad(single_line(pair.label), label_width) <> " "
       hanging(label, String.trim(pair.value || ""), inner, :dim, :plain)
     end)
-    |> card(width, :card, model)
+    |> Card.card(width, :card, model)
   end
 
   defp item_details(_item, _width, _model), do: []
@@ -1633,7 +1592,7 @@ defmodule AtlasTui.View do
         title -> [[{heading, title}]]
       end
 
-    card(title ++ text_lines(box.text || "", card_width(width)), width, kind, model)
+    Card.card(title ++ text_lines(box.text || "", Card.card_width(width)), width, kind, model)
   end
 
   # A panel's keys, as far as Control projects them: its answers (main, no, the rest); what
