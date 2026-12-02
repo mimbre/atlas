@@ -47,9 +47,10 @@ defmodule AtlasControl.Session do
   require Logger
 
   alias AtlasBus.Envelope
-  alias AtlasControl.{Faults, PageReads, Pages}
-  alias AtlasControl.Freshness.{Affected, Batch, Marks, ReadSet, Recent, RowKey}
+  alias AtlasControl.{Faults, Pages}
+  alias AtlasControl.Freshness.{Affected, Batch, Marks, ReadSet, Recent}
   alias AtlasControl.Session.Client
+  alias AtlasControl.Session.Delivery
   alias AtlasControl.Session.Identity
   alias AtlasControl.Session.Page
   alias AtlasControl.Session.Reads
@@ -69,8 +70,6 @@ defmodule AtlasControl.Session do
   @position "_position"
   # Who answers how far Flow has settled (`_settled`).
   @flow "flow"
-  # How many recent pages, besides the one on screen, one batch of hints pushes.
-  @pushes 3
 
   def start_link({socket, model}), do: GenServer.start_link(__MODULE__, {socket, model})
 
@@ -204,7 +203,7 @@ defmodule AtlasControl.Session do
          updated = AtlasControl.InboxOverlay.apply(message, scope, answer),
          true <- updated["blocks"] != view["blocks"] do
       updated = %{updated | "reason" => "hint", "at" => Client.now()}
-      flagged = deliver_marked(state, updated, row_keys, nil)
+      flagged = Delivery.deliver_marked(state, updated, row_keys, nil)
       recent = Recent.sent(state.recent, path, %{entry | view: updated, marked: flagged})
       {:noreply, %{state | recent: recent}}
     else
@@ -280,11 +279,19 @@ defmodule AtlasControl.Session do
         hint = %{position: envelope.position, changes: changes}
 
         state =
-          seen(%{state | batch: Batch.add(state.batch, hint, Client.now_ms())}, envelope.position)
+          Delivery.seen(
+            %{state | batch: Batch.add(state.batch, hint, Client.now_ms())},
+            envelope.position
+          )
 
         # What it changed is being processed until Flow settles past it: the recent pages
         # that show it say so now, as they were sent.
-        state = sync_marks(%{state | marks: Marks.mark(state.marks, envelope.position, changes)})
+        state =
+          Delivery.sync_marks(%{
+            state
+            | marks: Marks.mark(state.marks, envelope.position, changes)
+          })
+
         keys = changes |> Enum.map(& &1["key"]) |> Enum.uniq() |> length()
         stored = %{after: pending.after, text: text, opened: false, keys: keys}
         {:noreply, settle(state, envelope.position, settle_ms(), stored)}
@@ -303,12 +310,12 @@ defmodule AtlasControl.Session do
         if form_shown?(state, state.route) do
           form = Map.put(state.form, :errors, reasons)
           state = Client.notice(state, "error", "Facts refused it; the form says why.")
-          {:noreply, show(%{state | form: form}, state.route, "refused", nil, reasons)}
+          {:noreply, Delivery.show(%{state | form: form}, state.route, "refused", nil, reasons)}
         else
           # No form to say why (a confirm page, such as an answer without a note): the
           # notice and the page (`refused`) say it.
           state = Client.notice(state, "error", "Facts refused: " <> Enum.join(reasons, "; "))
-          {:noreply, show(state, state.route, "refused", nil, reasons)}
+          {:noreply, Delivery.show(state, state.route, "refused", nil, reasons)}
         end
     end
   end
@@ -319,7 +326,7 @@ defmodule AtlasControl.Session do
     hint = %{position: envelope.position, changes: content["changes"] || []}
     now = Client.now_ms()
     batch = Batch.add(state.batch, hint, now)
-    state = cancel_flush(seen(%{state | batch: batch}, envelope.position))
+    state = cancel_flush(Delivery.seen(%{state | batch: batch}, envelope.position))
     wait = max(Batch.due(batch, batch_timing()) - now, 0)
     {:noreply, %{state | flush_timer: AtlasControl.Clock.after_ms(:flush, wait)}}
   end
@@ -351,7 +358,7 @@ defmodule AtlasControl.Session do
           state
       end
 
-    {:noreply, sync_marks(state)}
+    {:noreply, Delivery.sync_marks(state)}
   end
 
   def handle_info({:atlas_bus, _envelope, _content}, state), do: {:noreply, state}
@@ -674,7 +681,7 @@ defmodule AtlasControl.Session do
           state
       end
 
-    {:noreply, show(%{state | form: %{}}, Routing.route(to, state), "open", nil)}
+    {:noreply, Delivery.show(%{state | form: %{}}, Routing.route(to, state), "open", nil)}
   end
 
   defp handle_op("refresh", _message, state) do
@@ -691,8 +698,8 @@ defmodule AtlasControl.Session do
       else
         case reconcile(state, route) do
           :current -> state
-          :timed -> show(state, route, "reconcile", nil)
-          :missed -> show(missed(state), route, "reconcile", nil)
+          :timed -> Delivery.show(state, route, "reconcile", nil)
+          :missed -> Delivery.show(missed(state), route, "reconcile", nil)
         end
       end
 
@@ -831,10 +838,11 @@ defmodule AtlasControl.Session do
     welcome = %{"op" => "welcome", "env" => environment, "spec" => version}
 
     if surface == "console" do
-      {:noreply, show(state, :home, "open", nil, nil, Map.put(welcome, "surface", "console"))}
+      {:noreply,
+       Delivery.show(state, :home, "open", nil, nil, Map.put(welcome, "surface", "console"))}
     else
       Client.send_client(state, welcome)
-      {:noreply, show(state, :home, "open", nil)}
+      {:noreply, Delivery.show(state, :home, "open", nil)}
     end
   end
 
@@ -864,7 +872,7 @@ defmodule AtlasControl.Session do
           "Guidance stored as #{interaction["key"]}; queued is not delivery or completion."
         )
         |> then(
-          &show(
+          &Delivery.show(
             %{&1 | form: %{}},
             {:worker_page, :worker, params},
             "stored",
@@ -874,7 +882,7 @@ defmodule AtlasControl.Session do
 
       {:error, reason} ->
         form = Map.merge(state.form, %{values: raw, errors: [reason]})
-        show(%{state | form: form}, route, "refused", nil, [reason])
+        Delivery.show(%{state | form: form}, route, "refused", nil, [reason])
     end
   end
 
@@ -963,7 +971,7 @@ defmodule AtlasControl.Session do
         {:error, why} -> {"error", why}
       end
 
-    state |> show(Faults.after_run(on), "open", nil) |> Client.notice(tone, text)
+    state |> Delivery.show(Faults.after_run(on), "open", nil) |> Client.notice(tone, text)
   end
 
   # A kind that is never deleted: its page says why; nothing goes to Facts (which refuses
@@ -1080,7 +1088,7 @@ defmodule AtlasControl.Session do
 
       problem ->
         state = Client.notice(state, "error", problem)
-        show(state, route, "refused", nil)
+        Delivery.show(state, route, "refused", nil)
     end
   end
 
@@ -1397,7 +1405,7 @@ defmodule AtlasControl.Session do
         not_sent(state, route, ["#{key} still has #{under} under it; remove that first."])
 
       _ ->
-        show(state, route, "open", nil)
+        Delivery.show(state, route, "open", nil)
     end
   end
 
@@ -1406,10 +1414,10 @@ defmodule AtlasControl.Session do
   defp not_sent(state, route, reasons) do
     if form_shown?(state, route) do
       state = Client.notice(state, "error", "Not sent: the form says why.")
-      show(put_in(state.form[:errors], reasons), route, "refused", nil, reasons)
+      Delivery.show(put_in(state.form[:errors], reasons), route, "refused", nil, reasons)
     else
       state = Client.notice(state, "error", "Not sent: " <> Enum.join(reasons, "; "))
-      show(state, route, "refused", nil, reasons)
+      Delivery.show(state, route, "refused", nil, reasons)
     end
   end
 
@@ -1466,10 +1474,10 @@ defmodule AtlasControl.Session do
     if form_shown?(state, state.route) do
       form = Map.put(state.form, :errors, [@restarting <> "."])
       state = Client.notice(state, "error", @restarting)
-      show(%{state | form: form}, state.route, "refused", nil, [@restarting <> "."])
+      Delivery.show(%{state | form: form}, state.route, "refused", nil, [@restarting <> "."])
     else
       state = Client.notice(state, "error", @restarting)
-      show(state, state.route, "refused", nil, [@restarting <> "."])
+      Delivery.show(state, state.route, "refused", nil, [@restarting <> "."])
     end
   end
 
@@ -1572,56 +1580,9 @@ defmodule AtlasControl.Session do
 
   defp compact_worker_reply(value), do: value
 
-  defp show(state, route, reason, position, refused \\ nil, welcome \\ nil) do
-    route = Routing.start(route, state)
-
-    state =
-      case route do
-        {:worker_page, :worker_guidance, _} ->
-          %{
-            state
-            | form:
-                Map.put_new_lazy(state.form, :worker_client_key, fn ->
-                  :crypto.strong_rand_bytes(18) |> Base.url_encode64(padding: false)
-                end)
-          }
-
-        _ ->
-          state
-      end
-
-    {page, answers, set} = Page.page(state, route, state.form)
-    state = count(state, route, answers, set)
-
-    # Remember the version a change form was made from, so the change names it; the values
-    # it was read with, so only a change to the same fields refuses it; and the parents the
-    # fact had, so only a parent that differs moves it.
-    form =
-      case {route, answers} do
-        {{:edit, kind, _}, [%{"fact" => %{"version" => version} = fact} | _]} ->
-          parents = Pages.Forms.parent_values(state.model, kind, fact)
-
-          Map.merge(state.form, %{
-            version: version,
-            parents: parents,
-            was: fact["values"] || %{},
-            links: fact["links"] || %{}
-          })
-
-        _ ->
-          state.form
-      end
-
-    as_of = position || Enum.find_value(answers, & &1["position"])
-    message = message(state, route, page, reason, as_of, refused)
-    flagged = deliver_marked(state, message, set.row_keys, welcome)
-    recent = Recent.viewed(state.recent, message["path"], entry(route, set, message, flagged))
-    state = seen(%{state | route: route, form: form, recent: recent}, set.as_of)
-    read_inbox_page(state, route, message, set.row_keys)
-  end
-
   # Keep the last inbox while its item is open; its path-tagged hints update cached lists.
-  defp read_inbox_page(state, route, message, row_keys) do
+  @doc false
+  def read_inbox_page(state, route, message, row_keys) do
     scope = inbox_scope(route)
 
     if scope && inbox_viewer?(state) do
@@ -1646,54 +1607,6 @@ defmodule AtlasControl.Session do
     end
   end
 
-  # A recent page off screen, read again and pushed (reason "hint"), without the form or
-  # the route on screen.
-  defp push(state, path, position) do
-    %{route: route} = Recent.get(state.recent, path)
-    {page, _answers, set} = Page.page(state, route, %{})
-    message = message(state, route, page, "hint", position, nil)
-    flagged = deliver_marked(state, message, set.row_keys, nil)
-    recent = Recent.sent(state.recent, path, entry(route, set, message, flagged))
-    state = seen(%{state | recent: recent}, set.as_of)
-
-    if state.inbox_page && state.inbox_page.route == route &&
-         state.inbox_page.message["path"] == path,
-       do: read_inbox_page(state, route, message, set.row_keys),
-       else: state
-  end
-
-  # A page as it goes out: its rows flagged by the session's marks. Returns the marked
-  # keys the flags stand for; the page is kept without them.
-  defp deliver_marked(state, message, row_keys, welcome) do
-    {blocks, flagged} = Marks.overlay(message["blocks"], row_keys, state.marks)
-    deliver(state, %{message | "blocks" => blocks}, welcome)
-    flagged
-  end
-
-  # The recent pages whose flags, as the client has them, differ from the marks now: each
-  # sent again as it was last sent, with the same position, flagged anew (`reason:
-  # "pending"`), at most `@pushes`, the most recently viewed first. No read; a form is
-  # left as it is.
-  defp sync_marks(state) do
-    state.recent
-    |> Recent.paths()
-    |> Enum.map(&{&1, Recent.get(state.recent, &1)})
-    |> Enum.filter(fn {_path, entry} ->
-      not Pages.form?(entry.route) and
-        Marks.flagged(entry.view["blocks"], entry.row_keys, state.marks) !=
-          Map.get(entry, :marked, [])
-    end)
-    |> Enum.take(@pushes)
-    |> Enum.reduce(state, fn {path, entry}, state ->
-      message =
-        %{entry.view | "reason" => "pending", "at" => Client.now()}
-        |> then(&if(text = count_text(state), do: Map.put(&1, "count", text), else: &1))
-
-      flagged = deliver_marked(state, message, entry.row_keys, nil)
-      %{state | recent: Recent.sent(state.recent, path, %{entry | marked: flagged})}
-    end)
-  end
-
   # A page off screen that can be read again as it is: none that holds what is typed or
   # what the session only has while on it.
   defp pushable?(%{route: route}) do
@@ -1702,12 +1615,6 @@ defmodule AtlasControl.Session do
       not match?({tag, _} when tag in [:faults], route) and
       not match?({:unavailable, _, _}, route) and route != :unknown
   end
-
-  # How far the session has seen: a hint at `position`, or a page read at it.
-  defp seen(state, position) when is_integer(position),
-    do: %{state | seen: max(state.seen, position)}
-
-  defp seen(state, _position), do: state
 
   # Whether the page on screen, `route`, is to be read again at a reconcile: `:current`
   # (it is as Facts has it: Facts is not past what the session has seen, and no value on
@@ -1745,79 +1652,6 @@ defmodule AtlasControl.Session do
     %{state | by_kind: Identity.known_kind(state, Identity.actor_kind(state)), tab_counts: %{}}
   end
 
-  # `view`: the page as it was sent, without its flags; `marked`: the marked keys its
-  # flags stood for.
-  defp entry(route, set, message, marked),
-    do: %{
-      route: route,
-      deps: set.deps,
-      row_keys: set.row_keys,
-      view: message,
-      marked: marked,
-      as_of: set.as_of,
-      until: set.until,
-      last_sent: Client.now_ms()
-    }
-
-  # A refusal's reasons go with the page (`refused`) unless the page has a form, whose
-  # errors say them: a client that submits without opening the page first (an agent) gets
-  # a confirm page, which says nothing by itself.
-  defp message(state, route, page, reason, position, refused) do
-    blocks = RowKey.put(page.blocks)
-    refused = if refused && not Enum.any?(blocks, &(&1["type"] == "form")), do: refused
-
-    %{
-      "op" => "page",
-      "path" => Routing.current_path(route),
-      "title" => page.title,
-      "back" => page.back,
-      "blocks" => blocks,
-      "markup" => page.markup,
-      "reason" => reason,
-      "position" => position,
-      "at" => Client.now()
-    }
-    |> then(&if(refused, do: Map.put(&1, "refused", refused), else: &1))
-    |> then(&if(text = count_text(state), do: Map.put(&1, "count", text), else: &1))
-    |> Map.put(:console_actions, Map.get(page, :console_actions, []))
-  end
-
-  defp deliver(state, message, welcome) do
-    {console_actions, message} = Map.pop(message, :console_actions)
-
-    projected =
-      if state.surface == "console" do
-        with {:ok, shell} <-
-               AtlasControl.Shell.boot(
-                 state.model,
-                 state.by_kind,
-                 nil,
-                 nil,
-                 state.by_name
-               ),
-             {:ok, page} <- AtlasControl.Console.project(message, shell["tabs"], console_actions),
-             do: {:ok, page}
-      else
-        {:ok, message}
-      end
-
-    case projected do
-      {:ok, message} ->
-        if welcome, do: Client.send_client(state, welcome)
-        Client.send_client(state, message)
-
-      {:error, why} ->
-        Client.send_client(state, %{
-          "op" => "bye",
-          "text" => "Console projection unavailable: #{why}"
-        })
-
-        send(self(), :presentation_failed)
-    end
-  end
-
-  # Hints
-
   # The hints collected so far, handled at once: each page they made stale is read once.
   # The page on screen is sent again (a form gets a notice); up to `@pushes` other recent
   # pages are pushed, the most recently viewed first; the other stale ones are forgotten,
@@ -1844,11 +1678,11 @@ defmodule AtlasControl.Session do
         |> List.delete(screen)
         |> Enum.split_with(&pushable?(Recent.get(state.recent, &1)))
         |> then(fn {pushable, unpushable} ->
-          {first, rest} = Enum.split(pushable, @pushes)
+          {first, rest} = Enum.split(pushable, Delivery.pushes())
           {first, rest ++ unpushable}
         end)
 
-      state = Enum.reduce(pushed, state, &push(&2, &1, position))
+      state = Enum.reduce(pushed, state, &Delivery.push(&2, &1, position))
       %{state | recent: Recent.drop(state.recent, dropped)}
     end
   end
@@ -1869,7 +1703,7 @@ defmodule AtlasControl.Session do
           state
       end
     else
-      show(state, state.route, "hint", position)
+      Delivery.show(state, state.route, "hint", position)
     end
   end
 
@@ -1948,7 +1782,7 @@ defmodule AtlasControl.Session do
 
           if stored.opened,
             do: state,
-            else: show(state, stored.after, "stored", settling.position)
+            else: Delivery.show(state, stored.after, "stored", settling.position)
       end
 
     flush(state)
@@ -1973,34 +1807,4 @@ defmodule AtlasControl.Session do
       quiet: Application.get_env(:atlas_control, :batch_quiet_ms, 20),
       most: Application.get_env(:atlas_control, :batch_most_ms, 100)
     ]
-
-  # The header's count: from the page when it is the start page of assignments (or one of
-  # its groups, which reads the same), else read with the page when what it was read from
-  # changed (its own read set) or it was never read.
-  defp count(state, {:group, :assigned, _key, by}, answers, set),
-    do: count(state, {:assigned, by}, answers, set)
-
-  defp count(state, {:assigned, _} = _route, answers, set),
-    do: %{
-      state
-      | count: %{
-          text: Pages.WorkScreens.assigned_count(state.model, answers, Map.keys(state.marks)),
-          set: set
-        }
-    }
-
-  defp count(%{count: %{set: nil}} = state, _route, _answers, _set) do
-    if Pages.WorkScreens.assigned_start?(state.model, state.by_kind) do
-      route = {:assigned, state.by}
-      answers = Reads.page_answers(route, state.model)
-      set = ReadSet.of(PageReads.roles(route, state.model), answers, [])
-      count(state, route, answers, set)
-    else
-      %{state | count: %{text: nil, set: ReadSet.none()}}
-    end
-  end
-
-  defp count(state, _route, _answers, _set), do: state
-
-  defp count_text(%{count: %{text: text}}), do: text
 end
