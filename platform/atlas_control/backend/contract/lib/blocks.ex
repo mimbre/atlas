@@ -57,8 +57,8 @@ defmodule AtlasBFFContract.Blocks do
 
       # One numbered step of instructions (a to-do's): its number `n` (from 1) and its
       # lines in the order written: text, commands (each a line to run as it is, which a
-      # client lets the user copy) and routes. A client shows every step in full, each the
-      # same, one under the other.
+      # client lets the user copy), routes and links (each an address a client lets the
+      # user open). A client shows every step in full, each the same, one under the other.
       defblock :instruction do
         field :n, :integer, required: true
         field :lines, {:list, :instruction_line}, required: true

@@ -155,9 +155,16 @@ try do
   end
 
   instructions =
-    "Why: the account pays the hosting.\n1. Open the account.\n$ open https://example.com\n2. Keep the receipt in the shared folder."
+    "Why: the account pays the hosting.\n1. Open the account.\n$ open https://example.com\n2. Keep the receipt in the shared folder.\nhttps://example.com/billing"
 
-  step_lines = ["Open the account.", "open https://example.com", "Keep the receipt in the shared folder."]
+  link = "https://example.com/billing"
+
+  step_lines = [
+    "Open the account.",
+    "open https://example.com",
+    "Keep the receipt in the shared folder.",
+    link
+  ]
   due = "2026-11-14T12:00:00Z"
   catalog = Catalog.catalog(Model.AtlasEyra)
   form = Model.AtlasEyra.form("to_do", :create)
@@ -217,7 +224,7 @@ try do
     assert [%{"kind" => "text"}, %{"kind" => "command", "text" => "open https://example.com"}] =
              blocks["step-1"]["lines"]
 
-    assert [%{"kind" => "text"}] = blocks["step-2"]["lines"]
+    assert [%{"kind" => "text"}, %{"kind" => "link", "text" => ^link}] = blocks["step-2"]["lines"]
 
     fields =
       for block <- page.blocks, field <- get_in(block, ["props", "fields"]) || [], do: field
@@ -273,6 +280,9 @@ try do
     screen = tui |> AtlasTui.View.render(110, 80, 5) |> AtlasTui.View.plain()
     for line <- step_lines, do: assert(String.contains?(screen, line))
     assert {_, [{:copy, "open https://example.com"}]} = AtlasTui.Model.key(tui, {:char, "c"})
+    assert String.contains?(screen, "↗ " <> link)
+    {on_link, []} = AtlasTui.Model.key(tui, :down)
+    assert {_, [{:open_url, ^link}]} = AtlasTui.Model.key(on_link, {:char, "o"})
     File.write!(Path.join(dir, "#{key}.console.txt"), screen)
     :gen_tcp.close(tui_socket)
 

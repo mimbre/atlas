@@ -2,6 +2,7 @@ import AppKit
 import AtlasControlKit
 @testable import BlockViews
 import Foundation
+import SwiftUI
 import XCTest
 
 /// A to-do page as Control sends it (`AtlasControl.Pages`, `todo_blocks/4`): a stack of
@@ -155,5 +156,47 @@ final class TodoPageTests: XCTestCase {
 
         Clipboard.copy(command, to: pasteboard)
         XCTAssertEqual(pasteboard.string(forType: .string), "git tag -d v13")
+    }
+
+    /// A link line opens its address when it is http or https; any other is shown as text.
+    func testALinkLineOpensOnlyAnHttpAddressAndIsOtherwiseText() throws {
+        let blocks = [Self.step(1, [["kind": "text", "text": "Open the billing page."],
+                                    ["kind": "link", "text": "https://example.com/billing?tab=invoices"],
+                                    ["kind": "link", "text": "file:///etc/passwd"],
+                                    ["kind": "link", "text": "https://"]])]
+        let lines = try XCTUnwrap(Self.instructions(try Self.page(blocks)).first?.lines)
+        XCTAssertEqual(lines.map(\.kind), ["text", "link", "link", "link"])
+        XCTAssertEqual(lines.map(Instruction.link), [nil, URL(string: "https://example.com/billing?tab=invoices"), nil, nil])
+        XCTAssertEqual(lines.map(Instruction.shown),
+                       ["Open the billing page.", "https://example.com/billing?tab=invoices", "file:///etc/passwd", "https://"])
+        XCTAssertNil(Instruction.link(InstructionLineModel(kind: "text", text: "https://example.com")))
+    }
+
+    /// A link is laid out as a command is: the same inset box with an icon after it (its open
+    /// icon, a command's copy icon); one that is not http or https is plain text. With
+    /// ATLAS_RENDER_DIR set, a step with a link is written there as `todo-link-step.png`.
+    func testALinkLineIsACommandsBoxWithAnOpenIcon() throws {
+        let url = "https://example.com/billing"
+        func step(_ lines: [[String: Any]]) throws -> InstructionBlock {
+            try XCTUnwrap(Self.instructions(try Self.page([Self.step(1, lines)])).first)
+        }
+        func size(_ block: InstructionBlock) -> CGSize {
+            NSHostingView(rootView: InstructionView(block: block).frame(width: 420)).fittingSize
+        }
+        let link = size(try step([["kind": "link", "text": url]]))
+        XCTAssertEqual(link, size(try step([["kind": "command", "text": url]])))
+        XCTAssertEqual(size(try step([["kind": "link", "text": "ftp://example.com/billing"]])),
+                       size(try step([["kind": "text", "text": "ftp://example.com/billing"]])))
+        XCTAssertNotEqual(link, size(try step([["kind": "text", "text": url]])))
+
+        if let dir = ProcessInfo.processInfo.environment["ATLAS_RENDER_DIR"] {
+            let block = try step([["kind": "text", "text": "Open the billing page."], ["kind": "link", "text": url],
+                                  ["kind": "command", "text": "open ~/Downloads"]])
+            let renderer = ImageRenderer(content: InstructionView(block: block).frame(width: 420).padding())
+            renderer.scale = 2
+            let image = try XCTUnwrap(renderer.nsImage?.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+            try XCTUnwrap(image.representation(using: .png, properties: [:]))
+                .write(to: URL(fileURLWithPath: dir).appendingPathComponent("todo-link-step.png"))
+        }
     }
 }

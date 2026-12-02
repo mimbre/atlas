@@ -252,8 +252,9 @@ defmodule AtlasTui.Interactions do
 
   defp panel_key(_model, _key), do: nil
 
-  # A page with instructions: the arrows move the one selection among their commands, c
-  # copies the selected one, y all of them; the TUI says so.
+  # A page with instructions: the arrows move the one selection among their commands and
+  # links, c copies the selected one, y all commands, o opens the selected link in the
+  # browser; the TUI says so.
   defp command_key(model, key) when key in [:up, :down] do
     if context(model) == "browse" and Model.commands(model) != [],
       do: {Model.move_command(model, if(key == :up, do: -1, else: 1)), []}
@@ -263,6 +264,15 @@ defmodule AtlasTui.Interactions do
     with "browse" <- context(model),
          text when is_binary(text) <- Model.copy(model, char) do
       {%{model | notice: %{tone: "ok", text: "copied"}}, [{:copy, text}]}
+    else
+      _ -> nil
+    end
+  end
+
+  defp command_key(model, {:char, "o"}) do
+    with "browse" <- context(model),
+         url when is_binary(url) <- Model.link(model) do
+      Model.external(model, url)
     else
       _ -> nil
     end
