@@ -55,7 +55,7 @@ defmodule Model.ItemProducerTest do
     %{m: AtlasControl.Model.catalog(@model), rela: rela}
   end
 
-  # A create as Control's session sends it (`session.ex` `create/5`): what was asked, the
+  # A create as Control's session sends it (`session/submit.ex` `create/5`): what was asked, the
   # parent's link, and who puts it in, taken from who the client is; the agent's write
   # says on whose behalf. `{class, answer}` from Facts, or Control's own refusal.
   defp create(m, kind, key, raw, parent, viewer) do
