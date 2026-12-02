@@ -54,20 +54,10 @@ defmodule AtlasControl.Session do
   alias AtlasControl.Session.Hints
   alias AtlasControl.Session.Identity
   alias AtlasControl.Session.Page
+  alias AtlasControl.Session.PendingFacts
   alias AtlasControl.Session.Reads
   alias AtlasControl.Session.Routing
   alias AtlasControl.Session.Settling
-
-  @first_resend 5_000
-  @last_resend 60_000
-  # A fact Facts refused as not ready yet (`not_ready`: it is starting, during a restart)
-  # is sent again after this, with the same id, until Facts takes it or the restart wait
-  # runs out; then the client is told Atlas is restarting.
-  @not_ready_resend 1_000
-  @restart_wait 30_000
-  @restarting "Atlas is restarting, try again in a moment"
-  # How often a create tries the next number when its key turns out to be taken.
-  @key_tries 10
 
   def start_link({socket, model}), do: GenServer.start_link(__MODULE__, {socket, model})
 
@@ -243,80 +233,8 @@ defmodule AtlasControl.Session do
   end
 
   def handle_info({:atlas_bus, %Envelope{class: class, id: id} = envelope, content}, state)
-      when is_map_key(state.pending, id) and class in ["stored", "refused"] do
-    {pending, rest} = Map.pop(state.pending, id)
-    Process.cancel_timer(pending.timer)
-    state = %{state | pending: rest}
-    not_ready? = class == "refused" and content["code"] == "not_ready"
-    if pending.restart && not not_ready?, do: Process.cancel_timer(pending.restart)
-
-    # A key this client made up was taken by someone else: try the next one.
-    retry? =
-      content["code"] in ["exists", "reserved"] and pending.retry != nil and
-        pending.retry.tries < @key_tries
-
-    case class do
-      "stored" ->
-        state = %{state | form: %{}}
-        changes = content["changes"] || []
-
-        text =
-          case pending do
-            %{content: %{"op" => "create", "key" => key}, retry: %{skipped: [_ | _] = skipped}} ->
-              "Stored as #{key} (position #{envelope.position}); " <>
-                "#{Enum.join(skipped, ", ")} #{if length(skipped) == 1, do: "was", else: "were"} taken."
-
-            %{content: %{"op" => "create", "key" => key}} ->
-              "Stored as #{key} (position #{envelope.position})."
-
-            _ ->
-              "Stored by Facts (position #{envelope.position})."
-          end
-
-        # Its own write is a hint too: the recent pages it changed are pushed once settled.
-        hint = %{position: envelope.position, changes: changes}
-
-        state =
-          Delivery.seen(
-            %{state | batch: Batch.add(state.batch, hint, Client.now_ms())},
-            envelope.position
-          )
-
-        # What it changed is being processed until Flow settles past it: the recent pages
-        # that show it say so now, as they were sent.
-        state =
-          Delivery.sync_marks(%{
-            state
-            | marks: Marks.mark(state.marks, envelope.position, changes)
-          })
-
-        keys = changes |> Enum.map(& &1["key"]) |> Enum.uniq() |> length()
-        stored = %{after: pending.after, text: text, opened: false, keys: keys}
-        {:noreply, Settling.settle(state, envelope.position, Settling.settle_ms(), stored)}
-
-      "refused" when retry? ->
-        {:noreply, retry_create(state, pending)}
-
-      # Not a refusal on the merits: Facts is not ready yet. The fact waits, and is sent
-      # again, as it was, until Facts is ready or the restart wait runs out.
-      "refused" when not_ready? ->
-        {:noreply, wait_for_facts(state, id, pending)}
-
-      "refused" ->
-        reasons = refusal_reasons(content, "Facts refused it")
-
-        if form_shown?(state, state.route) do
-          form = Map.put(state.form, :errors, reasons)
-          state = Client.notice(state, "error", "Facts refused it; the form says why.")
-          {:noreply, Delivery.show(%{state | form: form}, state.route, "refused", nil, reasons)}
-        else
-          # No form to say why (a confirm page, such as an answer without a note): the
-          # notice and the page (`refused`) say it.
-          state = Client.notice(state, "error", "Facts refused: " <> Enum.join(reasons, "; "))
-          {:noreply, Delivery.show(state, state.route, "refused", nil, reasons)}
-        end
-    end
-  end
+      when is_map_key(state.pending, id) and class in ["stored", "refused"],
+      do: PendingFacts.answered(envelope, content, state)
 
   # A hint: facts were stored, by anyone. Collected, and handled with the hints that come
   # with it (`:flush`).
@@ -395,44 +313,13 @@ defmodule AtlasControl.Session do
   def handle_info({:count_tabs, tos}, state),
     do: {:noreply, Enum.reduce(tos, %{state | counting: false}, &count_tabs(&2, &1))}
 
-  def handle_info({:resend, id}, state) do
-    case state.pending[id] do
-      nil ->
-        {:noreply, state}
-
-      # Waiting for Facts to be ready: sent again quietly; a lost answer is sent again
-      # after the usual wait.
-      %{restart: restart} = pending when restart != nil ->
-        :ok = AtlasBus.send(pending.envelope, pending.content)
-        timer = AtlasControl.Clock.after_ms({:resend, id}, @first_resend)
-        {:noreply, put_in(state.pending[id], %{pending | wait: @first_resend, timer: timer})}
-
-      pending ->
-        :ok = AtlasBus.send(pending.envelope, pending.content)
-        wait = min(pending.wait * 2, @last_resend)
-        timer = AtlasControl.Clock.after_ms({:resend, id}, wait)
-        state = put_in(state.pending[id], %{pending | wait: wait, timer: timer})
-        {:noreply, Client.notice(state, "pending", "No answer from Facts yet; sent again.")}
-    end
-  end
+  def handle_info({:resend, id}, state),
+    do: PendingFacts.resend(id, state)
 
   # Facts was not ready within the restart wait: the fact is no longer sent, and the client
   # is told why, without "Facts refused it": nothing was refused on its merits.
-  def handle_info({:restart_wait, id}, state) do
-    case Map.pop(state.pending, id) do
-      {%{restart: restart} = pending, rest} when restart != nil ->
-        Process.cancel_timer(pending.timer)
-
-        Logger.warning(
-          "control: Facts not ready within #{@restart_wait} ms; #{id} not sent again"
-        )
-
-        {:noreply, restarting(%{state | pending: rest})}
-
-      _ ->
-        {:noreply, state}
-    end
-  end
+  def handle_info({:restart_wait, id}, state),
+    do: PendingFacts.restart_wait(id, state)
 
   # Protocol
 
@@ -718,7 +605,7 @@ defmodule AtlasControl.Session do
   defp handle_op("turn_end", message, state) do
     case AtlasControl.Turns.outcome(state.model, state.by, message, &Reads.ask/2) do
       {:ok, kind, content} ->
-        {:noreply, put_fact(state, kind, content, {:item, kind, content["key"]})}
+        {:noreply, PendingFacts.put_fact(state, kind, content, {:item, kind, content["key"]})}
 
       {:error, why} ->
         Client.send_client(state, %{"op" => "turn", "error" => why})
@@ -897,7 +784,7 @@ defmodule AtlasControl.Session do
            ) do
       create(route, kind, values, links, state)
     else
-      {_, why} -> not_sent(%{state | route: route}, route, [why])
+      {_, why} -> PendingFacts.not_sent(%{state | route: route}, route, [why])
     end
   end
 
@@ -955,9 +842,9 @@ defmodule AtlasControl.Session do
           do: content,
           else: Map.merge(content, %{"links" => links, "cause" => moved(links, was)})
 
-      put_fact(state, kind, content, {:item, kind, key})
+      PendingFacts.put_fact(state, kind, content, {:item, kind, key})
     else
-      {:error, reasons} -> not_sent(state, route, reasons)
+      {:error, reasons} -> PendingFacts.not_sent(state, route, reasons)
     end
   end
 
@@ -976,8 +863,11 @@ defmodule AtlasControl.Session do
   # a delete of it too).
   defp submit({:delete, kind, key} = route, _raw, state) do
     case Pages.Kinds.kind_view(state.model, kind) do
-      %{delete_error: why} when is_binary(why) -> not_sent(%{state | route: route}, route, [why])
-      _ -> delete(route, kind, key, state)
+      %{delete_error: why} when is_binary(why) ->
+        PendingFacts.not_sent(%{state | route: route}, route, [why])
+
+      _ ->
+        delete(route, kind, key, state)
     end
   end
 
@@ -1003,7 +893,7 @@ defmodule AtlasControl.Session do
       Pages.Forms.values_for(Pages.Kinds.kind_view(state.model, kind), Map.take(raw, with_fields))
 
     content = %{link(key, relation, keys) | "values" => values}
-    put_fact(state, kind, content, {:item, kind, key})
+    PendingFacts.put_fact(state, kind, content, {:item, kind, key})
   end
 
   defp submit({:answer, kind, key, "_restart-" <> run} = route, _raw, state) do
@@ -1019,10 +909,10 @@ defmodule AtlasControl.Session do
           "values" => %{"run" => run, "request_id" => Envelope.new("fact", inputs).id}
         }
 
-        put_fact(%{state | cause: nil}, inputs, content, {:item, kind, key})
+        PendingFacts.put_fact(%{state | cause: nil}, inputs, content, {:item, kind, key})
 
       _ ->
-        not_sent(state, route, ["This run cannot be restarted by you now."])
+        PendingFacts.not_sent(state, route, ["This run cannot be restarted by you now."])
     end
   end
 
@@ -1058,7 +948,7 @@ defmodule AtlasControl.Session do
         end
 
       problem ->
-        not_sent(state, route, [problem])
+        PendingFacts.not_sent(state, route, [problem])
     end
   end
 
@@ -1082,7 +972,7 @@ defmodule AtlasControl.Session do
               content
           end
 
-        put_fact(%{state | route: route}, kind, content, {:item, kind, key})
+        PendingFacts.put_fact(%{state | route: route}, kind, content, {:item, kind, key})
 
       problem ->
         state = Client.notice(state, "error", problem)
@@ -1097,10 +987,15 @@ defmodule AtlasControl.Session do
 
     cond do
       note == "" ->
-        not_sent(state, route, ["a note is required: why"])
+        PendingFacts.not_sent(state, route, ["a note is required: why"])
 
       true ->
-        put_fact(%{state | cause: note}, kind, link(key, relation, []), {:item, kind, key})
+        PendingFacts.put_fact(
+          %{state | cause: note},
+          kind,
+          link(key, relation, []),
+          {:item, kind, key}
+        )
     end
   end
 
@@ -1117,13 +1012,19 @@ defmodule AtlasControl.Session do
           Pages.Supervision.inputs_kind(state.model)} do
       {nil, inputs} when is_binary(inputs) ->
         values = %{"run" => run, "request_id" => Envelope.new("fact", inputs).id}
-        put_fact(state, inputs, %{"op" => "pickup", "values" => values}, {:item, kind, key})
+
+        PendingFacts.put_fact(
+          state,
+          inputs,
+          %{"op" => "pickup", "values" => values},
+          {:item, kind, key}
+        )
 
       {nil, _} ->
-        not_sent(state, route, ["This model declares no supervision."])
+        PendingFacts.not_sent(state, route, ["This model declares no supervision."])
 
       {problem, _} ->
-        not_sent(state, route, [problem])
+        PendingFacts.not_sent(state, route, [problem])
     end
   end
 
@@ -1150,16 +1051,21 @@ defmodule AtlasControl.Session do
             "hand_to" => to
           }
 
-          put_fact(state, inputs, %{"op" => "hand_over", "values" => values}, {:item, kind, key})
+          PendingFacts.put_fact(
+            state,
+            inputs,
+            %{"op" => "hand_over", "values" => values},
+            {:item, kind, key}
+          )
         else
-          not_sent(state, route, ["Choose someone else to hand it over to."])
+          PendingFacts.not_sent(state, route, ["Choose someone else to hand it over to."])
         end
 
       {nil, _} ->
-        not_sent(state, route, ["This model declares no supervision."])
+        PendingFacts.not_sent(state, route, ["This model declares no supervision."])
 
       {problem, _} ->
-        not_sent(state, route, [problem])
+        PendingFacts.not_sent(state, route, [problem])
     end
   end
 
@@ -1174,13 +1080,19 @@ defmodule AtlasControl.Session do
           Pages.Supervision.inputs_kind(state.model)} do
       {nil, inputs} when is_binary(inputs) ->
         values = %{"run" => run, "request_id" => Envelope.new("fact", inputs).id}
-        put_fact(state, inputs, %{"op" => "retry", "values" => values}, {:item, kind, key})
+
+        PendingFacts.put_fact(
+          state,
+          inputs,
+          %{"op" => "retry", "values" => values},
+          {:item, kind, key}
+        )
 
       {nil, _} ->
-        not_sent(state, route, ["This model declares no supervision."])
+        PendingFacts.not_sent(state, route, ["This model declares no supervision."])
 
       {problem, _} ->
-        not_sent(state, route, [problem])
+        PendingFacts.not_sent(state, route, [problem])
     end
   end
 
@@ -1197,8 +1109,8 @@ defmodule AtlasControl.Session do
          :ok <- delete_all(state, Pages.Supervision.work_of(state.model, hd(answers))) do
       delete(route, kind, key, state)
     else
-      problem when is_binary(problem) -> not_sent(state, route, [problem])
-      reasons -> not_sent(state, route, reasons)
+      problem when is_binary(problem) -> PendingFacts.not_sent(state, route, [problem])
+      reasons -> PendingFacts.not_sent(state, route, reasons)
     end
   end
 
@@ -1217,10 +1129,10 @@ defmodule AtlasControl.Session do
              DateTime.utc_now(),
              get_in(item, ["fact", "version"])
            ) do
-      put_fact(%{state | cause: cause}, kind, content, {:item, kind, key})
+      PendingFacts.put_fact(%{state | cause: cause}, kind, content, {:item, kind, key})
     else
-      {:refuse, why} -> not_sent(state, route, [why])
-      {:error, problem} -> not_sent(state, route, [problem])
+      {:refuse, why} -> PendingFacts.not_sent(state, route, [why])
+      {:error, problem} -> PendingFacts.not_sent(state, route, [problem])
     end
   end
 
@@ -1236,10 +1148,16 @@ defmodule AtlasControl.Session do
         change = Pages.Links.change_action(state.model, relation)
         cause = Pages.Links.change_cause(change || %{}, [whom], state.by, "")
         state = if cause, do: %{state | cause: cause}, else: state
-        put_fact(state, part_kind, link(part_key, relation, [whom]), {:item, kind, key})
+
+        PendingFacts.put_fact(
+          state,
+          part_kind,
+          link(part_key, relation, [whom]),
+          {:item, kind, key}
+        )
 
       {:error, why} ->
-        not_sent(state, route, [why])
+        PendingFacts.not_sent(state, route, [why])
     end
   end
 
@@ -1254,14 +1172,15 @@ defmodule AtlasControl.Session do
            :ok <- delete_all(state, Pages.Supervision.under(state.model, kind, answer)),
            %{"fact" => %{"version" => version}} <- Reads.ask(kind, %{"key" => key}),
            content = %{"op" => "delete", "key" => key, "values" => %{}, "version" => version},
-           {:stored, _} <- fact_now(kind, Map.put(content, "by", state.by), @first_resend) do
+           {:stored, _} <-
+             fact_now(kind, Map.put(content, "by", state.by), PendingFacts.first_resend()) do
         {:cont, :ok}
       else
         %{"fact" => nil} ->
           {:cont, :ok}
 
         {:refused, answer} ->
-          {:halt, refusal_reasons(answer, "Facts refused to delete #{key}")}
+          {:halt, PendingFacts.refusal_reasons(answer, "Facts refused to delete #{key}")}
 
         {:error, :outcome_unknown} ->
           case Reads.ask(kind, %{"key" => key}) do
@@ -1277,11 +1196,6 @@ defmodule AtlasControl.Session do
       end
     end)
   end
-
-  # A refusal's reasons; without any, what it says instead (its code), never nothing.
-  defp refusal_reasons(%{"reasons" => [_ | _] = reasons}, _what), do: reasons
-  defp refusal_reasons(%{"code" => code}, what) when is_binary(code), do: ["#{what} (#{code})."]
-  defp refusal_reasons(_answer, what), do: ["#{what}."]
 
   defp link(key, relation, keys),
     do: %{
@@ -1332,7 +1246,7 @@ defmodule AtlasControl.Session do
 
     case Pages.Forms.put_in_by(state.model, kind, raw, Identity.viewer(state)) do
       {:refuse, reasons} ->
-        not_sent(%{state | route: route, form: %{values: raw}}, route, reasons)
+        PendingFacts.not_sent(%{state | route: route, form: %{values: raw}}, route, reasons)
 
       {:ok, put_in, on_behalf} ->
         links = Map.merge(links, put_in)
@@ -1358,10 +1272,10 @@ defmodule AtlasControl.Session do
     case state.model.module.key(kind, raw) do
       {:ok, key} ->
         content = new_fact(state, kind, key, raw, links)
-        put_fact(state, kind, content, {:item, kind, key})
+        PendingFacts.put_fact(state, kind, content, {:item, kind, key})
 
       {:error, reason} ->
-        not_sent(state, route, [reason])
+        PendingFacts.not_sent(state, route, [reason])
     end
   end
 
@@ -1375,7 +1289,12 @@ defmodule AtlasControl.Session do
     {key, number} = Pages.Forms.next_key(k, keys)
     content = new_fact(state, kind, key, raw, links)
     state = %{state | route: route, form: %{values: raw}}
-    put_fact(state, kind, content, {:item, kind, key}, %{number: number, tries: 1, skipped: []})
+
+    PendingFacts.put_fact(state, kind, content, {:item, kind, key}, %{
+      number: number,
+      tries: 1,
+      skipped: []
+    })
   end
 
   defp delete(route, kind, key, state) do
@@ -1389,7 +1308,7 @@ defmodule AtlasControl.Session do
       %{"fact" => %{"version" => version}} when held == [] ->
         content = %{"op" => "delete", "key" => key, "values" => %{}, "version" => version}
 
-        put_fact(
+        PendingFacts.put_fact(
           %{state | route: route},
           kind,
           content,
@@ -1400,33 +1319,14 @@ defmodule AtlasControl.Session do
       # open page a client without a screen cannot take as an answer.
       %{"fact" => %{}} when elem(route, 0) == :remove_item ->
         under = Enum.map_join(held, " and ", &String.downcase(elem(&1, 0)))
-        not_sent(state, route, ["#{key} still has #{under} under it; remove that first."])
+
+        PendingFacts.not_sent(state, route, [
+          "#{key} still has #{under} under it; remove that first."
+        ])
 
       _ ->
         Delivery.show(state, route, "open", nil)
     end
-  end
-
-  # Why nothing was sent: in the form's errors, or, on a page without a form (a confirm),
-  # as the page's `refused`, so a client without a screen gets the reasons too.
-  defp not_sent(state, route, reasons) do
-    if form_shown?(state, route) do
-      state = Client.notice(state, "error", "Not sent: the form says why.")
-      Delivery.show(put_in(state.form[:errors], reasons), route, "refused", nil, reasons)
-    else
-      state = Client.notice(state, "error", "Not sent: " <> Enum.join(reasons, "; "))
-      Delivery.show(state, route, "refused", nil, reasons)
-    end
-  end
-
-  # Whether the page of `route` has a form to say why, as it was last sent: an answer
-  # without a note is a confirm page, though its route is a form's (`Pages.form?/1`).
-  defp form_shown?(state, route) do
-    Pages.form?(route) and
-      case Recent.get(state.recent, Routing.current_path(route)) do
-        %{view: %{"blocks" => blocks}} -> Enum.any?(blocks, &(&1["type"] == "form"))
-        _ -> true
-      end
   end
 
   defp new_fact(state, kind, key, raw, links) do
@@ -1439,69 +1339,6 @@ defmodule AtlasControl.Session do
 
     if links == %{}, do: content, else: Map.put(content, "links", links)
   end
-
-  defp retry_create(state, pending) do
-    kind = pending.envelope.kind
-
-    {key, number} =
-      Pages.Forms.next_key(Pages.Kinds.kind_view(state.model, kind), [], pending.retry.number)
-
-    content = %{pending.content | "key" => key}
-    skipped = pending.retry.skipped ++ [pending.content["key"]]
-    retry = %{number: number, tries: pending.retry.tries + 1, skipped: skipped}
-    note = "#{pending.content["key"]} is taken; trying #{key}…"
-    put_fact(state, kind, content, {:item, kind, key}, retry, note)
-  end
-
-  defp wait_for_facts(state, id, pending) do
-    first? = pending.restart == nil
-
-    restart =
-      pending.restart || AtlasControl.Clock.after_ms({:restart_wait, id}, @restart_wait)
-
-    timer = AtlasControl.Clock.after_ms({:resend, id}, @not_ready_resend)
-    pending = %{pending | restart: restart, timer: timer, wait: @not_ready_resend}
-    state = put_in(state.pending[id], pending)
-
-    if first?,
-      do: Client.notice(state, "pending", "Atlas is restarting; waiting until Facts is ready…"),
-      else: state
-  end
-
-  defp restarting(state) do
-    if form_shown?(state, state.route) do
-      form = Map.put(state.form, :errors, [@restarting <> "."])
-      state = Client.notice(state, "error", @restarting)
-      Delivery.show(%{state | form: form}, state.route, "refused", nil, [@restarting <> "."])
-    else
-      state = Client.notice(state, "error", @restarting)
-      Delivery.show(state, state.route, "refused", nil, [@restarting <> "."])
-    end
-  end
-
-  defp put_fact(state, kind, content, after_route, retry \\ nil, note \\ nil) do
-    content = Map.put(content, "by", state.by)
-    content = if state.cause, do: Map.put(content, "cause", state.cause), else: content
-    envelope = Envelope.new("fact", kind)
-    :ok = AtlasBus.send(envelope, content)
-    timer = AtlasControl.Clock.after_ms({:resend, envelope.id}, @first_resend)
-
-    pending = %{
-      envelope: envelope,
-      content: content,
-      after: after_route,
-      retry: retry,
-      wait: @first_resend,
-      timer: timer,
-      # The restart wait, while Facts is not ready to take it (`wait_for_facts/3`).
-      restart: nil
-    }
-
-    state = put_in(state.pending[envelope.id], pending)
-    Client.notice(state, "pending", note || "Sent to Facts; waiting until it is stored…")
-  end
-
-  # Reads
 
   # Listen for hints of every kind of the model, and find out which kind of fact the
   # client is: once, at its hello. The model is compiled in and never changes under a
