@@ -21,8 +21,10 @@ TLS=; on bus.tls && TLS=',"tls":true'
 # After a reboot the network or the login keychain may not be ready yet: one try here; on a
 # failure this exits non-zero and launchd starts it again a minute later (KeepAlive
 # SuccessfulExit false, ThrottleInterval 60, install.sh), for as long as it fails. Once the
-# service started it exits 0 and launchd leaves it: a later `service stop`, drain or update
-# is never undone by launchd.
+# service started it stays with it until its backend.sock is gone, and then exits 0 when that
+# was a `service stop` (also the one of an update, which starts it again through this agent),
+# which service.lock then says, and non-zero when the VM died: launchd starts it again, at most
+# once a minute. A drain or pause leaves the service running.
 if on bus.registered; then
   [[ -n $TLS ]] || { echo "$(date '+%F %T') a registered Bus token goes only over TLS: bus.tls in machine.json"; exit 1; }
   [[ -s $BUS_TOKEN ]] || { echo "$(date '+%F %T') no $BUS_TOKEN: run the install command from Control again"; exit 1; }
@@ -40,4 +42,8 @@ for i in $(seq 1 60); do nc -z $BUS_HOST $BUS_PORT 2>/dev/null && break; sleep 1
 set +e
 atlas-runtime service start; rc=$?
 on bus.registered || rm -f $BUS_TOKEN
-exit $rc
+(( rc == 0 )) || exit $rc
+while /usr/bin/nc -U -w 1 $H/backend.sock </dev/null >/dev/null 2>&1; do sleep 5; done
+[[ $(<$H/service.lock) == stopped ]] && exit 0
+echo "$(date '+%F %T') the Runtime exited without service stop (see service.log); launchd starts it again"
+exit 1
