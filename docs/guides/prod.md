@@ -180,7 +180,7 @@ Prod gets the same two apps as test, on a private network of its own (`eyra-atla
 | | App | Machine | Data |
 |---|---|---|---|
 | Core | `eyra-atlas` | performance-1x, 2048 MB, ams (`products/software_factory/environments/prod/core.toml`; on shared-cpu-1x it ran throttled after a deploy) | volume `core_data` at `/data` (Facts' own: `/data/beam`) |
-| rela | `eyra-atlas-rela` | performance-1x, 2048 MB, ams (`products/software_factory/environments/prod/rela.toml`) | volume `rela_data` at `/data` (`/data/rela`) |
+| rela | `eyra-atlas-rela` | performance-1x, 2048 MB, ams (`products/software_factory/environments/prod/rela.toml`) | volume `rela_data` at `/data`: `/data/rela` (the file store, or only the description once on Postgres), `/data/postgres` and `/data/backups` once moved ("Postgres beside rela", below) |
 
 A merge to master deploys prod (CI job `deploy-prod`, `platform/ops/deploy.sh prod`). It works as test's:
 1. `bin/generate model`: the model's targets, which the images carry, generated with the pinned rela (they are not kept in git).
@@ -526,12 +526,63 @@ VM boot, deployed health checks, GitHub credentials or real model work. Those li
 checks belong to the authorized live release/move window. Completed token/release
 policy gates do not authorize independent Runtime or real model activation.
 
-### Storage backend and future backups
+### Postgres beside rela (ADR-0008)
 
-This transfer copies the current rela file backend, including any attachments and
-selected configuration closure, plus separate durable BEAM Facts data. File manifests
-are not a general database backup contract. Managed PostgreSQL is the intended later
-destination; conversion and routine backup infrastructure remain planned under
-SC-Atlas-09 / UC-Atlas-40 / IS-Atlas-115, outside the current release/transfer path.
-A PostgreSQL deployment still needs filesystem configuration closure and its own
-supported database backup/export, restore/import and isolated restore verification.
+rela's data moves from the file store into Postgres, running inside the same rela machine
+(`docs/adr/0008-rela-on-postgres.md`). The image (`platform/ops/rela.Dockerfile`) carries
+Postgres 18, pinned by digest, and rela's Postgres pair, pinned by checksum. The folder
+`/data/postgres` on the volume decides: without it the image serves the file store as
+before; with it `platform/ops/rela-run.sh` starts Postgres first (a unix socket in that
+folder, no TCP, no password: `platform/atlas_facts/rela/scripts/postgres.sh`), then
+`rela-server-headless-postgres` on it. No secret and no other app is involved.
+
+**The move, once per environment (test first, then prod at a release).** The image must
+be deployed first, which by itself changes nothing.
+
+1. Hold, which also makes the file-store backup:
+   `atlas-ops fetch-from-fly --env <env> --to <new folder> --hold`.
+2. The dry run, on rela's machine:
+   `fly ssh console -a <rela app> -C "/app/platform/ops/rela-to-postgres.sh --dry-run"`.
+   - It exports the file store from a copy and imports it into a temporary cluster: rela
+     validates every row and lists the ones it skips. The JSONL audit history goes in with
+     it, and the hash chain is verified.
+   - It prints the counts per kind and per relation, file store against Postgres.
+   - Nothing changes, and the environment stays held.
+3. The real run: the same command without `--dry-run`, with `--allow-skips` only when the
+   dry run's skipped rows are accepted. It builds `/data/postgres`, compares the counts, and
+   ends the hold.
+4. Restart rela's machine, then the core's (`fly machine restart`, as `fetch-from-fly`
+   does). Then `platform/ops/smoke.sh <env>`, and a write from the TUI.
+
+On test's data (3281 entities, 3947 links, 30,133 audit records) the dry run and the real
+run took about 80 s each. It skipped one stale fixture link, which today's description no
+longer allows: `UC-Atlas-17 accepted_by restartproof206`.
+
+**Rollback.** `/data/rela` is only read by the move. Redeploy the image before
+(`fly deploy --image <the earlier label>` on rela's app), which serves the file store as it
+was; or, with this image, move `/data/postgres` aside and restart. Either way, what was
+written after the move stays in that Postgres only.
+
+**Backups.**
+- A `pg_dump` each night at 02:30 UTC into `/data/backups` (the newest 7), with Fly's own
+  volume snapshots.
+- `atlas-ops fetch-from-fly` brings rela's database as `<folder>/rela.dump` and restores it
+  into `<folder>/postgres` when this Mac has Postgres 18 (Postgres.app). A private instance
+  on the folder (`ATLAS_ENV_FILE` with `rela.data` = `<folder>/rela`) then serves it, so a
+  migration on a copy works as before.
+- `atlas-ops move-to-fly` sends such a folder back as a dump. The held machine runs
+  Postgres only and restores it into a new database, then switches over; the one before is
+  kept as `/data/before-move/<time>-rela.dump`.
+- One dump by hand:
+  `fly ssh console -a <rela app> -C "/app/platform/atlas_facts/rela/scripts/postgres.sh dump /data/postgres /data/backups/rela-manual.dump"`.
+
+**A new Postgres major version is a release step.** A cluster only opens with its own
+major; `postgres.sh` refuses the others and names this section.
+1. `atlas-ops fetch-from-fly --env <env> --to <folder> --hold` (the dump, and the hold).
+2. Deploy the image with the new major (held: no health checks).
+3. On rela's machine, move `/data/postgres` aside (`mv /data/postgres /data/postgres-<old major>`)
+   and create a new cluster: `postgres.sh init /data/postgres`.
+4. `atlas-ops move-to-fly --env <env> --from <folder> --replace-live`: it restores the dump
+   and ends the hold.
+
+Minor versions come with the pinned image and need none of this.

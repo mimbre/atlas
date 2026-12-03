@@ -29,7 +29,9 @@ nohup perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV or die "exec: $!"' \
 pid=$!
 echo "$pid" >"$pidfile"
 
-for _ in $(seq 1 30); do
+# A start checks the data against the description first; on Postgres that check reads the
+# whole database through rela's export (about a minute and a half for test's data).
+for _ in $(seq 1 180); do
   if curl -fsS -o /dev/null "http://127.0.0.1:$port/api/v1/_schema" 2>/dev/null; then
     echo "start-bg: running, pid $pid, http://127.0.0.1:$port, log $log"
     exit 0

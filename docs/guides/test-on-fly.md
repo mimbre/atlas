@@ -5,7 +5,7 @@ Test's core (Bus, Facts, Flow, Control) and its rela run on Fly, in organisation
 | | App | Machine | Data |
 |---|---|---|---|
 | Core | `eyra-atlas-test` | shared-cpu-1x, 512 MB, ams | volume `core_data` at `/data` (Facts' own: `/data/beam`) |
-| rela | `eyra-atlas-test-rela` | shared-cpu-1x, 256 MB, ams | volume `rela_data` at `/data` (`/data/rela`) |
+| rela | `eyra-atlas-test-rela` | shared-cpu-1x, 512 MB, ams (256 MB until Postgres came beside rela) | volume `rela_data` at `/data`: `/data/rela`, and once moved `/data/postgres` and `/data/backups` (`docs/guides/prod.md`, "Postgres beside rela") |
 
 ## Use it
 
@@ -151,6 +151,8 @@ atlas-ops fetch-from-fly --env test --to ~/.local/share/atlas/test-backup-$(date
 
 It first refuses, changing nothing, when either app already has a hold or a pending move (`/data/incoming/<name>.tar.gz`): a restart would end that hold or apply that move. It holds both apps for about a minute: the machines stay up but serve nothing, so the copy is whole. It then copies `/data/rela` and `/data/beam` into `<folder>/rela` and `<folder>/beam`, the layout `move-to-fly` takes back. Last, it releases both apps.
 
+Once test is on Postgres (`docs/guides/prod.md`, "Postgres beside rela", the same for test), rela's data comes as a `pg_dump`, `<folder>/rela.dump`, restored into `<folder>/postgres` when this Mac has Postgres 18 (Postgres.app). Each night the machine also keeps a dump in `/data/backups`.
+
 ## A migration
 
 A migration command (today `atlas migrate-done-owner`) reads rela on the Mac, so `atlas` refuses it for an environment on Fly. A migration runs on a copy, on the Mac, as it always has, and the migrated copy goes back:
@@ -161,6 +163,7 @@ A migration command (today `atlas migrate-done-owner`) reads rela on the Mac, so
    - Run the migration with `ATLAS_ENV_FILE=<that file>`, exactly as its guide says, for example `atlas migrate-done-owner --env test --dry-run`, then the real run.
    - It runs on the build the migration expects; a private instance never meets the Mac's or Fly's.
    - Start that instance first with `atlas-ops restart --env test`, and stop it after with `atlas-ops stop --rela --env test`, with the same `ATLAS_ENV_FILE`.
+   - On Postgres, the folder has `postgres/` beside `rela/`, and a private instance on it starts that Postgres itself (`platform/atlas_facts/rela/scripts/postgres.sh`); `atlas-ops stop --rela` stops it again.
 3. **Deploy the build the migrated data needs.** Merge its pull request (or re-run `deploy-test`). A held environment is deployed without health checks or smoke check, and serves nothing yet.
 4. **Bring it back.** `atlas-ops move-to-fly --env test --from <folder> --replace-live`. That checks every file and count, and ends the hold: test serves the migrated data on the new build.
 

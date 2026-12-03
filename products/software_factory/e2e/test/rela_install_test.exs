@@ -84,4 +84,17 @@ defmodule AtlasE2E.RelaInstallTest do
     refute out =~ "download-attempted"
     refute File.exists?(Path.join(c.dir, "data"))
   end
+
+  test "only `install postgres` fetches rela's Postgres pair, and fails closed without it", c do
+    assert {_, 0} = install(c.env)
+    refute File.exists?(Path.join(c.bin, "rela-postgres"))
+
+    assert {out, 73} =
+             System.cmd("bash", [@installer, "install", "postgres"], env: c.env, stderr_to_stdout: true)
+
+    assert out =~ "Postgres CLI and headless server"
+    assert out =~ "download-attempted"
+    refute File.exists?(Path.join(c.bin, "rela-postgres"))
+    refute File.exists?(Path.join(c.bin, "rela-server-headless-postgres"))
+  end
 end
