@@ -323,7 +323,7 @@ defmodule AtlasAgent.RuntimeInstallTest do
     assert text =~ "The old credentials stay valid, next to the new ones, until you retire them"
     assert text =~ "nothing ends them on its own"
     assert text =~ "atlas-runtime service stop"
-    assert text =~ "launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime"
+    assert text =~ "launchctl kickstart -k gui/$(id -u)/com.mimbre.atlas-runtime"
     assert text =~ "`atlas get new-mac` shows the new runtime_incarnation"
     assert text =~ "no work held from\n   before the restart"
     assert text =~ "atlas runtime install --machine new-mac --retire-old"

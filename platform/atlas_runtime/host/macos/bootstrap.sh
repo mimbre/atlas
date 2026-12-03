@@ -366,7 +366,7 @@ if ! grep -q 'ATLAS_RUNTIME_HOME' $HOME/.zshenv 2>/dev/null && act "add ATLAS_RU
 fi
 
 if [[ -n ${NEW_CREDENTIAL:-} ]] && running; then
-  note "the running Runtime keeps its old credentials until it is restarted; they stay admitted until it polls with the new ones (at most 24 h): restart it within that time with atlas-runtime service stop, then launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime"
+  note "the running Runtime keeps its old credentials until it is restarted; they stay admitted until it polls with the new ones (at most 24 h): restart it within that time with atlas-runtime service stop, then launchctl kickstart -k gui/$(id -u)/com.mimbre.atlas-runtime"
 fi
 
 # 4. The launch agents, from the release's install.sh.

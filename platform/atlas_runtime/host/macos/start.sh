@@ -43,7 +43,7 @@ set +e
 atlas-runtime service start; rc=$?
 on bus.registered || rm -f $BUS_TOKEN
 (( rc == 0 )) || exit $rc
-while nc -U -w 1 $H/backend.sock </dev/null >/dev/null 2>&1; do sleep 5; done
+while /usr/bin/nc -U -w 1 $H/backend.sock </dev/null >/dev/null 2>&1; do sleep 5; done
 [[ $(<$H/service.lock) == stopped ]] && exit 0
 echo "$(date '+%F %T') the Runtime exited without service stop (see service.log); launchd starts it again"
 exit 1
