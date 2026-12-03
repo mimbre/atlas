@@ -91,7 +91,8 @@ defmodule RelaDSL.Schema do
   of its task records, `machinery` the kind of the assignee it runs for. A task that
   proposes facts names them, `creates: [kind: kind, file: name]` (with `fields:`, more of
   the kind's text fields each may carry, `values:`, set on each, and `order:`, a number
-  field of the kind set to each one's place in the list, from 1): its agent writes a JSON
+  field of the kind set to each one's step: 1, or one more than the highest step of the
+  earlier entries its `after` names): its agent writes a JSON
   list of `{title, description}` to the file at the top of the repository, and Flow, the
   only writer, makes one fact of `kind` for each under the subject (through the kind's
   parent relation to it) once the task completed; with `discard: true`, entering its state

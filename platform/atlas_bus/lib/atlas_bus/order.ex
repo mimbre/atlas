@@ -1,10 +1,10 @@
 defmodule AtlasBus.Order do
   @moduledoc """
-  Work taken one at a time, in order (a selection's `order`, `%{"within", "by", "done"}`):
-  the numbered facts under one parent, through the relation `within`, are picked up by
-  the number field `by` of theirs, lowest first; equal numbers go by key, its number last
-  (`X-9` before `X-10`). Only the first numbered one that is not finished may be picked
-  up; the other numbered ones wait for it. A fact without a number never waits and is
+  Work taken in steps (a selection's `order`, `%{"within", "by", "done"}`): the numbered
+  facts under one parent, through the relation `within`, are picked up by the number
+  field `by` of theirs, their step. A numbered fact waits while one with a lower number
+  is not finished; facts with the same number are taken together, so distinct numbers
+  are taken one at a time, lowest first. A fact without a number never waits and is
   never waited for, nor is one under no parent.
 
   A fact is finished once it is completed (the model's completion) or its latest run of
@@ -16,17 +16,24 @@ defmodule AtlasBus.Order do
   """
 
   @doc """
-  The key of the fact `key` waits for, or nil. `siblings` are the facts under its parent
-  (itself among them), each `%{"key", "order", "finished"}`.
+  The key of the fact `key` waits for, or nil: of the unfinished facts with a lower
+  number than its own, the lowest (equal numbers by key, its number last: `X-9` before
+  `X-10`). `siblings` are the facts under its parent (itself among them), each
+  `%{"key", "order", "finished"}`.
   """
   def waiting_for(key, siblings) do
-    numbered = Enum.filter(siblings, &is_integer(&1["order"]))
-    first = numbered |> Enum.sort_by(&rank/1) |> Enum.find(&(not &1["finished"]))
+    case Enum.find(siblings, &(&1["key"] == key)) do
+      %{"order" => own} when is_integer(own) ->
+        siblings
+        |> Enum.filter(&(is_integer(&1["order"]) and &1["order"] < own and not &1["finished"]))
+        |> Enum.min_by(&rank/1, fn -> nil end)
+        |> case do
+          %{"key" => other} -> other
+          nil -> nil
+        end
 
-    case first do
-      %{"key" => ^key} -> nil
-      %{"key" => other} -> if Enum.any?(numbered, &(&1["key"] == key)), do: other
-      nil -> nil
+      _ ->
+        nil
     end
   end
 

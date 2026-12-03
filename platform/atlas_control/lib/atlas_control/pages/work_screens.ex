@@ -449,7 +449,7 @@ defmodule AtlasControl.Pages.WorkScreens do
   the declared order: `[{span, [{kind, fact, work}]}]`, `work` the fact the work on `fact`
   is written on (`Supervision.span_work/3`). A fact is open for you while its work is presented by the
   span's subflow, active, in one of the span's states, without a human supervisor, waiting
-  for no other (its flow takes its subjects in order, Facts' `waiting_for`), and the fact
+  for no other (its flow takes its subjects in steps, Facts' `waiting_for`), and the fact
   is not completed.
   """
   def open_for_you_facts(m, answers) do

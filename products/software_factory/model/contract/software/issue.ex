@@ -68,7 +68,7 @@ defmodule Model.Issue do
 
     field(:order, :integer,
       description:
-        "Where it is built among the numbered issues of its use case, lowest first. Plan numbers the issues it proposes; change it to reorder. One without a number never waits and is never waited for",
+        "Its step among the numbered issues of its use case: it waits while one with a lower number is not finished, and issues with the same number are built together. Plan sets it from what each proposed issue needs first; change it to reorder. One without a number never waits and is never waited for",
       label: "Order"
     )
 
@@ -405,9 +405,9 @@ defmodule Model.Issue do
   # (no entry writes, nothing rerun). Any other issue matches no row and starts in
   # `working`, as a new one does, writing only its retry step and that no task failed:
   # what it showed and its owner stay.
-  # The numbered issues of one use case are built in order (`order`, IS-Atlas-114): only
-  # the first not finished (completed, or its run ended `done`) can be picked up; the other
-  # numbered ones wait for it. An issue without a number never waits.
+  # The numbered issues of one use case are built in steps (`order`, IS-Atlas-114): one
+  # waits while one with a lower number is not finished (completed, or its run ended
+  # `done`); the same number is built together. An issue without a number never waits.
   # An issue completed meanwhile (`completed`, IS-Atlas-34): its change merged elsewhere,
   # a merged pull request linked to it by hand (`in_issue`) or that also did it
   # (`done_in`), as its composition's completion says; its run goes to `done` from any open

@@ -1617,10 +1617,10 @@ defmodule AtlasFlow.Runs.Store do
     end
   end
 
-  # The fact the run's subject waits for (`AtlasBus.Order`): the first numbered one under
-  # its parent that is not finished (completed, as Facts works out, or its run ended in a
-  # `done` state), when that is another; nil when it waits for none, `:unavailable` while
-  # Facts does not answer.
+  # The fact the run's subject waits for (`AtlasBus.Order`): the lowest numbered one under
+  # its parent, with a lower number than its own, that is not finished (completed, as
+  # Facts works out, or its run ended in a `done` state); nil when it waits for none,
+  # `:unavailable` while Facts does not answer.
   defp waiting_for(_config, _run, nil), do: nil
 
   defp waiting_for(config, run, order) do
