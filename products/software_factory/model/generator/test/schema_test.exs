@@ -24,6 +24,23 @@ defmodule RelaDSL.SchemaTest do
     decide: @decide
   ]
 
+  # A valid task's options as source, each a text (`task_problems/2` changes them).
+  @task [
+    role: ":developer",
+    profile: ":deep_coding",
+    input: ~s([repository: "example.invalid/r", base: "develop"]),
+    check: ~s(["bin/check"]),
+    instructions: ~s("Do it."),
+    records: ~s([kind: "task", relation: "task_of"]),
+    machinery: ~s("machinery"),
+    on: "[completed: :b, check_failed: :c, stuck: :c, abandoned: :c]"
+  ]
+  @asked "[completed: :b, check_failed: :c, stuck: :c, abandoned: :c, asked: :c]"
+  @creates ~s([kind: :page, file: "pages.json"])
+  @proposes ~s([kind: :page, file: "pages.json", identity: :proposal_id])
+  @writes ~s([field: :plan, file: "plan.md"])
+  @snapshot "[field: :s, into: :designed, known: :known]"
+
   test "refuses missing and non-gate modules with their source location" do
     for {gates, message} <- [
           {"String", "String defines no gates"},
@@ -1393,6 +1410,302 @@ defmodule RelaDSL.SchemaTest do
     end
   end
 
+  # Every problem a task declaration gives, word for word and in order, and the
+  # declarations it accepts ([]): each case a kind, the changes to a valid task's options
+  # and the problems.
+  describe "a task declaration's problems" do
+    test "its options, kind, role, profile and cost class" do
+      assert_task_problems([
+        {:author, [], []},
+        {:diagnose, [], []},
+        {:author, [field: ":outcome"], []},
+        {:author, [slot: ~s("s1"), lane: ":x"], ["task author: knows no slot, lane"]},
+        {:ship, [], ["task ship: kind must be one of plan, author, review, fix, diagnose"]},
+        {:author, [role: ":tester"],
+         ["task author: role: must be one of architect, developer, investigator"]},
+        {:author, [role: nil],
+         ["task author: role: must be one of architect, developer, investigator"]},
+        {:author, [profile: ":light_work"],
+         ["task author: profile: must be one of deep_coding, independent_review, deep_coding_max"]},
+        {:author, [profile: nil],
+         ["task author: profile: must be one of deep_coding, independent_review, deep_coding_max"]},
+        {:author, [cost_class: ":high"], []},
+        {:author, [cost_class: ":free"],
+         ["task author: cost_class: must be one of low, standard, high"]},
+        {:author, [cost_class: "nil"],
+         ["task author: cost_class: must be one of low, standard, high"]}
+      ])
+    end
+
+    test "its input" do
+      shape =
+        "input: must be [repository: name, base: ref]; a task never names a path on the " <>
+          "machinery's machine"
+
+      url =
+        "input: repository and base are a Code repository's name and a reference, never a URL"
+
+      latest = ~s([repository: "example.invalid/r", result: :latest])
+      update = ~s([repository: "example.invalid/r", base: "develop", update: :pr])
+
+      assert_task_problems([
+        {:author, [input: nil], ["task author: " <> shape]},
+        {:author, [input: ~s([folder: "/w", base: "develop"])], ["task author: " <> shape]},
+        {:author, [input: ~s([repository: "https://example.invalid/r.git", base: "develop"])],
+         ["task author: " <> url]},
+        {:author, [input: latest],
+         ["task author: input: only a review or fix starts from the latest result"]},
+        {:review, [input: latest],
+         ["task review can give changes_required, which no branch takes"]},
+        {:review, [input: update],
+         ["task review: input: only a review or fix starts from the latest result"]},
+        {:fix, [input: update], []},
+        {:fix,
+         [input: ~s([repository: "git@example.invalid:o/r.git", base: "develop", update: :pr])],
+         ["task fix: " <> url]}
+      ])
+    end
+
+    test "its check, instructions, fields, records and machinery" do
+      check = "task author: check: must be a command, a list of texts"
+      fields = "task author: fields: must be a list of the subject's fields"
+      parents = "task author: parents: must be a list of the parents' fields"
+      children = "task author: children: must be a list of the fields of the facts under it"
+      records = "task author: records: must be [kind: text, relation: text]"
+      machinery = "task author: machinery: must be the kind of its assignee"
+
+      assert_task_problems([
+        {:author, [check: nil], []},
+        {:author, [check: "[]"], [check]},
+        {:author, [check: ~s("bin/check")], [check]},
+        {:author, [check: ~s(["bin/check", " "])], [check]},
+        {:author, [instructions: nil], ["task author: instructions: must be a text"]},
+        {:author, [instructions: ~s(" ")], ["task author: instructions: must be a text"]},
+        {:author, [fields: "[:title]", parents: "[:owner]", children: "[:step]"], []},
+        {:author, [fields: ~s([:title, "body"])], [fields]},
+        {:author, [fields: ":title"], [fields]},
+        {:author, [parents: ~s([:owner, "x"])], [parents]},
+        {:author, [parents: ":owner"], [parents]},
+        {:author, [children: ~s([:step, "x"])], [children]},
+        {:author, [children: ":step"], [children]},
+        {:author, [records: nil], [records]},
+        {:author, [records: ~s("task")], [records]},
+        {:author, [records: ~s([kind: "task"])], [records]},
+        {:author, [records: ~s([kind: "", relation: "task_of"])], [records]},
+        {:author, [records: ~s([kind: "task", relation: "task_of", extra: "x"])], [records]},
+        {:author, [machinery: nil], [machinery]},
+        {:author, [machinery: ~s("")], [machinery]},
+        {:author, [machinery: ":machinery"], [machinery]}
+      ])
+    end
+
+    test "what it creates, notes and writes" do
+      creates =
+        "task author: creates: must be [kind: kind, file: text], with fields: [field], " <>
+          "values: [field: value], order: field and discard: true"
+
+      note = "task author: note: must be [field: field, heading: text]"
+      writes = "task author: writes: must be [field: field, file: text]"
+      page = ~s(kind: :page, file: "pages.json")
+
+      assert_task_problems([
+        {:author,
+         [
+           creates:
+             "[#{page}, fields: [:title], values: [state: :draft], order: :rank, " <>
+               "discard: true, identity: :proposal_id]"
+         ], []},
+        {:author, [creates: @creates], []},
+        {:author, [creates: "[kind: :page]"], [creates]},
+        {:author, [creates: ~s([kind: "page", file: "pages.json"])], [creates]},
+        {:author, [creates: "[#{page}, size: 2]"], [creates]},
+        {:author, [creates: ~s([#{page}, fields: [:title, "x"]])], [creates]},
+        {:author, [creates: "[#{page}, values: :draft]"], [creates]},
+        {:author, [creates: ~s([#{page}, order: "rank"])], [creates]},
+        {:author, [creates: "[#{page}, identity: true]"], [creates]},
+        {:author, [creates: ~s([#{page}, identity: "id"])], [creates]},
+        {:author, [creates: "[#{page}, discard: false]"], [creates]},
+        {:author, [creates: ~s("pages.json")], [creates]},
+        {:author, [note: ~s([field: :notes, heading: "Notes"])], []},
+        {:author, [note: "[field: :notes]"], [note]},
+        {:author, [note: ~s([field: "notes", heading: "Notes"])], [note]},
+        {:author, [note: ~s([field: :notes, heading: ""])], [note]},
+        {:author, [note: ~s("notes")], [note]},
+        {:author, [writes: @writes], []},
+        {:author, [writes: "[field: :plan]"], [writes]},
+        {:author, [writes: ~s([field: "plan", file: "plan.md"])], [writes]},
+        {:author, [writes: ~s([field: :plan, file: " "])], [writes]},
+        {:author, [writes: ~s("plan.md")], [writes]},
+        {:author, [creates: @creates, writes: @writes],
+         ["task author: creates: and writes: exclude each other"]},
+        {:author, [creates: "[kind: :page]", writes: "[field: :plan]"],
+         [creates, writes, "task author: creates: and writes: exclude each other"]}
+      ])
+    end
+
+    test "what it asks" do
+      asks = "task author: asks: must be [field: field, file: text]"
+      beside = "task author: asks: goes beside creates: or writes:, what it asks instead of"
+      own = "task author: asks: names a file of its own, not its proposal's"
+      questions = ~s([field: :questions, file: "questions.md"])
+
+      assert_task_problems([
+        {:author, [creates: @creates, asks: questions, on: @asked], []},
+        {:author, [writes: @writes, asks: questions, on: @asked], []},
+        {:author, [asks: questions, on: @asked], [beside]},
+        {:author, [asks: questions],
+         [beside, "task author can give asked, which no branch takes"]},
+        {:author, [creates: @creates, asks: "[field: :questions]", on: @asked], [asks]},
+        {:author, [creates: @creates, asks: ~s([field: nil, file: "q.md"]), on: @asked], [asks]},
+        {:author, [creates: @creates, asks: ~s([field: "q", file: "q.md"]), on: @asked], [asks]},
+        {:author, [creates: @creates, asks: ~s("questions.md"), on: @asked], [asks]},
+        {:author,
+         [creates: @creates, asks: ~s([field: :questions, file: "pages.json"]), on: @asked],
+         [own]},
+        {:author, [writes: @writes, asks: ~s([field: :questions, file: "plan.md"]), on: @asked],
+         [own]}
+      ])
+    end
+
+    test "its snapshot" do
+      snapshot = "task author: snapshot: must be [field: field, into: field, known: field]"
+      beside = "task author: snapshot: goes beside creates: or writes:"
+      identity = "task author: snapshot: creates: requires identity:"
+      field = "task author: snapshot: field must be included in fields:"
+
+      assert_task_problems([
+        {:author, [creates: @proposes, fields: "[:s]", snapshot: @snapshot], []},
+        {:author, [writes: @writes, fields: "[:s]", snapshot: @snapshot], []},
+        {:author, [creates: @proposes, snapshot: @snapshot], []},
+        {:author, [snapshot: @snapshot], [beside]},
+        {:author, [creates: @creates, snapshot: @snapshot], [identity]},
+        {:author, [creates: @proposes, fields: "[:title]", snapshot: @snapshot], [field]},
+        {:author, [creates: @proposes, fields: "[:s]", snapshot: "[field: :s]"], [snapshot]},
+        {:author,
+         [creates: @proposes, fields: "[:s]", snapshot: "[field: :s, into: true, known: :k]"],
+         [snapshot]},
+        {:author,
+         [creates: @proposes, fields: "[:s]", snapshot: "[field: :s, into: nil, known: :k]"],
+         [snapshot]},
+        {:author,
+         [creates: @proposes, fields: "[:s]", snapshot: ~s([field: :s, into: "d", known: :k])],
+         [snapshot]},
+        {:author, [snapshot: ~s("s")], [snapshot, beside]},
+        {:author, [snapshot: "[field: :s]"], [snapshot, beside]},
+        {:author, [creates: @creates, fields: "[:s]", snapshot: "[field: :s]"],
+         [snapshot, identity]}
+      ])
+    end
+
+    test "its follow-ups, findings, failure and read_first" do
+      assert_task_problems([
+        {:author, [follow_ups: ":task"], []},
+        {:author, [follow_ups: ~s("task")], ["task author: follow_ups: must be a kind"]},
+        {:author, [findings: ":findings"],
+         ["task author: findings: is a field of the subject, for a fix only"]},
+        {:fix, [findings: ":findings"], []},
+        {:fix, [findings: ~s("findings")],
+         ["task fix: findings: is a field of the subject, for a fix only"]},
+        {:author, [failure: ":task_failure"], []},
+        {:author, [failure: ~s("task_failure")],
+         ["task author: failure: is a field of the subject"]},
+        {:author, [read_first: "true"], []},
+        {:author, [read_first: "false"], ["task author: read_first: is true or left out"]},
+        {:author, [read_first: ~s("yes")], ["task author: read_first: is true or left out"]}
+      ])
+    end
+
+    test "all at once, in the order given" do
+      assert_task_problems([
+        {:author,
+         [
+           role: nil,
+           profile: nil,
+           input: nil,
+           check: nil,
+           instructions: nil,
+           records: nil,
+           machinery: nil
+         ],
+         [
+           "task author: role: must be one of architect, developer, investigator",
+           "task author: profile: must be one of deep_coding, independent_review, deep_coding_max",
+           "task author: input: must be [repository: name, base: ref]; a task never names a " <>
+             "path on the machinery's machine",
+           "task author: instructions: must be a text",
+           "task author: records: must be [kind: text, relation: text]",
+           "task author: machinery: must be the kind of its assignee"
+         ]},
+        {:ship,
+         [
+           slot: "1",
+           role: ":x",
+           profile: ":x",
+           cost_class: ":x",
+           input: nil,
+           check: "[]",
+           instructions: ~s(""),
+           fields: ~s(["b"]),
+           parents: ":x",
+           children: ":x",
+           records: nil,
+           creates: ~s([kind: :page, file: "same.md"]),
+           note: ":x",
+           writes: ~s([field: :w, file: "w.md"]),
+           asks: ~s([field: :q, file: "same.md"]),
+           snapshot: "[field: :s]",
+           follow_ups: ~s("x"),
+           findings: ":f",
+           failure: ~s("x"),
+           read_first: "false",
+           machinery: ~s(""),
+           on: @asked
+         ],
+         [
+           "task ship: knows no slot",
+           "task ship: kind must be one of plan, author, review, fix, diagnose",
+           "task ship: role: must be one of architect, developer, investigator",
+           "task ship: profile: must be one of deep_coding, independent_review, deep_coding_max",
+           "task ship: cost_class: must be one of low, standard, high",
+           "task ship: input: must be [repository: name, base: ref]; a task never names a " <>
+             "path on the machinery's machine",
+           "task ship: check: must be a command, a list of texts",
+           "task ship: instructions: must be a text",
+           "task ship: fields: must be a list of the subject's fields",
+           "task ship: parents: must be a list of the parents' fields",
+           "task ship: children: must be a list of the fields of the facts under it",
+           "task ship: records: must be [kind: text, relation: text]",
+           "task ship: note: must be [field: field, heading: text]",
+           "task ship: creates: and writes: exclude each other",
+           "task ship: asks: names a file of its own, not its proposal's",
+           "task ship: snapshot: must be [field: field, into: field, known: field]",
+           "task ship: snapshot: creates: requires identity:",
+           "task ship: snapshot: field must be included in fields:",
+           "task ship: follow_ups: must be a kind",
+           "task ship: findings: is a field of the subject, for a fix only",
+           "task ship: failure: is a field of the subject",
+           "task ship: read_first: is true or left out",
+           "task ship: machinery: must be the kind of its assignee"
+         ]},
+        {:author,
+         [
+           asks: "[field: :q]",
+           snapshot: "[field: :s, into: :i, known: :k]",
+           fields: "[:t]",
+           note: "[]",
+           on: @asked
+         ],
+         [
+           "task author: note: must be [field: field, heading: text]",
+           "task author: asks: must be [field: field, file: text]",
+           "task author: asks: goes beside creates: or writes:, what it asks instead of",
+           "task author: snapshot: goes beside creates: or writes:",
+           "task author: snapshot: field must be included in fields:"
+         ]}
+      ])
+    end
+  end
+
   defp state(name), do: Enum.find(hd(Example.__flows__()).states, &(&1.name == name))
   defp branches(state), do: Enum.map(state.branches, &{&1.to, &1.roles, &1.when})
 
@@ -1468,6 +1781,43 @@ defmodule RelaDSL.SchemaTest do
     |> then(
       &if(extra =~ "profile:", do: String.replace(&1, "profile: :deep_coding, ", ""), else: &1)
     )
+  end
+
+  defp assert_task_problems(cases) do
+    for {kind, changes, problems} <- cases,
+        do: assert(task_problems(kind, changes) == problems, inspect({kind, changes}))
+  end
+
+  # The problems a task of `kind` in state a, with a valid task's options and `changes`
+  # (a source text each; nil drops the option), is refused with, in order and each without
+  # its "state a: "; [] when it compiles.
+  defp task_problems(kind, changes) do
+    opts =
+      Enum.reduce(changes, @task, fn
+        {k, nil}, acc -> Keyword.delete(acc, k)
+        {k, v}, acc -> Keyword.delete(acc, k) ++ [{k, v}]
+      end)
+
+    compile!("""
+    subflow :f, subject: :t do
+      run_as "system:x"
+      start :create
+      initial :a
+      state :a do
+        task #{inspect(kind)}, #{Enum.map_join(opts, ", ", fn {k, v} -> "#{k}: #{v}" end)}
+      end
+      final :b
+      final :c
+    end
+    """)
+
+    []
+  rescue
+    error in CompileError ->
+      assert error.line == 7, error.description
+
+      for problem <- String.split(error.description, "\n  line 7: "),
+          do: String.replace_prefix(problem, "state a: ", "")
   end
 
   # The change breaks exactly the one rule the message names.
