@@ -212,6 +212,32 @@ func TestServiceStopTimesOutNonzeroWhileBackendSocketAnswers(t *testing.T) {
 	}
 }
 
+// service.lock says "stopped" after a stop the Runtime accepted, which tells macos/start.sh that
+// the Runtime went on purpose; a refused stop leaves it empty, and service start empties it.
+func TestServiceStopMarksServiceLockUntilTheNextStart(t *testing.T) {
+	lock := func(dir string) string {
+		content, _ := os.ReadFile(filepath.Join(dir, "service.lock"))
+		return string(content)
+	}
+	dir := socketDirectory(t)
+	t.Setenv("ATLAS_RUNTIME_HOME", dir)
+	stopServer(t, dir, func(_ map[string]any, closeBackend func()) { closeBackend() })
+	if _, err := execute([]string{"service", "stop"}); err != nil || lock(dir) != "stopped\n" {
+		t.Fatalf("after an accepted stop: %v, service.lock %q", err, lock(dir))
+	}
+	backendServer(t, dir, http.StatusOK, info)
+	if _, err := execute([]string{"service", "start"}); err != nil || lock(dir) != "" {
+		t.Fatalf("after a start: %v, service.lock %q", err, lock(dir))
+	}
+
+	dir = socketDirectory(t)
+	t.Setenv("ATLAS_RUNTIME_HOME", dir)
+	backendServer(t, dir, http.StatusBadRequest, map[string]any{"type": "invalid", "title": "Bad Request", "status": 400, "reason": "invalid"})
+	if _, err := execute([]string{"service", "stop"}); err == nil || lock(dir) != "" {
+		t.Fatalf("after a refused stop: %v, service.lock %q", err, lock(dir))
+	}
+}
+
 func TestServiceOnAStoppedRuntimeReportsStopped(t *testing.T) {
 	dir := socketDirectory(t)
 	t.Setenv("ATLAS_RUNTIME_HOME", dir)

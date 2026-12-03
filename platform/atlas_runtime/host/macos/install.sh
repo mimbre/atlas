@@ -1,8 +1,9 @@
 #!/bin/zsh
 # Installs, or brings up to date, this Mac's Runtime launch agents from this checkout:
 #   ~/.config/atlas-runtime/{start,secret,fly-proxy,code}.sh copies of the scripts next to this one
-#   ~/Library/LaunchAgents/com.mimbre.atlas-runtime.plist    runs start.sh at login, and a
-#                                                            minute after each failed run
+#   ~/Library/LaunchAgents/com.mimbre.atlas-runtime.plist    runs start.sh at login, and at most
+#                                                            once a minute after a failed run
+#                                                            or a Runtime that died
 #   ~/Library/LaunchAgents/com.mimbre.atlas-fly-proxy.plist  keeps fly-proxy.sh running (only
 #                                                            with "fly_proxy" in machine.json)
 #   ~/Library/LaunchAgents/com.mimbre.atlas-code.plist       keeps code.sh running: the Code
@@ -172,8 +173,9 @@ unload() {
 if [[ -z $DRY ]]; then mkdir -p -m 700 $C; mkdir -p $LA $LOGS; fi
 place $SRC/secret.sh $C/secret.sh 700
 place $SRC/start.sh $C/start.sh 700
-# start.sh exits 0 once the service started; a failure (no Bus token yet after a reboot) is
-# tried again a minute later, never sooner, and never after a success.
+# start.sh stays with the service it started: it exits 0 after a `service stop`, non-zero on a
+# failure (no Bus token yet after a reboot) or when the Runtime died; that is tried again, at
+# most once a minute. AbandonProcessGroup: ending start.sh never ends the Runtime.
 agent $RUNTIME start.sh '
 	<key>AbandonProcessGroup</key>
 	<true/>

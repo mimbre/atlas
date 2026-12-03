@@ -106,20 +106,36 @@ func service(dir string, args []string) (map[string]any, error) {
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	if action == "stop" {
-		return serviceStop(dir, *force)
+		return serviceStop(dir, lock, *force)
 	}
-	return serviceStart(dir)
+	return serviceStart(dir, lock)
+}
+
+// markStopped records in service.lock whether the Runtime was stopped on purpose: service stop
+// writes "stopped" before it asks, service start empties it. macos/start.sh, which stays with the
+// service it started, exits 0 when the Runtime is gone and the lock says so (launchd leaves it
+// stopped), and non-zero when it does not (the VM died: launchd starts it again).
+func markStopped(lock *os.File, stopped bool) error {
+	if err := lock.Truncate(0); err != nil || !stopped {
+		return err
+	}
+	_, err := lock.WriteAt([]byte("stopped\n"), 0)
+	return err
 }
 
 // serviceStop asks the Runtime to stop (202 with its runtime info, mode stopping, also on a
 // repeat) and returns once backend.sock is gone: that is the confirmation that it exited (Q9).
-func serviceStop(dir string, force bool) (map[string]any, error) {
+func serviceStop(dir string, lock *os.File, force bool) (map[string]any, error) {
+	if err := markStopped(lock, true); err != nil {
+		return nil, err
+	}
 	result, err := callBackend(dir, workCall{method: http.MethodPost, path: "/v1/control/stop",
 		body: map[string]any{"force": force}})
 	if errors.Is(err, errStopped) {
 		return map[string]any{"service": "stopped"}, nil
 	}
 	if err != nil {
+		markStopped(lock, false)
 		return nil, err
 	}
 	for deadline := time.Now().Add(stopWait); ; {
@@ -136,7 +152,10 @@ func serviceStop(dir string, force bool) (map[string]any, error) {
 }
 
 // serviceStart starts the Runtime unless backend.sock answers, and waits until it does.
-func serviceStart(dir string) (map[string]any, error) {
+func serviceStart(dir string, lock *os.File) (map[string]any, error) {
+	if err := markStopped(lock, false); err != nil {
+		return nil, err
+	}
 	result, err := runtimeInfo(dir)
 	if err == nil {
 		return result, nil

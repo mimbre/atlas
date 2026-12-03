@@ -416,7 +416,7 @@ func runUpdate(dir string, lock *os.File, options updateOptions) (map[string]any
 		if err := pointAt(options.install, record.Previous); err != nil {
 			return fail("failed", "restart", reason+"; going back to "+record.Previous+": "+err.Error())
 		}
-		how, runs, err := restart(dir, options, true)
+		how, runs, err := restart(dir, options)
 		if err == nil {
 			previous := filepath.Dir(filepath.Dir(record.Previous))
 			_, err = awaitStart(dir, incarnation, record.FromBuild, how, runs, startWaitOf(previous))
@@ -427,7 +427,7 @@ func runUpdate(dir string, lock *os.File, options updateOptions) (map[string]any
 		reopen()
 		return fail("failed", "restart", reason+"; rolled back to build "+record.FromBuild+", which runs again")
 	}
-	how, runs, err := restart(dir, options, false)
+	how, runs, err := restart(dir, options)
 	if err != nil {
 		return rollback(err.Error())
 	}
@@ -532,9 +532,10 @@ func pointAt(path, target string) error {
 }
 
 // restart starts the stopped Runtime again: through its launch agent, as at login, or with
-// the installed CLI's service start. again (a rollback) stops a run of the launch agent that is
-// still going first (kickstart -k). runs is how often the launch agent ran before (awaitStart).
-func restart(dir string, options updateOptions, again bool) (how string, runs int, err error) {
+// the installed CLI's service start. A run of the launch agent may still be going (start.sh stays
+// with the service it started, and sees the stop within seconds): kickstart -k ends it first.
+// runs is how often the launch agent ran before (awaitStart).
+func restart(dir string, options updateOptions) (how string, runs int, err error) {
 	how, runs = options.restart, math.MaxInt
 	if how == "none" {
 		return how, runs, nil
@@ -560,11 +561,7 @@ func restart(dir string, options updateOptions, again bool) (how string, runs in
 		if before, _, _, err := agentRun(); err == nil {
 			runs = before
 		}
-		args := []string{"kickstart", "gui/" + strconv.Itoa(os.Getuid()) + "/" + launchAgent}
-		if again {
-			args = []string{"kickstart", "-k", args[1]}
-		}
-		cmd = exec.Command("launchctl", args...)
+		cmd = exec.Command("launchctl", "kickstart", "-k", "gui/"+strconv.Itoa(os.Getuid())+"/"+launchAgent)
 	} else {
 		cmd = exec.Command(options.install, "service", "start")
 		cmd.Env = append(outsideRelease(os.Environ()), "ATLAS_RUNTIME_HOME="+dir)
