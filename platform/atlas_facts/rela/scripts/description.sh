@@ -25,6 +25,8 @@ case "${1:-}" in
     shift
     rela="$bin/rela"
     [ ! -e "$data/.rela/rela.db" ] || rela="$bin/rela-sqlite"
+    database="$(bash "$here/scripts/postgres.sh" for "$data")"
+    if [ -n "$database" ]; then rela="$bin/rela-postgres"; export RELA_DATABASE_URL="$database"; fi
     cd "$data" && unset RELA_PROJECT
     pending="$("$rela" --project "$data" --quiet migrate gc --scan | sed -n 's/^pending \([^ ]*\) .*$/\1/p' | sort -u)"
     expected="$(printf '%s\n' "$@" | sed '/^$/d' | sort -u)"

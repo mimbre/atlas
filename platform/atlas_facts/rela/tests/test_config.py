@@ -156,7 +156,7 @@ class NativeSchemaTest(unittest.TestCase):
             (root / 'schema.yaml').write_text(yaml.safe_dump(config.closure(PROJECT)[1], sort_keys=False))
             shutil.copy(PROJECT / 'data-entry.yaml', root / 'data-entry.yaml')
             shutil.copy(ROOT.parents[2] / 'platform/ops/check-fits.sh', root / 'scripts/description.sh')
-            for name in ('data.sh', 'fits.sh'):
+            for name in ('data.sh', 'fits.sh', 'postgres.sh'):
                 shutil.copy(ROOT / 'scripts' / name, root / 'scripts' / name)
             data = Path(tmp) / 'data'
             (data / 'entities/people').mkdir(parents=True)

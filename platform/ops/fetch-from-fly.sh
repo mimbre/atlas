@@ -11,6 +11,10 @@
 #     machines stay up but serve nothing, so the copy is whole.
 #  2. Copies /data/rela and /data/beam into <folder>/rela and <folder>/beam, the layout
 #     move-to-fly and a private instance on this Mac (ATLAS_ENV_FILE) use; counts it.
+#     Data in Postgres (/data/postgres, ADR-0008) comes as a pg_dump, <folder>/rela.dump
+#     (/data/rela then holds only the description), restored into <folder>/postgres when
+#     this Mac has Postgres 18 (Postgres.app): the same layout, so a private instance on
+#     the folder serves it, and the counts on both sides are compared.
 #  3. Ends the hold and restarts rela, then the core. With --hold they stay held: for a
 #     migration on the copy, which `atlas-ops move-to-fly --from <folder>` then brings back
 #     (that ends the hold). Until then the environment serves nothing.
@@ -83,15 +87,24 @@ for target in "$app" "$rela_app"; do
 done
 
 # 2. Copy.
+scripts="$root/platform/atlas_facts/rela/scripts"
+scripts_remote=/app/platform/atlas_facts/rela/scripts
+postgres=""
+if remote "$rela_app" "test -d /data/postgres" >/dev/null; then postgres=1; fi
 mkdir -p "$to"
 for pair in "$rela_app:rela" "$app:beam"; do
   target="${pair%%:*}" name="${pair##*:}"
-  remote "$target" "tar -czf /tmp/$name.tar.gz -C /data/$name ." >/dev/null
+  if [ "$name" = rela ] && [ -n "$postgres" ]; then
+    # The description and secrets only: the file store left there is the pre-Postgres rollback copy.
+    remote "$target" "tar -czf /tmp/$name.tar.gz --exclude=./entities --exclude=./relations --exclude=./attachments --exclude=./.rela/audit --exclude=./.rela/search -C /data/$name ." >/dev/null
+  else
+    remote "$target" "tar -czf /tmp/$name.tar.gz -C /data/$name ." >/dev/null
+  fi
   "$fly" ssh sftp get -a "$target" "/tmp/$name.tar.gz" "$to/$name.tar.gz" >/dev/null
   remote "$target" "rm -f /tmp/$name.tar.gz" >/dev/null
   mkdir -p "$to/$name"
   tar -xzf "$to/$name.tar.gz" -C "$to/$name"
-  if [ "$name" = rela ]; then
+  if [ "$name" = rela ] && [ -z "$postgres" ]; then
     # Counts opens SQLite and may reconstruct SHM. Keep the returned raw backup
     # untouched by counting a second extraction of the same stopped-store archive.
     mkdir "$tmp/rela"
@@ -100,10 +113,39 @@ for pair in "$rela_app:rela" "$app:beam"; do
   rm -f "$to/$name.tar.gz"
   echo "Copied $target:/data/$name to $to/$name ($(find "$to/$name" -type f | wc -l | tr -d ' ') files)"
 done
+if [ -n "$postgres" ]; then
+  # Held, the machine runs Postgres and not rela: a whole, quiet database.
+  remote "$rela_app" "sh -c '$scripts_remote/postgres.sh wait /data/postgres && $scripts_remote/postgres.sh dump /data/postgres /tmp/rela.dump'" >/dev/null ||
+    fail "could not dump rela's Postgres on $rela_app; $env stays held (atlas-ops fetch-from-fly ends it on a rerun, or: fly ssh console -C \"rm /data/hold\")"
+  "$fly" ssh sftp get -a "$rela_app" /tmp/rela.dump "$to/rela.dump" >/dev/null
+  remote "$rela_app" "rm -f /tmp/rela.dump" >/dev/null
+  echo "Copied $rela_app's Postgres as $to/rela.dump ($(du -h "$to/rela.dump" | cut -f1 | tr -d ' '))"
+fi
 echo "What it holds:"
 bin="${ATLAS_FLY_LOCAL:?}/bin"
-ATLAS_RELA_BIN="$bin" "$root/platform/atlas_facts/rela/scripts/start-test.sh" install >&2
-ATLAS_RELA_BIN="$bin" "$root/platform/ops/counts.sh" "$tmp/rela" | sed 's/^/  /'
+if [ -z "$postgres" ]; then
+  ATLAS_RELA_BIN="$bin" "$root/platform/atlas_facts/rela/scripts/start-test.sh" install >&2
+  ATLAS_RELA_BIN="$bin" "$root/platform/ops/counts.sh" "$tmp/rela" | sed 's/^/  /'
+else
+  there="$(remote "$rela_app" "/app/platform/ops/counts.sh /data/rela")"
+  echo "$there" | sed 's/^/  /'
+  ATLAS_RELA_BIN="$bin" "$scripts/start-test.sh" install postgres >&2
+  if (bash "$scripts/postgres.sh" init "$to/postgres" && bash "$scripts/postgres.sh" start "$to/postgres" &&
+    bash "$scripts/postgres.sh" restore "$to/postgres" "$to/rela.dump") >&2; then
+    here="$(ATLAS_RELA_BIN="$bin" "$root/platform/ops/counts.sh" "$to/rela")" || here=""
+    bash "$scripts/postgres.sh" stop "$to/postgres"
+    if [ "$here" = "$there" ]; then
+      echo "Check: restored into $to/postgres, and it holds the same"
+    else
+      echo "fetch-from-fly: $to/postgres does not count the same as Fly; keep $to/rela.dump, the copy as it came" >&2
+    fi
+  else
+    bash "$scripts/postgres.sh" stop "$to/postgres" >/dev/null 2>&1 || true
+    # A half-made cluster would make the folder look like Postgres data (move-to-fly would send it).
+    rm -rf "$to/postgres"
+    echo "Note: not restored here (Postgres 18 is needed on this Mac, e.g. Postgres.app); the copy is $to/rela.dump"
+  fi
+fi
 
 # 3. Release, or keep held for a migration.
 if [ -n "$keep_held" ]; then
