@@ -61,9 +61,12 @@ defmodule AtlasFlow.Dispatch.Sweep do
     job = Map.put(job, :dispatch, s.dispatch)
     leases = if job.booted, do: job.leases, else: boot(job)
 
-    leases
-    |> Enum.sort_by(&elem(&1, 0))
-    |> Enum.reduce(%{}, fn {id, lease}, seen -> sweep_lease(job, seen, id, lease) end)
+    # Each lease is swept for its effects; the accumulator only caches each subject's
+    # supervision for this sweep, so it is dropped at the end.
+    _supervisions =
+      leases
+      |> Enum.sort_by(&elem(&1, 0))
+      |> Enum.reduce(%{}, fn {id, lease}, seen -> sweep_lease(job, seen, id, lease) end)
 
     send(s.dispatch, {:swept, job.ref})
     {:noreply, s}
@@ -220,17 +223,19 @@ defmodule AtlasFlow.Dispatch.Sweep do
   defp end_lease(_job, _task_key, _id, _from, _to, _cause, _apply, 0), do: :unavailable
 
   defp end_lease(job, task_key, id, from, to, cause, apply, tries) do
-    with {:ok, fact} <- Leases.read(task_key) do
-      if Leases.value(fact, "lease_id") == id and Leases.value(fact, "lease_state") in from do
-        case GenServer.call(job.dispatch, {:fence, id, fact, to, cause, apply}, :infinity) do
-          :refused -> end_lease(job, task_key, id, from, to, cause, apply, tries - 1)
-          answer -> answer
+    case Leases.read(task_key) do
+      {:ok, fact} ->
+        if Leases.value(fact, "lease_id") == id and Leases.value(fact, "lease_state") in from do
+          case GenServer.call(job.dispatch, {:fence, id, fact, to, cause, apply}, :infinity) do
+            :refused -> end_lease(job, task_key, id, from, to, cause, apply, tries - 1)
+            answer -> answer
+          end
+        else
+          :gone
         end
-      else
-        :gone
-      end
-    else
-      _ -> :unavailable
+
+      _ ->
+        :unavailable
     end
   end
 

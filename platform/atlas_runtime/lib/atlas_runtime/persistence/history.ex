@@ -1,4 +1,9 @@
 defmodule AtlasRuntime.Persistence.History do
+  @moduledoc """
+  Reads and writes the saved turn history: turn folders, checkpoints, admission latches
+  and late Server reports.
+  """
+
   alias AtlasRuntime.{ExecutionEvents, HandoffRecords, PeerQuestionRecords, QuestionRecords}
   import AtlasRuntime.Execution.Identity
 
@@ -20,8 +25,7 @@ defmodule AtlasRuntime.Persistence.History do
 
     turns =
       entries
-      |> Enum.filter(&valid_id?/1)
-      |> Enum.filter(&File.dir?(Path.join(root, &1)))
+      |> Enum.filter(&(valid_id?(&1) and File.dir?(Path.join(root, &1))))
       |> Enum.map(&historical(&1, dir, workers))
       |> Enum.sort_by(&{&1["started_at"] || "", &1["id"]}, :desc)
 

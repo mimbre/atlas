@@ -1,4 +1,6 @@
 defmodule AtlasRuntime.Execution.Identity do
+  @moduledoc "Validates worker and turn IDs and converts a run map to string keys."
+
   # A slot (worker) id never starts with `work-`: `<home>/workers/work-<work_id>` is the work
   # folder of a `base` or `from_work` work (design §3.9 RQ7; s5a-plan B6, F21).
   def valid_worker_id?(id),

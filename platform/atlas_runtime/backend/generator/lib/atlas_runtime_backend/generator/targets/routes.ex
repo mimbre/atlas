@@ -43,7 +43,7 @@ defmodule AtlasRuntimeBackend.Generator.Targets.Routes do
 
   @options [:name, :target]
 
-  @doc "`[{\"<name>/routes.json\", body}]` (`[{\"routes.json\", body}]` without `name:`)."
+  @doc ~S|`[{"<name>/routes.json", body}]` (`[{"routes.json", body}]` without `name:`).|
   def files(schema, opts) do
     for {key, _} <- opts,
         key not in @options,

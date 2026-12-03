@@ -28,6 +28,7 @@ defmodule AtlasTui.Model do
   }
 
   alias AtlasTui.Blocks.List, as: ListBlock
+  alias AtlasTui.Model.StatusLine
 
   @scroll_step 10
 
@@ -35,13 +36,7 @@ defmodule AtlasTui.Model do
             conversation: nil,
             env: nil,
             connected: false,
-            # Why there is no Control content while not connected, as the client knows it
-            # (the status line says it in plain words): nil (connecting, or connected),
-            # `:no_tunnel`, `:unreachable`, `:silent`, `:refused`.
-            offline: nil,
-            # The contract Control speaks, as its welcome said (nil before one, or none);
-            # the status line warns when it is not this build's (D-0105).
-            control_spec: nil,
+            status_line: %StatusLine{},
             path: nil,
             title: "",
             # What waits for the user, as Control words it (`count` on every page), or nil.
@@ -76,7 +71,6 @@ defmodule AtlasTui.Model do
             updated: nil,
             # The time a list's ages are measured against (a row's `since`); nil: the clock.
             now: nil,
-            last_hint: nil,
             waiting: false,
             closed: false,
             # The request line (`:`): its text while it is open, nil when closed.
@@ -138,7 +132,10 @@ defmodule AtlasTui.Model do
         scrolls: if(same, do: model.scrolls, else: %{})
     }
 
-    model = if msg["reason"] == "hint", do: %{model | last_hint: updated}, else: model
+    model =
+      if msg["reason"] == "hint",
+        do: %{model | status_line: %{model.status_line | last_hint: updated}},
+        else: model
 
     if same and step_form(model) != nil do
       # Background hints update the page beneath the local step editor. Its inputs

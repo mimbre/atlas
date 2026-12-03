@@ -181,15 +181,13 @@ defmodule AtlasTui.View do
   # room exactly, each part scrolled on its own; a part that is cut says so itself. With
   # room for them: the details in their column beside the rest, both scrolled as one.
   defp laid_out(model, width, room) do
-    cond do
-      in_parts?(model) ->
-        Parts.parts(content(model), model, width, room)
-
-      true ->
-        case body_columns(model, width) do
-          [{:page, _, page}, {:details, _, side}] -> beside(model, page, side, room)
-          _ -> plain_layout(model, width, room)
-        end
+    if in_parts?(model) do
+      Parts.parts(content(model), model, width, room)
+    else
+      case body_columns(model, width) do
+        [{:page, _, page}, {:details, _, side}] -> beside(model, page, side, room)
+        _ -> plain_layout(model, width, room)
+      end
     end
   end
 

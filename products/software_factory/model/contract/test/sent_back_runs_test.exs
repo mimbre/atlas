@@ -16,9 +16,9 @@ defmodule Model.SentBackRunsTest do
   @moduletag :capture_log
 
   alias AtlasFlow.{Bases, Delivery, Dispatch, FakeCode, FakeFacts, ManualClock}
-  alias AtlasFlow.WorkSource
   alias AtlasFlow.FakeFacts.Leasing, as: L
   alias AtlasFlow.Runs.{Run, Store}
+  alias AtlasFlow.WorkSource
 
   @now ~U[2026-11-25 09:00:00Z]
   @repository "github.com/mimbre/atlas"

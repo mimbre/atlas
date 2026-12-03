@@ -172,17 +172,7 @@ defmodule AtlasRuntimeBackend.Generator.Targets.Rest do
              ), []}
 
           {:stream, _} ->
-            stream_handler(
-              key,
-              item,
-              capability,
-              input,
-              modules,
-              c.facade,
-              c.stream,
-              c.events,
-              c.outcome_module
-            )
+            stream_handler(key, item, capability, input, modules, c)
         end
       end
       |> Enum.unzip()
@@ -312,6 +302,16 @@ defmodule AtlasRuntimeBackend.Generator.Targets.Rest do
       unquote_splicing(List.flatten(openings))
       unquote_splicing(responders)
 
+      unquote(request_readers(json?, resource?, stream?))
+
+      unquote(response_helpers(upload?, stream_response?))
+    end
+  end
+
+  # The generated readers of a request's JSON body and headers, each only when a route
+  # needs it.
+  defp request_readers(json?, resource?, stream?) do
+    quote do
       if unquote(json?) do
         defp read_json(conn, fields) do
           case Plug.Conn.read_body(conn, length: unquote(@max_body)) do
@@ -351,7 +351,12 @@ defmodule AtlasRuntimeBackend.Generator.Targets.Rest do
           end)
         end
       end
+    end
+  end
 
+  # The generated helpers that answer: refusals, problems, JSON and streamed bodies.
+  defp response_helpers(upload?, stream_response?) do
+    quote do
       # A facade's answer that is no outcome: one of its refusals, the same for every
       # contract, or a value it should never give.
       defp refused(conn, value) do
@@ -973,17 +978,16 @@ defmodule AtlasRuntimeBackend.Generator.Targets.Rest do
     end
   end
 
-  defp stream_handler(
-         key,
-         item,
-         capability,
-         input,
-         modules,
-         facade,
-         stream_module,
-         events,
-         outcome_module
-       ) do
+  # `contract` is the prepared contract: its facade, stream module, events and outcome
+  # modules.
+  defp stream_handler(key, item, capability, input, modules, contract) do
+    %{
+      facade: facade,
+      stream: stream_module,
+      events: events,
+      outcome_module: outcome_module
+    } = contract
+
     name = capability.name
     into = Atom.to_string(item.into)
     header = item.resume_header

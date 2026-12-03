@@ -13,7 +13,7 @@ defmodule AtlasE2E.Pull.Run do
   a signal, the watchdog or a crash) · 6 incomplete (a scenario needs a package this tree
   lacks, e.g. D2; nothing failed).
   """
-  alias AtlasE2E.{Instance}
+  alias AtlasE2E.Instance
 
   alias AtlasE2E.Pull.{
     Bench,
@@ -141,7 +141,7 @@ defmodule AtlasE2E.Pull.Run do
     status
   end
 
-  defp verdict(%Scenario.TooSlow{}), do: :too_slow
+  defp verdict(%Scenario.TooSlowError{}), do: :too_slow
   defp verdict(_), do: :failed
 
   defp verdict_text(:passed), do: "every scenario passed"

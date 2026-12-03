@@ -34,6 +34,7 @@ defmodule AtlasFlow.Yard.Basket do
 end
 
 defmodule AtlasFlow.Yard.NestedStock do
+  @moduledoc false
   use RelaDSL.Module,
     path: "modules/stock/schema.yaml",
     concepts: [

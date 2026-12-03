@@ -11,10 +11,10 @@ defmodule AtlasRuntime.Sources.ImportTest do
 
   alias AtlasRuntime.Model.Work, as: M
   alias AtlasRuntime.Sources.{Import, Store, StoreLock}
-  alias AtlasTestAwait, as: Await
+  alias AtlasRuntime.Test.GitBase
   alias AtlasRuntime.Work.Frozen
   alias AtlasRuntime.Workspaces
-  alias AtlasRuntime.Test.GitBase
+  alias AtlasTestAwait, as: Await
 
   @quota 10_000_000
 

@@ -322,49 +322,51 @@ defmodule RelaDSL.DecisionOptions do
         decoder =
           if Map.has_key?(values, rule["definition"]), do: &decode/2, else: &decode_stored/2
 
-        with {:ok, definition} <- decoder.(rule, text) do
-          cond do
-            after_values[field] == status(rule, "open") and
-                Enum.any?(definition["options"], &unworded?/1) ->
-              [error(rule, "unworded")]
+        case decoder.(rule, text) do
+          {:ok, definition} ->
+            cond do
+              after_values[field] == status(rule, "open") and
+                  Enum.any?(definition["options"], &unworded?/1) ->
+                [error(rule, "unworded")]
 
-            selected in [nil, ""] ->
-              if snapshot not in [nil, ""] or after_values[rule["revision"]] not in [nil, ""] or
-                   after_values[field] not in unanswered(rule),
-                 do: [error(rule, "unselected")],
-                 else: []
+              selected in [nil, ""] ->
+                if snapshot not in [nil, ""] or after_values[rule["revision"]] not in [nil, ""] or
+                     after_values[field] not in unanswered(rule),
+                   do: [error(rule, "unselected")],
+                   else: []
 
-            current == nil or old[rule["definition"]] != text or snapshot != text ->
-              [error(rule, "changed")]
+              current == nil or old[rule["definition"]] != text or snapshot != text ->
+                [error(rule, "changed")]
 
-            true ->
-              option = Enum.find(ordered(definition), &(&1["id"] == selected))
-              expected = if option, do: values(rule, text, option, current)
+              true ->
+                option = Enum.find(ordered(definition), &(&1["id"] == selected))
+                expected = if option, do: values(rule, text, option, current)
 
-              valid =
-                option != nil and
-                  Enum.all?(Map.delete(expected || %{}, answered_at), fn {k, v} ->
-                    after_values[k] == v
-                  end) and
-                  text?(after_values[answered_at]) and
-                  after_values[answered_at] != old[answered_at] and
-                  open?(rule, current) and
-                  revision(rule, text, current) ==
-                    revision(
-                      rule,
-                      text,
-                      authority_subject(rule, current, %{
-                        "values" => after_values,
-                        "links" => Map.merge(current["links"] || %{}, links)
-                      })
-                    )
+                valid =
+                  option != nil and
+                    Enum.all?(Map.delete(expected || %{}, answered_at), fn {k, v} ->
+                      after_values[k] == v
+                    end) and
+                    text?(after_values[answered_at]) and
+                    after_values[answered_at] != old[answered_at] and
+                    open?(rule, current) and
+                    revision(rule, text, current) ==
+                      revision(
+                        rule,
+                        text,
+                        authority_subject(rule, current, %{
+                          "values" => after_values,
+                          "links" => Map.merge(current["links"] || %{}, links)
+                        })
+                      )
 
-              if valid,
-                do: [],
-                else: [error(rule, "selection")]
-          end
-        else
-          {:error, why} -> [why]
+                if valid,
+                  do: [],
+                  else: [error(rule, "selection")]
+            end
+
+          {:error, why} ->
+            [why]
         end
     end
   end

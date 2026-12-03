@@ -175,9 +175,9 @@ defmodule AtlasControl.Session.Delivery do
                  nil,
                  nil,
                  state.by_name
-               ),
-             {:ok, page} <- AtlasControl.Console.project(message, shell["tabs"], console_actions),
-             do: {:ok, page}
+               ) do
+          AtlasControl.Console.project(message, shell["tabs"], console_actions)
+        end
       else
         {:ok, message}
       end

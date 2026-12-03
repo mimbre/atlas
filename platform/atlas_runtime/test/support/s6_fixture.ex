@@ -39,26 +39,27 @@ defmodule AtlasRuntime.S6Fixture do
 
     unless is_map(table) and Map.keys(table) -- ["version", "rows"] == [] and
              table["version"] == 1 and is_list(table["rows"]),
-           do: raise("#{path}: want {\"version\": 1, \"rows\": [...]}")
+           do: raise(~s(#{path}: want {"version": 1, "rows": [...]}))
 
-    table["rows"]
-    |> Enum.with_index()
-    |> Enum.reduce(MapSet.new(), fn {row, i}, seen ->
-      unless is_map(row), do: raise("#{path}: rows[#{i}] is not an object")
+    _ids =
+      table["rows"]
+      |> Enum.with_index()
+      |> Enum.reduce(MapSet.new(), fn {row, i}, seen ->
+        unless is_map(row), do: raise("#{path}: rows[#{i}] is not an object")
 
-      case Map.keys(row) -- @row_fields do
-        [] -> :ok
-        [field | _] -> raise("#{path}: rows[#{i}]: unknown field #{inspect(field)}")
-      end
+        case Map.keys(row) -- @row_fields do
+          [] -> :ok
+          [field | _] -> raise("#{path}: rows[#{i}]: unknown field #{inspect(field)}")
+        end
 
-      id = row["id"]
+        id = row["id"]
 
-      unless is_binary(id) and Regex.match?(@row_id, id),
-        do: raise("#{path}: rows[#{i}]: invalid id: #{inspect(id)}")
+        unless is_binary(id) and Regex.match?(@row_id, id),
+          do: raise("#{path}: rows[#{i}]: invalid id: #{inspect(id)}")
 
-      if MapSet.member?(seen, id), do: raise("#{path}: rows[#{i}]: duplicate id: #{id}")
-      MapSet.put(seen, id)
-    end)
+        if MapSet.member?(seen, id), do: raise("#{path}: rows[#{i}]: duplicate id: #{id}")
+        MapSet.put(seen, id)
+      end)
 
     table
   end

@@ -37,7 +37,14 @@ defmodule RelaDSL.Flow.Model do
   alias RelaDSL.Flow.Subflow
 
   @doc false
-  def body(root, opts, flows, gates, environments, schema, extension, flow_runtime, composition) do
+  def body(root, opts, flows, gates, environments, described_by) do
+    %{
+      schema: schema,
+      extension: extension,
+      flow_runtime: flow_runtime,
+      composition: composition
+    } = described_by
+
     subflow_behaviour = opts[:subflow_behaviour]
     file = to_string(root)
 

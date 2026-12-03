@@ -102,39 +102,37 @@ defmodule AtlasRuntime.Output do
       now = state.clock.()
       existing = Map.get(state.rings, key)
 
-      cond do
-        existing != nil and not expired?(existing, now, state) ->
-          result = if existing.owner == owner, do: :ok, else: {:error, "owner_conflict"}
-          {:reply, result, state}
+      if existing != nil and not expired?(existing, now, state) do
+        result = if existing.owner == owner, do: :ok, else: {:error, "owner_conflict"}
+        {:reply, result, state}
+      else
+        state = if existing, do: forget(state, key, existing), else: state
+        ref = Process.monitor(owner)
 
-        true ->
-          state = if existing, do: forget(state, key, existing), else: state
-          ref = Process.monitor(owner)
+        ring = %{
+          execution: execution,
+          scope: scope(key),
+          epoch: epoch(),
+          owner: owner,
+          monitor: ref,
+          events: :queue.new(),
+          count: 0,
+          bytes: 2,
+          watermark: 0,
+          ended_at: nil,
+          produced_at: now,
+          produced_order: state.order + 1
+        }
 
-          ring = %{
-            execution: execution,
-            scope: scope(key),
-            epoch: epoch(),
-            owner: owner,
-            monitor: ref,
-            events: :queue.new(),
-            count: 0,
-            bytes: 2,
-            watermark: 0,
-            ended_at: nil,
-            produced_at: now,
-            produced_order: state.order + 1
-          }
+        state = %{
+          state
+          | rings: Map.put(state.rings, key, ring),
+            monitors: Map.put(state.monitors, ref, key),
+            cleanup: :queue.in({key, ring.epoch}, state.cleanup),
+            order: state.order + 1
+        }
 
-          state = %{
-            state
-            | rings: Map.put(state.rings, key, ring),
-              monitors: Map.put(state.monitors, ref, key),
-              cleanup: :queue.in({key, ring.epoch}, state.cleanup),
-              order: state.order + 1
-          }
-
-          {:reply, :ok, enforce_limits(state)}
+        {:reply, :ok, enforce_limits(state)}
       end
     else
       false -> {:reply, {:error, "invalid_owner"}, state}

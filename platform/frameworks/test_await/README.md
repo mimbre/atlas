@@ -21,7 +21,7 @@ Await.events(3, wake: source, match: &heartbeat?/1)      # count real events, th
 
 **The cap.** Each wait has a 30 s safety cap (`ATLAS_TEST_AWAIT_CAP_MS`, or `cap:`). It
 never decides a test: a wait returns as soon as its event happens. On the cap it raises
-`AtlasTestAwait.CapReached`. Its `report` holds the last check value, the events seen, the
+`AtlasTestAwait.CapReachedError`. Its `report` holds the last check value, the events seen, the
 watched processes (status, stack, state), the mailbox and the caller's `state:`.
 
 **Negative checks.** Don't wait for nothing to happen. Wait for the events after which it

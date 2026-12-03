@@ -13,7 +13,7 @@ defmodule AtlasRuntime.Operations do
   The contract declares no "not running" outcome. While the work core is not running,
   runtime info shows the work contract's stopped capacity (incarnation `stopped`, no
   slots), the policy view reads `$ATLAS_RUNTIME_HOME`, `stop` stops the Service directly,
-  and `release_slot`/`clear_quota_mark` raise `NotRunning` rather than answer something
+  and `release_slot`/`clear_quota_mark` raise `NotRunningError` rather than answer something
   untrue (OC review R2). `pause`, `resume` and `drain` then change nothing and answer
   runtime info.
   """
@@ -22,7 +22,7 @@ defmodule AtlasRuntime.Operations do
   alias AtlasRuntime.{Availability, Policy, Work}
   alias AtlasRuntime.Boundary.Operations, as: F
 
-  defmodule NotImplemented do
+  defmodule NotImplementedError do
     @moduledoc "Raised by a skeleton capability: the contract is declared, its behaviour is not."
     defexception [:capability]
 
@@ -33,7 +33,7 @@ defmodule AtlasRuntime.Operations do
     def message(%{capability: capability}), do: "#{capability} has no implementation yet"
   end
 
-  defmodule NotRunning do
+  defmodule NotRunningError do
     @moduledoc "Raised when a capability needs the work core and it is not running."
     defexception [:capability]
 
@@ -121,7 +121,7 @@ defmodule AtlasRuntime.Operations do
   defp release(slot, by) do
     case Work.runtime() do
       nil ->
-        raise NotRunning, :release_slot
+        raise NotRunningError, :release_slot
 
       %{slots: slots} ->
         if List.keymember?(slots, slot, 0),
@@ -142,7 +142,7 @@ defmodule AtlasRuntime.Operations do
         }
 
       :not_running ->
-        raise NotRunning, :release_slot
+        raise NotRunningError, :release_slot
     end
   end
 
@@ -151,7 +151,7 @@ defmodule AtlasRuntime.Operations do
     case Work.clear_quota_mark(harness) do
       answer when answer in [:cleared, :unmarked] -> %F.Outcome.Cleared{}
       :not_found -> %F.Outcome.NotFound{}
-      :not_running -> raise NotRunning, :clear_quota_mark
+      :not_running -> raise NotRunningError, :clear_quota_mark
     end
   end
 

@@ -57,21 +57,25 @@ defmodule AtlasLearn.Observations.Decisions do
   end
 
   defp read(client, kind, env, fields) do
-    with {:ok, rows} when is_list(rows) <- client.(["list", kind, "--env", env, "--json"]) do
-      Enum.reduce_while(rows, {:ok, []}, fn row, {:ok, facts} ->
-        case client.(["get", row["key"], "--env", env, "--json"]) do
-          {:ok, %{} = item} -> {:cont, {:ok, [fact(row, item, kind, fields) | facts]}}
-          {:ok, _} -> {:halt, {:error, "Control's answer for #{row["key"]} is no fact"}}
-          {:error, why} -> {:halt, {:error, why}}
+    case client.(["list", kind, "--env", env, "--json"]) do
+      {:ok, rows} when is_list(rows) ->
+        Enum.reduce_while(rows, {:ok, []}, fn row, {:ok, facts} ->
+          case client.(["get", row["key"], "--env", env, "--json"]) do
+            {:ok, %{} = item} -> {:cont, {:ok, [fact(row, item, kind, fields) | facts]}}
+            {:ok, _} -> {:halt, {:error, "Control's answer for #{row["key"]} is no fact"}}
+            {:error, why} -> {:halt, {:error, why}}
+          end
+        end)
+        |> case do
+          {:ok, facts} -> {:ok, Enum.reverse(facts)}
+          error -> error
         end
-      end)
-      |> case do
-        {:ok, facts} -> {:ok, Enum.reverse(facts)}
-        error -> error
-      end
-    else
-      {:ok, _} -> {:error, "Control's answer is no list"}
-      error -> error
+
+      {:ok, _} ->
+        {:error, "Control's answer is no list"}
+
+      error ->
+        error
     end
   end
 

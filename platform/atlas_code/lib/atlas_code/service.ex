@@ -1201,53 +1201,63 @@ defmodule AtlasCode.Service do
 
   # The request's own checks, before Code looks at anything; entries sorted by path.
   defp change_request(request) do
-    with %{
-           "change_id" => id,
-           "snapshot_id" => snapshot_id,
-           "repository" => repository,
-           "base_revision" => base,
-           "entries" => [_ | _] = entries
-         }
-         when map_size(request) == 5 and is_binary(id) and is_binary(snapshot_id) and
-                is_binary(repository) and is_binary(base) <- request do
-      cond do
-        not uuid?(id) ->
-          error(400, "invalid_request", "change_id must be a lowercase UUID", %{"change_id" => id})
+    case request do
+      %{
+        "change_id" => id,
+        "snapshot_id" => snapshot_id,
+        "repository" => repository,
+        "base_revision" => base,
+        "entries" => [_ | _] = entries
+      }
+      when map_size(request) == 5 and is_binary(id) and is_binary(snapshot_id) and
+             is_binary(repository) and is_binary(base) ->
+        cond do
+          not uuid?(id) ->
+            error(400, "invalid_request", "change_id must be a lowercase UUID", %{
+              "change_id" => id
+            })
 
-        not revision?(base) ->
-          error(400, "invalid_request", "base_revision must be rev_<64 lowercase hex characters>")
+          not revision?(base) ->
+            error(
+              400,
+              "invalid_request",
+              "base_revision must be rev_<64 lowercase hex characters>"
+            )
 
-        bad = Enum.find(entries, &(not entry?(&1))) ->
-          error(
-            400,
-            "invalid_request",
-            ~s(An entry must be {"path", "op": "delete"}, {"path", "op": "write", "kind": "file", "mode": "100644|100755", "size", "sha256"} or {"path", "op": "write", "kind": "symlink", "mode": "120000", "target", "size", "sha256"} with the target's size and sha256),
-            %{"entry" => bad}
-          )
+          bad = Enum.find(entries, &(not entry?(&1))) ->
+            error(
+              400,
+              "invalid_request",
+              ~s(An entry must be {"path", "op": "delete"}, {"path", "op": "write", "kind": "file", "mode": "100644|100755", "size", "sha256"} or {"path", "op": "write", "kind": "symlink", "mode": "120000", "target", "size", "sha256"} with the target's size and sha256),
+              %{"entry" => bad}
+            )
 
-        bad = Enum.find(entries, &(not safe_path?(&1["path"]))) ->
-          error(400, "invalid_request", "path must be relative and normalized", %{
-            "path" => bad["path"]
-          })
+          bad = Enum.find(entries, &(not safe_path?(&1["path"]))) ->
+            error(400, "invalid_request", "path must be relative and normalized", %{
+              "path" => bad["path"]
+            })
 
-        path =
-            entries
-            |> Enum.frequencies_by(& &1["path"])
-            |> Enum.find_value(fn {path, count} -> count > 1 and path end) ->
-          error(400, "invalid_request", "paths must be unique", %{"path" => path})
+          path =
+              entries
+              |> Enum.frequencies_by(& &1["path"])
+              |> Enum.find_value(fn {path, count} -> count > 1 and path end) ->
+            error(400, "invalid_request", "paths must be unique", %{"path" => path})
 
-        digest =
-            entries
-            |> Enum.filter(&(&1["op"] == "write"))
-            |> Enum.group_by(& &1["sha256"], & &1["size"])
-            |> Enum.find_value(fn {digest, sizes} -> length(Enum.uniq(sizes)) > 1 and digest end) ->
-          error(400, "invalid_request", "One sha256 must have one size", %{"sha256" => digest})
+          digest =
+              entries
+              |> Enum.filter(&(&1["op"] == "write"))
+              |> Enum.group_by(& &1["sha256"], & &1["size"])
+              |> Enum.find_value(fn {digest, sizes} ->
+                length(Enum.uniq(sizes)) > 1 and digest
+              end) ->
+            error(400, "invalid_request", "One sha256 must have one size", %{"sha256" => digest})
 
-        true ->
-          {:ok, %{request | "entries" => Enum.sort_by(entries, & &1["path"])}}
-      end
-    else
-      _ -> malformed(:create_change)
+          true ->
+            {:ok, %{request | "entries" => Enum.sort_by(entries, & &1["path"])}}
+        end
+
+      _ ->
+        malformed(:create_change)
     end
   end
 
@@ -2277,8 +2287,14 @@ defmodule AtlasCode.Service do
       "changes_requested" => for({login, %{"state" => "CHANGES_REQUESTED"}} <- latest, do: login)
     }
 
+    failing =
+      case ci do
+        {:failure, names} -> names
+        _ -> nil
+      end
+
     report
-    |> put_known("failing", with({:failure, names} <- ci, do: names, else: (_ -> nil)))
+    |> put_known("failing", failing)
     |> put_known("mergeable", if(is_boolean(p["mergeable"]), do: p["mergeable"]))
     |> put_known("behind_base", behind)
   end

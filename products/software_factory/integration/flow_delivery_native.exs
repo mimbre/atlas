@@ -1,6 +1,7 @@
 # Native proof of slices 8 and 9: the pull request and the issue on Flow's durable runs, in
-# place of the old flows review_and_merge and build_and_merge, against a private Rela and real Facts, with the model compiled
-# for the test environment and a manual clock. Owns and stops its private Rela and Facts.
+# place of the old flows review_and_merge and build_and_merge, against a private Rela and
+# real Facts, with the model compiled for the test environment and a manual clock. Owns and
+# stops its private Rela and Facts.
 # MIX_ENV=test mix run integration/flow_delivery_native.exs PRIVATE_DIR RELA_BIN_DIR
 #
 # It proves: merged, closed and open pull requests are imported as the table says (history

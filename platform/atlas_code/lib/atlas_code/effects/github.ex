@@ -68,7 +68,7 @@ defmodule AtlasCode.Effects.GitHub do
   @callback push(config, String.t(), dir :: Path.t(), commit :: String.t(), branch :: String.t()) ::
               :ok | {:error, :branch_taken} | error
 
-  @doc "Open a pull (`%{\"head\", \"base\", \"title\", \"body\"}`, `head` a branch); its web address."
+  @doc ~s[Open a pull (`%{"head", "base", "title", "body"}`, `head` a branch); its web address.]
   @callback create_pull(config, String.t(), pull :: map()) :: {:ok, String.t()} | error
 
   @doc """
@@ -313,12 +313,15 @@ defmodule AtlasCode.Effects.GitHub do
   def find_pull(config, slug, branch) do
     [owner | _] = String.split(slug, "/")
 
-    with {:ok, pulls} when is_list(pulls) <-
-           get(config, "/repos/#{slug}/pulls?state=all&head=#{ref(owner <> ":" <> branch)}") do
-      {:ok, Enum.find_value(pulls, & &1["html_url"])}
-    else
-      {:ok, _} -> {:error, :unavailable}
-      error -> error
+    case get(config, "/repos/#{slug}/pulls?state=all&head=#{ref(owner <> ":" <> branch)}") do
+      {:ok, pulls} when is_list(pulls) ->
+        {:ok, Enum.find_value(pulls, & &1["html_url"])}
+
+      {:ok, _} ->
+        {:error, :unavailable}
+
+      error ->
+        error
     end
   end
 

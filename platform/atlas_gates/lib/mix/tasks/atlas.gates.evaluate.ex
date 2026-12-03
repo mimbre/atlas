@@ -29,8 +29,8 @@ defmodule Mix.Tasks.Atlas.Gates.Evaluate do
   """
   use Mix.Task
 
-  alias AtlasGates.{Request, Verdict}
   alias AtlasBus.Digest
+  alias AtlasGates.{Request, Verdict}
 
   @switches [
     gate: :string,

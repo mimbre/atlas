@@ -7,8 +7,8 @@ defmodule AtlasRuntime.Sandbox.SpecSecurityTest do
   # Not async: the rows' facts are fetched under the rows' environments.
   use ExUnit.Case, async: false
 
-  alias AtlasRuntime.SpecRows
   alias AtlasRuntime.Sandbox.{HomeLayout, Spec}
+  alias AtlasRuntime.SpecRows
 
   for path <- SpecRows.table_paths(), do: @external_resource(path)
 

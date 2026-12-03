@@ -3,7 +3,7 @@ defmodule AtlasTestAwaitTest do
   use ExUnit.Case, async: false
 
   require AtlasTestAwait, as: Await
-  alias AtlasTestAwait.CapReached
+  alias AtlasTestAwait.CapReachedError
 
   # A process the test controls: it sends `:tick` to the waiter's relay `n` times once told.
   defp ticker do
@@ -60,7 +60,7 @@ defmodule AtlasTestAwaitTest do
       send(self(), :unrelated)
 
       error =
-        assert_raise CapReached, fn ->
+        assert_raise CapReachedError, fn ->
           Await.message({:never, _}, cap: 1, state: fn -> :caller_state end)
         end
 
@@ -91,7 +91,7 @@ defmodule AtlasTestAwaitTest do
 
     test "on the cap, reports the process" do
       pid = spawn(fn -> receive(do: (:never -> :ok)) end)
-      error = assert_raise CapReached, fn -> Await.down(pid, cap: 1) end
+      error = assert_raise CapReachedError, fn -> Await.down(pid, cap: 1) end
       assert error.report.process[:status] == :waiting
       ref = Process.monitor(pid)
       Process.exit(pid, :kill)
@@ -162,7 +162,7 @@ defmodule AtlasTestAwaitTest do
 
     test "a subscription that fails, fails the wait with its reason" do
       error =
-        assert_raise CapReached, fn ->
+        assert_raise CapReachedError, fn ->
           Await.until(fn -> false end, wake: {:subscribe, fn -> exit(:refused) end})
         end
 
@@ -173,7 +173,7 @@ defmodule AtlasTestAwaitTest do
       ticker = ticker()
 
       error =
-        assert_raise CapReached, fn ->
+        assert_raise CapReachedError, fn ->
           Await.until(fn -> nil end, wake: subscribe_to(ticker, 2), cap: 1)
         end
 
@@ -237,7 +237,7 @@ defmodule AtlasTestAwaitTest do
         end)
 
       error =
-        assert_raise CapReached, fn -> Await.until(check, wake: {:trace, agent}, cap: 50) end
+        assert_raise CapReachedError, fn -> Await.until(check, wake: {:trace, agent}, cap: 50) end
 
       assert {error.report.checks, error.report.events} == {2, 1}
     end
@@ -280,7 +280,7 @@ defmodule AtlasTestAwaitTest do
       {:ok, agent} = Agent.start_link(fn -> :held end)
 
       error =
-        assert_raise CapReached, fn ->
+        assert_raise CapReachedError, fn ->
           Await.until(fn -> false end, wake: {:trace, agent}, cap: 1)
         end
 
@@ -319,7 +319,9 @@ defmodule AtlasTestAwaitTest do
       ticker = ticker()
 
       error =
-        assert_raise CapReached, fn -> Await.events(9, wake: subscribe_to(ticker, 2), cap: 1) end
+        assert_raise CapReachedError, fn ->
+          Await.events(9, wake: subscribe_to(ticker, 2), cap: 1)
+        end
 
       assert {:matched, n} = error.report.last
       assert n in 0..2

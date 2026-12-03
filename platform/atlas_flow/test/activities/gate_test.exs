@@ -1,7 +1,7 @@
 defmodule AtlasFlow.Activities.GateTest do
   use ExUnit.Case, async: true
-  alias AtlasFlow.Activities.Gate
   alias AtlasBus.Digest
+  alias AtlasFlow.Activities.Gate
 
   defp intent do
     Gate.intent(

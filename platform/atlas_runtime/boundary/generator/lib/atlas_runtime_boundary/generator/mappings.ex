@@ -148,17 +148,7 @@ defmodule AtlasRuntimeBoundary.Generator.Mappings do
   defmacro __before_compile__(env) do
     entries = env.module |> Module.get_attribute(:mapping_entries) |> Enum.reverse()
 
-    Enum.reduce(entries, MapSet.new(), fn entry, seen ->
-      if entry.model in seen,
-        do:
-          raise(CompileError,
-            file: entry.file,
-            line: entry.line,
-            description: "defmapping: model entity #{inspect(entry.model)} is mapped twice"
-          )
-
-      MapSet.put(seen, entry.model)
-    end)
+    unique_models!(entries, MapSet.new())
 
     mappings = Enum.map(entries, &Map.delete(&1, :file))
 
@@ -166,6 +156,20 @@ defmodule AtlasRuntimeBoundary.Generator.Mappings do
       @doc "The mappings as plain data, for the Boundary target (see `AtlasRuntimeBoundary.Generator.Mappings`)."
       def __mappings__, do: unquote(Macro.escape(mappings))
     end
+  end
+
+  defp unique_models!([], _seen), do: :ok
+
+  defp unique_models!([entry | rest], seen) do
+    if entry.model in seen,
+      do:
+        raise(CompileError,
+          file: entry.file,
+          line: entry.line,
+          description: "defmapping: model entity #{inspect(entry.model)} is mapped twice"
+        )
+
+    unique_models!(rest, MapSet.put(seen, entry.model))
   end
 
   defp once!(names, what, fail) do

@@ -6,7 +6,7 @@ defmodule AtlasRuntimeBoundary.FacadesTest do
   use ExUnit.Case, async: true
 
   alias AtlasRuntimeBoundary.Generator.{InvalidInput, NotPermitted}
-  alias AtlasRuntimeBoundary.Test.{HistoryFacade, NotImplemented, OperationsFacade}
+  alias AtlasRuntimeBoundary.Test.{HistoryFacade, NotImplementedError, OperationsFacade}
 
   @moduletag :tmp_dir
 
@@ -46,11 +46,11 @@ defmodule AtlasRuntimeBoundary.FacadesTest do
     end
 
     test "inspect is enough to inspect" do
-      assert_raise NotImplemented, ~r/runtime_info/, fn ->
+      assert_raise NotImplementedError, ~r/runtime_info/, fn ->
         OperationsFacade.runtime_info(@inspector)
       end
 
-      assert_raise NotImplemented, ~r/policy/, fn -> OperationsFacade.policy(@inspector) end
+      assert_raise NotImplementedError, ~r/policy/, fn -> OperationsFacade.policy(@inspector) end
 
       assert %NotPermitted{right: :inspect} = OperationsFacade.runtime_info({"x", [:operate]})
     end
@@ -67,11 +67,11 @@ defmodule AtlasRuntimeBoundary.FacadesTest do
     end
 
     test "a valid input reaches the skeleton, which answers nothing untrue" do
-      assert_raise NotImplemented, ~r/release_slot/, fn ->
+      assert_raise NotImplementedError, ~r/release_slot/, fn ->
         OperationsFacade.release_slot(@operator, %{"slot" => "dev1"})
       end
 
-      assert_raise NotImplemented, ~r/stop/, fn -> OperationsFacade.stop(@operator, %{}) end
+      assert_raise NotImplementedError, ~r/stop/, fn -> OperationsFacade.stop(@operator, %{}) end
     end
   end
 
@@ -82,7 +82,7 @@ defmodule AtlasRuntimeBoundary.FacadesTest do
       assert %InvalidInput{capability: :list_turns} =
                HistoryFacade.list_turns({"x", [:read]}, %{"worker" => "dev1"})
 
-      assert_raise NotImplemented, ~r/get_turn/, fn ->
+      assert_raise NotImplementedError, ~r/get_turn/, fn ->
         HistoryFacade.get_turn({"x", [:read]}, %{"turn_id" => "t-1"})
       end
     end
@@ -102,7 +102,7 @@ defmodule AtlasRuntimeBoundary.FacadesTest do
       end
 
       assert_raise KeyError, ~r/key :worker not found/, fn ->
-        literal("%AtlasRuntimeBoundary.Test.HistoryFacade.Turn{turn_id: \"t\", worker: \"w\"}")
+        literal(~s(%AtlasRuntimeBoundary.Test.HistoryFacade.Turn{turn_id: "t", worker: "w"}))
       end
     end
   end

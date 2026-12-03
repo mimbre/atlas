@@ -502,15 +502,17 @@ defmodule AtlasFacts.Cache do
 
     written(c, plural, key, result, fn ->
       # A change of a fact that was not here: dropped rather than guessed.
-      with {:ok, old} <- before do
-        %{
-          old
-          | properties: old.properties |> Map.merge(props) |> Map.reject(&(elem(&1, 1) == nil)),
-            links: old.links |> Map.merge(keys(targets)) |> Map.reject(&(elem(&1, 1) == [])),
-            version: nil
-        }
-      else
-        _ -> nil
+      case before do
+        {:ok, old} ->
+          %{
+            old
+            | properties: old.properties |> Map.merge(props) |> Map.reject(&(elem(&1, 1) == nil)),
+              links: old.links |> Map.merge(keys(targets)) |> Map.reject(&(elem(&1, 1) == [])),
+              version: nil
+          }
+
+        _ ->
+          nil
       end
     end)
   end

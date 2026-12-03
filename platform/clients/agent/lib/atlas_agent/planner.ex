@@ -28,7 +28,7 @@ defmodule AtlasAgent.Planner do
 
   @timeout 120_000
 
-  @doc "Ask the planner of `settings` for a plan: `{:ok, %{\"summary\", \"steps\"}, by}`."
+  @doc ~s[Ask the planner of `settings` for a plan: `{:ok, %{"summary", "steps"}, by}`.]
   def plan(settings, input) do
     agent = settings["agent"] || %{}
     timeout = (agent["timeout_seconds"] || div(@timeout, 1000)) * 1000

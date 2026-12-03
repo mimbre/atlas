@@ -528,19 +528,20 @@ defmodule AtlasRuntimeBackend.Generator.Schema do
       )
     end
 
-    Enum.reduce(mapped, MapSet.new(), fn item, seen ->
-      {f, l} = item.at
+    duplicate =
+      Enum.reduce_while(mapped, MapSet.new(), fn item, seen ->
+        if item.capability in seen,
+          do: {:halt, item},
+          else: {:cont, MapSet.put(seen, item.capability)}
+      end)
 
-      if item.capability in seen,
-        do:
-          __fail__(
-            f,
-            l,
-            "target #{inspect(name)} maps capability #{inspect(item.capability)} twice"
-          )
+    case duplicate do
+      %MapSet{} ->
+        :ok
 
-      MapSet.put(seen, item.capability)
-    end)
+      %{at: {f, l}, capability: capability} ->
+        __fail__(f, l, "target #{inspect(name)} maps capability #{inspect(capability)} twice")
+    end
 
     for capability <- exposed, not Enum.any?(mapped, &(&1.capability == capability)) do
       raise fail.(

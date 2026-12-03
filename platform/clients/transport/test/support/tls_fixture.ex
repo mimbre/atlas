@@ -1,4 +1,5 @@
 defmodule AtlasControlTLSFixture do
+  @moduledoc false
   @host "fixture.tail8263c4.ts.net"
   def host, do: @host
 

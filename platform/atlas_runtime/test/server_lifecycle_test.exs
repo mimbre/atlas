@@ -1,11 +1,11 @@
 defmodule AtlasRuntime.ServerLifecycleTest do
   use ExUnit.Case, async: false
 
+  alias AtlasBFFContract.Wire.Runtime.OutputProtocol, as: Wire
   alias AtlasBus.Envelope
   alias AtlasRuntime.Agent.Native
-  alias AtlasRuntime.Integrations.AtlasServer.Lifecycle
   alias AtlasRuntime.{ExecutionEvents, Output, OutputEndpoint, Service}
-  alias AtlasBFFContract.Wire.Runtime.OutputProtocol, as: Wire
+  alias AtlasRuntime.Integrations.AtlasServer.Lifecycle
 
   @moduletag capture_log: true
   @talk [talk: [tries: 1, wait: 300], model: __MODULE__.Model]

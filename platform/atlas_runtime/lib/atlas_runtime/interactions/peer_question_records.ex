@@ -327,6 +327,8 @@ defmodule AtlasRuntime.PeerQuestionRecords do
       reraise error, __STACKTRACE__
 
     error ->
-      raise StorageError, message: "Peer question storage failed: #{Exception.message(error)}"
+      reraise StorageError,
+              [message: "Peer question storage failed: #{Exception.message(error)}"],
+              __STACKTRACE__
   end
 end

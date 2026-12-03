@@ -72,7 +72,7 @@ defmodule AtlasRuntimeModel.Generator.Codec do
   def decode(_table, name, _version, _other),
     do: {:error, {:invalid, Atom.to_string(name), "an object"}}
 
-  @doc "A collection's file: `%{\"format_version\" => version, \"entries\" => [entry]}`."
+  @doc ~s(A collection's file: `%{"format_version" => version, "entries" => [entry]}`.)
   def encode_file(table, name, version, structs) when is_list(structs) do
     %{"format_version" => version, "entries" => Enum.map(structs, &fields(table, name, &1))}
   end

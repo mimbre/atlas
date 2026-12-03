@@ -1,7 +1,7 @@
 defmodule AtlasControlTransportTest do
   use ExUnit.Case, async: false
-  alias AtlasControlTransport, as: Transport
   alias AtlasControlTLSFixture, as: TLS
+  alias AtlasControlTransport, as: Transport
 
   setup context do
     fallback = if context[:without_tmpdir], do: TLS.without_tmpdir()

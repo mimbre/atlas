@@ -17,13 +17,13 @@ defmodule AtlasFlow.Runs.Store do
   """
 
   require Logger
+  alias AtlasFlow.Activities.Effect
+  alias AtlasFlow.Activities.Gate
+  alias AtlasFlow.Activities.Task
+  alias AtlasFlow.Composition.{Counts, Links, Tallies}
   alias AtlasFlow.{Dispatch, Supervision}
   alias AtlasFlow.Runs.{HandOver, Run}
   alias AtlasFlow.Talk
-  alias AtlasFlow.Activities.Gate
-  alias AtlasFlow.Activities.Effect
-  alias AtlasFlow.Activities.Task
-  alias AtlasFlow.Composition.{Counts, Links, Tallies}
 
   @structured ~w(deadlines pending last_input)
   # What a child's run moving means to its parents.
@@ -280,20 +280,18 @@ defmodule AtlasFlow.Runs.Store do
       for t <- c["tallies"] || [], parent?.(t), do: Tallies.resolve(t, relations)
 
     refused =
-      cond do
-        version != Links.version() ->
-          {:unsupported_composition, version}
-
-        true ->
-          Enum.find_value(links, &(Links.valid?(&1) != :ok and {:unsupported_link, &1["child"]})) ||
-            Enum.find_value(
-              counts,
-              &(Counts.valid?(&1) != :ok and {:unsupported_count, &1["child"]})
-            ) ||
-            Enum.find_value(
-              tallies,
-              &(Tallies.valid?(&1) != :ok and {:unsupported_tally, &1["relation"]})
-            )
+      if version != Links.version() do
+        {:unsupported_composition, version}
+      else
+        Enum.find_value(links, &(Links.valid?(&1) != :ok and {:unsupported_link, &1["child"]})) ||
+          Enum.find_value(
+            counts,
+            &(Counts.valid?(&1) != :ok and {:unsupported_count, &1["child"]})
+          ) ||
+          Enum.find_value(
+            tallies,
+            &(Tallies.valid?(&1) != :ok and {:unsupported_tally, &1["relation"]})
+          )
       end
 
     {%{"links" => links, "counts" => counts, "tallies" => tallies}, refused}
@@ -689,9 +687,8 @@ defmodule AtlasFlow.Runs.Store do
       d = %{fact: fact, stored: old, consumed: nil}
       result = if accepted == old, do: {:ok, d}, else: write(config, d, accepted)
 
-      with {:ok, %{stored: ^accepted}} <- result do
-        consume_input(config["inputs"], accepted)
-      else
+      case result do
+        {:ok, %{stored: ^accepted}} -> consume_input(config["inputs"], accepted)
         other -> {:error, {:restart_acknowledgement, other}}
       end
     else

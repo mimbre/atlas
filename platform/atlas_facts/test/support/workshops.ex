@@ -6,6 +6,7 @@ defmodule AtlasFacts.Workshops do
   alias AtlasFacts.Workshop.Description
 
   defmodule Options do
+    @moduledoc false
     use AtlasFacts.TestModel,
       description:
         Description.with(%{

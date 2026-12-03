@@ -2,7 +2,8 @@ defmodule AtlasFacts.Application do
   @moduledoc false
   use Application
 
-  # The connectors at Facts' edge, by their name under `connectors` in `products/software_factory/environments/<env>.json`.
+  # The connectors at Facts' edge, by their name under `connectors` in
+  # `products/software_factory/environments/<env>.json`.
   @sources %{"github" => AtlasFacts.Connector.GitHub}
 
   @impl true

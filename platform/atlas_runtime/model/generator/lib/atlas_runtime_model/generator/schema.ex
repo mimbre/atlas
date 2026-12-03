@@ -310,25 +310,25 @@ defmodule AtlasRuntimeModel.Generator.Schema do
     values
   end
 
-  defp fields!(entry, kinds) do
-    Enum.reduce(entry.fields, MapSet.new(), fn field, names ->
-      fail = &CompileError.exception(file: field.file, line: field.line, description: &1)
-      at = "#{entry.name}.#{field.name}"
+  defp fields!(entry, kinds), do: fields!(entry.fields, entry, kinds, MapSet.new())
 
-      unless snake?(field.name),
-        do: raise(fail.("field #{inspect(field.name)} is not a snake_case atom"))
+  defp fields!([], _entry, _kinds, _names), do: :ok
 
-      if field.name in names,
-        do: raise(fail.("#{inspect(entry.name)} has field #{inspect(field.name)} twice"))
+  defp fields!([field | rest], entry, kinds, names) do
+    fail = &CompileError.exception(file: field.file, line: field.line, description: &1)
+    at = "#{entry.name}.#{field.name}"
 
-      if entry.type == :record and field.name == :format_version,
-        do: raise(fail.("#{at}: format_version is reserved for the persistence form"))
+    unless snake?(field.name),
+      do: raise(fail.("field #{inspect(field.name)} is not a snake_case atom"))
 
-      check_type!(field.type, kinds, at, fail)
-      MapSet.put(names, field.name)
-    end)
+    if field.name in names,
+      do: raise(fail.("#{inspect(entry.name)} has field #{inspect(field.name)} twice"))
 
-    :ok
+    if entry.type == :record and field.name == :format_version,
+      do: raise(fail.("#{at}: format_version is reserved for the persistence form"))
+
+    check_type!(field.type, kinds, at, fail)
+    fields!(rest, entry, kinds, MapSet.put(names, field.name))
   end
 
   defp check_type!(type, _kinds, _at, _fail) when type in @primitives, do: :ok

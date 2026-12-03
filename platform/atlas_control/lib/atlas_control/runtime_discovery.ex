@@ -72,20 +72,18 @@ defmodule AtlasControl.RuntimeDiscovery do
   end
 
   defp snapshot(registry) do
-    try do
-      case registry.() do
-        endpoints when is_list(endpoints) ->
-          if Enum.all?(endpoints, &is_binary/1), do: {:ok, endpoints}, else: :unavailable
+    case registry.() do
+      endpoints when is_list(endpoints) ->
+        if Enum.all?(endpoints, &is_binary/1), do: {:ok, endpoints}, else: :unavailable
 
-        _ ->
-          :unavailable
-      end
-    rescue
-      # Registry.select raises ArgumentError if its registry has stopped.
-      ArgumentError -> :unavailable
-    catch
-      :exit, _ -> :unavailable
+      _ ->
+        :unavailable
     end
+  rescue
+    # Registry.select raises ArgumentError if its registry has stopped.
+    ArgumentError -> :unavailable
+  catch
+    :exit, _ -> :unavailable
   end
 
   defp refuse(request, code, message) do

@@ -14,7 +14,7 @@ defmodule AtlasRuntime.QuestionRecordsTest do
         "model" => "claude-sonnet-4-6",
         "tool_use_id" => "tool-use-1",
         "request_id" => "request-1",
-        "native_pid" => 12345
+        "native_pid" => 12_345
       }
     }
 

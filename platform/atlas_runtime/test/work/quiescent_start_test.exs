@@ -88,9 +88,10 @@ defmodule AtlasRuntime.Work.QuiescentStartTest do
 
   defp await_pid(file) do
     await(fn ->
-      with {:ok, text} <- File.read(file),
-           do: String.to_integer(String.trim(text)),
-           else: (_ -> nil)
+      case File.read(file) do
+        {:ok, text} -> String.to_integer(String.trim(text))
+        _ -> nil
+      end
     end)
   end
 

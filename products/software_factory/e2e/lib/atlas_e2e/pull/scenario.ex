@@ -22,7 +22,7 @@ defmodule AtlasE2E.Pull.Scenario do
   @doc "One step: its name, its budget in seconds, and what it does and checks."
   defdelegate step(name, seconds, fun), to: AtlasE2E.Pull.Bench, as: :within
 
-  defmodule Failure do
+  defmodule CheckError do
     defexception [:message]
   end
 
@@ -30,7 +30,7 @@ defmodule AtlasE2E.Pull.Scenario do
   def check!(ok?, what, got \\ nil) do
     unless ok?,
       do:
-        raise(Failure,
+        raise(CheckError,
           message:
             "#{what}" <>
               if(got == nil, do: "", else: ": #{inspect(got, limit: 30, printable_limit: 2_000)}")
@@ -40,7 +40,7 @@ defmodule AtlasE2E.Pull.Scenario do
   end
 
   # The verdict environment_too_slow (exit 4): a timing the environment, not the product, missed.
-  defmodule TooSlow do
+  defmodule TooSlowError do
     defexception [:message]
   end
 

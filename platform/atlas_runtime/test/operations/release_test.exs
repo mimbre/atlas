@@ -161,7 +161,7 @@ defmodule AtlasRuntime.Operations.ReleaseTest do
 
     stop_work()
 
-    assert_raise AtlasRuntime.Operations.NotRunning, fn ->
+    assert_raise AtlasRuntime.Operations.NotRunningError, fn ->
       F.release_slot(@operator, %{slot: "s1"})
     end
   end

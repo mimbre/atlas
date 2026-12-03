@@ -46,7 +46,7 @@ defmodule AtlasE2E.Pull.Bench do
   @default_step_ms 30_000
   @graceful_ms %{runtime: 60_000, gate: 10_000, tmux: 10_000, ops: 30_000}
 
-  defmodule OverBudget do
+  defmodule OverBudgetError do
     defexception [:message]
   end
 
@@ -162,7 +162,7 @@ defmodule AtlasE2E.Pull.Bench do
 
   @doc """
   Run `fun` as the step `name` with a budget of `seconds`: every wait inside is capped at
-  what is left, and a step that took longer than its budget fails (`OverBudget`), whatever
+  what is left, and a step that took longer than its budget fails (`OverBudgetError`), whatever
   it did. Prints the step's measured duration and records it in `<run>/durations.jsonl`.
   """
   def within(name, seconds, fun, opts \\ []) do
@@ -178,7 +178,10 @@ defmodule AtlasE2E.Pull.Bench do
       if run = Process.get(:pull_run), do: duration(run, :step, name, took)
 
       if took > seconds * 1000,
-        do: raise(OverBudget, message: "#{name} took #{took} ms, over its budget of #{seconds} s")
+        do:
+          raise(OverBudgetError,
+            message: "#{name} took #{took} ms, over its budget of #{seconds} s"
+          )
 
       IO.puts("    ✓ #{name} (#{Float.round(took / 1000, 1)} s of #{seconds} s)")
       result

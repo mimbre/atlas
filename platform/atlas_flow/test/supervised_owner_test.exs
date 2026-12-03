@@ -365,8 +365,8 @@ defmodule AtlasFlow.SupervisedOwnerTest do
   end
 
   describe "a run of a subflow a span names in its `with:`" do
-    alias AtlasFlow.{Supervision, Talk}
     alias AtlasFlow.Runs.Projection
+    alias AtlasFlow.{Supervision, Talk}
 
     setup %{box: box} do
       # Its own Facts, describing the kinds the engine listens to.

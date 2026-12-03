@@ -86,8 +86,8 @@ defmodule AtlasFlow.Engine do
   require Logger
 
   alias AtlasBus.Envelope
-  alias AtlasFlow.{Settled, Talk}
   alias AtlasFlow.Runs.{Clock, Projection, Store}
+  alias AtlasFlow.{Settled, Talk}
 
   # How far up a hint looks for facts whose state it may change.
   @depth 8
@@ -241,35 +241,36 @@ defmodule AtlasFlow.Engine do
   def handle_info({:atlas_bus, %Envelope{class: "stored", kind: kind} = hint, content}, state) do
     {{state, reconciled, projected}, wrote} =
       Talk.writing(fn ->
-        with {:ok, facts} <- affected(state, kind, content) do
-          known = state.runs
-          {state, reconciled, runs} = reconcile_runs(state, facts)
-          {belonging, found} = belonging(state, known, runs)
+        case affected(state, kind, content) do
+          {:ok, facts} ->
+            known = state.runs
+            {state, reconciled, runs} = reconcile_runs(state, facts)
+            {belonging, found} = belonging(state, known, runs)
 
-          subjects = for {k, key, _} <- facts, k in state.kinds, uniq: true, do: {k, key}
+            subjects = for {k, key, _} <- facts, k in state.kinds, uniq: true, do: {k, key}
 
-          # A new owner (a fact of a kind work is owned by): a fact whose owner waited for
-          # it can have it now.
-          {waited, waiting} =
-            case content do
-              %{"op" => "create", "key" => key} when is_binary(key) ->
-                if kind in state.owners,
-                  do: Map.pop(state.waiting, {kind, key}, MapSet.new()),
-                  else: {MapSet.new(), state.waiting}
+            # A new owner (a fact of a kind work is owned by): a fact whose owner waited for
+            # it can have it now.
+            {waited, waiting} =
+              case content do
+                %{"op" => "create", "key" => key} when is_binary(key) ->
+                  if kind in state.owners,
+                    do: Map.pop(state.waiting, {kind, key}, MapSet.new()),
+                    else: {MapSet.new(), state.waiting}
 
-              _ ->
-                {MapSet.new(), state.waiting}
-            end
+                _ ->
+                  {MapSet.new(), state.waiting}
+              end
 
-          {state, projected} =
-            project_all(
-              %{state | waiting: waiting},
-              Enum.uniq(subjects ++ run_subjects(runs) ++ belonging ++ MapSet.to_list(waited))
-            )
+            {state, projected} =
+              project_all(
+                %{state | waiting: waiting},
+                Enum.uniq(subjects ++ run_subjects(runs) ++ belonging ++ MapSet.to_list(waited))
+              )
 
-          # Runs whose supervision moved with their parent's must be projected too.
-          {state, reconciled, if(found == :ok, do: projected, else: :failed)}
-        else
+            # Runs whose supervision moved with their parent's must be projected too.
+            {state, reconciled, if(found == :ok, do: projected, else: :failed)}
+
           {:error, why} ->
             Logger.warning(
               "flow could not discover the subjects a hint is about: #{inspect(why)}"

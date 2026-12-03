@@ -42,7 +42,7 @@ defmodule AtlasFlow.FakeFacts do
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
-  @doc "Put a fact as Facts would answer it: `%{\"key\", \"values\", \"links\", …}`."
+  @doc ~s(Put a fact as Facts would answer it: `%{"key", "values", "links", …}`.)
   def put(kind, fact), do: GenServer.call(__MODULE__, {:put, kind, fact})
 
   @doc """

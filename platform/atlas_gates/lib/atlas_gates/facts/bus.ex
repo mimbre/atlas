@@ -146,15 +146,17 @@ defmodule AtlasGates.Facts.Bus do
   defp put(state, envelope, content, tries) do
     id = envelope.id
 
-    with :ok <- AtlasBus.send(envelope, content) do
-      receive do
-        {:atlas_bus, %Envelope{id: ^id, class: "stored"}, answer} -> {:stored, answer}
-        {:atlas_bus, %Envelope{id: ^id, class: "refused"}, refusal} -> {:refused, refusal}
-      after
-        state.wait -> put(state, envelope, content, tries - 1)
-      end
-    else
-      {:error, why} -> {:refused, %{"reasons" => ["the Bus did not take it: #{inspect(why)}"]}}
+    case AtlasBus.send(envelope, content) do
+      :ok ->
+        receive do
+          {:atlas_bus, %Envelope{id: ^id, class: "stored"}, answer} -> {:stored, answer}
+          {:atlas_bus, %Envelope{id: ^id, class: "refused"}, refusal} -> {:refused, refusal}
+        after
+          state.wait -> put(state, envelope, content, tries - 1)
+        end
+
+      {:error, why} ->
+        {:refused, %{"reasons" => ["the Bus did not take it: #{inspect(why)}"]}}
     end
   end
 

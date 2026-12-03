@@ -43,17 +43,15 @@ defmodule AtlasRuntime.Sources.LeaseShape do
     fields = Map.fetch!(models(), name)
     declared = MapSet.new(fields, & &1.name)
 
-    cond do
-      Enum.any?(Map.keys(map), &(not MapSet.member?(declared, &1))) ->
-        {:error, {:undeclared_field, Enum.reverse(path)}}
-
-      true ->
-        Enum.reduce_while(fields, {:ok, %{}}, fn field, {:ok, acc} ->
-          case field(field, map, [field.name | path]) do
-            {:ok, v} -> {:cont, {:ok, Map.put(acc, field.name, v)}}
-            {:error, _} = error -> {:halt, error}
-          end
-        end)
+    if Enum.any?(Map.keys(map), &(not MapSet.member?(declared, &1))) do
+      {:error, {:undeclared_field, Enum.reverse(path)}}
+    else
+      Enum.reduce_while(fields, {:ok, %{}}, fn field, {:ok, acc} ->
+        case field(field, map, [field.name | path]) do
+          {:ok, v} -> {:cont, {:ok, Map.put(acc, field.name, v)}}
+          {:error, _} = error -> {:halt, error}
+        end
+      end)
     end
   end
 

@@ -126,6 +126,15 @@ defmodule AtlasControl.Backend.Wire do
           do: {reply, sources[wire.name]}
     )
 
+    unique_cli!(wires, sources)
+
+    disjoint_at!(
+      for wire <- wires, wire.direction != :push, do: {wire.request, sources[wire.name]}
+    )
+  end
+
+  # Raises on a CLI binding used twice on the channel; the bindings seen are the accumulator.
+  defp unique_cli!(wires, sources) do
     Enum.reduce(wires, MapSet.new(), fn wire, commands ->
       if command = wire[:cli] do
         at!(sources[wire.name], fn ->
@@ -137,10 +146,6 @@ defmodule AtlasControl.Backend.Wire do
         commands
       end
     end)
-
-    disjoint_at!(
-      for wire <- wires, wire.direction != :push, do: {wire.request, sources[wire.name]}
-    )
   end
 
   defp validate_endpoint!(endpoint, wires) do
@@ -175,7 +180,9 @@ defmodule AtlasControl.Backend.Wire do
     validate.()
   rescue
     error in [ArgumentError, KeyError, BadMapError, Protocol.UndefinedError] ->
-      raise CompileError, file: file, line: line, description: Exception.message(error)
+      reraise CompileError,
+              [file: file, line: line, description: Exception.message(error)],
+              __STACKTRACE__
   end
 
   defp disjoint_at!([]), do: :ok

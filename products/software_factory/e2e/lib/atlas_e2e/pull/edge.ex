@@ -21,8 +21,8 @@ defmodule AtlasE2E.Pull.Edge do
   use GenServer
   require Logger
 
-  alias AtlasE2E.Pull.Hub
   alias AtlasE2E.Pull.Edge.Chunked
+  alias AtlasE2E.Pull.Hub
 
   @json_cap 1_048_576
   @handshake_ms 30_000
@@ -371,15 +371,13 @@ defmodule AtlasE2E.Pull.Edge do
     {frame, _payload, done?} = advance(frame, data)
     acc = [acc, data]
 
-    cond do
-      done? ->
-        {IO.iodata_to_binary(acc), true}
-
-      true ->
-        case :ssl.recv(tls, 0, 60_000) do
-          {:ok, more} -> read_body(tls, frame, more, acc)
-          _ -> {IO.iodata_to_binary(acc), false}
-        end
+    if done? do
+      {IO.iodata_to_binary(acc), true}
+    else
+      case :ssl.recv(tls, 0, 60_000) do
+        {:ok, more} -> read_body(tls, frame, more, acc)
+        _ -> {IO.iodata_to_binary(acc), false}
+      end
     end
   end
 
@@ -393,15 +391,13 @@ defmodule AtlasE2E.Pull.Edge do
     acc = if size < @json_cap, do: [acc, data], else: acc
     size = size + byte_size(data)
 
-    cond do
-      done? ->
-        {{:counted, IO.iodata_to_binary(acc), frame}, true}
-
-      true ->
-        case :ssl.recv(tls, 0, 60_000) do
-          {:ok, more} -> stream_body(tls, up, frame, more, {acc, size}, open?)
-          _ -> {{:counted, IO.iodata_to_binary(acc), frame}, false}
-        end
+    if done? do
+      {{:counted, IO.iodata_to_binary(acc), frame}, true}
+    else
+      case :ssl.recv(tls, 0, 60_000) do
+        {:ok, more} -> stream_body(tls, up, frame, more, {acc, size}, open?)
+        _ -> {{:counted, IO.iodata_to_binary(acc), frame}, false}
+      end
     end
   end
 

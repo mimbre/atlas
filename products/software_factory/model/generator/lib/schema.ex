@@ -709,7 +709,11 @@ defmodule RelaDSL.Schema do
         []
 
       gates_module ->
-        line = with [%{line: l} | _] <- raw, do: l, else: (_ -> 1)
+        line =
+          case raw do
+            [%{line: l} | _] -> l
+            _ -> 1
+          end
 
         case Code.ensure_compiled(gates_module) do
           {:module, m} when is_atom(m) ->

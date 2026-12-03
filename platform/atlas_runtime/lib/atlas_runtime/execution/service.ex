@@ -1,21 +1,26 @@
 defmodule AtlasRuntime.Service do
+  @moduledoc """
+  The runtime service: a GenServer that owns the workers and their native agents, executes
+  runtime commands and persists turn history, questions and handoffs.
+  """
+
   use GenServer
   alias AtlasRuntime.Agent.Native
   alias AtlasRuntime.Availability
   alias AtlasRuntime.CommandAdmissions
-  alias AtlasRuntime.ExecutionEvents
-  alias AtlasRuntime.HandoffRecords
-  alias AtlasRuntime.PeerQuestionRecords
-  alias AtlasRuntime.QuestionRecords
   alias AtlasRuntime.Entrypoints.Socket
   alias AtlasRuntime.Execution.RestartReconciliation
+  alias AtlasRuntime.ExecutionEvents
+  alias AtlasRuntime.HandoffRecords
   alias AtlasRuntime.Handoffs.Commands, as: Handoffs
-  alias AtlasRuntime.Integrations.AtlasServer.Lifecycle
   alias AtlasRuntime.Inspection.Reads
+  alias AtlasRuntime.Integrations.AtlasServer.Lifecycle
   alias AtlasRuntime.Interactions.Commands, as: Interactions
   alias AtlasRuntime.Output
+  alias AtlasRuntime.PeerQuestionRecords
   alias AtlasRuntime.Persistence.History
   alias AtlasRuntime.Policy
+  alias AtlasRuntime.QuestionRecords
   alias AtlasRuntime.Workspaces
   require Logger
   import AtlasRuntime.Execution.Identity
@@ -357,7 +362,11 @@ defmodule AtlasRuntime.Service do
 
     reply = %{
       "policy_file" => Policy.path(state.dir),
-      "policy" => with({:ok, value} <- policy, do: value, else: (_ -> nil)),
+      "policy" =>
+        case policy do
+          {:ok, value} -> value
+          _ -> nil
+        end,
       "policy_error" =>
         case policy do
           {:ok, _} -> nil
@@ -464,17 +473,19 @@ defmodule AtlasRuntime.Service do
     scope = prepared["permissions"]
     # The host's own preparation fetches develop and branches from it; Code is not involved.
     start_turn(
-      assignment,
-      scope["root"],
-      nil,
-      scope,
-      nil,
+      %{
+        assignment: assignment,
+        cwd: scope["root"],
+        sandbox: nil,
+        scope: scope,
+        session: nil,
+        repository: prepared["repository"],
+        selection: selection,
+        context: nil,
+        questions_enabled: Map.get(request, "questions_enabled", false)
+      },
       state,
       worker_id,
-      prepared["repository"],
-      selection,
-      nil,
-      Map.get(request, "questions_enabled", false),
       admission
     )
   end
@@ -547,17 +558,19 @@ defmodule AtlasRuntime.Service do
       end
 
     start_turn(
-      assignment,
-      cwd,
-      sandbox,
-      scope,
-      nil,
+      %{
+        assignment: assignment,
+        cwd: cwd,
+        sandbox: sandbox,
+        scope: scope,
+        session: nil,
+        repository: nil,
+        selection: selection,
+        context: nil,
+        questions_enabled: Map.get(request, "questions_enabled", false)
+      },
       state,
       worker_id,
-      nil,
-      selection,
-      nil,
-      Map.get(request, "questions_enabled", false),
       admission
     )
   end
@@ -630,19 +643,21 @@ defmodule AtlasRuntime.Service do
     selection = %{"requested" => target, "selected" => target, "reason" => "continuation"}
 
     start_turn(
-      assignment,
-      cwd,
-      sandbox,
-      scope,
-      session,
+      %{
+        assignment: assignment,
+        cwd: cwd,
+        sandbox: sandbox,
+        scope: scope,
+        session: session,
+        repository: run["repository"],
+        selection: selection,
+        context: context,
+        questions_enabled: questions_enabled,
+        source_turn_id: run["id"]
+      },
       state,
       worker_id,
-      run["repository"],
-      selection,
-      context,
-      questions_enabled,
-      admission,
-      run["id"]
+      admission
     )
   end
 
@@ -854,21 +869,22 @@ defmodule AtlasRuntime.Service do
     enabled
   end
 
-  defp start_turn(
-         assignment,
-         cwd,
-         sandbox,
-         scope,
-         session,
-         state,
-         worker_id,
-         repository,
-         selection,
-         context,
-         questions_enabled,
-         admission,
-         source_turn_id \\ nil
-       ) do
+  # `turn` holds the turn's assignment, cwd, sandbox, scope, session, repository, selection,
+  # context and questions_enabled, and for a continuation its source_turn_id.
+  defp start_turn(turn, state, worker_id, admission) do
+    %{
+      assignment: assignment,
+      cwd: cwd,
+      sandbox: sandbox,
+      scope: scope,
+      session: session,
+      repository: repository,
+      selection: selection,
+      context: context,
+      questions_enabled: questions_enabled
+    } = turn
+
+    source_turn_id = Map.get(turn, :source_turn_id)
     backend = selection["selected"]["backend"]
     model = selection["selected"]["model"]
 

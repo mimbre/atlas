@@ -1,9 +1,10 @@
 import Config
 
 # The Atlas environment (test or prod) is not Mix's environment. `bin/atlas-ops up --env <env>`
-# sets ATLAS_ENV; its settings come from products/software_factory/environments/<env>.json at the repository root, the one
-# file the BEAM node and the clients both read. There is no default: a node only starts
-# for the environment it was told, so nothing reaches prod by accident.
+# sets ATLAS_ENV; its settings come from products/software_factory/environments/<env>.json at
+# the repository root, the one file the BEAM node and the clients both read. There is no
+# default: a node only starts for the environment it was told, so nothing reaches prod by
+# accident.
 if config_env() != :test do
   env = System.get_env("ATLAS_ENV")
 

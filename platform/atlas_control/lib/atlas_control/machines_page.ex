@@ -52,9 +52,8 @@ defmodule AtlasControl.MachinesPage do
         newest \\ newest_build(),
         verify \\ &AtlasControl.RuntimeRelease.cached_newer?/2
       ) do
-    with {:ok, c} <- context(m, read, flow, now, newest, verify) do
-      cleared(c, fn -> page(route, c) end)
-    else
+    case context(m, read, flow, now, newest, verify) do
+      {:ok, c} -> cleared(c, fn -> page(route, c) end)
       {:error, why} -> unavailable(why, "/")
     end
   end
@@ -68,19 +67,21 @@ defmodule AtlasControl.MachinesPage do
         newest \\ newest_build(),
         verify \\ &AtlasControl.RuntimeRelease.newer?/2
       ) do
-    with {:ok, c} <- context(m, read, flow, DateTime.utc_now(), newest, verify) do
-      cleared(c, fn ->
-        with {:ok, fact} <- machine(c, machine),
-             {:ok, upgrades} <- upgrades_checked(c, fact["key"]),
-             {:ok, _from, to} <- upgrade_offer(runtime(c, fact["key"]), upgrades, c) do
-          u = c.n["upgrades"]
-          {:ok, u["kind"], %{u["build"] => to}, %{u["of"] => [fact["key"]]}}
-        else
-          {_, why} -> {:refuse, why}
-        end
-      end)
-    else
-      {:error, why} -> {:refuse, why}
+    case context(m, read, flow, DateTime.utc_now(), newest, verify) do
+      {:ok, c} ->
+        cleared(c, fn ->
+          with {:ok, fact} <- machine(c, machine),
+               {:ok, upgrades} <- upgrades_checked(c, fact["key"]),
+               {:ok, _from, to} <- upgrade_offer(runtime(c, fact["key"]), upgrades, c) do
+            u = c.n["upgrades"]
+            {:ok, u["kind"], %{u["build"] => to}, %{u["of"] => [fact["key"]]}}
+          else
+            {_, why} -> {:refuse, why}
+          end
+        end)
+
+      {:error, why} ->
+        {:refuse, why}
     end
   end
 

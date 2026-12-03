@@ -321,8 +321,8 @@ defmodule AtlasRuntimeBackend.Generator.Targets.ClientTest do
 
     test "unknown events are skipped; an event that does not decode ends the stream" do
       body =
-        ": a comment\n\nevent: other\ndata: {}\n\nevent: book\nid: 3\ndata: {\"sequence\":3,\"book_id\":\"b\"}\n\n" <>
-          "event: tick\ndata: {\"at\":\"soon\"}\n\nevent: book\ndata: {\"sequence\":4,\"book_id\":\"c\"}\n\n"
+        ~s(: a comment\n\nevent: other\ndata: {}\n\nevent: book\nid: 3\ndata: {"sequence":3,"book_id":"b"}\n\n) <>
+          ~s(event: tick\ndata: {"at":"soon"}\n\nevent: book\ndata: {"sequence":4,"book_id":"c"}\n\n)
 
       assert {:ok, events} = Client.watch(%{}, canned(200, body))
 

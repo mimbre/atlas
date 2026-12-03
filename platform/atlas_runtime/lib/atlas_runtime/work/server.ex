@@ -456,8 +456,10 @@ defmodule AtlasRuntime.Work.Server do
     works =
       state.works
       |> Map.values()
-      |> Enum.filter(&Notifications.sees?(client, &1.client))
-      |> Enum.filter(&(is_nil(input.changed_since) or &1.sequence > input.changed_since))
+      |> Enum.filter(
+        &(Notifications.sees?(client, &1.client) and
+            (is_nil(input.changed_since) or &1.sequence > input.changed_since))
+      )
       |> Enum.map(&project(state, client, &1))
       |> Enum.filter(&(is_nil(input.state) or &1.state == input.state))
       |> Enum.sort_by(& &1.sequence)

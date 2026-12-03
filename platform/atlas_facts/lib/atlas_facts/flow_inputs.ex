@@ -1,7 +1,7 @@
 defmodule AtlasFacts.FlowInputs do
   @moduledoc "Prepared choices, authorized by Facts and recovered before consumption."
-  alias AtlasFacts.{Description, Rela}
   alias AtlasBus.Digest
+  alias AtlasFacts.{Description, Rela}
 
   @fields ~w(request_id run flow subject_kind subject_key generation entry source_version subject_version actor roles changed_fields links payload_digest status position prepared_at applied_at)
   @structured ~w(roles changed_fields links)
@@ -257,7 +257,7 @@ defmodule AtlasFacts.FlowInputs do
             else: {:error, :request_conflict}
 
         {:error, :not_found} ->
-          prepare(rela, d, run, actor, v, key, digest, now, position, write)
+          prepare(rela, d, run, actor, v, {key, digest}, {now, position}, write)
 
         error ->
           error
@@ -410,7 +410,7 @@ defmodule AtlasFacts.FlowInputs do
     utc
   end
 
-  defp prepare(rela, d, run, actor, v, key, digest, now, position, write) do
+  defp prepare(rela, d, run, actor, v, {key, digest}, {now, position}, write) do
     with :ok <-
            need(
              run["status"] == "active" and run["entry"] == v["entry"] and

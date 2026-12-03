@@ -63,28 +63,26 @@ defmodule AtlasFlow.EffectReceiver do
     base = %{"version" => 1, "id" => id, "digest" => digest, "fingerprint" => r["fingerprint"]}
     path = Path.join([s.dir, "journal", id <> ".json"])
 
-    cond do
-      not Regex.match?(~r/\A[0-9a-f]{64}\z/, id) or r["version"] != 1 ->
-        {Map.put(base, "status", "invalid"), s}
+    if not Regex.match?(~r/\A[0-9a-f]{64}\z/, id) or r["version"] != 1 do
+      {Map.put(base, "status", "invalid"), s}
+    else
+      case File.read(path) do
+        {:ok, bytes} ->
+          record = JSON.decode!(bytes)
 
-      true ->
-        case File.read(path) do
-          {:ok, bytes} ->
-            record = JSON.decode!(bytes)
+          # One id names one payload for ever; a different one is never performed.
+          if record["digest"] == digest and record["request"] == r,
+            do: {Map.merge(base, record["result"]), s},
+            else: {Map.put(base, "status", "conflict"), s}
 
-            # One id names one payload for ever; a different one is never performed.
-            if record["digest"] == digest and record["request"] == r,
-              do: {Map.merge(base, record["result"]), s},
-              else: {Map.put(base, "status", "conflict"), s}
-
-          {:error, :enoent} ->
-            cond do
-              Digest.of_term(r) != digest -> {Map.put(base, "status", "invalid"), s}
-              body["operation"] == "lookup" -> {Map.put(base, "status", "not_found"), s}
-              body["operation"] == "submit" -> perform(r, digest, base, path, s)
-              true -> {Map.put(base, "status", "invalid"), s}
-            end
-        end
+        {:error, :enoent} ->
+          cond do
+            Digest.of_term(r) != digest -> {Map.put(base, "status", "invalid"), s}
+            body["operation"] == "lookup" -> {Map.put(base, "status", "not_found"), s}
+            body["operation"] == "submit" -> perform(r, digest, base, path, s)
+            true -> {Map.put(base, "status", "invalid"), s}
+          end
+      end
     end
   end
 
