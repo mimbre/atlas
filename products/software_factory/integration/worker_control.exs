@@ -148,9 +148,9 @@ end
 
 defmodule WorkerControlTest do
   use ExUnit.Case, async: false
+  alias AtlasBFFContract.Wire.Control.Workers.Protocol, as: Wire
   alias AtlasBus.Envelope
   alias AtlasFacts.{GuidanceStore, Rela}
-  alias AtlasBFFContract.Wire.Control.Workers.Protocol, as: Wire
   @moduletag :tmp_dir
 
   setup %{tmp_dir: dir} = context do

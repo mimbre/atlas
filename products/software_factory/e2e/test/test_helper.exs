@@ -9,10 +9,10 @@ File.mkdir_p!(git)
 
 File.write!(Path.join(git, "gitconfig"), """
 [init]
-	templateDir =
+\ttemplateDir =
 [core]
-	excludesFile = /dev/null
-	attributesFile = /dev/null
+\texcludesFile = /dev/null
+\tattributesFile = /dev/null
 """)
 
 System.put_env("GIT_CONFIG_GLOBAL", Path.join(git, "gitconfig"))

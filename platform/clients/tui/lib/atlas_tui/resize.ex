@@ -8,9 +8,7 @@ defmodule AtlasTui.Resize do
   @doc "Send `:resized` to `pid` on every change of the terminal's size."
   def watch(pid) do
     with :ok <- :os.set_signal(:sigwinch, :handle),
-         :ok <- :gen_event.add_handler(:erl_signal_server, __MODULE__, pid) do
-      :ok
-    end
+         do: :gen_event.add_handler(:erl_signal_server, __MODULE__, pid)
   catch
     _, _ -> :error
   end

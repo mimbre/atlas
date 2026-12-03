@@ -26,8 +26,13 @@ defmodule AtlasRuntime.CommandAdmissions do
       request
     end
   rescue
-    error in ArgumentError -> reraise error, __STACKTRACE__
-    error -> raise ArgumentError, "Invalid command request: #{Exception.message(error)}"
+    error in ArgumentError ->
+      reraise error, __STACKTRACE__
+
+    error ->
+      reraise ArgumentError,
+              "Invalid command request: #{Exception.message(error)}",
+              __STACKTRACE__
   end
 
   def load(dir, id) do
@@ -421,6 +426,8 @@ defmodule AtlasRuntime.CommandAdmissions do
       reraise error, __STACKTRACE__
 
     error ->
-      raise StorageError, message: "Command admission storage failed: #{Exception.message(error)}"
+      reraise StorageError,
+              [message: "Command admission storage failed: #{Exception.message(error)}"],
+              __STACKTRACE__
   end
 end

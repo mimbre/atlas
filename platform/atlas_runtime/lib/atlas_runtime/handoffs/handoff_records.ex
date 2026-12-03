@@ -267,7 +267,12 @@ defmodule AtlasRuntime.HandoffRecords do
   defp storage(fun) do
     fun.()
   rescue
-    error in StorageError -> reraise error, __STACKTRACE__
-    error -> raise StorageError, message: "Handoff storage failed: #{Exception.message(error)}"
+    error in StorageError ->
+      reraise error, __STACKTRACE__
+
+    error ->
+      reraise StorageError,
+              [message: "Handoff storage failed: #{Exception.message(error)}"],
+              __STACKTRACE__
   end
 end

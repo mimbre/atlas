@@ -1,7 +1,9 @@
 defmodule AtlasRuntime.Interactions.Commands do
+  @moduledoc "Executes the question, answer and peer-question commands of a worker's turn."
+
   alias AtlasRuntime.Agent.Native
   alias AtlasRuntime.Interactions.NativeQuestion
-  alias AtlasRuntime.{QuestionRecords, PeerQuestionRecords}
+  alias AtlasRuntime.{PeerQuestionRecords, QuestionRecords}
   alias AtlasRuntime.Persistence.History
   import AtlasRuntime.Execution.Identity, only: [valid_id?: 1, valid_worker_id?: 1]
 

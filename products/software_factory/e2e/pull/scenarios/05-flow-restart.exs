@@ -5,6 +5,7 @@
 # it is environment_too_slow (exit 4), not a product failure.
 import AtlasE2E.Pull.Scenario
 alias AtlasE2E.Pull.{Await, Core, Facts, Hub}
+alias AtlasE2E.Pull.Scenario.TooSlowError
 alias AtlasE2E.Pull.Steps, as: S
 
 scenario("s3", "Flow restart mid-run", [subjects: ["s3"]], fn ctx ->
@@ -62,7 +63,7 @@ scenario("s3", "Flow restart mid-run", [subjects: ["s3"]], fn ctx ->
     IO.puts("    Flow's downtime: #{Float.round(downtime / 1000, 1)} s")
 
     if downtime > 170_000,
-      do: raise(TooSlow, message: "Flow was down #{downtime} ms (> lease_ttl − 10 s)")
+      do: raise(TooSlowError, message: "Flow was down #{downtime} ms (> lease_ttl − 10 s)")
 
     holdings = Enum.map(up.data.req["holdings"] || [], & &1["lease_id"])
     check!(lease.id in holdings, "the poll holds #{lease.id}", holdings)

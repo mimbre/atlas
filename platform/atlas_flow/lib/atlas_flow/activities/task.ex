@@ -345,8 +345,14 @@ defmodule AtlasFlow.Activities.Task do
         n =
           keys
           |> Enum.flat_map(fn
-            ^prefix <> n -> with {i, ""} <- Integer.parse(n), do: [i], else: (_ -> [])
-            _ -> []
+            ^prefix <> n ->
+              case Integer.parse(n) do
+                {i, ""} -> [i]
+                _ -> []
+              end
+
+            _ ->
+              []
           end)
           |> Enum.max(fn -> 0 end)
 
@@ -1006,8 +1012,7 @@ defmodule AtlasFlow.Activities.Task do
            make(
              kind,
              entries,
-             relation,
-             run["subject_key"],
+             {relation, run["subject_key"]},
              intent,
              "creates",
              "break-down",
@@ -1109,8 +1114,8 @@ defmodule AtlasFlow.Activities.Task do
              "key" => run["subject_key"],
              "plain" => true
            }),
-         {relation, parent} <- under(subject, run["subject_kind"], kind, relations) do
-      make(kind, entries, relation, parent, intent, "follow_ups", "review", run, ctx)
+         {_relation, _parent} = parent <- under(subject, run["subject_kind"], kind, relations) do
+      make(kind, entries, parent, intent, "follow_ups", "review", run, ctx)
     else
       [] -> {:ok, []}
       nil -> {:ok, []}
@@ -1134,12 +1139,13 @@ defmodule AtlasFlow.Activities.Task do
   end
 
   # One fact of `kind` per entry, with the kind's create defaults under it (as a create by
-  # hand has them), linked through `relation` to `under`, numbered after the facts of that
-  # kind there are, by Flow for the run's supervisor (its cause names the task that
-  # proposed them, in the `what` of the subject), and linked to that supervisor as their
-  # producer (`produced/3`). A kind that records its producer is not made while the run
-  # has none: `:unavailable`, so the task's end waits for one (UC-Atlas-23).
-  defp make(kind, entries, relation, under, intent, tag, what, run, ctx) do
+  # hand has them), linked through `relation` to `under` (given as `{relation, under}`),
+  # numbered after the facts of that kind there are, by Flow for the run's supervisor (its
+  # cause names the task that proposed them, in the `what` of the subject), and linked to
+  # that supervisor as their producer (`produced/3`). A kind that records its producer is
+  # not made while the run has none: `:unavailable`, so the task's end waits for one
+  # (UC-Atlas-23).
+  defp make(kind, entries, {relation, under}, intent, tag, what, run, ctx) do
     supervisor = run["supervised_by"]
 
     with {:ok, producer} <- produced(kind, supervisor, ctx),

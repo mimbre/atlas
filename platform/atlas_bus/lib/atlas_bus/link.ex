@@ -25,7 +25,7 @@ defmodule AtlasBus.Link do
 
   alias AtlasBus.Envelope
 
-  @doc "The link settings of this node, or nil: `%{\"mode\" => \"server\" | \"client\", ...}`."
+  @doc ~s(The link settings of this node, or nil: `%{"mode" => "server" | "client", ...}`.)
   def settings, do: Application.get_env(:atlas_bus, :link)
 
   @doc "Whether this node's Bus runs in link mode: its store is on another node."

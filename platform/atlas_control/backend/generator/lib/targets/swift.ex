@@ -822,12 +822,10 @@ defmodule AtlasControl.Backend.Targets.Swift do
         value =
           if m.struct, do: ".#{m.case}(try raw.decode(#{m.struct}.self))", else: ".#{m.case}"
 
-        cond do
-          not unknown or m.struct == nil ->
-            "        if #{selector.(m)}.matches(object) { self = #{value}; return }\n"
-
-          true ->
-            "        if #{selector.(m)}.matches(object) {\n            do { self = #{value} } catch { self = .undecodable(raw, Fallback.Reason(error)) }\n            return\n        }\n"
+        if not unknown or m.struct == nil do
+          "        if #{selector.(m)}.matches(object) { self = #{value}; return }\n"
+        else
+          "        if #{selector.(m)}.matches(object) {\n            do { self = #{value} } catch { self = .undecodable(raw, Fallback.Reason(error)) }\n            return\n        }\n"
         end
       end)
 

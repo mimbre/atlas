@@ -20,8 +20,8 @@ defmodule AtlasRuntime.Sources.SelfFencingTest do
   alias AtlasRuntime.Boundary.Work, as: B
   alias AtlasRuntime.Sources.{Puller, Rights, StoreLock}
   alias AtlasRuntime.Test.FakeSourceTarget
-  alias AtlasRuntime.Test.ImportedBase
   alias AtlasRuntime.Test.FakeWorkSource, as: Source
+  alias AtlasRuntime.Test.ImportedBase
   alias AtlasRuntime.Test.WorkSourceFacade, as: S
   alias AtlasTestAwait, as: Await
 

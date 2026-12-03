@@ -8,8 +8,8 @@ defmodule AtlasE2E.Pull.Console do
   screen to change (`AtlasE2E.Pull.Await`). The screen is used to navigate only; what a
   scenario asserts is read from facts.
   """
-  alias AtlasE2E.{Tui}
   alias AtlasE2E.Pull.{Bench, Hub, Reader}
+  alias AtlasE2E.Tui
 
   defstruct [:tui, :socket, :reader, :server_pid]
 
@@ -32,7 +32,7 @@ defmodule AtlasE2E.Pull.Console do
   @doc "The key that submits a dialog of `kind` (`:confirm` or `:form`); raises on any other."
   def submit_key(kind), do: Map.fetch!(@submit_keys, kind)
 
-  @doc "The product shell's tabs, in order: `[%{\"id\", \"label\", \"to\"}]`."
+  @doc ~s(The product shell's tabs, in order: `[%{"id", "label", "to"}]`.)
   def tabs, do: @shell_file |> File.read!() |> JSON.decode!() |> get_in(["shell", "tabs"])
 
   @doc "The label of the shell's tab that opens `to` (a page path); raises when none does."

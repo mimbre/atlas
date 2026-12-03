@@ -299,7 +299,10 @@ defmodule AtlasE2E.Pull.BenchTest do
       Agent.get_and_update(clock, fn [t | rest] -> {t, if(rest == [], do: [t], else: rest)} end)
     end
 
-    assert_raise Bench.OverBudget, fn -> Bench.within("slow", 2, fn -> :done end, clock: tick) end
+    assert_raise Bench.OverBudgetError, fn ->
+      Bench.within("slow", 2, fn -> :done end, clock: tick)
+    end
+
     assert Bench.within("quick", 2, fn -> :done end) == :done
   end
 

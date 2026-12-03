@@ -43,7 +43,8 @@ defmodule AtlasFlow.ActorsTest do
 
   test "Flow does not start when the settings do not fill a role its owners name" do
     for actors <- [nil, %{}, %{"checker" => ""}, %{"other" => "ada"}] do
-      assert {:error, {{%AtlasFlow.Model.MissingActor{role: "checker"}, _}, _}} = start(actors)
+      assert {:error, {{%AtlasFlow.Model.MissingActorError{role: "checker"}, _}, _}} =
+               start(actors)
     end
   end
 

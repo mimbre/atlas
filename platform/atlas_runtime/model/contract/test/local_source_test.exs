@@ -9,7 +9,7 @@ defmodule AtlasRuntimeModel.LocalSourceTest do
   use ExUnit.Case, async: true
 
   alias AtlasRuntimeModel.Test.LocalSource, as: Target
-  alias AtlasRuntimeModel.Test.LocalSource.{QueueKeyEntry, QueuedWork}
+  alias AtlasRuntimeModel.Test.LocalSource.{QueuedWork, QueueKeyEntry}
 
   @t0 ~U[2026-11-17 09:00:00.000000Z]
 

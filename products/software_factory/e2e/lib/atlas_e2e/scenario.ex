@@ -35,7 +35,7 @@ defmodule AtlasE2E.Scenario do
   # How long a key waits for a screen that keeps changing (a running plan) before it goes.
   @settle_wait 1_000
 
-  defmodule Failure do
+  defmodule CheckError do
     defexception [:message]
   end
 
@@ -143,7 +143,7 @@ defmodule AtlasE2E.Scenario do
 
     if got != status,
       do:
-        raise(Failure,
+        raise(CheckError,
           message: "atlas #{Enum.join(args, " ")} exited #{got}, not #{status}: #{out}"
         )
 
@@ -218,13 +218,13 @@ defmodule AtlasE2E.Scenario do
     cond do
       length(opened) >= count ->
         Enum.at(opened, count - 1) == url ||
-          raise Failure, "the browser got #{inspect(opened)}, not #{url}"
+          raise CheckError, "the browser got #{inspect(opened)}, not #{url}"
 
         Process.put(:e2e_notes, ["opened in #{now() - at.ms} ms" | Process.get(:e2e_notes)])
         opened
 
       now() > at.ms + @quick ->
-        raise Failure, "the browser got nothing within #{@quick} ms (#{inspect(opened)})"
+        raise CheckError, "the browser got nothing within #{@quick} ms (#{inspect(opened)})"
 
       true ->
         Process.sleep(@poll)
@@ -395,15 +395,13 @@ defmodule AtlasE2E.Scenario do
     Enum.reduce_while(1..40, nil, fn _, _ ->
       screen = settled(tui)
 
-      cond do
-        screen =~ ~r/› .*#{Regex.escape(text)}/ ->
-          Tui.keys(tui, ["Enter"])
-          {:halt, :ok}
-
-        true ->
-          Tui.keys(tui, [toward(screen, text)])
-          wait(tui, @page_wait, &(&1 != screen), "move to #{inspect(text)}", true)
-          {:cont, nil}
+      if screen =~ ~r/› .*#{Regex.escape(text)}/ do
+        Tui.keys(tui, ["Enter"])
+        {:halt, :ok}
+      else
+        Tui.keys(tui, [toward(screen, text)])
+        wait(tui, @page_wait, &(&1 != screen), "move to #{inspect(text)}", true)
+        {:cont, nil}
       end
     end)
     |> case do
@@ -484,7 +482,7 @@ defmodule AtlasE2E.Scenario do
   end
 
   defp fail(tui, text, screen),
-    do: raise(Failure, message: "#{tui.label} #{text}. Its screen:\n#{indent(screen)}")
+    do: raise(CheckError, message: "#{tui.label} #{text}. Its screen:\n#{indent(screen)}")
 
   defp indent(screen), do: screen |> String.split("\n") |> Enum.map_join("\n", &("    | " <> &1))
 

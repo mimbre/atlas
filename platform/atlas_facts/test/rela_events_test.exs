@@ -58,7 +58,7 @@ defmodule AtlasFacts.RelaEventsTest do
   test "rela's events become the kinds that changed; a first frame that cannot resume, all" do
     {frames, rest} =
       Events.frames(
-        "event: ready\nid: a\ndata: {\"conn\":\"c\"}\n\nevent: entity:changed\nid: b\ndata: {\"type\":\"widget\"}\n\nevent: pi"
+        ~s(event: ready\nid: a\ndata: {"conn":"c"}\n\nevent: entity:changed\nid: b\ndata: {"type":"widget"}\n\nevent: pi)
       )
 
     assert [

@@ -346,7 +346,12 @@ defmodule AtlasRuntime.QuestionRecords do
   defp storage(fun) do
     fun.()
   rescue
-    error in StorageError -> reraise error, __STACKTRACE__
-    error -> raise StorageError, message: "Question storage failed: #{Exception.message(error)}"
+    error in StorageError ->
+      reraise error, __STACKTRACE__
+
+    error ->
+      reraise StorageError,
+              [message: "Question storage failed: #{Exception.message(error)}"],
+              __STACKTRACE__
   end
 end

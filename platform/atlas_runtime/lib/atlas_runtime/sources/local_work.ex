@@ -46,7 +46,7 @@ defmodule AtlasRuntime.Sources.Local.Work do
   use AtlasRuntime.Boundary.Work.Implementation
 
   alias AtlasRuntime.Boundary.Work, as: B
-  alias AtlasRuntime.Model.LocalSource.{FromWork, QueueKeyEntry, QueuedWork}
+  alias AtlasRuntime.Model.LocalSource.{FromWork, QueuedWork, QueueKeyEntry}
   alias AtlasRuntime.Sources.{Local, Rights}
   alias AtlasRuntime.Work, as: Executor
 

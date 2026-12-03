@@ -9,6 +9,11 @@ config :atlas_bus, store: "state", environment: "test"
 # code names no kind.
 config :atlas_gates, verdict_kind: "gate_verdict"
 
+# The Runtime tags a dropped or refused malformed lease with these Logger metadata keys
+# (AtlasRuntime.Sources.Puller, AtlasRuntime.Work.Server) for handlers to match on; the
+# default formatter prints the atom `lease_dropped` and skips the tuple `malformed_lease`.
+config :logger, :default_formatter, metadata: [:lease_dropped, :malformed_lease]
+
 # Facts reconciles the shared work-list membership without depending on Control's UI.
 if config_env() != :test, do: config(:atlas_facts, inbox_membership: AtlasControl.InboxMembership)
 

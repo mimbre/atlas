@@ -154,80 +154,172 @@ defmodule AtlasRuntimeBackend.Generator.Example.Facade do
   alias __MODULE__.{Book, Shelf, Branch, Counts, BookChanged, Tick}
   alias __MODULE__.Outcome
 
-  defmodule Shelf, do: use(S, row: {:integer, true})
-  defmodule Branch, do: use(S, city: {:string, true})
+  defmodule Shelf do
+    @moduledoc false
+    use(S, row: {:integer, true})
+  end
 
-  defmodule Book,
-    do:
-      use(S,
-        book_id: {:string, true},
-        title: {:string, true},
-        edition: {:integer, true},
-        condition: {T.condition(), true},
-        place: {T.place(), false},
-        due_at: {:datetime, false}
-      )
+  defmodule Branch do
+    @moduledoc false
+    use(S, city: {:string, true})
+  end
 
-  defmodule LendInput,
-    do:
-      use(S,
-        request_key: {:string, false},
-        title: {:string, true},
-        place: {T.place(), false},
-        until: {:datetime, false}
-      )
+  defmodule Book do
+    @moduledoc false
+    use(S,
+      book_id: {:string, true},
+      title: {:string, true},
+      edition: {:integer, true},
+      condition: {T.condition(), true},
+      place: {T.place(), false},
+      due_at: {:datetime, false}
+    )
+  end
 
-  defmodule FindBookInput, do: use(S, book_id: {:string, true})
-  defmodule SearchInput, do: use(S, title: {:string, true})
+  defmodule LendInput do
+    @moduledoc false
+    use(S,
+      request_key: {:string, false},
+      title: {:string, true},
+      place: {T.place(), false},
+      until: {:datetime, false}
+    )
+  end
 
-  defmodule ListBooksInput,
-    do:
-      use(S, condition: {T.condition(), false}, limit: {:integer, false}, lent: {:boolean, false})
+  defmodule FindBookInput do
+    @moduledoc false
+    use(S, book_id: {:string, true})
+  end
 
-  defmodule GiveBackInput,
-    do: use(S, book_id: {:string, true}, note: {:string, false}, hurry: {:boolean, false})
+  defmodule SearchInput do
+    @moduledoc false
+    use(S, title: {:string, true})
+  end
 
-  defmodule WatchInput, do: use(S, from: {:integer, false})
-  defmodule AuditInput, do: use(S, [])
-  defmodule ScanInput, do: use(S, book_id: {:string, true})
-  defmodule DepositInput, do: use(S, book_id: {:string, true}, pages: {:stream, true})
-  defmodule Counts, do: use(S, total: {:integer, true}, wait: {:integer, false})
-  defmodule BookChanged, do: use(S, sequence: {:integer, true}, book_id: {:string, true})
-  defmodule Restart, do: use(S, current_sequence: {:integer, true})
-  defmodule Tick, do: use(S, at: {:datetime, true})
+  defmodule ListBooksInput do
+    @moduledoc false
+    use(S, condition: {T.condition(), false}, limit: {:integer, false}, lent: {:boolean, false})
+  end
+
+  defmodule GiveBackInput do
+    @moduledoc false
+    use(S, book_id: {:string, true}, note: {:string, false}, hurry: {:boolean, false})
+  end
+
+  defmodule WatchInput do
+    @moduledoc false
+    use(S, from: {:integer, false})
+  end
+
+  defmodule AuditInput do
+    @moduledoc false
+    use(S, [])
+  end
+
+  defmodule ScanInput do
+    @moduledoc false
+    use(S, book_id: {:string, true})
+  end
+
+  defmodule DepositInput do
+    @moduledoc false
+    use(S, book_id: {:string, true}, pages: {:stream, true})
+  end
+
+  defmodule Counts do
+    @moduledoc false
+    use(S, total: {:integer, true}, wait: {:integer, false})
+  end
+
+  defmodule BookChanged do
+    @moduledoc false
+    use(S, sequence: {:integer, true}, book_id: {:string, true})
+  end
+
+  defmodule Restart do
+    @moduledoc false
+    use(S, current_sequence: {:integer, true})
+  end
+
+  defmodule Tick do
+    @moduledoc false
+    use(S, at: {:datetime, true})
+  end
 
   defmodule Outcome do
     @moduledoc false
-    defmodule Lent, do: use(S, book: {T.book(), true})
-    defmodule Found, do: use(S, book: {T.book(), true})
-    defmodule Returned, do: use(S, book: {T.book(), true})
-    defmodule Missing, do: use(S, [])
-    defmodule Listed, do: use(S, books: {{:list, T.book()}, true})
-    defmodule Busy, do: use(S, retry_after: {:integer, true}, counts: {T.counts(), true})
+    defmodule Lent do
+      @moduledoc false
+      use(S, book: {T.book(), true})
+    end
 
-    defmodule Refused,
-      do:
-        use(S,
-          reason: {{:enum, [:invalid, :taken, :not_permitted]}, true},
-          detail: {:string, false}
-        )
+    defmodule Found do
+      @moduledoc false
+      use(S, book: {T.book(), true})
+    end
 
-    defmodule Counted, do: use(S, total: {:integer, true}, wait: {:integer, false})
-    defmodule Watching, do: use(S, [])
-    defmodule Restart, do: use(S, current_sequence: {:integer, true})
-    defmodule Audited, do: use(S, [])
+    defmodule Returned do
+      @moduledoc false
+      use(S, book: {T.book(), true})
+    end
 
-    defmodule Deposited,
-      do: use(S, book_id: {:string, true}, bytes: {:integer, true}, sha256: {:string, true})
+    defmodule Missing do
+      @moduledoc false
+      use(S, [])
+    end
 
-    defmodule Scanned,
-      do:
-        use(S,
-          book_id: {:string, true},
-          pages: {:integer, true},
-          scanned_at: {:datetime, false},
-          content: {:stream, true}
-        )
+    defmodule Listed do
+      @moduledoc false
+      use(S, books: {{:list, T.book()}, true})
+    end
+
+    defmodule Busy do
+      @moduledoc false
+      use(S, retry_after: {:integer, true}, counts: {T.counts(), true})
+    end
+
+    defmodule Refused do
+      @moduledoc false
+      use(S,
+        reason: {{:enum, [:invalid, :taken, :not_permitted]}, true},
+        detail: {:string, false}
+      )
+    end
+
+    defmodule Counted do
+      @moduledoc false
+      use(S, total: {:integer, true}, wait: {:integer, false})
+    end
+
+    defmodule Watching do
+      @moduledoc false
+      use(S, [])
+    end
+
+    defmodule Restart do
+      @moduledoc false
+      use(S, current_sequence: {:integer, true})
+    end
+
+    defmodule Audited do
+      @moduledoc false
+      use(S, [])
+    end
+
+    defmodule Deposited do
+      @moduledoc false
+      use(S, book_id: {:string, true}, bytes: {:integer, true}, sha256: {:string, true})
+    end
+
+    defmodule Scanned do
+      @moduledoc false
+      use(S,
+        book_id: {:string, true},
+        pages: {:integer, true},
+        scanned_at: {:datetime, false},
+        content: {:stream, true}
+      )
+    end
   end
 
   defmodule Denied do

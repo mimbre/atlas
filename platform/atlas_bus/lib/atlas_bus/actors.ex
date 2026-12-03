@@ -11,7 +11,7 @@ defmodule AtlasBus.Actors do
   exists is not checked here: an owner that does not exist yet waits for it (Flow).
   """
 
-  @typedoc "Each role's actor, by role: `%{\"kind\" => kind, \"key\" => key}`."
+  @typedoc ~s(Each role's actor, by role: `%{"kind" => kind, "key" => key}`.)
   @type actors :: %{String.t() => %{String.t() => String.t()}}
 
   @doc "What this environment's settings configure: `%{role => key}`, or nil."

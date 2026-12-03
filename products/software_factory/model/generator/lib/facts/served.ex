@@ -18,7 +18,7 @@ defmodule RelaDSL.Facts.Served do
     * relations are served as written; a schema without types has no `types`.
   """
 
-  @doc "The schema (`%{\"entities\", \"relations\", \"types\"}`, plain maps) as rela serves it."
+  @doc ~s[The schema (`%{"entities", "relations", "types"}`, plain maps) as rela serves it.]
   def of(schema) do
     types = schema["types"] || %{}
 

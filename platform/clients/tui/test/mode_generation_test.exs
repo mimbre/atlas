@@ -3,7 +3,7 @@ defmodule AtlasTui.ModeGenerationTest do
   # IS120 1f95321. Shared Contract.compile/capture/resolve run unchanged here.
   # No server, Facts, Runtime or agent process is started.
   use ExUnit.Case, async: true
-  alias AtlasTui.{Console, Model, Interactions}
+  alias AtlasTui.{Console, Interactions, Model}
 
   defp ready do
     model = Model.new("test")

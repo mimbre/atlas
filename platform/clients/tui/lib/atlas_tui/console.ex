@@ -68,14 +68,17 @@ defmodule AtlasTui.Console do
     })
   end
 
-  @doc "No Control content any more; `why` (see `AtlasTui.Model`'s `offline`) when known."
+  @doc """
+  No Control content any more; `why` (see `AtlasTui.Model.StatusLine`'s `offline`) when
+  known.
+  """
   def disconnected(model, why \\ nil) do
     model = WorkerConversation.capture(model)
 
     %{
       model
       | connected: false,
-        offline: why || model.offline,
+        status_line: %{model.status_line | offline: why || model.status_line.offline},
         console: %{
           model.console
           | stale: true,
@@ -101,10 +104,9 @@ defmodule AtlasTui.Console do
       model = %{
         model
         | connected: true,
-          offline: nil,
+          status_line: %{model.status_line | offline: nil, control_spec: theirs},
           closed: false,
           notice: nil,
-          control_spec: theirs,
           console: %{model.console | phase: :compatibility, error: nil}
       }
 
@@ -113,7 +115,7 @@ defmodule AtlasTui.Console do
       {%{
          model
          | connected: false,
-           offline: :refused,
+           status_line: %{model.status_line | offline: :refused},
            console: %{model.console | phase: :unsupported, stale: true}
        }, []}
     end

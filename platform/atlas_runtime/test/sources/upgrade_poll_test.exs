@@ -11,10 +11,10 @@ defmodule AtlasRuntime.Sources.UpgradePollTest do
 
   import AtlasRuntime.WorkHarness
 
-  alias AtlasRuntime.{Upgrade, Work}
   alias AtlasRuntime.Sources.Puller
   alias AtlasRuntime.Test.FakeSourceTarget
   alias AtlasRuntime.Test.FakeWorkSource, as: Source
+  alias AtlasRuntime.{Upgrade, Work}
 
   @moduletag capture_log: true
 

@@ -37,26 +37,30 @@ defmodule AtlasGates.Facts.Control do
   @impl true
 
   def find(state, kind, identity) do
-    with {:ok, rows} when is_list(rows) <- call(state, ["list", kind]) do
-      Enum.reduce_while(rows, {:ok, nil}, fn row, acc ->
-        case call(state, ["get", row["key"]]) do
-          {:ok, %{"fields" => fields}} ->
-            values = Enum.map(fields, fn [_label, value] -> to_string(value) end)
+    case call(state, ["list", kind]) do
+      {:ok, rows} when is_list(rows) ->
+        Enum.reduce_while(rows, {:ok, nil}, fn row, acc ->
+          case call(state, ["get", row["key"]]) do
+            {:ok, %{"fields" => fields}} ->
+              values = Enum.map(fields, fn [_label, value] -> to_string(value) end)
 
-            if Enum.all?(identity, &(&1 in values)),
-              do: {:halt, {:ok, row["key"]}},
-              else: {:cont, acc}
+              if Enum.all?(identity, &(&1 in values)),
+                do: {:halt, {:ok, row["key"]}},
+                else: {:cont, acc}
 
-          {:ok, _} ->
-            {:cont, acc}
+            {:ok, _} ->
+              {:cont, acc}
 
-          {:error, _} = error ->
-            {:halt, error}
-        end
-      end)
-    else
-      {:ok, other} -> {:error, "atlas list answered #{inspect(other)}"}
-      error -> error
+            {:error, _} = error ->
+              {:halt, error}
+          end
+        end)
+
+      {:ok, other} ->
+        {:error, "atlas list answered #{inspect(other)}"}
+
+      error ->
+        error
     end
   end
 

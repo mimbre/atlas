@@ -67,50 +67,52 @@ defmodule AtlasControl.Session.Submit do
     state = %{state | route: route, form: Map.put(state.form, :values, raw)}
     was = state.form[:parents] || %{}
 
-    with {:ok, links} <- moves(parents, was) do
-      # Only what was edited is sent, with what the form was read with for it: Facts then
-      # refuses an old version only when one of these changed meanwhile, never because
-      # other fields did, and a save never puts back an old value of a field left alone.
-      read = state.form[:was] || %{}
+    case moves(parents, was) do
+      {:ok, links} ->
+        # Only what was edited is sent, with what the form was read with for it: Facts then
+        # refuses an old version only when one of these changed meanwhile, never because
+        # other fields did, and a save never puts back an old value of a field left alone.
+        read = state.form[:was] || %{}
 
-      values =
-        for {name, value} <- values,
-            loose(value) != loose(read[name]),
-            into: %{},
-            do: {name, value}
+        values =
+          for {name, value} <- values,
+              loose(value) != loose(read[name]),
+              into: %{},
+              do: {name, value}
 
-      # The links the form was read with go along as well: a change that decides gets
-      # its writer as the one who decides from Facts (the model's rule), in the same
-      # change, and Facts compares that link with what the client read too. So do the
-      # kind's guards (the model's `guard`), whatever the change sets: Facts stores it
-      # only while they are as the form showed them.
-      linked = state.form[:links] || %{}
+        # The links the form was read with go along as well: a change that decides gets
+        # its writer as the one who decides from Facts (the model's rule), in the same
+        # change, and Facts compares that link with what the client read too. So do the
+        # kind's guards (the model's `guard`), whatever the change sets: Facts stores it
+        # only while they are as the form showed them.
+        linked = state.form[:links] || %{}
 
-      seen =
-        Map.merge(
-          Map.new(Map.keys(values) ++ Pages.Kinds.guards(k), &{&1, read[&1]}),
+        seen =
           Map.merge(
-            Map.new(linked, fn {relation, keys} -> {relation, List.wrap(keys)} end),
-            Map.new(links, fn {relation, _} -> {relation, List.wrap(was[relation])} end)
+            Map.new(Map.keys(values) ++ Pages.Kinds.guards(k), &{&1, read[&1]}),
+            Map.merge(
+              Map.new(linked, fn {relation, keys} -> {relation, List.wrap(keys)} end),
+              Map.new(links, fn {relation, _} -> {relation, List.wrap(was[relation])} end)
+            )
           )
-        )
 
-      content = %{
-        "op" => "change",
-        "key" => key,
-        "values" => values,
-        "version" => state.form[:version],
-        "was" => seen
-      }
+        content = %{
+          "op" => "change",
+          "key" => key,
+          "values" => values,
+          "version" => state.form[:version],
+          "was" => seen
+        }
 
-      content =
-        if links == %{},
-          do: content,
-          else: Map.merge(content, %{"links" => links, "cause" => moved(links, was)})
+        content =
+          if links == %{},
+            do: content,
+            else: Map.merge(content, %{"links" => links, "cause" => moved(links, was)})
 
-      PendingFacts.put_fact(state, kind, content, {:item, kind, key})
-    else
-      {:error, reasons} -> PendingFacts.not_sent(state, route, reasons)
+        PendingFacts.put_fact(state, kind, content, {:item, kind, key})
+
+      {:error, reasons} ->
+        PendingFacts.not_sent(state, route, reasons)
     end
   end
 
@@ -251,17 +253,15 @@ defmodule AtlasControl.Session.Submit do
     state = %{state | route: route, form: Map.put(state.form, :values, raw)}
     note = String.trim(raw["note"] || "")
 
-    cond do
-      note == "" ->
-        PendingFacts.not_sent(state, route, ["a note is required: why"])
-
-      true ->
-        PendingFacts.put_fact(
-          %{state | cause: note},
-          kind,
-          link(key, relation, []),
-          {:item, kind, key}
-        )
+    if note == "" do
+      PendingFacts.not_sent(state, route, ["a note is required: why"])
+    else
+      PendingFacts.put_fact(
+        %{state | cause: note},
+        kind,
+        link(key, relation, []),
+        {:item, kind, key}
+      )
     end
   end
 

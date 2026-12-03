@@ -12,9 +12,9 @@ defmodule Model.IssueRunsTest do
   use ExUnit.Case, async: false
 
   alias AtlasFlow.{Bases, Delivery, Dispatch, FakeCode, FakeFacts, ManualClock}
-  alias AtlasFlow.WorkSource
   alias AtlasFlow.FakeFacts.Leasing, as: L
   alias AtlasFlow.Runs.{Run, Store}
+  alias AtlasFlow.WorkSource
   alias AtlasFlow.WorkSource.Translate
 
   @now ~U[2026-11-19 09:00:00Z]

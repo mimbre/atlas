@@ -10,8 +10,8 @@ defmodule AtlasFlow.Backend.RuntimeClientContractTest do
   use ExUnit.Case, async: false
   @moduletag :capture_log
 
-  alias AtlasFlow.{Bases, Dispatch, FakeCode, FakeFacts}
   alias AtlasFlow.Backend.{Listener, Router}
+  alias AtlasFlow.{Bases, Dispatch, FakeCode, FakeFacts}
   alias AtlasFlow.FakeFacts.Leasing, as: L
   alias AtlasFlow.WorkSource.Credentials
 

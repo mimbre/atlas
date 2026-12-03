@@ -1,8 +1,8 @@
 defmodule AtlasRuntime.RestartReconciliationTest do
   use ExUnit.Case, async: true
 
-  alias AtlasRuntime.{ExecutionEvents, Service}
   alias AtlasRuntime.Execution.RestartReconciliation
+  alias AtlasRuntime.{ExecutionEvents, Service}
 
   @moduletag :tmp_dir
   @now ~U[2026-11-11 16:00:00.000000Z]

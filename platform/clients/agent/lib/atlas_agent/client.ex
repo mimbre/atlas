@@ -148,9 +148,10 @@ defmodule AtlasAgent.Client do
 
     deadline = System.monotonic_time(:millisecond) + timeout
 
-    with :ok <- send_line(client, message) do
-      await_until(client, operation, message, deadline, MapSet.new([]))
-    else
+    case send_line(client, message) do
+      :ok ->
+        await_until(client, operation, message, deadline, MapSet.new([]))
+
       error ->
         close(client)
         error

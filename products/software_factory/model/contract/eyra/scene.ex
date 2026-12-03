@@ -343,9 +343,10 @@ defmodule Model.Scene do
 
     # Its agent found it too vague to design use cases from and asked (UC-Atlas-24): its
     # producer (`produced_by`, who put it in; the configured decider for a scene that
-    # records none, from before producers were recorded) answers, after rewriting its description by hand if they like; a
-    # fresh pass of its agent then reads the questions, the answers and the description.
-    # The run keeps its supervisor. Its producer, not its supervisor, though it lies in the span.
+    # records none, from before producers were recorded) answers, after rewriting its
+    # description by hand if they like; a fresh pass of its agent then reads the questions,
+    # the answers and the description. The run keeps its supervisor. Its producer, not its
+    # supervisor, though it lies in the span.
     state :clarifying, label: "Answer its questions" do
       owner(
         via: :assignment,

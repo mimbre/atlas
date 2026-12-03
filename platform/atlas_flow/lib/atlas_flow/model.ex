@@ -9,7 +9,7 @@ defmodule AtlasFlow.Model do
   refuses the start. Flow names no model, no kind and no subflow.
   """
 
-  defmodule MissingActor do
+  defmodule MissingActorError do
     @moduledoc "The environment's settings fill no actor for `role`: Flow does not start."
     defexception [:role, :message]
   end
@@ -17,7 +17,7 @@ defmodule AtlasFlow.Model do
   @doc "The compiled subflow of each subflow the model runs (`AtlasFlow.Subflow`), in `environment`."
   @callback subflows(environment :: atom) :: [module]
 
-  @doc "Where runs are kept: `%{\"kind\", \"fields\", \"writer\", \"inputs\"}`, or nil."
+  @doc ~s(Where runs are kept: %{"kind", "fields", "writer", "inputs"}, or nil.)
   @callback runs() :: nil | map
 
   @doc """
@@ -86,7 +86,7 @@ defmodule AtlasFlow.Model do
   What Flow runs of `model` in `environment`: its compiled subflows by name, the run configuration (`AtlasFlow.Runs.Store.activate/2`) and why it refuses to
   run the selected ones, if it does, with the relations and the turn it walks, and the
   actors its owners name, as `actors` (`%{role => key}`, the environment's settings)
-  fills them. Raises `AtlasFlow.Model.MissingActor` (its `role`) when it does not fill
+  fills them. Raises `AtlasFlow.Model.MissingActorError` (its `role`) when it does not fill
   one: Flow does not start without it.
   """
   def load(model, environment, actors \\ AtlasBus.Actors.configured()) do
@@ -104,7 +104,7 @@ defmodule AtlasFlow.Model do
           {role, _} =
             Enum.find(model.actors(), &match?({:error, _}, AtlasBus.Actors.resolve([&1], actors)))
 
-          raise MissingActor, role: to_string(role), message: "Flow does not start: " <> why
+          raise MissingActorError, role: to_string(role), message: "Flow does not start: " <> why
       end
 
     %{

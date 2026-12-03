@@ -1,4 +1,4 @@
-defmodule AtlasTestAwait.CapReached do
+defmodule AtlasTestAwait.CapReachedError do
   @moduledoc """
   A wait that reached its safety cap. `report` holds the diagnostic state as data: `:last`
   (the check's last value, or how many events matched), `:checks`, `:events`, `:recent`
@@ -59,7 +59,7 @@ defmodule AtlasTestAwait do
       refute_received {:started, _}
   """
 
-  alias AtlasTestAwait.CapReached
+  alias AtlasTestAwait.CapReachedError
 
   @default_cap 30_000
   @shown 10
@@ -143,9 +143,7 @@ defmodule AtlasTestAwait do
     value = check.()
     stats = %{stats | checks: stats.checks + 1, last: value}
 
-    if value not in [nil, false] do
-      value
-    else
+    if value in [nil, false] do
       case next(session, deadline) do
         {:events, events} ->
           barrier(session, deadline)
@@ -154,6 +152,8 @@ defmodule AtlasTestAwait do
         stop ->
           fail(stop, "the condition #{label(session.opts, check)}", session, stats)
       end
+    else
+      value
     end
   end
 
@@ -431,7 +431,7 @@ defmodule AtlasTestAwait do
       end
 
     report = report |> Map.put(:mailbox, Enum.take(mailbox, @shown)) |> Map.merge(state)
-    exception = CapReached.exception(what: what, cap: cap(opts), report: report)
+    exception = CapReachedError.exception(what: what, cap: cap(opts), report: report)
 
     # `message/2` hands this call to `assert_receive` as its failure message, which must
     # type as a string: with `report_only: true` the report comes back as text instead.

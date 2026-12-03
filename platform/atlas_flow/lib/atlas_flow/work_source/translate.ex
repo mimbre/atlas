@@ -319,7 +319,7 @@ defmodule AtlasFlow.WorkSource.Translate do
   def normal(atom) when is_atom(atom) and atom not in [nil, true, false], do: Atom.to_string(atom)
   def normal(other), do: other
 
-  @doc "A report's state: `\"accepted\"`, `\"refused\"`, `\"started\"`, `\"ended\"`, or nil."
+  @doc ~s(A report's state: `"accepted"`, `"refused"`, `"started"`, `"ended"`, or nil.)
   def state(%{"state" => state}) when state in ~w(accepted refused started ended), do: state
   def state(_), do: nil
 

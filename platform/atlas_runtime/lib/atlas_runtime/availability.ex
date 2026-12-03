@@ -34,7 +34,7 @@ defmodule AtlasRuntime.Availability do
     end
   rescue
     error in JSON.DecodeError ->
-      raise("Invalid #{@file_name}: #{Exception.message(error)}")
+      reraise "Invalid #{@file_name}: #{Exception.message(error)}", __STACKTRACE__
   end
 
   @doc "Writes atomically: a temporary file renamed into place."

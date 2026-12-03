@@ -23,7 +23,7 @@ defmodule AtlasRuntime.Sources.Local.Store do
   """
 
   require Logger
-  alias AtlasRuntime.Model.LocalSource.{QueueKeyEntry, QueuedWork}
+  alias AtlasRuntime.Model.LocalSource.{QueuedWork, QueueKeyEntry}
 
   @folder "local-source"
 

@@ -8,8 +8,8 @@ defmodule AtlasRuntime.Sandbox.SpecParityTest do
   # ("elixir": "skip:…", B9) are skipped with their reason.
   use ExUnit.Case, async: false
 
-  alias AtlasRuntime.SpecRows
   alias AtlasRuntime.Sandbox.{Facts, HomeLayout, Spec}
+  alias AtlasRuntime.SpecRows
 
   for path <- SpecRows.table_paths(), do: @external_resource(path)
 

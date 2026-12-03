@@ -57,10 +57,10 @@ defmodule AtlasRuntimeBackend.Generator.Targets.RestUploadTest do
   use ExUnit.Case, async: false
   import Plug.Conn
 
+  alias __MODULE__.CountingAdapter
   alias AtlasRuntimeBackend.Generator.Example.{Client, Rest}
   alias AtlasRuntimeBackend.Generator.Targets.Openapi
   alias AtlasRuntimeBackend.Generator.Targets.Rest.Runtime
-  alias __MODULE__.CountingAdapter
 
   @member {"ann", [:lend, :browse]}
   @mib 1_048_576

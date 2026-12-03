@@ -8,6 +8,14 @@ defmodule AtlasBFFContract.Blocks do
 
   defmacro __using__(_opts) do
     quote do
+      unquote(page_blocks())
+      unquote(decision_blocks())
+      unquote(action_blocks())
+    end
+  end
+
+  defp page_blocks do
+    quote do
       # A list may leave its title to its section, or show progress beside its own title.
       defblock :list do
         field :title, :string, intent: :title
@@ -42,10 +50,10 @@ defmodule AtlasBFFContract.Blocks do
         field :since, :string
       end
 
-      # A paragraph: its `text`, after its `label` when it has one (an intro paragraph has none), and with `since` (ISO 8601,
-      # UTC) how long ago that was, which a client shows after the text ("· 3h ago") and
-      # keeps current. `role` error: something went wrong (what a client shows in Prism's
-      # error, a tinted card or a red frame).
+      # A paragraph: its `text`, after its `label` when it has one (an intro paragraph has
+      # none), and with `since` (ISO 8601, UTC) how long ago that was, which a client shows
+      # after the text ("· 3h ago") and keeps current. `role` error: something went wrong
+      # (what a client shows in Prism's error, a tinted card or a red frame).
       # `syntax` markdown opts into Markdown; absent or unknown syntaxes are plain text.
       defblock :text do
         field :text, :string, intent: :body, syntax: :markdown, required: true
@@ -76,7 +84,11 @@ defmodule AtlasBFFContract.Blocks do
       defblock :actions do
         field :actions, {:list, :action}, required: true
       end
+    end
+  end
 
+  defp decision_blocks do
+    quote do
       # One adopt option of a decision, one block per option in Control's order (the
       # recommended one first): its number `n` (from 1), its `text`, a `badge` in its
       # `tone` (success: "★ Recommended"), what it means (`fields`: its Rule and what
@@ -115,7 +127,11 @@ defmodule AtlasBFFContract.Blocks do
         field :actions, {:list, :action}
         field :links, {:list, :link}
       end
+    end
+  end
 
+  defp action_blocks do
+    quote do
       # Submitting sends the inputs' values to the endpoint `submit_to` names.
       defblock :form do
         field :title, :string, intent: :title, required: true

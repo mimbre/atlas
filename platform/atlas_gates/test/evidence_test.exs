@@ -1,7 +1,7 @@
 defmodule AtlasGates.EvidenceTest do
   use ExUnit.Case, async: true
-  alias AtlasGates.{Decider, Evidence, FakeFacts}
   alias AtlasBus.{Digest, SubjectFingerprint}
+  alias AtlasGates.{Decider, Evidence, FakeFacts}
 
   @fingerprint %{"fields" => ["title", "weight"], "relations" => ["replaces"]}
   defp gate do

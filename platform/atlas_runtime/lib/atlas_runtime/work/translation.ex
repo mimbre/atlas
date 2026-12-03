@@ -10,7 +10,8 @@ defmodule AtlasRuntime.Work.Translation do
   # schemas also differ in ways a rename cannot cover; they are handled here and reported
   # for the mappings: `work.state` is the current attempt's (derived); a folder's
   # `permissions` values are spelled differently; a result's or selection's `reason` and a
-  # skipped option's `why` are free text in the model and enums at the boundary; and a few fields the model leaves optional are required at the boundary
+  # skipped option's `why` are free text in the model and enums at the boundary; and a few
+  # fields the model leaves optional are required at the boundary
   # (`repository.base`, `result.log` and its `ref`, `resume_point.conversation_id` and
   # `workspace`). `provenance.configured_model` is optional in the model too; the core
   # always sets it (`AtlasRuntime.Work.Server`).

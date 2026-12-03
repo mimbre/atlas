@@ -58,7 +58,7 @@ defmodule AtlasRuntimeBackend.Generator.Targets.Openapi do
     datetime: %{"type" => "string", "format" => "date-time"}
   }
 
-  @doc "`[{\"<name>/openapi.json\", body}]` (`[{\"openapi.json\", body}]` without `name:`)."
+  @doc ~S|`[{"<name>/openapi.json", body}]` (`[{"openapi.json", body}]` without `name:`).|
   def files(schema, opts) do
     for {key, _} <- opts,
         key not in @options,

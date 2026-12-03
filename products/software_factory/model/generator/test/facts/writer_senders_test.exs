@@ -8,9 +8,9 @@ defmodule RelaDSL.Facts.WriterSendersTest do
   """
   use ExUnit.Case, async: true
 
-  alias RelaDSL.{Office, Problem, Project}
   alias RelaDSL.Description.{Build, Plain}
   alias RelaDSL.Facts.Writes
+  alias RelaDSL.{Office, Problem, Project}
 
   @writer %{"sender" => "flow", "by" => "flow"}
   @senders %{"job" => ["flow/leaser", "flow/receiver"], "step" => ["flow/receiver"]}

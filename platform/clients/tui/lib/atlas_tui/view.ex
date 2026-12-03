@@ -227,15 +227,13 @@ defmodule AtlasTui.View do
   # room exactly, each part scrolled on its own; a part that is cut says so itself. With
   # room for them: the details in their column beside the rest, both scrolled as one.
   defp laid_out(model, width, room) do
-    cond do
-      in_parts?(model) ->
-        parts(content(model), model, width, room)
-
-      true ->
-        case body_columns(model, width) do
-          [{:page, _, page}, {:details, _, side}] -> beside(model, page, side, room)
-          _ -> plain_layout(model, width, room)
-        end
+    if in_parts?(model) do
+      parts(content(model), model, width, room)
+    else
+      case body_columns(model, width) do
+        [{:page, _, page}, {:details, _, side}] -> beside(model, page, side, room)
+        _ -> plain_layout(model, width, room)
+      end
     end
   end
 
@@ -2167,7 +2165,7 @@ defmodule AtlasTui.View do
       end
 
     hint =
-      case model.last_hint do
+      case model.status_line.last_hint do
         %{reason: "hint"} = h when h != model.updated -> " · last hint at #{h.at}"
         _ -> ""
       end
@@ -2205,23 +2203,23 @@ defmodule AtlasTui.View do
   # it restarts).
   defp offline(%Model{closed: true, notice: %{text: text}}), do: {text, true}
 
-  defp offline(%Model{offline: :no_tunnel}),
+  defp offline(%Model{status_line: %{offline: :no_tunnel}}),
     do: {"the tunnel to Control is closed; any atlas command opens it", true}
 
-  defp offline(%Model{offline: :unreachable}),
+  defp offline(%Model{status_line: %{offline: :unreachable}}),
     do: {"Control cannot be reached; connects by itself once it answers", true}
 
-  defp offline(%Model{offline: :silent}),
+  defp offline(%Model{status_line: %{offline: :silent}}),
     do: {"Control is down or restarting; connects once it answers", true}
 
-  defp offline(%Model{offline: :refused, env: env}),
+  defp offline(%Model{status_line: %{offline: :refused}, env: env}),
     do: {"Control #{env} refused this TUI as its Console; connects once Control restarts", false}
 
   defp offline(_model), do: {"connecting to Control", false}
 
   # Different contract versions are informational; the session remains usable.
   @doc false
-  def versions(%Model{connected: true, control_spec: theirs, env: env})
+  def versions(%Model{connected: true, status_line: %{control_spec: theirs}, env: env})
       when is_binary(theirs) do
     ours = AtlasTui.Protocol.version()
 

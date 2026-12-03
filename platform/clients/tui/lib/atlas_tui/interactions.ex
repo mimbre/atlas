@@ -7,8 +7,8 @@ defmodule AtlasTui.Interactions do
   a page with a panel, ↑/↓ select its item (Enter opens it); on a page with instructions,
   ↑/↓ select a command, `c` copies it and `y` all of them.
   """
-  alias AtlasTui.{Blocks, Console, Legend, Model}
   alias AtlasBFFContract.Console, as: Contract
+  alias AtlasTui.{Blocks, Console, Legend, Model}
 
   def context(%{console: %{legend: legend}}) when legend != nil, do: "legend"
   def context(model), do: content_context(model)

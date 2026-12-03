@@ -5,10 +5,10 @@ defmodule AtlasFlow.Runs.Run do
   entering a state writes, and where a change, an input or a result leads.
   """
 
-  alias AtlasFlow.Runs.Inputs
-  alias AtlasFlow.Activities.Gate
   alias AtlasFlow.Activities.Effect
+  alias AtlasFlow.Activities.Gate
   alias AtlasFlow.Activities.Task
+  alias AtlasFlow.Runs.Inputs
 
   # Stable internal request identities: a run's key and the ids of its pending writes are
   # digests of their terms, so a replay keeps the same keys.

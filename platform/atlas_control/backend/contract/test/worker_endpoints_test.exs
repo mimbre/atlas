@@ -8,8 +8,8 @@ end
 defmodule AtlasBFFContract.WorkerEndpointsTest do
   use ExUnit.Case, async: true
 
-  alias AtlasBFFContract.Wire.Control.Workers.Protocol, as: Wire
   alias __MODULE__.Root
+  alias AtlasBFFContract.Wire.Control.Workers.Protocol, as: Wire
 
   @schema AtlasBFFContract.Contract.__schema__()
   @worker_page ~w(worker_inspect worker_submit worker_query worker_history worker_receipts
