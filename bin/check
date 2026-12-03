@@ -53,6 +53,9 @@ installer = /pip install|local\.hex|local\.rebar|start-test\.sh install/
 generate = %r{\A\s*bin/generate((?: +\w+)*)\s*\z}
 tests = /mix test|go( -C \S+)? test|unittest|mix run /
 fast = /mix format|mix compile|deps\.get --check-locked|grep /
+# A step reading what an earlier build step left in $RUNNER_TEMP (runtime-release's check of
+# its packed archive) is not static, even when it greps.
+built = /RUNNER_TEMP/
 
 linux = jobs.reject { |id, job| skip_jobs.(id, job) }
 
@@ -145,7 +148,8 @@ steps_of = lambda do |job|
     why =
       if step['id'] || command.include?('${{') || step_dropped.any? { |k| command.match?(/\$\{?#{k}\b/) }
         'GitHub only'
-      elsif fast_only && (command.match?(tests) || command.match?(installer) || !command.match?(fast))
+      elsif fast_only && (command.match?(tests) || command.match?(installer) || !command.match?(fast) ||
+                          command.match?(built))
         '--fast'
       elsif command.match?(generate)
         'generated before the jobs'
