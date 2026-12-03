@@ -38,7 +38,7 @@ defmodule AtlasTui.Console do
             legend: nil,
             viewport: {100, 30},
             # Whether the terminal reports truecolor (`COLORTERM`): cards are filled
-            # surfaces; without it, a left bar (`AtlasTui.View`, cards).
+            # surfaces; without it, a left bar (`AtlasTui.View.Card`).
             truecolor: true,
             action_error: nil,
             key_buffer: "",
