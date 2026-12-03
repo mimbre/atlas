@@ -55,6 +55,9 @@ fi
 dir="${2:?usage: postgres.sh $op DIR}"
 case "$dir" in /*) ;; *) dir="$(pwd)/$dir" ;; esac
 db=rela
+# The Postgres major version this release runs: platform/ops/rela.Dockerfile's base image.
+# A new cluster is made only with it; change both together (a major upgrade, docs/guides/prod.md).
+pinned=18
 url() { printf 'postgres://postgres@/%s?host=%s&sslmode=disable\n' "$db" "$dir"; }
 # Postgres never runs as root: on Fly (root) its processes run as the image's postgres user.
 as_pg() { if [ "$(id -u)" = 0 ]; then gosu postgres "$@"; else "$@"; fi; }
@@ -90,6 +93,8 @@ case "$op" in
   url) url ;;
   init)
     [ ! -e "$dir" ] || fail "$dir exists already"
+    [ "$(major)" = "$pinned" ] ||
+      fail "these binaries are Postgres $(major) and this release's are Postgres $pinned (platform/ops/rela.Dockerfile); install Postgres $pinned (on a Mac: Postgres.app). Nothing was made"
     mkdir -p "$dir"
     chmod 700 "$dir"
     [ "$(id -u)" != 0 ] || chown postgres:postgres "$dir"
@@ -110,7 +115,9 @@ case "$op" in
   start)
     same_major
     ready && exit 0
-    if [ ! -e "$dir/postmaster.pid" ]; then
+    # Not running per pg_ctl (no postmaster.pid, or a stale one after a crash): start it.
+    # Running but not answering yet (the supervised one starting): wait for it.
+    if ! as_pg pg_ctl -D "$dir" status >/dev/null 2>&1; then
       settings
       as_pg pg_ctl -D "$dir" -l "$dir/postgres.log" -w start >/dev/null
     fi
@@ -119,12 +126,13 @@ case "$op" in
   wait) wait_ready ;;
   answers) ready ;;
   stop)
-    [ -e "$dir/postmaster.pid" ] || exit 0
+    as_pg pg_ctl -D "$dir" status >/dev/null 2>&1 || exit 0
     as_pg pg_ctl -D "$dir" -m fast -w stop >/dev/null
     ;;
   dump)
     file="${3:?usage: postgres.sh dump DIR FILE}"
-    pg_dump -h "$dir" -U postgres -d "$db" -Fc --no-owner --no-acl -f "$file.part"
+    pg_dump -h "$dir" -U postgres -d "$db" -Fc --no-owner --no-acl -f "$file.part" ||
+      { rm -f "$file.part"; fail "pg_dump of $dir failed; nothing written to $file"; }
     mv "$file.part" "$file"
     ;;
   restore)
@@ -151,6 +159,8 @@ case "$op" in
       now="$(date -u +%s)"
       wait_s=$(( (9000 - now % 86400 + 86400) % 86400 ))
       sleep "$(( wait_s > 0 ? wait_s : 86400 ))"
+      # A dump cut off (a stop, a crash) leaves its .part; it is never a backup.
+      rm -f "$backups"/rela-*.dump.part
       file="$backups/rela-$(date -u +%Y%m%dT%H%M%SZ).dump"
       if "$0" dump "$dir" "$file"; then
         echo "postgres: nightly dump $file ($(du -h "$file" | cut -f1))"

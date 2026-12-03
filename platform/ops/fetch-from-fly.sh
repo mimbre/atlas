@@ -141,6 +141,8 @@ else
     fi
   else
     bash "$scripts/postgres.sh" stop "$to/postgres" >/dev/null 2>&1 || true
+    # A half-made cluster would make the folder look like Postgres data (move-to-fly would send it).
+    rm -rf "$to/postgres"
     echo "Note: not restored here (Postgres 18 is needed on this Mac, e.g. Postgres.app); the copy is $to/rela.dump"
   fi
 fi

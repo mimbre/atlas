@@ -550,9 +550,11 @@ be deployed first, which by itself changes nothing.
    - Nothing changes, and the environment stays held.
 3. The real run: the same command without `--dry-run`, with `--allow-skips` only when the
    dry run's skipped rows are accepted. It builds `/data/postgres`, compares the counts, and
-   ends the hold.
-4. Restart rela's machine, then the core's (`fly machine restart`, as `fetch-from-fly`
-   does). Then `platform/ops/smoke.sh <env>`, and a write from the TUI.
+   ends rela's hold. The core is still held, because `fetch-from-fly --hold` holds both apps.
+4. Restart rela's machine (`fly machine restart`). End the core's hold
+   (`fly ssh console -a <core app> -C "rm /data/hold"`) and restart the core, as
+   `fetch-from-fly` does when it releases. Then `platform/ops/smoke.sh <env>`, and a write
+   from the TUI.
 
 On test's data (3281 entities, 3947 links, 30,133 audit records) the dry run and the real
 run took about 80 s each. It skipped one stale fixture link, which today's description no
@@ -582,7 +584,9 @@ major; `postgres.sh` refuses the others and names this section.
 2. Deploy the image with the new major (held: no health checks).
 3. On rela's machine, move `/data/postgres` aside (`mv /data/postgres /data/postgres-<old major>`)
    and create a new cluster: `postgres.sh init /data/postgres`.
-4. `atlas-ops move-to-fly --env <env> --from <folder> --replace-live`: it restores the dump
+4. Restart rela's machine (`fly machine restart`). Still held, it boots Postgres only, now
+   the new, empty cluster, so the restore has a server to talk to.
+5. `atlas-ops move-to-fly --env <env> --from <folder> --replace-live`: it restores the dump
    and ends the hold.
 
 Minor versions come with the pinned image and need none of this.

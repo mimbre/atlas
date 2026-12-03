@@ -17,8 +17,9 @@
 #     history; the database's hash chain starts here).
 #  4. Counts the database the same way. Any difference stops it, the hold kept, unless
 #     --allow-skips accepts the skipped rows it listed.
-#  5. The real run renames /data/postgres.new to /data/postgres and ends the hold; then
-#     restart rela's machine, then the core's (fly machine restart), as fetch-from-fly does.
+#  5. The real run renames /data/postgres.new to /data/postgres and ends rela's hold; then
+#     restart rela's machine, end the core's hold (rm /data/hold on the core's machine) and
+#     restart the core (fly machine restart), as fetch-from-fly's release does.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd -P)"
@@ -110,4 +111,7 @@ fi
 mv "$target" "$postgres"
 rm -f "$hold"
 echo "Moved: rela's data is in $postgres; $data stays as it was (the rollback)."
-echo "Now restart this machine, then the core's: fly machine restart <id> -a <app> (fly status -a <app>)."
+echo "The core's machine is still held (fetch-from-fly --hold holds both apps). Now:"
+echo "  1. restart this machine: fly machine restart <id> -a <rela app> (fly status -a <rela app>)"
+echo "  2. end the core's hold:  fly ssh console -a <core app> -C \"rm /data/hold\""
+echo "  3. restart the core:     fly machine restart <id> -a <core app>"
