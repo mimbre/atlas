@@ -188,21 +188,21 @@ defmodule AtlasControl.Pages.Panel do
         {Kinds.list_id(relation, from, r), from, answer["facts"] || []}
       end
 
+    field = spec["order"]
+
     facts =
       for({_id, from, facts} <- found, fact <- facts, do: {from, fact})
       |> Enum.sort_by(fn {_from, fact} ->
-        case Integer.parse(Values.to_text(fact["values"][spec["order"]])) do
-          {n, ""} -> {0, n, natural(fact["key"])}
-          _ -> {1, 0, natural(fact["key"])}
+        case step(fact, field) do
+          nil -> {1, 0, natural(fact["key"])}
+          n -> {0, n, natural(fact["key"])}
         end
       end)
 
     items =
-      facts
-      |> Enum.with_index()
-      |> Enum.map(fn {{from, fact}, i} ->
+      Enum.map(facts, fn {from, fact} ->
         item_k = Kinds.kind(m, from) || Kinds.unknown_kind(from)
-        before = for {_from, f} <- Enum.take(facts, i), do: f["key"]
+        before = lower(facts, step(fact, field), field)
 
         Blocks.panel_item(
           key: fact["key"],
@@ -221,8 +221,22 @@ defmodule AtlasControl.Pages.Panel do
     {items, aside, for({id, _from, _facts} <- found, do: id)}
   end
 
+  # An item's step: its `order` field as a whole number, or nil.
+  defp step(fact, field) do
+    case Integer.parse(Values.to_text(fact["values"][field])) do
+      {n, ""} -> n
+      _ -> nil
+    end
+  end
+
+  # The keys of the items at a lower step than `own`, which an item at `own` waits for.
+  defp lower(_facts, nil, _field), do: []
+
+  defp lower(facts, own, field),
+    do: for({_from, f} <- facts, n when is_integer(n) <- [step(f, field)], n < own, do: f["key"])
+
   # One detail of an item: the part of a field before or after a marker (all of it
-  # without either), or (`earlier`) the items before it, which it builds on.
+  # without either), or (`earlier`) the items with a lower `order`, which it waits for.
   defp item_detail(%{"earlier" => true} = d, _fact, before),
     do: Blocks.pair(label: d["label"], value: Values.dash(Enum.join(before, ", ")))
 

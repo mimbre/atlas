@@ -1638,8 +1638,8 @@ defmodule AtlasFacts.Server do
   end
 
   # What the subject of an active run waits for when its subflow takes its subjects in
-  # order (`AtlasBus.Order`): the key of the first of those under its parent that the
-  # subflow did not finish, when that is another; nil otherwise.
+  # steps (`AtlasBus.Order`): the key of the lowest of those under its parent with a lower
+  # number that the subflow did not finish; nil otherwise.
   defp waiting_for(state, presenter, subject, %{"status" => "active", "flow" => flow}) do
     order = Enum.find_value(presenter["flows"] || [], &(&1["name"] == flow && &1["order"]))
     relation = order && order["within"]

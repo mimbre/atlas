@@ -257,7 +257,7 @@ defmodule AtlasControl.Pages.Supervision do
         "The flow is supervised already."
 
       is_binary(p["waiting_for"]) ->
-        "It waits for #{p["waiting_for"]}, which is picked up first."
+        "It waits for #{p["waiting_for"]}, which is done first."
 
       true ->
         nil
@@ -524,8 +524,8 @@ defmodule AtlasControl.Pages.Supervision do
     end
   end
 
-  # What the work waits for, when its flow takes its subjects in order and another is
-  # first (Facts' `waiting_for`): no Pick up until that one is done.
+  # What the work waits for, when its flow takes its subjects in steps and one of a lower
+  # step is not done (Facts' `waiting_for`): no Pick up until that one is done.
   @doc false
   def waiting_pair(%{"waiting_for" => key}) when is_binary(key),
     do: [Blocks.pair(label: "Waiting for", value: key)]
