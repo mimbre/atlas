@@ -158,8 +158,8 @@ defmodule AtlasFlow.FakeCode do
     answer(fake, :get_blob, fn s ->
       with {_repository, _path, files} <- files(s, snapshot_id),
            {_file, content} <-
-             Enum.find(files, fn {_, content} -> sha256(bytes(content)) == digest end),
-           bytes = bytes(content) do
+             Enum.find(files, fn {_, content} -> sha256(bytes(content)) == digest end) do
+        bytes = bytes(content)
         {:ok, byte_size(bytes), chunks(bytes)}
       else
         _ -> {:error, :not_found}

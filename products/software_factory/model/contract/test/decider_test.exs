@@ -2,8 +2,8 @@
 # starting any app; Flow, Gates and Facts are the model's (compile-time) dependencies.
 defmodule Model.DeciderTest do
   use ExUnit.Case, async: true
-  alias AtlasGates.{Definitions, Request, Rules, Verdict}
   alias AtlasBus.Digest
+  alias AtlasGates.{Definitions, Request, Rules, Verdict}
 
   @authority Model.AtlasEyra.__rela__(:description).extension["entities"]["decision"][
                "authority"

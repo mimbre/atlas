@@ -162,7 +162,7 @@ defmodule Model.OpenForYouTest do
     assert to in tos(rows(render({:list, from}, m), "list"))
   end
 
-  test "the numbered issues of a use case are picked up in order: a later one waits", c do
+  test "issues with distinct numbers are picked up one at a time: a later one waits", c do
     m = c.m
     list = "list"
 
@@ -174,7 +174,7 @@ defmodule Model.OpenForYouTest do
       "by" => "ada"
     })
 
-    # Two numbered (as Plan numbers them) and one without a number (made by hand).
+    # Two with distinct numbers (as Plan's steps of a chain) and one without (by hand).
     for {key, order} <- [{"IS-Atlas-01", 2}, {"IS-Atlas-02", 1}, {"IS-Atlas-03", nil}] do
       put("issue", %{
         "op" => "create",
@@ -246,6 +246,89 @@ defmodule Model.OpenForYouTest do
 
     assert [{:pick_up, "issue", "IS-Atlas-02", _}] =
              actions(render({:item, "issue", "IS-Atlas-02"}, m))
+  end
+
+  test "issues at the same step are picked up together; a higher step waits for all lower",
+       c do
+    m = c.m
+
+    put("use_case", %{
+      "op" => "create",
+      "key" => "UC-Atlas-01",
+      "values" => %{"title" => "U"},
+      "links" => %{"produced_by" => ["ada"]},
+      "by" => "ada"
+    })
+
+    # Two at step 1, one at step 2 that needs them, and one without a number.
+    for {key, order} <- [
+          {"IS-Atlas-01", 1},
+          {"IS-Atlas-02", 1},
+          {"IS-Atlas-03", 2},
+          {"IS-Atlas-04", nil}
+        ] do
+      put("issue", %{
+        "op" => "create",
+        "key" => key,
+        "values" => Map.reject(%{"title" => key, "order" => order}, &(elem(&1, 1) == nil)),
+        "links" => %{"in_use_case" => ["UC-Atlas-01"], "produced_by" => ["ada"]},
+        "by" => "ada"
+      })
+    end
+
+    Engine.round(c.engine)
+    path = &Pages.path({:item, "issue", &1})
+    open = fn -> Enum.sort(tos(rows(render({:open_for_you, "ada"}, m), "list"))) end
+    waits_for = fn key -> presented(m, key)["waiting_for"] end
+
+    # Both at step 1 are open for you, with Pick up, as is the unnumbered one.
+    await_any(fn -> open.() == Enum.map(~w(IS-Atlas-01 IS-Atlas-02 IS-Atlas-04), path) end)
+
+    for key <- ~w(IS-Atlas-01 IS-Atlas-02),
+        do: assert([{:pick_up, "issue", ^key, _}] = actions(render({:item, "issue", key}, m)))
+
+    # Picking up one does not hold up the other: Flow takes both.
+    for key <- ~w(IS-Atlas-01 IS-Atlas-02) do
+      run = presented(m, key)["run"]
+      values = %{"run" => run, "request_id" => Envelope.new("fact", "flow_input").id}
+
+      put(Pages.Supervision.inputs_kind(m), %{"op" => "pickup", "values" => values, "by" => "ada"})
+
+      relation = Pages.WorkScreens.open_for_you_rule(m).relation
+      await(c.runs, fn -> read(c.runs, %{"key" => run})["fact"]["links"][relation] == ["ada"] end)
+    end
+
+    # Step 2 waits for the lower step, the lowest first, until all of it is done.
+    assert waits_for.("IS-Atlas-03") == "IS-Atlas-01"
+    assert actions(render({:item, "issue", "IS-Atlas-03"}, m)) == []
+
+    merged(c, "IS-Atlas-01")
+    assert waits_for.("IS-Atlas-03") == "IS-Atlas-02"
+    assert actions(render({:item, "issue", "IS-Atlas-03"}, m)) == []
+    refute path.("IS-Atlas-03") in open.()
+
+    merged(c, "IS-Atlas-02")
+    assert waits_for.("IS-Atlas-03") == nil
+    assert open.() == Enum.map(~w(IS-Atlas-03 IS-Atlas-04), path)
+
+    assert [{:pick_up, "issue", "IS-Atlas-03", _}] =
+             actions(render({:item, "issue", "IS-Atlas-03"}, m))
+  end
+
+  # The presentation of an issue's work, on its Assignment.
+  defp presented(m, key) do
+    [spec] = for {_relation, "assignment", spec} <- Pages.Kinds.components(m, "issue"), do: spec
+
+    read("assignment", %{"key" => Pages.Kinds.part_key(spec, key), "presentation" => true})[
+      "fact"
+    ]["presentation"]
+  end
+
+  # Its pull request merged, as rela's GitHub sync writes it (past Facts, which hears of it).
+  defp merged(c, key) do
+    FakeRela.poke(c.rela, key, %{"pr_state" => "merged"})
+    send(c.facts, {:rela_changed, ["issue"]})
+    :sys.get_state(c.facts)
   end
 
   # Until `done?` holds, read again on each hint of `kind` (a write Facts stored); never

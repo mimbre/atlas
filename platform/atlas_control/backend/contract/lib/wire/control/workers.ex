@@ -151,6 +151,7 @@ defmodule AtlasBFFContract.Wire.Control.Workers do
 end
 
 defmodule AtlasBFFContract.Wire.Control.Workers.Protocol do
+  @moduledoc "Generated typed codecs and dispatch for the Control worker operations."
   use AtlasControl.Backend.Targets.Protocol,
     contract: AtlasBFFContract.Wire.Control.Workers,
     channel: :control

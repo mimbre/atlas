@@ -41,7 +41,7 @@ defmodule AtlasFlow.Runs.Inputs do
   supervised spans, each with its `states`). `holder?` answers whether a key is a fact
   of the supervisor's kind: `true`, `false` or `:unavailable`. `waiting` answers what the
   run's subject waits for when its subflow takes its subjects in order
-  (`AtlasBus.Order`): the key of the one to be picked up first, nil, or `:unavailable`.
+  (`AtlasBus.Order`): the key of one of a lower step that is not finished, nil, or `:unavailable`.
 
   The checks, in order, each with its own tag: the input is of the run's current entry
   (`moved_on`); its actor (for a pickup or retry: whom it acts for) is a holder (`actor`);

@@ -15,7 +15,7 @@ defmodule AtlasRuntime.Sandbox.QuestionApprovalParityTest do
   @rows Enum.flat_map(@tables, &S6Fixture.load_table!(&1)["rows"])
 
   test "the tables have rows, unique ids, and an expect per row" do
-    assert length(@tables) > 0 and length(@rows) > 0
+    assert @tables != [] and @rows != []
     assert length(Enum.uniq_by(@rows, & &1["id"])) == length(@rows)
     assert Enum.all?(@rows, &is_map(&1["expect"]))
   end

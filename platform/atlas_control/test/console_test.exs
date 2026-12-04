@@ -1,8 +1,8 @@
 defmodule AtlasControl.ConsoleTest do
   use ExUnit.Case, async: false
-  alias AtlasControl.FakeStore
   alias AtlasBFFContract.Console
   alias AtlasControl.Backend.Markup
+  alias AtlasControl.FakeStore
 
   defmodule Protocol do
     alias AtlasControl.Backend.Targets.Protocol, as: BackendProtocol

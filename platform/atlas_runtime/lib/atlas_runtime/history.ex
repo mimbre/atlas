@@ -52,8 +52,10 @@ defmodule AtlasRuntime.History do
     turns =
       client
       |> visible()
-      |> Enum.filter(&(is_nil(input.slot) or &1.slot == input.slot))
-      |> Enum.filter(&(is_nil(input.since) or started_since?(&1, input.since)))
+      |> Enum.filter(
+        &((is_nil(input.slot) or &1.slot == input.slot) and
+            (is_nil(input.since) or started_since?(&1, input.since)))
+      )
       |> Enum.sort_by(&key/1)
       |> Enum.filter(&(is_nil(from) or key(&1) > from))
 

@@ -27,9 +27,9 @@ end
 
 defmodule AtlasFacts.RecoveryReadTest do
   use ExUnit.Case, async: false
-  alias AtlasFacts.FakeRela
   alias AtlasBus.Envelope
   alias AtlasFacts.Boundary.{Contract, Generator}
+  alias AtlasFacts.FakeRela
   @moduletag :tmp_dir
 
   defmodule Current do

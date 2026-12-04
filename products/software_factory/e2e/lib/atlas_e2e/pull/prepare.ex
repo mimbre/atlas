@@ -15,7 +15,7 @@ defmodule AtlasE2E.Pull.Prepare do
   go to `<cache>/prepare.json`; the run prints them as the compile part, apart from the test
   part. A second `--prepare` on the same checkout rebuilds only what changed.
   """
-  alias AtlasE2E.{Instance}
+  alias AtlasE2E.Instance
   alias AtlasE2E.Pull.{Bench, Runtime, Stub}
 
   @budgets %{stub: 120_000, cli: 180_000, compile: 900_000, service: 900_000}

@@ -108,7 +108,9 @@ defmodule AtlasBFFContract.Contract do
   # 0.50.0: optional per-viewer inbox read state on a list row.
   # 0.51.0: typed inbox entry and viewed requests, including correlated entry reads.
   # 0.52.0: the shared block gallery and its individual examples.
-  version "0.52.0"
+  # 0.53.0: an instruction line may be a link (`instruction_line` kind `link`, its `text`
+  # an http or https address); an older client shows it as text.
+  version "0.53.0"
 
   use AtlasBFFContract.Blocks
   use AtlasBFFContract.Markup

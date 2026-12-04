@@ -4,6 +4,8 @@
 # reaches it, which the core and admitted devices join; there, only the core gets in: with the
 # secret ATLAS_RELA_TOKEN, which it shares with eyra-atlas (platform/ops/rela-gate.py, IS-Atlas-80).
 # The health check's GET /api/v1/_schema needs none.
+# Once moved to Postgres (platform/ops/rela-to-postgres.sh, ADR-0008), Postgres runs on this
+# machine too, its data in /data/postgres on this volume, beside rela; 2048 MB holds both.
 app = "eyra-atlas-rela"
 primary_region = "ams"
 kill_signal = "SIGTERM"

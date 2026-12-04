@@ -54,4 +54,24 @@ final class FormViewTests: XCTestCase {
         XCTAssertFalse(FormView.radio(InputModel(name: "shade", kind: "choice")))
         XCTAssertEqual(inputs[0].choices?.map(\.help), ["The proposer decides, as you delegate", nil])
     }
+
+    /// The To-Do create form as Control sends it: each input's hint (its field's model
+    /// description) is what shows under it; an input without one shows nothing.
+    func testAnInputsHintIsShownUnderIt() throws {
+        let data = Data("""
+        {"title":"Create to-do","inputs":[
+          {"name":"title","label":"Title","kind":"text","required":true,"hint":"What to do, in a few words"},
+          {"name":"instructions","label":"Instructions","kind":"multiline","required":true,
+           "hint":"What to do, where, and what counts as done. Start with a line \\"Why: …\\""},
+          {"name":"note","label":"Note","kind":"multiline","hint":"  "},
+          {"name":"status","label":"Status","kind":"choice"}]}
+        """.utf8)
+        let form = try JSONDecoder().decode(FormBlock.self, from: data)
+        XCTAssertEqual(FormView.shown(form, [:]).map(FormView.hint), [
+            "What to do, in a few words",
+            "What to do, where, and what counts as done. Start with a line \"Why: …\"",
+            nil,
+            nil,
+        ])
+    }
 }

@@ -1,7 +1,7 @@
 defmodule AtlasGates.EndpointTest do
   use ExUnit.Case, async: false
-  alias AtlasGates.{Endpoint, FakeFacts}
   alias AtlasBus.Envelope
+  alias AtlasGates.{Endpoint, FakeFacts}
 
   def gate do
     %{

@@ -16,9 +16,9 @@ defmodule Model.SentBackRunsTest do
   @moduletag :capture_log
 
   alias AtlasFlow.{Bases, Delivery, Dispatch, FakeCode, FakeFacts, ManualClock}
-  alias AtlasFlow.WorkSource
   alias AtlasFlow.FakeFacts.Leasing, as: L
   alias AtlasFlow.Runs.{Run, Store}
+  alias AtlasFlow.WorkSource
 
   @now ~U[2026-11-25 09:00:00Z]
   @repository "github.com/mimbre/atlas"
@@ -372,16 +372,24 @@ defmodule Model.SentBackRunsTest do
     assert instructions =~ "## description\n\n#{description}"
     assert instructions =~ "## questions\n\n#{questions}"
     assert instructions =~ "## answers\n\n#{answers}"
+    assert instructions =~ "its `after`: the places of those in the list, counted from 1"
 
-    # It proposes issues this time, as before: made under it, numbered, produced by ada,
-    # and Accept it is next, for its supervisor ada.
-    work(c, p, second, [%{"title" => "Show the README"}, %{"title" => "Link the guides"}])
+    # It proposes issues this time, as before: made under it, produced by ada, each at its
+    # step (1 without `after`, one more than what its `after` names; a place that is not an
+    # earlier entry's counts for nothing), and Accept it is next, for its supervisor ada.
+    work(c, p, second, [
+      %{"title" => "Show the README"},
+      %{"title" => "Link the guides", "after" => [1]},
+      %{"title" => "Fix the logo", "after" => [4]},
+      %{"title" => "Check the links", "after" => [2, 1]}
+    ])
+
     accepting = until(c, p, "accepting")
 
-    assert [_, %{"key" => ^second, "made" => [[_, one], [_, two]]}] =
-             accepting["pending"]["tasks"]
+    assert [_, %{"key" => ^second, "made" => made}] = accepting["pending"]["tasks"]
+    assert length(made) == 4
 
-    for {key, order} <- [{one, 1}, {two, 2}] do
+    for {[_, key], order} <- Enum.zip(made, [1, 2, 1, 3]) do
       issue = FakeFacts.get(p.child, key)
       assert issue["links"][p.under] == [p.key]
       assert issue["links"]["produced_by"] == ["ada"]

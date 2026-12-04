@@ -3,9 +3,9 @@ defmodule AtlasCodeBoundary.Generator.Targets.BoundaryTranslationsTest do
   # model schema fixture (FixtureModel) and the neutral Catalogue contract.
   use ExUnit.Case, async: true
 
-  alias AtlasCodeBoundary.Generator.ContractError
   alias AtlasCodeBoundary.Generator.Catalogue.Boundary, as: B
   alias AtlasCodeBoundary.Generator.Catalogue.Desk
+  alias AtlasCodeBoundary.Generator.ContractError
   alias AtlasCodeBoundary.Generator.FixtureModel, as: M
 
   @reader {"ann", [:browse]}

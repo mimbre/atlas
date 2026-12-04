@@ -91,7 +91,8 @@ defmodule RelaDSL.Schema do
   of its task records, `machinery` the kind of the assignee it runs for. A task that
   proposes facts names them, `creates: [kind: kind, file: name]` (with `fields:`, more of
   the kind's text fields each may carry, `values:`, set on each, and `order:`, a number
-  field of the kind set to each one's place in the list, from 1): its agent writes a JSON
+  field of the kind set to each one's step: 1, or one more than the highest step of the
+  earlier entries its `after` names): its agent writes a JSON
   list of `{title, description}` to the file at the top of the repository, and Flow, the
   only writer, makes one fact of `kind` for each under the subject (through the kind's
   parent relation to it) once the task completed; with `discard: true`, entering its state
@@ -709,7 +710,11 @@ defmodule RelaDSL.Schema do
         []
 
       gates_module ->
-        line = with [%{line: l} | _] <- raw, do: l, else: (_ -> 1)
+        line =
+          case raw do
+            [%{line: l} | _] -> l
+            _ -> 1
+          end
 
         case Code.ensure_compiled(gates_module) do
           {:module, m} when is_atom(m) ->
@@ -1365,113 +1370,173 @@ defmodule RelaDSL.Schema do
     {add_branches(s, field, mapping, [@writer]), problems ++ ps}
   end
 
-  # What the task activity needs to run a task, and nothing else (D44: no path).
+  # What the task activity needs to run a task, and nothing else (D44: no path): each
+  # aspect of the declaration's problems, in this order.
   defp task_problems(kind, opts, spec) do
-    text? = &(is_binary(&1) and String.trim(&1) != "")
     pre = "task #{kind}: "
 
-    unknown =
-      if Keyword.keyword?(opts), do: Keyword.keys(opts) -- @task_keys, else: [:not_a_keyword]
+    [
+      task_option_problems(kind, opts, spec),
+      task_input_problem(kind, spec[:input]),
+      task_command_problems(spec),
+      task_output_problems(spec),
+      task_asks_problems(spec),
+      task_snapshot_problems(spec),
+      task_subject_problems(kind, spec)
+    ]
+    |> List.flatten()
+    |> Enum.filter(& &1)
+    |> Enum.map(&(pre <> &1))
+  end
 
-    input = spec[:input]
+  # Its options, its kind and the machinery's: each one of a few.
+  defp task_option_problems(kind, opts, spec) do
+    unknown = Keyword.keys(opts) -- @task_keys
 
     [
-      unknown != [] && pre <> "knows no #{list(unknown)}",
-      kind not in @task_kinds && pre <> "kind must be one of #{list(@task_kinds)}",
-      spec[:role] not in @task_roles && pre <> "role: must be one of #{list(@task_roles)}",
-      spec[:profile] not in @task_profiles &&
-        pre <> "profile: must be one of #{list(@task_profiles)}",
-      spec[:cost_class] not in @task_costs &&
-        pre <> "cost_class: must be one of #{list(@task_costs)}",
-      input_problem(kind, input) == :input_shape &&
-        pre <>
-          "input: must be [repository: name, base: ref]; a task never names a path on the " <>
-          "machinery's machine",
-      input_problem(kind, input) == :input_url &&
-        pre <>
-          "input: repository and base are a Code repository's name and a reference, " <>
-          "never a URL",
-      input_problem(kind, input) == :input_result_kind &&
-        pre <> "input: only a review or fix starts from the latest result",
-      not (spec[:check] == nil or
-             (is_list(spec[:check]) and spec[:check] != [] and Enum.all?(spec[:check], text?))) &&
-        pre <> "check: must be a command, a list of texts",
-      not text?.(spec[:instructions]) && pre <> "instructions: must be a text",
-      not (is_list(spec[:fields] || []) and Enum.all?(spec[:fields] || [], &is_atom/1)) &&
-        pre <> "fields: must be a list of the subject's fields",
-      not (is_list(spec[:parents] || []) and Enum.all?(spec[:parents] || [], &is_atom/1)) &&
-        pre <> "parents: must be a list of the parents' fields",
-      not (is_list(spec[:children] || []) and Enum.all?(spec[:children] || [], &is_atom/1)) &&
-        pre <> "children: must be a list of the fields of the facts under it",
-      not (Keyword.keyword?(spec[:records] || :none) and
-             Enum.sort(Keyword.keys(spec[:records])) == [:kind, :relation] and
-             text?.(spec[:records][:kind]) and text?.(spec[:records][:relation])) &&
-        pre <> "records: must be [kind: text, relation: text]",
-      not (spec[:creates] == nil or
-             (Keyword.keyword?(spec[:creates]) and
-                Keyword.keys(spec[:creates]) --
-                  [:kind, :file, :fields, :values, :order, :discard, :identity] ==
-                  [] and
-                is_atom(spec[:creates][:kind]) and text?.(spec[:creates][:file]) and
-                Enum.all?(spec[:creates][:fields] || [], &is_atom/1) and
-                Keyword.keyword?(spec[:creates][:values] || []) and
-                is_atom(spec[:creates][:order]) and
-                (spec[:creates][:identity] == nil or
-                   (is_atom(spec[:creates][:identity]) and
-                      spec[:creates][:identity] not in [true, false])) and
-                spec[:creates][:discard] in [nil, true])) &&
-        pre <>
-          "creates: must be [kind: kind, file: text], with fields: [field], values: [field: value], order: field and discard: true",
-      not (spec[:note] == nil or
-             (Keyword.keyword?(spec[:note]) and
-                Enum.sort(Keyword.keys(spec[:note])) == [:field, :heading] and
-                is_atom(spec[:note][:field]) and text?.(spec[:note][:heading]))) &&
-        pre <> "note: must be [field: field, heading: text]",
-      not (spec[:writes] == nil or
-             (Keyword.keyword?(spec[:writes]) and
-                Enum.sort(Keyword.keys(spec[:writes])) == [:field, :file] and
-                is_atom(spec[:writes][:field]) and text?.(spec[:writes][:file]))) &&
-        pre <> "writes: must be [field: field, file: text]",
-      (spec[:creates] != nil and spec[:writes] != nil) &&
-        pre <> "creates: and writes: exclude each other",
-      not (spec[:asks] == nil or
-             (Keyword.keyword?(spec[:asks]) and
-                Enum.sort(Keyword.keys(spec[:asks])) == [:field, :file] and
-                is_atom(spec[:asks][:field]) and spec[:asks][:field] != nil and
-                text?.(spec[:asks][:file]))) &&
-        pre <> "asks: must be [field: field, file: text]",
-      (spec[:asks] != nil and spec[:creates] == nil and spec[:writes] == nil) &&
-        pre <> "asks: goes beside creates: or writes:, what it asks instead of",
-      (file_of(spec[:asks]) != nil and
-         file_of(spec[:asks]) in [file_of(spec[:creates]), file_of(spec[:writes])]) &&
-        pre <> "asks: names a file of its own, not its proposal's",
-      not (spec[:snapshot] == nil or
-             (Keyword.keyword?(spec[:snapshot]) and
-                Enum.sort(Keyword.keys(spec[:snapshot])) == [:field, :into, :known] and
-                Enum.all?(
-                  Keyword.values(spec[:snapshot]),
-                  &(is_atom(&1) and &1 not in [nil, false, true])
-                ))) &&
-        pre <> "snapshot: must be [field: field, into: field, known: field]",
-      (spec[:snapshot] != nil and spec[:creates] == nil and spec[:writes] == nil) &&
-        pre <> "snapshot: goes beside creates: or writes:",
-      (spec[:snapshot] != nil and Keyword.keyword?(spec[:creates] || :none) and
-         spec[:creates][:identity] == nil) &&
-        pre <> "snapshot: creates: requires identity:",
-      (Keyword.keyword?(spec[:snapshot] || :none) and is_list(spec[:fields]) and
-         spec[:snapshot][:field] not in spec[:fields]) &&
-        pre <> "snapshot: field must be included in fields:",
-      not (spec[:follow_ups] == nil or is_atom(spec[:follow_ups])) &&
-        pre <> "follow_ups: must be a kind",
-      not (spec[:findings] == nil or (kind == :fix and is_atom(spec[:findings]))) &&
-        pre <> "findings: is a field of the subject, for a fix only",
-      not (spec[:failure] == nil or is_atom(spec[:failure])) &&
-        pre <> "failure: is a field of the subject",
-      spec[:read_first] not in [nil, true] && pre <> "read_first: is true or left out",
-      not text?.(spec[:machinery]) && pre <> "machinery: must be the kind of its assignee"
+      unknown != [] && "knows no #{list(unknown)}",
+      one_of(kind, @task_kinds, "kind"),
+      one_of(spec[:role], @task_roles, "role:"),
+      one_of(spec[:profile], @task_profiles, "profile:"),
+      one_of(spec[:cost_class], @task_costs, "cost_class:")
     ]
-    |> Enum.filter(& &1)
   end
+
+  defp one_of(value, values, name),
+    do: value not in values && "#{name} must be one of #{list(values)}"
+
+  defp task_input_problem(kind, input) do
+    case input_problem(kind, input) do
+      nil ->
+        nil
+
+      :input_shape ->
+        "input: must be [repository: name, base: ref]; a task never names a path on the " <>
+          "machinery's machine"
+
+      :input_url ->
+        "input: repository and base are a Code repository's name and a reference, never a URL"
+
+      :input_result_kind ->
+        "input: only a review or fix starts from the latest result"
+    end
+  end
+
+  # What the machinery is told: the command that checks the work, the instructions and the
+  # fields it reads.
+  defp task_command_problems(spec) do
+    [
+      not check?(spec[:check]) && "check: must be a command, a list of texts",
+      not text?(spec[:instructions]) && "instructions: must be a text",
+      not atoms?(spec[:fields]) && "fields: must be a list of the subject's fields",
+      not atoms?(spec[:parents]) && "parents: must be a list of the parents' fields",
+      not atoms?(spec[:children]) &&
+        "children: must be a list of the fields of the facts under it"
+    ]
+  end
+
+  defp check?(nil), do: true
+  defp check?(check), do: is_list(check) and check != [] and Enum.all?(check, &text?/1)
+
+  defp atoms?(fields), do: is_list(fields || []) and Enum.all?(fields || [], &is_atom/1)
+
+  # What the task leaves: its record, and the proposal it creates or writes.
+  defp task_output_problems(spec) do
+    [
+      not records?(spec[:records]) && "records: must be [kind: text, relation: text]",
+      not creates?(spec[:creates]) &&
+        "creates: must be [kind: kind, file: text], with fields: [field], values: [field: value], order: field and discard: true",
+      not field_and_text?(spec[:note], :heading) && "note: must be [field: field, heading: text]",
+      not field_and_text?(spec[:writes], :file) && "writes: must be [field: field, file: text]",
+      (spec[:creates] != nil and spec[:writes] != nil) &&
+        "creates: and writes: exclude each other"
+    ]
+  end
+
+  defp records?(records),
+    do:
+      keys?(records, [:kind, :relation]) and text?(records[:kind]) and
+        text?(records[:relation])
+
+  defp creates?(nil), do: true
+
+  defp creates?(creates) do
+    Keyword.keyword?(creates) and
+      Keyword.keys(creates) -- [:kind, :file, :fields, :values, :order, :discard, :identity] ==
+        [] and
+      is_atom(creates[:kind]) and text?(creates[:file]) and creates_options?(creates)
+  end
+
+  defp creates_options?(creates) do
+    Enum.all?(creates[:fields] || [], &is_atom/1) and
+      Keyword.keyword?(creates[:values] || []) and is_atom(creates[:order]) and
+      is_atom(creates[:identity]) and not is_boolean(creates[:identity]) and
+      creates[:discard] in [nil, true]
+  end
+
+  # [field: field, `key`: text], or left out.
+  defp field_and_text?(nil, _key), do: true
+
+  defp field_and_text?(value, key),
+    do: keys?(value, Enum.sort([:field, key])) and is_atom(value[:field]) and text?(value[key])
+
+  # A proposal may ask instead: in a file of its own, beside the one it creates or writes.
+  defp task_asks_problems(spec) do
+    asks = spec[:asks]
+
+    [
+      not (asks == nil or (field_and_text?(asks, :file) and asks[:field] != nil)) &&
+        "asks: must be [field: field, file: text]",
+      (asks != nil and not proposes?(spec)) &&
+        "asks: goes beside creates: or writes:, what it asks instead of",
+      (file_of(asks) != nil and file_of(asks) in [file_of(spec[:creates]), file_of(spec[:writes])]) &&
+        "asks: names a file of its own, not its proposal's"
+    ]
+  end
+
+  defp task_snapshot_problems(spec) do
+    snapshot = spec[:snapshot]
+
+    [
+      not snapshot?(snapshot) && "snapshot: must be [field: field, into: field, known: field]",
+      (snapshot != nil and not proposes?(spec)) && "snapshot: goes beside creates: or writes:",
+      (snapshot != nil and unidentified?(spec[:creates])) &&
+        "snapshot: creates: requires identity:",
+      outside?(snapshot, spec[:fields]) && "snapshot: field must be included in fields:"
+    ]
+  end
+
+  defp snapshot?(nil), do: true
+
+  defp snapshot?(snapshot) do
+    keys?(snapshot, [:field, :into, :known]) and
+      Enum.all?(Keyword.values(snapshot), &(is_atom(&1) and &1 not in [nil, false, true]))
+  end
+
+  defp unidentified?(creates), do: Keyword.keyword?(creates) and creates[:identity] == nil
+
+  defp outside?(snapshot, fields),
+    do: Keyword.keyword?(snapshot) and is_list(fields) and snapshot[:field] not in fields
+
+  defp proposes?(spec), do: spec[:creates] != nil or spec[:writes] != nil
+
+  # The subject's fields it names besides, and whether it reads first.
+  defp task_subject_problems(kind, spec) do
+    findings = spec[:findings]
+
+    [
+      not is_atom(spec[:follow_ups]) && "follow_ups: must be a kind",
+      not (findings == nil or (kind == :fix and is_atom(findings))) &&
+        "findings: is a field of the subject, for a fix only",
+      not is_atom(spec[:failure]) && "failure: is a field of the subject",
+      spec[:read_first] not in [nil, true] && "read_first: is true or left out",
+      not text?(spec[:machinery]) && "machinery: must be the kind of its assignee"
+    ]
+  end
+
+  defp text?(value), do: is_binary(value) and String.trim(value) != ""
+
+  defp keys?(value, keys), do: Keyword.keyword?(value) and Enum.sort(Keyword.keys(value)) == keys
 
   defp file_of(spec) when is_list(spec),
     do: if(Keyword.keyword?(spec), do: spec[:file])

@@ -98,10 +98,12 @@ defmodule AtlasFlow.Activities.Task do
 
   **A proposal (slice 7).** A spec's `creates` (`%{"kind", "file"}`) asks its agent, after
   the instructions, to write what it proposes to that file at the top of the repository: a
-  JSON list of `{title, description}`, and of the texts the spec's `fields` name. When the
-  task completed, Flow reads the file from
+  JSON list of `{title, description}`, and of the texts the spec's `fields` name; with an
+  `order`, also each entry's `after`, the places (from 1) of the earlier entries it cannot
+  be built before. When the task completed, Flow reads the file from
   its result commit (its task fact's `result_ref`, through Bases and Code) and makes one fact of that kind per entry,
-  with the spec's `values` too, and its place in the list, from 1, in the spec's `order` field,
+  with the spec's `values` too, and its step in the spec's `order` field (1, or one more
+  than the highest step of the earlier entries its `after` names; `AtlasBus.Order`),
   linked to the subject through the kind's parent relation to it and numbered after the
   facts of that kind there are (the model's `ids`), `by` Flow with the run's supervisor in
   its cause; the agent never writes into Atlas. Each is also linked to that supervisor
@@ -345,8 +347,14 @@ defmodule AtlasFlow.Activities.Task do
         n =
           keys
           |> Enum.flat_map(fn
-            ^prefix <> n -> with {i, ""} <- Integer.parse(n), do: [i], else: (_ -> [])
-            _ -> []
+            ^prefix <> n ->
+              case Integer.parse(n) do
+                {i, ""} -> [i]
+                _ -> []
+              end
+
+            _ ->
+              []
           end)
           |> Enum.max(fn -> 0 end)
 
@@ -916,10 +924,16 @@ defmodule AtlasFlow.Activities.Task do
     kind = String.replace(kind, "_", " ")
     more = Enum.map_join(creates["fields"] || [], "", &", its `#{&1}` (as the instructions say)")
 
+    needs =
+      if creates["order"],
+        do:
+          ", and, only when it cannot be built until earlier ones in the list are merged, its `after`: the places of those in the list, counted from 1 (for example `\"after\": [1]`). One without `after` is built at once, together with the others without it; one with `after` waits until those it names are done",
+        else: ""
+
     empty =
       if spec["snapshot"], do: " If nothing new is needed, write an empty list `[]`.", else: ""
 
-    "\n\n## Your proposal\n\nWrite the #{kind}s you propose to the file `#{file}` at the top of the repository: a JSON list with one object per #{kind}, in order, each with its `title` (one line, without a code) and its `description` (what it asks, and how to tell it is done)#{more}. Where the description supports Markdown, use it to structure longer text; keep concise descriptions plain. Atlas makes them from that file; write nothing into Atlas yourself.#{empty}"
+    "\n\n## Your proposal\n\nWrite the #{kind}s you propose to the file `#{file}` at the top of the repository: a JSON list with one object per #{kind}, in order, each with its `title` (one line, without a code) and its `description` (what it asks, and how to tell it is done)#{more}#{needs}. Where the description supports Markdown, use it to structure longer text; keep concise descriptions plain. Atlas makes them from that file; write nothing into Atlas yourself.#{empty}"
   end
 
   defp proposal_format(%{"writes" => %{"field" => field, "file" => file}}) do
@@ -1006,8 +1020,7 @@ defmodule AtlasFlow.Activities.Task do
            make(
              kind,
              entries,
-             relation,
-             run["subject_key"],
+             {relation, run["subject_key"]},
              intent,
              "creates",
              "break-down",
@@ -1109,8 +1122,8 @@ defmodule AtlasFlow.Activities.Task do
              "key" => run["subject_key"],
              "plain" => true
            }),
-         {relation, parent} <- under(subject, run["subject_kind"], kind, relations) do
-      make(kind, entries, relation, parent, intent, "follow_ups", "review", run, ctx)
+         {_relation, _parent} = parent <- under(subject, run["subject_kind"], kind, relations) do
+      make(kind, entries, parent, intent, "follow_ups", "review", run, ctx)
     else
       [] -> {:ok, []}
       nil -> {:ok, []}
@@ -1134,12 +1147,13 @@ defmodule AtlasFlow.Activities.Task do
   end
 
   # One fact of `kind` per entry, with the kind's create defaults under it (as a create by
-  # hand has them), linked through `relation` to `under`, numbered after the facts of that
-  # kind there are, by Flow for the run's supervisor (its cause names the task that
-  # proposed them, in the `what` of the subject), and linked to that supervisor as their
-  # producer (`produced/3`). A kind that records its producer is not made while the run
-  # has none: `:unavailable`, so the task's end waits for one (UC-Atlas-23).
-  defp make(kind, entries, relation, under, intent, tag, what, run, ctx) do
+  # hand has them), linked through `relation` to `under` (given as `{relation, under}`),
+  # numbered after the facts of that kind there are, by Flow for the run's supervisor (its
+  # cause names the task that proposed them, in the `what` of the subject), and linked to
+  # that supervisor as their producer (`produced/3`). A kind that records its producer is
+  # not made while the run has none: `:unavailable`, so the task's end waits for one
+  # (UC-Atlas-23).
+  defp make(kind, entries, {relation, under}, intent, tag, what, run, ctx) do
     supervisor = run["supervised_by"]
 
     with {:ok, producer} <- produced(kind, supervisor, ctx),
@@ -1258,7 +1272,7 @@ defmodule AtlasFlow.Activities.Task do
   # when it has one. The file's blob is read from Code here, on the Engine's path: one
   # small read, once per break-down.
   # Each entry: its title and description, the texts of the creates' `fields` it has, the
-  # creates' `values`, and its place in the list in the creates' `order` field.
+  # creates' `values`, and its step in the creates' `order` field (`stepped/2`).
   defp proposal(run, repository, ref, %{"file" => file} = creates, allow_empty) do
     with {:ok, content} <- result_file(run, repository, ref, file),
          {:ok, list} <- JSON.decode(content) do
@@ -1267,12 +1281,12 @@ defmodule AtlasFlow.Activities.Task do
         |> Map.merge(creates["values"] || %{})
       end
 
-      case for %{"title" => t} = e <- List.wrap(list),
+      case for {%{"title" => t} = e, place} <- Enum.with_index(List.wrap(list), 1),
                text?(t),
-               do: Map.merge(entry(t, e["description"]), more.(e)) do
+               do: {Map.merge(entry(t, e["description"]), more.(e)), place, e["after"]} do
         [] when list == [] and allow_empty -> {:ok, []}
         [] -> :no_proposal
-        entries -> {:ok, numbered(entries, creates["order"])}
+        entries -> {:ok, stepped(entries, creates["order"])}
       end
     else
       {:error, _invalid_json} -> :no_proposal
@@ -1280,10 +1294,22 @@ defmodule AtlasFlow.Activities.Task do
     end
   end
 
-  defp numbered(entries, nil), do: entries
+  # Without an `order` field, the entries as they are. With one, each entry's step in it:
+  # 1, or one more than the highest step of the earlier entries it names in its `after`
+  # (their places in the file's list, from 1). A place that is not an earlier entry's
+  # counts for nothing, so no entry ever waits for itself or a later one.
+  defp stepped(entries, nil), do: for({e, _place, _needs} <- entries, do: e)
 
-  defp numbered(entries, field),
-    do: for({e, i} <- Enum.with_index(entries, 1), do: Map.put(e, field, i))
+  defp stepped(entries, field) do
+    {stepped, _steps} =
+      Enum.map_reduce(entries, %{}, fn {e, place, needs}, steps ->
+        needed = for p <- List.wrap(needs), Map.has_key?(steps, p), do: steps[p]
+        step = Enum.max(needed, fn -> 0 end) + 1
+        {Map.put(e, field, step), Map.put(steps, place, step)}
+      end)
+
+    stepped
+  end
 
   # The content of the file at the top of the repository in the task's result commit:
   # `:no_proposal` when it has no such file, `:unavailable` while its result or Code does

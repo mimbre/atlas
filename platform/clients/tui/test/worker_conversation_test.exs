@@ -1,8 +1,8 @@
 defmodule AtlasTui.WorkerConversationTest do
   use ExUnit.Case, async: true
+  alias AtlasBFFContract.Wire.Control.Workers.Protocol, as: Wire
   alias AtlasTui.{Blocks, Console, Model, Protocol, View, WorkerConversation}
   alias AtlasTui.ConsoleProjectionFixture, as: Fixture
-  alias AtlasBFFContract.Wire.Control.Workers.Protocol, as: Wire
 
   @params %{machine: "box", worker: "W-1", turn: "R-1", attempt: "attempt-1"}
   @execution %{

@@ -97,22 +97,50 @@ defmodule AtlasRuntimeBackend.Generator.Example.DeskFacade do
   client without the right or an input it does not accept, and `{:desk_called, capability,
   client, input}` to the calling process.
   """
-  alias AtlasRuntimeBackend.Generator.Example.Struct, as: S
   alias __MODULE__.Outcome
+  alias AtlasRuntimeBackend.Generator.Example.Struct, as: S
 
-  defmodule Desk, do: use(S, open: {:boolean, true}, seats: {:integer, true})
-  defmodule CloseInput, do: use(S, hard: {:boolean, false})
-  defmodule FindSeatInput, do: use(S, seat: {:string, true})
+  defmodule Desk do
+    @moduledoc false
+    use(S, open: {:boolean, true}, seats: {:integer, true})
+  end
+
+  defmodule CloseInput do
+    @moduledoc false
+    use(S, hard: {:boolean, false})
+  end
+
+  defmodule FindSeatInput do
+    @moduledoc false
+    use(S, seat: {:string, true})
+  end
 
   defmodule Outcome do
     @moduledoc false
-    defmodule Opened, do: use(S, open: {:boolean, true}, seats: {:integer, true})
-    defmodule Closing, do: use(S, open: {:boolean, true}, seats: {:integer, true})
-    defmodule Seated, do: use(S, seat: {:string, true})
-    defmodule Missing, do: use(S, [])
+    defmodule Opened do
+      @moduledoc false
+      use(S, open: {:boolean, true}, seats: {:integer, true})
+    end
 
-    defmodule Refused,
-      do: use(S, reason: {{:enum, [:occupied, :invalid]}, true}, detail: {:string, false})
+    defmodule Closing do
+      @moduledoc false
+      use(S, open: {:boolean, true}, seats: {:integer, true})
+    end
+
+    defmodule Seated do
+      @moduledoc false
+      use(S, seat: {:string, true})
+    end
+
+    defmodule Missing do
+      @moduledoc false
+      use(S, [])
+    end
+
+    defmodule Refused do
+      @moduledoc false
+      use(S, reason: {{:enum, [:occupied, :invalid]}, true}, detail: {:string, false})
+    end
   end
 
   defmodule Denied do
@@ -232,14 +260,32 @@ defmodule AtlasRuntimeBackend.Generator.Example.ThingsFacade do
     quote do
       alias AtlasRuntimeBackend.Generator.Example.Struct, as: S
 
-      defmodule Thing, do: use(S, thing_id: {:string, true})
-      defmodule ThingInput, do: use(S, thing_id: {:string, true})
-      defmodule WatchInput, do: use(S, from: {:integer, false})
+      defmodule Thing do
+        @moduledoc false
+        use(S, thing_id: {:string, true})
+      end
+
+      defmodule ThingInput do
+        @moduledoc false
+        use(S, thing_id: {:string, true})
+      end
+
+      defmodule WatchInput do
+        @moduledoc false
+        use(S, from: {:integer, false})
+      end
 
       defmodule Outcome do
         @moduledoc false
-        defmodule Shown, do: use(S, thing_id: {:string, true})
-        defmodule Watching, do: use(S, [])
+        defmodule Shown do
+          @moduledoc false
+          use(S, thing_id: {:string, true})
+        end
+
+        defmodule Watching do
+          @moduledoc false
+          use(S, [])
+        end
       end
 
       def get_thing(_client, input), do: %__MODULE__.Outcome.Shown{thing_id: input.thing_id}

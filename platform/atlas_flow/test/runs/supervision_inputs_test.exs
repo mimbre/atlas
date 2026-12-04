@@ -42,7 +42,7 @@ defmodule AtlasFlow.Runs.SupervisionInputsTest do
     run
   end
 
-  defp link(), do: FakeFacts.get("cursor", key())["links"][@relation]
+  defp link, do: FakeFacts.get("cursor", key())["links"][@relation]
 
   # A run in `state`: packing (span pack), loading (span pack, a task), checking or open.
   defp started(c, step \\ "pack") do

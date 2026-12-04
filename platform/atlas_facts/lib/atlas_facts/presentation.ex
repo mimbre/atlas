@@ -157,7 +157,7 @@ defmodule AtlasFacts.Presentation do
     end
   end
 
-  @doc "The deferred handover Flow holds in `field`: `%{\"from\", \"position\"}`, or nil."
+  @doc ~s[The deferred handover Flow holds in `field`: `%{"from", "position"}`, or nil.]
   def handover(_values, nil), do: nil
 
   def handover(values, field) do

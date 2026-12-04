@@ -62,12 +62,14 @@ if [ "$(machines rela "$rela_app")" -gt 0 ]; then
       as rela ssh sftp put -a "$rela_app" "$next/$file" "/tmp/next/$file" >/dev/null
     done
     # Stage current tools privately; the old image may have only a filesystem CLI.
-    for script in start-test.sh data.sh fits.sh; do
+    for script in start-test.sh data.sh fits.sh postgres.sh; do
       as rela ssh sftp put -a "$rela_app" -m 0755 "$root/platform/atlas_facts/rela/scripts/$script" "/tmp/next/scripts/$script" >/dev/null
     done
     as rela ssh sftp put -a "$rela_app" -m 0755 "$root/platform/ops/check-fits.sh" /tmp/next/scripts/description.sh >/dev/null
+    # Data in Postgres beside it (/data/postgres) is read through rela's export, by the
+    # pinned Postgres CLI staged here (ADR-0008); SQLite data through rela-sqlite.
     if ! orphans="$(as rela ssh console -q -a "$rela_app" \
-      -C "bash -c 'set -e; bin=/app/bin; if [ -e /data/rela/.rela/rela.db ]; then command -v sqlite3 >/dev/null || { echo \"preflight: SQLite data requires native sqlite3 (Debian package sqlite3); nothing deployed\" >&2; exit 1; }; ATLAS_RELA_BIN=/tmp/next/bin /tmp/next/scripts/start-test.sh install; bin=/tmp/next/bin; fi; ATLAS_RELA_DATA=/data/rela ATLAS_RELA_BIN=\$bin /tmp/next/scripts/description.sh fits'")"; then
+      -C "bash -c 'set -e; bin=/app/bin; if [ -d /data/postgres ]; then ATLAS_RELA_BIN=/tmp/next/bin /tmp/next/scripts/start-test.sh install postgres; bin=/tmp/next/bin; elif [ -e /data/rela/.rela/rela.db ]; then command -v sqlite3 >/dev/null || { echo \"preflight: SQLite data requires native sqlite3 (Debian package sqlite3); nothing deployed\" >&2; exit 1; }; ATLAS_RELA_BIN=/tmp/next/bin /tmp/next/scripts/start-test.sh install; bin=/tmp/next/bin; fi; ATLAS_RELA_DATA=/data/rela ATLAS_RELA_BIN=\$bin /tmp/next/scripts/description.sh fits'")"; then
       echo "deploy: this build's description no longer describes data rela $env holds on Fly:" >&2
       echo "$orphans" | tr -d '\r' | sed 's/^/  /' >&2
       fail "nothing deployed; $env keeps its build. Migrate that data first (docs/guides/test-on-fly.md, \"A migration\")"

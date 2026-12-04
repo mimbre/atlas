@@ -82,7 +82,7 @@ defmodule AtlasTui.ShellStatusTest do
           {:refused,
            "Control prod refused this TUI as its Console; connects once Control restarts", false}
         ] do
-      model = %{gone | offline: why}
+      model = %{gone | status_line: %{gone.status_line | offline: why}}
       line = status(model)
       assert line == "○ not connected · " <> said <> if(retries?, do: " · " <> @retries, else: "")
       # Compact: one line at 100 wide.
@@ -96,18 +96,20 @@ defmodule AtlasTui.ShellStatusTest do
   end
 
   test "the client tells its states apart: failures, a refusal; another version is no refusal" do
-    assert Model.disconnected(fresh(), :unreachable).offline == :unreachable
+    assert Model.disconnected(fresh(), :unreachable).status_line.offline == :unreachable
     # The socket opening again keeps the last known why, so the line does not flicker.
-    assert Model.disconnected(%{fresh() | offline: :silent}).offline == :silent
+    silent = fresh()
+    silent = %{silent | status_line: %{silent.status_line | offline: :silent}}
+    assert Model.disconnected(silent).status_line.offline == :silent
 
     # D-0105: an older or newer Control connects; the status line says the versions.
     for spec <- ["0.1.0", "999.0.0"] do
       {other, _} = Console.receive(fresh(), welcome(spec))
-      assert other.connected and other.offline == nil
+      assert other.connected and other.status_line.offline == nil
     end
 
     {refused, []} = Console.receive(fresh(), %{welcome() | "env" => "test"})
-    assert refused.offline == :refused
+    assert refused.status_line.offline == :refused
   end
 
   test "closed by Control: its words are the status line's, not said twice" do
@@ -120,7 +122,8 @@ defmodule AtlasTui.ShellStatusTest do
   end
 
   test "on a narrow screen the line wraps, so what to do is never cut off" do
-    model = %{Model.disconnected(ready()) | offline: :refused}
+    gone = Model.disconnected(ready())
+    model = %{gone | status_line: %{gone.status_line | offline: :refused}}
     assert status(model, 60) =~ "connects once Control restarts"
     assert Enum.all?(lines(model, 60), &(String.length(&1) <= 60))
   end
@@ -136,7 +139,7 @@ defmodule AtlasTui.ShellStatusTest do
     assert status(gone) =~ "down or restarting"
 
     {back, []} = Console.receive(gone, welcome())
-    assert back.offline == nil
+    assert back.status_line.offline == nil
     {back, [_]} = Console.receive(back, page("/"))
     {back, [_]} = Console.receive(back, boot())
     {back, []} = Console.receive(back, page("/k/widget"))

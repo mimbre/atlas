@@ -303,15 +303,13 @@ defmodule AtlasCodeBoundary.Generator.Targets.Boundary.Values do
   defp value({:map, inner}, values, at, mode) when is_map(values) and not is_struct(values) do
     {items, errors} =
       Enum.map_reduce(Enum.sort(values), [], fn {key, item}, errors ->
-        cond do
-          not is_binary(key) ->
-            {{key, item}, errors ++ ["#{at} has a key #{inspect(key)} that is no string"]}
-
-          true ->
-            case value(inner, item, "#{at}.#{key}", mode) do
-              {:ok, item} -> {{key, item}, errors}
-              {:error, reasons} -> {{key, item}, errors ++ reasons}
-            end
+        if is_binary(key) do
+          case value(inner, item, "#{at}.#{key}", mode) do
+            {:ok, item} -> {{key, item}, errors}
+            {:error, reasons} -> {{key, item}, errors ++ reasons}
+          end
+        else
+          {{key, item}, errors ++ ["#{at} has a key #{inspect(key)} that is no string"]}
         end
       end)
 

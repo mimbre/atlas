@@ -47,7 +47,7 @@ defmodule AtlasRuntime.Work.AfterCheckStopTest do
     on_exit(fn ->
       stop_work()
       settled = fn -> length(jsonl(bench, "check-ends.jsonl")) >= length(checks(bench)) end
-      Enum.find(1..250, fn _ -> settled.() || (Process.sleep(20) && false) end)
+      _settled? = Enum.find(1..250, fn _ -> settled.() || (Process.sleep(20) && false) end)
       CodeStandIn.stop(code, bench.dir)
     end)
 

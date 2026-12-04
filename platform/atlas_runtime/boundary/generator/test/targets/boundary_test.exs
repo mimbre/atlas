@@ -75,12 +75,12 @@ defmodule AtlasRuntimeBoundary.Generator.Targets.BoundaryTest do
                  note: "input has an unknown field; input.until is required"
                }
 
-      # Through apply/3: the type checker would refuse the literal calls.
+      # Through a dynamic call: the type checker would refuse the literal calls.
       assert %B.Outcome.Declined{note: "input must be a " <> _} =
-               apply(B, :lend, [@member, %B.Shelf{row: 1}])
+               call_unchecked(:lend, [@member, %B.Shelf{row: 1}])
 
       assert %B.Outcome.Declined{note: "input must be a map, got a string"} =
-               apply(B, :lend, [@member, "Dune"])
+               call_unchecked(:lend, [@member, "Dune"])
     end
 
     test "answers InvalidInput for a capability that declares no invalid_input outcome" do
@@ -368,6 +368,9 @@ defmodule AtlasRuntimeBoundary.Generator.Targets.BoundaryTest do
       end
     end
   end
+
+  # Calls the facade dynamically, out of the type checker's sight.
+  defp call_unchecked(capability, args), do: apply(B, capability, args)
 
   # One refusal, of the field at `path` and of no other field: the reason starts with that
   # path. Unless `echoes?`, the given value is not repeated in it.

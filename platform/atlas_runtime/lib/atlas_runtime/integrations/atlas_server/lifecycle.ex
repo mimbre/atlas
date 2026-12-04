@@ -448,49 +448,51 @@ defmodule AtlasRuntime.Integrations.AtlasServer.Lifecycle do
   def handle_info(_message, state), do: {:noreply, state}
 
   defp create(state, run, server) do
-    with {:ok, state} <- names(state) do
-      n = state.names
+    case names(state) do
+      {:ok, state} ->
+        n = state.names
 
-      cause =
-        "standalone Runtime on #{server["machine"]}: worker #{server["worker"]} started local turn #{run.id}"
+        cause =
+          "standalone Runtime on #{server["machine"]}: worker #{server["worker"]} started local turn #{run.id}"
 
-      content = %{
-        "op" => "create",
-        "key" => server["turn"],
-        "values" =>
-          %{
-            n["state"] => n["running"],
-            n["machine"] => server["machine"],
-            n["lease"] => at(now() + state.silence),
-            n["activity"] => "started",
-            n["attempt"] => server["attempt"]
-          }
-          |> about(n, run),
-        "links" => %{n["by"] => [server["worker"]]},
-        "version" => nil,
-        "by" => "runtime",
-        "cause" => cause
-      }
+        content = %{
+          "op" => "create",
+          "key" => server["turn"],
+          "values" =>
+            %{
+              n["state"] => n["running"],
+              n["machine"] => server["machine"],
+              n["lease"] => at(now() + state.silence),
+              n["activity"] => "started",
+              n["attempt"] => server["attempt"]
+            }
+            |> about(n, run),
+          "links" => %{n["by"] => [server["worker"]]},
+          "version" => nil,
+          "by" => "runtime",
+          "cause" => cause
+        }
 
-      case fact(state, n["kind"], content) do
-        :ok ->
-          {:ok, state}
+        case fact(state, n["kind"], content) do
+          :ok ->
+            {:ok, state}
 
-        # An unanswered create may still be stored: only this exact attempt confirms it.
-        {:error, why} ->
-          values =
-            case read(state, n["kind"], %{"key" => server["turn"], "plain" => true}) do
-              %{"fact" => %{"values" => %{} = values}} -> values
-              _ -> %{}
-            end
+          # An unanswered create may still be stored: only this exact attempt confirms it.
+          {:error, why} ->
+            values =
+              case read(state, n["kind"], %{"key" => server["turn"], "plain" => true}) do
+                %{"fact" => %{"values" => %{} = values}} -> values
+                _ -> %{}
+              end
 
-          if values[n["attempt"]] == server["attempt"] and
-               values[n["machine"]] == server["machine"],
-             do: {:ok, state},
-             else: {:error, why, state}
-      end
-    else
-      {:error, why} -> {:error, why, state}
+            if values[n["attempt"]] == server["attempt"] and
+                 values[n["machine"]] == server["machine"],
+               do: {:ok, state},
+               else: {:error, why, state}
+        end
+
+      {:error, why} ->
+        {:error, why, state}
     end
   end
 

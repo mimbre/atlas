@@ -109,6 +109,35 @@ defmodule AtlasControl.StepsTest do
              Steps.parse("1. > System Settings > Privacy & Security\n>  ").steps
   end
 
+  test "a line that is only an http or https address is a link; one in words or another scheme is text" do
+    text = """
+    1. Open the billing page.
+       https://example.com/billing?tab=invoices
+       See https://example.com/help for help.
+       ftp://example.com/receipts
+       mailto:billing@example.com
+       https://
+    """
+
+    assert [step] = Steps.parse(text).steps
+
+    assert step.lines == [
+             %{kind: :text, text: "Open the billing page."},
+             %{kind: :link, text: "https://example.com/billing?tab=invoices"},
+             %{
+               kind: :text,
+               text:
+                 "See https://example.com/help for help.\nftp://example.com/receipts\n" <>
+                   "mailto:billing@example.com\nhttps://"
+             }
+           ]
+
+    assert step.text == "Open the billing page.\n" <> List.last(step.lines).text
+
+    assert [%{kind: :link, text: "http://localhost:4000"}] =
+             hd(Steps.parse("http://localhost:4000").steps).lines
+  end
+
   defp brief(%{why: why, steps: steps}),
     do: %{why: why, steps: Enum.map(steps, &Map.take(&1, [:n, :text, :commands]))}
 end

@@ -12,7 +12,7 @@ defmodule AtlasAgent.Record do
 
   alias AtlasAgent.Client
 
-  @doc "The record's kinds: `%{\"request\" => kind, \"step\" => kind}`, or nil without them."
+  @doc ~s[The record's kinds: `%{"request" => kind, "step" => kind}`, or nil without them.]
   def kinds(client) do
     with {:ok, kinds} <- AtlasAgent.kinds(client) do
       roles =

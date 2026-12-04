@@ -179,21 +179,36 @@ defmodule AtlasRuntimeBackend.Generator.Example.GoneFacade do
   The facade for `GoneApi`: book `withdrawn` is gone, book `missing` was never seen, book
   `reserved` is reserved until a time the 202 does not send.
   """
+  alias AtlasRuntimeBackend.Generator.Example.Facade.Book
   alias AtlasRuntimeBackend.Generator.Example.Struct, as: S
   alias AtlasRuntimeBackend.Generator.Example.Types, as: T
-  alias AtlasRuntimeBackend.Generator.Example.Facade.Book
 
-  defmodule FindBookInput, do: use(S, book_id: {:string, true})
+  defmodule FindBookInput do
+    @moduledoc false
+    use(S, book_id: {:string, true})
+  end
 
   defmodule Outcome do
     @moduledoc false
-    defmodule Found, do: use(S, book: {T.book(), true})
-    defmodule Missing, do: use(S, [])
+    defmodule Found do
+      @moduledoc false
+      use(S, book: {T.book(), true})
+    end
 
-    defmodule Withdrawn,
-      do: use(S, book_id: {:string, true}, kind: {{:enum, [:lost, :sold]}, true})
+    defmodule Missing do
+      @moduledoc false
+      use(S, [])
+    end
 
-    defmodule Reserved, do: use(S, until: {:datetime, true}, book: {T.book(), true})
+    defmodule Withdrawn do
+      @moduledoc false
+      use(S, book_id: {:string, true}, kind: {{:enum, [:lost, :sold]}, true})
+    end
+
+    defmodule Reserved do
+      @moduledoc false
+      use(S, until: {:datetime, true}, book: {T.book(), true})
+    end
   end
 
   def find_book({_id, rights}, input) do

@@ -73,8 +73,8 @@ defmodule AtlasRuntime.Sources.Local do
 
   alias AtlasRuntime.Boundary.Work, as: B
   alias AtlasRuntime.Model.LocalSource.QueuedWork
-  alias AtlasRuntime.Sources.LocalFacade, as: F
   alias AtlasRuntime.Sources.Local.Store
+  alias AtlasRuntime.Sources.LocalFacade, as: F
   alias AtlasRuntime.Work
 
   @puller AtlasRuntime.Sources.Local.Puller

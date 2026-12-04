@@ -65,8 +65,11 @@ defmodule AtlasBFFContract.Models.Presentation do
 
   # A line of an `instruction` block, in order: `kind` `text` (its `text`, the lines
   # between two commands or routes, kept with their breaks), `command` (its `text`, a line
-  # to run as it is, the instructions' `$ ` taken off) or `route` (its `parts`, the way to
-  # something in an app, `> Keychain Access > login`, without the ` > ` between them).
+  # to run as it is, the instructions' `$ ` taken off), `route` (its `parts`, the way to
+  # something in an app, `> Keychain Access > login`, without the ` > ` between them) or
+  # `link` (contract 0.53.0; its `text`, an http or https address written alone on its
+  # line, which a client lets its reader open in the browser). A client that does not know
+  # a kind shows the line's `text` as text.
   defmodel :instruction_line do
     field :kind, :string, required: true
     field :text, :string, intent: :body

@@ -1,4 +1,4 @@
-defmodule AtlasRuntimeBoundary.Test.NotImplemented do
+defmodule AtlasRuntimeBoundary.Test.NotImplementedError do
   @moduledoc "Raised by a skeleton capability: the contract is declared, its behaviour is not."
   defexception [:capability]
 

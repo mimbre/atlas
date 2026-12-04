@@ -1,4 +1,6 @@
 defmodule AtlasRuntime.Handoffs.Commands do
+  @moduledoc "Executes the handoff and submit-handoff commands for a worker's turn."
+
   alias AtlasRuntime.HandoffRecords
   alias AtlasRuntime.Persistence.History
   import AtlasRuntime.Execution.Identity, only: [valid_id?: 1, valid_worker_id?: 1]

@@ -28,6 +28,7 @@ defmodule AtlasTui.Model do
   }
 
   alias AtlasTui.Blocks.List, as: ListBlock
+  alias AtlasTui.Model.StatusLine
 
   @scroll_step 10
 
@@ -35,13 +36,7 @@ defmodule AtlasTui.Model do
             conversation: nil,
             env: nil,
             connected: false,
-            # Why there is no Control content while not connected, as the client knows it
-            # (the status line says it in plain words): nil (connecting, or connected),
-            # `:no_tunnel`, `:unreachable`, `:silent`, `:refused`.
-            offline: nil,
-            # The contract Control speaks, as its welcome said (nil before one, or none);
-            # the status line warns when it is not this build's (D-0105).
-            control_spec: nil,
+            status_line: %StatusLine{},
             path: nil,
             title: "",
             # What waits for the user, as Control words it (`count` on every page), or nil.
@@ -76,7 +71,6 @@ defmodule AtlasTui.Model do
             updated: nil,
             # The time a list's ages are measured against (a row's `since`); nil: the clock.
             now: nil,
-            last_hint: nil,
             waiting: false,
             closed: false,
             # The request line (`:`): its text while it is open, nil when closed.
@@ -138,7 +132,10 @@ defmodule AtlasTui.Model do
         scrolls: if(same, do: model.scrolls, else: %{})
     }
 
-    model = if msg["reason"] == "hint", do: %{model | last_hint: updated}, else: model
+    model =
+      if msg["reason"] == "hint",
+        do: %{model | status_line: %{model.status_line | last_hint: updated}},
+        else: model
 
     if same and step_form(model) != nil do
       # Background hints update the page beneath the local step editor. Its inputs
@@ -225,33 +222,51 @@ defmodule AtlasTui.Model do
   def panel_chosen(%Panel{} = panel, key),
     do: Enum.find_index(panel_choices(panel), &(&1.key == key)) || 0
 
-  @doc "The commands of the page's instructions, in page order: one selection."
+  @doc """
+  The commands and links of the page's instructions, in page order, each `{kind, text}`:
+  one selection.
+  """
   def commands(model) do
     for %Instruction{lines: lines} <- model.blocks,
-        %{kind: "command", text: text} <- lines || [],
-        do: text || ""
+        %{kind: kind, text: text} <- lines || [],
+        kind in ["command", "link"],
+        do: {kind, text || ""}
   end
 
-  @doc "Where among `commands/1` the selected command is, kept within them."
+  @doc "Where among `commands/1` the selected one is, kept within them."
   def command(model), do: model.command |> min(length(commands(model)) - 1) |> max(0)
 
-  @doc "The selected command moved by `by` (±1), stopping at the first and the last."
+  @doc "The selection moved by `by` (±1), stopping at the first and the last."
   def move_command(model, by),
     do: %{model | command: (command(model) + by) |> min(length(commands(model)) - 1) |> max(0)}
 
   @doc """
-  What `key` copies on a page with instructions (`c` the selected command, `y` all of
-  them, one per line), or nil when the page has no commands or the key is neither.
+  What `key` copies on a page with instructions (`c` the selected command or link, `y`
+  all commands, one per line), or nil when there is nothing to copy or the key is neither.
   """
-  def copy(model, key) when key in ["c", "y"] do
-    case commands(model) do
+  def copy(model, "c") do
+    case Enum.at(commands(model), command(model)) do
+      {_kind, text} -> text
+      nil -> nil
+    end
+  end
+
+  def copy(model, "y") do
+    case for({"command", text} <- commands(model), do: text) do
       [] -> nil
-      commands when key == "c" -> Enum.at(commands, command(model))
       commands -> Enum.join(commands, "\n")
     end
   end
 
   def copy(_model, _key), do: nil
+
+  @doc "The address of the selected line when it is a link, else nil: what `o` opens."
+  def link(model) do
+    case Enum.at(commands(model), command(model)) do
+      {"link", url} -> url
+      _ -> nil
+    end
+  end
 
   @doc """
   The form a step of the plan is edited in: the step's inputs, as Control's form for it

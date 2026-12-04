@@ -470,7 +470,7 @@ defmodule AtlasAgent.RuntimeInstall do
     these tokens at its prompts, then restart the Runtime at once:
 
       atlas-runtime service stop
-      launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime
+      launchctl kickstart -k gui/$(id -u)/com.mimbre.atlas-runtime
 
     It is admitted with the new credentials once `atlas get #{key}` shows the
     runtime_incarnation that `atlas-runtime service status` shows.
@@ -490,7 +490,7 @@ defmodule AtlasAgent.RuntimeInstall do
     2. Restart the Runtime on the new credentials:
 
          atlas-runtime service stop
-         launchctl kickstart gui/$(id -u)/com.mimbre.atlas-runtime
+         launchctl kickstart -k gui/$(id -u)/com.mimbre.atlas-runtime
 
     3. Confirm that `atlas get #{key}` shows the new runtime_incarnation, the one
        `atlas-runtime service status` shows, and that this status shows no work held from

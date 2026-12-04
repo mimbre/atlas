@@ -2,13 +2,14 @@ defmodule AtlasControl.Steps do
   @moduledoc """
   Instructions as steps (a to-do's, each step shown in full): an optional lead paragraph (its
   "Why:" taken off), then the numbered steps, each from a line that starts with a number
-  and a dot (`1.`, `2.`) to the next. Within a step a line is one of three kinds: a line
+  and a dot (`1.`, `2.`) to the next. Within a step a line is one of four kinds: a line
   that starts with `$ ` is a command (shown and copied without the `$ `); a line that
   starts with `> ` is a route, the way to something in an app, its parts separated by
   ` > ` (`> Keychain Access > login > My Certificates`; a part in double quotes is one
-  part, ` > ` inside it too, and is given without its quotes); the other lines are its
-  text. Text without numbered steps is one step, all of it, with no lead. Nothing is
-  refused: any text has at least one step.
+  part, ` > ` inside it too, and is given without its quotes); a line that is only an
+  http or https address is a link, which a client lets its reader open (an address within
+  other words stays text); the other lines are its text. Text without numbered steps is
+  one step, all of it, with no lead. Nothing is refused: any text has at least one step.
   """
 
   @step ~r/^(\d+)\.\s+(.*)$/
@@ -16,14 +17,16 @@ defmodule AtlasControl.Steps do
   # A ` > ` with an even number of double quotes after it: one outside quotes.
   @separator ~r/\s+>\s+(?=(?:[^"]*"[^"]*")*[^"]*$)/
   @quoted ~r/^"(.*)"$/s
+  # An http or https address with a host and nothing else on the line.
+  @link ~r/\Ahttps?:\/\/[^\s\/?#]+\S*\z/
 
   @doc """
   `%{why: text | nil, steps: [%{n, text, commands, routes, lines}]}` of `text`, the steps
   numbered from 1 in their order (whatever number the text gives them). `text` is the
   step's text lines, `commands` its commands and `routes` its routes (each the list of its
   parts); `lines` is all of them in the order written: `%{kind: :text, text: text}` (the
-  text between two commands or routes, its lines kept), `%{kind: :command, text: command}`
-  and `%{kind: :route, parts: parts}`.
+  text between two commands or routes, its lines kept), `%{kind: :command, text: command}`,
+  `%{kind: :route, parts: parts}` and `%{kind: :link, text: address}`.
   """
   def parse(text) do
     lines = String.split(String.replace(text || "", "\r\n", "\n"), "\n")
@@ -93,7 +96,11 @@ defmodule AtlasControl.Steps do
         %{kind: :route, parts: parts}
 
       text ->
-        %{kind: :text, text: String.trim(text)}
+        text = String.trim(text)
+
+        if Regex.match?(@link, text),
+          do: %{kind: :link, text: text},
+          else: %{kind: :text, text: text}
     end
   end
 

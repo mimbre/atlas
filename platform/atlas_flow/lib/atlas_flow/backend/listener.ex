@@ -35,8 +35,8 @@ defmodule AtlasFlow.Backend.Listener do
   """
   @behaviour Plug
 
-  alias AtlasFlow.Backend.Router
   alias AtlasFlow.Backend.Listener.Limits
+  alias AtlasFlow.Backend.Router
   alias AtlasFlow.WorkSource.{Credentials, Registered}
 
   @loopback {127, 0, 0, 1}

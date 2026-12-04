@@ -307,10 +307,7 @@ defmodule RelaDSL.Composition do
         flows,
         gates,
         environments,
-        schema,
-        extension,
-        flow_runtime,
-        raw
+        %{schema: schema, extension: extension, flow_runtime: flow_runtime, composition: raw}
       )
 
     plain_runtime = flow_runtime && Plain.unorder(flow_runtime)
@@ -599,11 +596,14 @@ defmodule RelaDSL.Composition do
             mod.__rela__(what)
           rescue
             FunctionClauseError ->
-              raise CompileError,
-                file: file,
-                line: line,
-                description:
-                  "#{inspect(mod)} is no #{what} (use RelaDSL#{if what == :module, do: ".Module"})"
+              reraise CompileError,
+                      [
+                        file: file,
+                        line: line,
+                        description:
+                          "#{inspect(mod)} is no #{what} (use RelaDSL#{if what == :module, do: ".Module"})"
+                      ],
+                      __STACKTRACE__
           end
         else
           raise CompileError,

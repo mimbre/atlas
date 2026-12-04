@@ -6,8 +6,8 @@ defmodule AtlasFlow.Runtime.ClientHttpTest do
   """
   use ExUnit.Case, async: false
 
-  alias AtlasFlow.Runtime.{Config, Link}
   alias AtlasFlow.Runtime.Client.Http, as: C
+  alias AtlasFlow.Runtime.{Config, Link}
 
   @token_env "ATLAS_FLOW_CLIENT_TEST_TOKEN"
 

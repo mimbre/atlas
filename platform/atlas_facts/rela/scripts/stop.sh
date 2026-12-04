@@ -6,6 +6,15 @@ set -euo pipefail
 root="${ATLAS_TEST_ROOT:-$HOME/.local/share/atlas/test}"
 port="${ATLAS_RELA_PORT:-7690}"
 pidfile="$root/rela-server.pid"
+# A Postgres beside the data (scripts/postgres.sh) stops once rela has stopped.
+postgres="$(dirname "${ATLAS_RELA_DATA:-$root/rela}")/postgres"
+stop_postgres() {
+  local status=$?
+  if [ "$status" = 0 ] && [ -d "$postgres" ]; then
+    bash "$(dirname "$0")/postgres.sh" stop "$postgres" && echo "stop: stopped Postgres in $postgres"
+  fi
+}
+trap stop_postgres EXIT
 
 if [ ! -f "$pidfile" ]; then
   echo "stop: no pid file at $pidfile; nothing started by start-bg.sh" >&2; exit 1

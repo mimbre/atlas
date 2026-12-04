@@ -214,6 +214,11 @@ defmodule AtlasControl.PanelTest do
       "of_widget" => ["W-1"]
     })
 
+    # The same step as the base: built together with it, needing neither.
+    FakeStore.put("P-3", %{"title" => "Cord", "rank" => 1, "notes" => "Feeds it."}, "part", %{
+      "of_widget" => ["W-1"]
+    })
+
     for {key, kind} <- [{"I-1", "plan"}, {"I-2", "plan"}, {"I-3", "inspect"}],
         do:
           FakeStore.put(key, %{"title" => key, "kind" => kind}, "inspection", %{
@@ -227,7 +232,7 @@ defmodule AtlasControl.PanelTest do
     assert p["heading"] == "TO ACCEPT"
     assert p["title"] == "Parts of W-1 · Lamp"
     assert p["key"] == "W-1"
-    assert p["aside"] == "2 parts"
+    assert p["aside"] == "3 parts"
 
     assert p["byline"] == [
              %{"text" => "Proposed by I-2"},
@@ -235,7 +240,7 @@ defmodule AtlasControl.PanelTest do
              %{"text" => "built in this order"}
            ]
 
-    assert [base, switch] = p["items"]
+    assert [base, cord, switch] = p["items"]
     assert {base["key"], base["label"], base["to"]} == {"P-1", "Base", "/k/part/P-1"}
 
     assert base["details"] == [
@@ -244,10 +249,13 @@ defmodule AtlasControl.PanelTest do
              %{"label" => "Needs", "value" => "—"}
            ]
 
+    assert cord["key"] == "P-3"
+    assert List.last(cord["details"]) == %{"label" => "Needs", "value" => "—"}
+
     assert switch["details"] == [
              %{"label" => "What", "value" => "Turns it on."},
              %{"label" => "Done", "value" => "it clicks"},
-             %{"label" => "Needs", "value" => "P-1"}
+             %{"label" => "Needs", "value" => "P-1, P-3"}
            ]
 
     # The answers are the page's own: Accept at once (the main one), Not accepted with a

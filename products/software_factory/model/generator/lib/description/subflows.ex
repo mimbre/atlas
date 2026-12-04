@@ -27,18 +27,7 @@ defmodule RelaDSL.Description.Subflows do
     kind = to_string(f.subject)
     at = fn line, problem -> {f.file, line, Problem.prefix(problem, "subflow #{f.name}: ")} end
 
-    if not Map.has_key?(schema["entities"], kind) do
-      [
-        at.(
-          f.line,
-          problem(
-            :subject_kind,
-            [f.name, kind],
-            "its subject #{kind} is not a kind of the composition"
-          )
-        )
-      ]
-    else
+    if Map.has_key?(schema["entities"], kind) do
       owner(f.owner, kind, schema, &at.(f.line, &1)) ++
         run_as(f, acl, &at.(f.line, &1)) ++
         Enum.flat_map(f.states, fn s ->
@@ -51,6 +40,17 @@ defmodule RelaDSL.Description.Subflows do
             proposal_identity(s, schema, extension, here) ++
             owner(s.owner, kind, schema, here) ++ present(s.present, kind, schema, here)
         end)
+    else
+      [
+        at.(
+          f.line,
+          problem(
+            :subject_kind,
+            [f.name, kind],
+            "its subject #{kind} is not a kind of the composition"
+          )
+        )
+      ]
     end
   end
 
@@ -214,46 +214,44 @@ defmodule RelaDSL.Description.Subflows do
     Enum.flat_map(s.creates, fn c ->
       type = to_string(c.type)
 
-      cond do
-        not Map.has_key?(schema["entities"], type) ->
-          [
+      if Map.has_key?(schema["entities"], type) do
+        for(
+          {name, _} <- c.properties,
+          not field?(schema, type, name),
+          do:
             here.(
               problem(
-                :creates_kind,
-                [type],
-                "creates a #{type}, which is not a kind of the composition"
+                :creates_field,
+                [type, name],
+                "creates a #{type} with #{name}, which #{type} does not have"
               )
             )
-          ]
-
-        true ->
-          for(
-            {name, _} <- c.properties,
-            not field?(schema, type, name),
-            do:
+        ) ++
+          if(
+            c.relate == nil or
+              (from?(schema, c.relate, type) and
+                 kind in (relation(schema, c.relate)["to"] || [])),
+            do: [],
+            else: [
               here.(
                 problem(
-                  :creates_field,
-                  [type, name],
-                  "creates a #{type} with #{name}, which #{type} does not have"
+                  :creates_relation,
+                  [type, c.relate, kind],
+                  "relates the created #{type} by #{c.relate}, which does not lead from #{type} to #{kind}"
                 )
               )
-          ) ++
-            if(
-              c.relate == nil or
-                (from?(schema, c.relate, type) and
-                   kind in (relation(schema, c.relate)["to"] || [])),
-              do: [],
-              else: [
-                here.(
-                  problem(
-                    :creates_relation,
-                    [type, c.relate, kind],
-                    "relates the created #{type} by #{c.relate}, which does not lead from #{type} to #{kind}"
-                  )
-                )
-              ]
+            ]
+          )
+      else
+        [
+          here.(
+            problem(
+              :creates_kind,
+              [type],
+              "creates a #{type}, which is not a kind of the composition"
             )
+          )
+        ]
       end
     end)
   end

@@ -447,28 +447,32 @@ defmodule AtlasControl.Backend.Schema do
         do:
           __fail__(entry.file, entry.line, "#{inspect(entry.name)} clashes with a primitive type")
 
-      Enum.reduce(entry.fields, MapSet.new(), fn field, names ->
-        unless snake?(field.name),
-          do:
-            __fail__(
-              field.file,
-              field.line,
-              "field #{inspect(field.name)} is not a snake_case atom"
-            )
-
-        if field.name in names,
-          do:
-            __fail__(
-              field.file,
-              field.line,
-              "#{inspect(entry.name)} has field #{inspect(field.name)} twice"
-            )
-
-        check_type!(field.type, kinds, "#{entry.name}.#{field.name}", field)
-        MapSet.put(names, field.name)
-      end)
-
+      validate_fields!(entry, kinds)
       MapSet.put(seen, entry.name)
+    end)
+  end
+
+  # Raises on the first bad or repeated field; the names seen so far are the accumulator.
+  defp validate_fields!(entry, kinds) do
+    Enum.reduce(entry.fields, MapSet.new(), fn field, names ->
+      unless snake?(field.name),
+        do:
+          __fail__(
+            field.file,
+            field.line,
+            "field #{inspect(field.name)} is not a snake_case atom"
+          )
+
+      if field.name in names,
+        do:
+          __fail__(
+            field.file,
+            field.line,
+            "#{inspect(entry.name)} has field #{inspect(field.name)} twice"
+          )
+
+      check_type!(field.type, kinds, "#{entry.name}.#{field.name}", field)
+      MapSet.put(names, field.name)
     end)
   end
 

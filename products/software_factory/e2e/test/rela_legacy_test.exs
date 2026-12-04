@@ -31,7 +31,7 @@ defmodule AtlasE2E.RelaLegacyTest do
     File.write!(Path.join(proposed, "schema.yaml"), @schema)
     File.write!(Path.join(proposed, "data-entry.yaml"), "app:\n  name: Legacy preflight\n")
 
-    for name <- ["data.sh", "fits.sh"] do
+    for name <- ["data.sh", "fits.sh", "postgres.sh"] do
       File.cp!(
         Path.join(@root, "platform/atlas_facts/rela/scripts/#{name}"),
         Path.join(proposed, "scripts/#{name}")

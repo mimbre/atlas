@@ -1221,23 +1221,28 @@ defmodule AtlasFacts.Server do
   end
 
   defp read(state, kind, content) do
-    with {:ok, spec, state} <- kind_spec(state, kind) do
-      answer =
-        case content do
-          %{"key" => key} ->
-            read_one(state, kind, spec, key, content["incoming"] != false)
+    case kind_spec(state, kind) do
+      {:ok, spec, state} ->
+        answer =
+          case content do
+            %{"key" => key} ->
+              read_one(state, kind, spec, key, content["incoming"] != false)
 
-          %{"linked" => linked} when is_map(linked) ->
-            read_all(state, kind, spec, linked, content["plain"] != true)
+            %{"linked" => linked} when is_map(linked) ->
+              read_all(state, kind, spec, linked, content["plain"] != true)
 
-          _ ->
-            read_all(state, kind, spec, %{}, true)
-        end
+            _ ->
+              read_all(state, kind, spec, %{}, true)
+          end
 
-      {if(content["presentation"] == true, do: present(state, kind, answer), else: answer), state}
-    else
-      {:error, :unavailable, state} -> {read_error(:unavailable), state}
-      {:error, reason, state} -> {%{"error" => reason, "error_kind" => "answered"}, state}
+        {if(content["presentation"] == true, do: present(state, kind, answer), else: answer),
+         state}
+
+      {:error, :unavailable, state} ->
+        {read_error(:unavailable), state}
+
+      {:error, reason, state} ->
+        {%{"error" => reason, "error_kind" => "answered"}, state}
     end
   end
 
@@ -1633,8 +1638,8 @@ defmodule AtlasFacts.Server do
   end
 
   # What the subject of an active run waits for when its subflow takes its subjects in
-  # order (`AtlasBus.Order`): the key of the first of those under its parent that the
-  # subflow did not finish, when that is another; nil otherwise.
+  # steps (`AtlasBus.Order`): the key of the lowest of those under its parent with a lower
+  # number that the subflow did not finish; nil otherwise.
   defp waiting_for(state, presenter, subject, %{"status" => "active", "flow" => flow}) do
     order = Enum.find_value(presenter["flows"] || [], &(&1["name"] == flow && &1["order"]))
     relation = order && order["within"]
@@ -1998,7 +2003,7 @@ defmodule AtlasFacts.Server do
     case create_identity_replay(writing, spec, op, key, content["values"] || %{}) do
       :proceed ->
         writing
-        |> write(spec, op, key, values, version, targets, content["was"], parts)
+        |> write(spec, op, key, values, {version, content["was"]}, targets, parts)
         |> replace(state, spec, replaced, op, key)
 
       result ->
@@ -2151,7 +2156,7 @@ defmodule AtlasFacts.Server do
 
   defp replace(result, _state, _spec, _replaced, _op, _key), do: result
 
-  defp write(state, spec, op, key, values, version, targets, was, []) do
+  defp write(state, spec, op, key, values, {version, was}, targets, []) do
     if op == "delete",
       do: delete(state, spec, key, version),
       else:
@@ -2169,7 +2174,7 @@ defmodule AtlasFacts.Server do
 
   # A fact with components: they are made first (the fact links to them), and when the fact
   # is then not stored, the ones made here go again.
-  defp write(state, spec, "create", key, values, _version, targets, _was, parts) do
+  defp write(state, spec, "create", key, values, _version_was, targets, parts) do
     values = Map.reject(values, fn {_, v} -> v in [nil, ""] end)
     plural = spec["plural"]
 
@@ -2213,7 +2218,7 @@ defmodule AtlasFacts.Server do
   end
 
   # Deleted with the fact, by the keys they are made with, so a resent delete finds them too.
-  defp write(state, spec, "delete", key, _values, version, _targets, _was, parts) do
+  defp write(state, spec, "delete", key, _values, {version, _was}, _targets, parts) do
     case delete(state, spec, key, version) do
       :stored ->
         Enum.reduce_while(parts, :stored, fn {_relation, kind, part, _}, :stored ->
@@ -2229,7 +2234,7 @@ defmodule AtlasFacts.Server do
     end
   end
 
-  defp write(state, spec, op, key, values, version, targets, was, _parts),
+  defp write(state, spec, op, key, values, {version, was}, targets, _parts),
     do:
       store(
         state.rela,
@@ -2249,29 +2254,31 @@ defmodule AtlasFacts.Server do
       spec = Description.kind(state.description, kind) || %{}
 
       result =
-        with :ok <- Description.check(spec, values, :create) do
-          case Rela.create(state.rela, spec["plural"], part, values, %{}) do
-            {:ok, []} ->
-              :made
+        case Description.check(spec, values, :create) do
+          :ok ->
+            case Rela.create(state.rela, spec["plural"], part, values, %{}) do
+              {:ok, []} ->
+                :made
 
-            {:ok, warnings} ->
-              {:refused, warnings}
+              {:ok, warnings} ->
+                {:refused, warnings}
 
-            {:error, :exists} ->
-              resent_create(
-                state.rela,
-                spec["plural"],
-                part,
-                values,
-                %{},
-                replay_identity(state, kind, values)
-              )
+              {:error, :exists} ->
+                resent_create(
+                  state.rela,
+                  spec["plural"],
+                  part,
+                  values,
+                  %{},
+                  replay_identity(state, kind, values)
+                )
 
-            error ->
-              failure(error)
-          end
-        else
-          {:error, problems} -> {:refused, Enum.map(problems, &"#{part}: #{&1}")}
+              error ->
+                failure(error)
+            end
+
+          {:error, problems} ->
+            {:refused, Enum.map(problems, &"#{part}: #{&1}")}
         end
 
       case result do

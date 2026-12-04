@@ -356,8 +356,8 @@ defmodule AtlasRuntimeBackend.Generator.Targets.RestTest do
       assert {:watch, _, %Facade.WatchInput{from: 6}} = called()
 
       assert conn.resp_body ==
-               "event: book\nid: 7\ndata: {\"book_id\":\"b1\",\"sequence\":7}\n\n" <>
-                 "event: tick\ndata: {\"at\":\"2026-03-01T10:00:00Z\"}\n\n"
+               ~s(event: book\nid: 7\ndata: {"book_id":"b1","sequence":7}\n\n) <>
+                 ~s(event: tick\ndata: {"at":"2026-03-01T10:00:00Z"}\n\n)
     end
 
     test "an outcome that opens with an event" do

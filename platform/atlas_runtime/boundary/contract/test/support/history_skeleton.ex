@@ -1,16 +1,16 @@
 defmodule AtlasRuntimeBoundary.Test.HistorySkeleton do
   @moduledoc """
   The skeleton implementation of the history contract: every capability with its arity,
-  and no behaviour. Each one raises `AtlasRuntimeBoundary.Test.NotImplemented`: an empty
+  and no behaviour. Each one raises `AtlasRuntimeBoundary.Test.NotImplementedError`: an empty
   list or not_found would claim the Runtime has no such turns.
   """
   use AtlasRuntimeBoundary.Test.HistoryFacade.Implementation
 
-  alias AtlasRuntimeBoundary.Test.NotImplemented
+  alias AtlasRuntimeBoundary.Test.NotImplementedError
 
   @impl true
-  def list_turns(_client, _input), do: raise(NotImplemented, :list_turns)
+  def list_turns(_client, _input), do: raise(NotImplementedError, :list_turns)
 
   @impl true
-  def get_turn(_client, _input), do: raise(NotImplemented, :get_turn)
+  def get_turn(_client, _input), do: raise(NotImplementedError, :get_turn)
 end

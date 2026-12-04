@@ -340,6 +340,7 @@ defmodule AtlasBFFContract.Wire.Control.Session do
 end
 
 defmodule AtlasBFFContract.Wire.Control.Session.Protocol do
+  @moduledoc "Generated typed codecs and dispatch for the Control session operations."
   use AtlasControl.Backend.Targets.Protocol,
     contract: AtlasBFFContract.Wire.Control.Session,
     channel: :control

@@ -64,14 +64,19 @@ python3 tools/credo/check.py staged
 ```
 
 `all` reports all Credo findings in the **index**, including the existing baseline; it
-exits 1 if there are any. `staged` is the Git-agent commit check: it compares the complete
-indexed snapshot with HEAD and exits 1 for newly reported findings, 0 if none, and 2 on
-tool or source parsing errors. It ignores unstaged changes. Both use Credo's default
-checks at all priorities, on tracked `.ex` and `.exs` files under `platform/` and
-`products/`, excluding `tmp`, `deps`, `_build`, `generated` and hidden directories.
-Untracked files and generated/dependency output are not analyzed. No hook is installed
-by this tooling; Git-agent hook setup must invoke the `staged` command separately.
-
+exits 1 if any of them blocks. `staged` is the Git-agent commit check: it compares the complete
+indexed snapshot with HEAD and exits 1 for newly reported blocking findings, 0 if none, and 2 on
+tool or source parsing errors. It ignores unstaged changes. Both use the one configuration in
+`tools/credo/hook.exs`: Credo's default checks at all priorities, without alias suggestions
+(`Design.AliasUsage`), with function complexity and nesting (`Refactor.CyclomaticComplexity`,
+`Refactor.Nesting` at depth 3) reported but never blocking (`exit_status: 0` there; the
+checker marks such findings `(not blocking)`). They run on tracked `.ex` and `.exs` files under
+`platform/` and `products/`, excluding `tmp`, `deps`, `_build`, `generated` and hidden
+directories. Untracked files and generated/dependency output are not analyzed. CI does not run
+Credo. No hook is installed by this tooling; the Git agents' shared pre-commit hook runs
+`check.py staged` from its own checkout of this repository
+(`~/.local/share/atlas-agent-hooks/credo-source`): check out the new revision there, then
+`mix deps.get` in its `tools/credo`, to update it.
 The baseline is HEAD, not a list of suppressed rules. For unchanged source lines the
 gate maps staged line numbers back to HEAD before comparing reported fields and
 preserving duplicate counts. For cyclomatic complexity and struct field count only, a

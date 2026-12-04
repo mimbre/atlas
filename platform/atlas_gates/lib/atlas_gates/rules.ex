@@ -35,30 +35,34 @@ defmodule AtlasGates.Rules do
   @spec evaluate(map(), map()) :: {outcome(), [String.t()]}
   def evaluate(%{"rule" => %{"first" => cases, "otherwise" => fallback}} = gate, evidence)
       when is_list(cases) and cases != [] and is_binary(fallback) and is_map(evidence) do
-    with :ok <- AtlasGates.Definitions.check_fixed(gate) do
-      declared = gate["evidence"] || []
-      declared = if is_map(declared), do: Map.keys(declared), else: declared
-      first(cases, fallback, declared, evidence)
-    else
-      {:error, why} -> {"error", [why]}
+    case AtlasGates.Definitions.check_fixed(gate) do
+      :ok ->
+        declared = gate["evidence"] || []
+        declared = if is_map(declared), do: Map.keys(declared), else: declared
+        first(cases, fallback, declared, evidence)
+
+      {:error, why} ->
+        {"error", [why]}
     end
   end
 
   def evaluate(%{"rule" => %{"all" => conditions}} = gate, evidence)
       when is_list(conditions) and conditions != [] and is_map(evidence) do
-    with :ok <- AtlasGates.Definitions.check_fixed(gate) do
-      declared = gate["evidence"] || []
-      declared = if is_map(declared), do: Map.keys(declared), else: declared
-      results = Enum.map(conditions, &condition(&1, declared, evidence))
+    case AtlasGates.Definitions.check_fixed(gate) do
+      :ok ->
+        declared = gate["evidence"] || []
+        declared = if is_map(declared), do: Map.keys(declared), else: declared
+        results = Enum.map(conditions, &condition(&1, declared, evidence))
 
-      cond do
-        bad = Enum.find(results, &match?({:error, _}, &1)) -> {"error", [elem(bad, 1)]}
-        unsettled(results) != [] -> {"uncertain", unsettled(results)}
-        failed(results) != [] -> {"changes_required", failed(results)}
-        true -> {"pass", []}
-      end
-    else
-      {:error, why} -> {"error", [why]}
+        cond do
+          bad = Enum.find(results, &match?({:error, _}, &1)) -> {"error", [elem(bad, 1)]}
+          unsettled(results) != [] -> {"uncertain", unsettled(results)}
+          failed(results) != [] -> {"changes_required", failed(results)}
+          true -> {"pass", []}
+        end
+
+      {:error, why} ->
+        {"error", [why]}
     end
   end
 

@@ -1,8 +1,8 @@
 defmodule AtlasControl.Output do
   @moduledoc "Connection-owned bounded output subscriptions; durable authority stays in Workers."
   use GenServer
-  alias AtlasBus.Envelope
   alias AtlasBFFContract.Wire.Runtime.OutputProtocol, as: Wire
+  alias AtlasBus.Envelope
 
   @max_viewers 128
   @timeout 2_000
@@ -103,18 +103,20 @@ defmodule AtlasControl.Output do
         %{token: token, closed: false} = state,
         inspect
       ) do
-    with {:ok, %{"view" => view}} <- inspect.(state.execution) do
-      case request(:runtime_output_read, state.execution, request["cursor"]) do
-        {:ok, batch} ->
-          result = Map.put(batch, "subscription", token)
-          result = if batch["reset"], do: Map.put(result, "view", available(view)), else: result
-          {:ok, result, state}
+    case inspect.(state.execution) do
+      {:ok, %{"view" => view}} ->
+        case request(:runtime_output_read, state.execution, request["cursor"]) do
+          {:ok, batch} ->
+            result = Map.put(batch, "subscription", token)
+            result = if batch["reset"], do: Map.put(result, "view", available(view)), else: result
+            {:ok, result, state}
 
-        {:error, reason} ->
-          {:error, reason, unavailable(view, reason), state}
-      end
-    else
-      {:error, reason} -> {:error, reason, %{}, state}
+          {:error, reason} ->
+            {:error, reason, unavailable(view, reason), state}
+        end
+
+      {:error, reason} ->
+        {:error, reason, %{}, state}
     end
   end
 

@@ -33,8 +33,8 @@ defmodule AtlasFlow.Runs.Projection do
 
   require Logger
 
-  alias AtlasFlow.Talk
   alias AtlasFlow.Runs.{Presentation, Run, Store}
+  alias AtlasFlow.Talk
 
   @doc """
   Project `{kind, key}` with `runner` (`AtlasFlow.Model.load/3`): `{:ok, :none}`

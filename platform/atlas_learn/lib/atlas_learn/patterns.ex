@@ -158,7 +158,7 @@ defmodule AtlasLearn.Patterns do
       |> Enum.filter(fn {_review, members} -> length(members) > 1 and touched?.(members) end)
       |> Enum.sort()
       |> Enum.map(fn {review, members} ->
-        phases = members |> Enum.map(& &1.phase) |> Enum.join(", ")
+        phases = Enum.map_join(members, ", ", & &1.phase)
 
         finding(
           "integrated #{length(members)} times (#{phases})",

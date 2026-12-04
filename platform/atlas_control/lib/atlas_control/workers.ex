@@ -610,18 +610,20 @@ defmodule AtlasControl.Workers do
   end
 
   defp target_from_turn(n, turn) do
-    with [worker] <- get_in(turn, ["links", n["by"]]) do
-      target = %{
-        "environment" => AtlasBus.environment(),
-        "machine" => get_in(turn, ["values", n["machine"]]),
-        "worker" => worker,
-        "turn" => turn["key"],
-        "attempt" => get_in(turn, ["values", n["attempt"]])
-      }
+    case get_in(turn, ["links", n["by"]]) do
+      [worker] ->
+        target = %{
+          "environment" => AtlasBus.environment(),
+          "machine" => get_in(turn, ["values", n["machine"]]),
+          "worker" => worker,
+          "turn" => turn["key"],
+          "attempt" => get_in(turn, ["values", n["attempt"]])
+        }
 
-      with :ok <- valid_target(target), do: {:ok, target}
-    else
-      _ -> {:error, "invalid_target"}
+        with :ok <- valid_target(target), do: {:ok, target}
+
+      _ ->
+        {:error, "invalid_target"}
     end
   end
 

@@ -7,6 +7,9 @@
 #   counts.sh <rela data folder>    "<plural> <count>" per kind, "links <relation> <count>"
 #                                   per relation, then "links <count>" in all
 set -euo pipefail
+# One order everywhere (kinds by their folder names): the Mac's and Fly's locales sort
+# agent_steps and agents differently, and move-to-fly compares both sides line by line.
+export LC_ALL=C
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/atlas-counts.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT

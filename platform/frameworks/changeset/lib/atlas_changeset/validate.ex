@@ -120,20 +120,22 @@ defmodule AtlasChangeset.Validate do
   end
 
   defp entry(entry, where) do
-    with {:ok, entry} <- normalize(entry, where) do
-      errors = path_errors(Map.get(entry, "path"), where)
+    case normalize(entry, where) do
+      {:ok, entry} ->
+        errors = path_errors(Map.get(entry, "path"), where)
 
-      errors =
-        case Map.get(entry, "op") do
-          "delete" -> errors ++ delete_errors(entry, where)
-          "write" -> errors ++ write_errors(entry, where)
-          nil -> errors ++ ["#{where}: op is missing"]
-          op -> errors ++ ["#{where}: op #{inspect(op)} is not \"write\" or \"delete\""]
-        end
+        errors =
+          case Map.get(entry, "op") do
+            "delete" -> errors ++ delete_errors(entry, where)
+            "write" -> errors ++ write_errors(entry, where)
+            nil -> errors ++ ["#{where}: op is missing"]
+            op -> errors ++ ["#{where}: op #{inspect(op)} is not \"write\" or \"delete\""]
+          end
 
-      if errors == [], do: {:ok, entry}, else: {:error, errors}
-    else
-      {:error, message} -> {:error, [message]}
+        if errors == [], do: {:ok, entry}, else: {:error, errors}
+
+      {:error, message} ->
+        {:error, [message]}
     end
   end
 

@@ -112,7 +112,7 @@ defmodule AtlasRuntime.Operations.QuotaMarkTest do
     Availability.persist(dir, mark(Availability.empty(), "claude"))
     stop_work()
 
-    assert_raise AtlasRuntime.Operations.NotRunning, fn ->
+    assert_raise AtlasRuntime.Operations.NotRunningError, fn ->
       F.clear_quota_mark(@operator, %{"harness" => "claude"})
     end
 

@@ -490,6 +490,9 @@ defmodule AtlasControl.PagesTest do
     assert fields["Has under it"] == "tag"
     assert fields["Id"] =~ "P-"
     assert fields["Fields"] =~ "title: text; required"
+    # A field the model describes: its description after its type.
+    assert fields["Fields"] =~ "notes: text of several lines; asked on create — Free text"
+    refute fields["Fields"] =~ "title: text; required; asked on create —"
     assert fields["Fields"] =~ "of_widget: the key of a widget; a change moves it there"
 
     widget = Enum.find(items, &(&1["title"] =~ "(widget)"))
@@ -739,6 +742,19 @@ defmodule AtlasControl.PagesTest do
              "choices" => [%{"value" => ""}, %{"value" => "light", "label" => "Light"}, _]
            } =
              Enum.find(form["inputs"], &(&1["name"] == "shade"))
+  end
+
+  test "a form's input carries its field's model description as its hint; none without one" do
+    %{blocks: [%{"props" => create}]} = render({:new, "widget"}, @d, [])
+    answer = %{"fact" => fact("W-01", %{"title" => "One"})}
+    %{blocks: [%{"props" => edit}]} = render({:edit, "widget", "W-01"}, @d, [answer])
+
+    for form <- [create, edit] do
+      hints = Map.new(form["inputs"], &{&1["name"], &1["hint"]})
+      assert hints["notes"] == "Free text"
+      assert hints["title"] == nil
+      refute Map.has_key?(Enum.find(form["inputs"], &(&1["name"] == "title")), "hint")
+    end
   end
 
   test "a change form offers each parent relation: every fact of the parent's kind" do
@@ -2222,6 +2238,7 @@ defmodule AtlasControl.PagesTest do
   Why: the old key leaked.
 
   1. Make a new key.
+     https://console.example.com/keys
   2. Drop the old tags.
      $ git tag -d v12
      $ git tag -d v13
@@ -2268,7 +2285,10 @@ defmodule AtlasControl.PagesTest do
     # Every step whole, its lines in the order written; none is current or done.
     assert blocks["step-1"] == %{
              "n" => 1,
-             "lines" => [%{"kind" => "text", "text" => "Make a new key."}]
+             "lines" => [
+               %{"kind" => "text", "text" => "Make a new key."},
+               %{"kind" => "link", "text" => "https://console.example.com/keys"}
+             ]
            }
 
     assert blocks["step-2"]["lines"] == [

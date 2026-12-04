@@ -1,8 +1,8 @@
 defmodule AtlasRuntime.NativeQuestionTest do
   use ExUnit.Case, async: false
   alias AtlasRuntime.Agent.Native
-  alias AtlasRuntime.Interactions.NativeQuestion
   alias AtlasRuntime.{ExecutionEvents, Service}
+  alias AtlasRuntime.Interactions.NativeQuestion
   @moduletag :tmp_dir
 
   setup %{tmp_dir: dir} do

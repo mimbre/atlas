@@ -134,12 +134,12 @@ defmodule AtlasFlow.Activities.TaskTest do
   use ExUnit.Case, async: false
   @moduletag :capture_log
 
-  alias AtlasFlow.{Bases, Delivery, Dispatch, Engine, FakeCode, FakeFacts, ManualClock}
-  alias AtlasFlow.WorkSource
   alias AtlasFlow.Activities.Task
   alias AtlasFlow.Activities.TaskTest.Bench
+  alias AtlasFlow.{Bases, Delivery, Dispatch, Engine, FakeCode, FakeFacts, ManualClock}
   alias AtlasFlow.FakeFacts.Leasing, as: L
   alias AtlasFlow.Runs.{Run, Store}
+  alias AtlasFlow.WorkSource
   alias AtlasFlow.WorkSource.Translate
 
   @epoch ~U[2026-11-17 12:00:00Z]

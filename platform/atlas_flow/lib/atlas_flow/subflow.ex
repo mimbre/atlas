@@ -20,7 +20,7 @@ defmodule AtlasFlow.Subflow do
   @callback per_subject() :: String.t()
   @doc "Whether the trigger (`:create`, or `:predicate` on the subject's values) starts a run."
   @callback start?(trigger :: :create | :predicate, values) :: boolean
-  @doc "What entering `state` writes, in order: `{:set, values}` and `{:create, %{\"type\", \"properties\", \"relate\"}}`."
+  @doc ~s(What entering `state` writes, in order: `{:set, values}` and `{:create, %{"type", "properties", "relate"}}`.)
   @callback enter(state, values) :: [{:set, map} | {:create, map}]
   @doc """
   Where `state` leads: on a change of the subject (`nil`: branches no role takes), on a
@@ -28,11 +28,11 @@ defmodule AtlasFlow.Subflow do
   """
   @callback next(state, values, nil | :result | %{roles: [String.t()], changed: map}) ::
               {:to, state} | :stay
-  @doc "The state's timers: `%{\"name\", \"period\", \"to\", \"since\"}`."
+  @doc ~s(The state's timers: `%{"name", "period", "to", "since"}`.)
   @callback timers(state) :: [map]
   @callback mechanism(state) :: nil | {:gate | :effect | :task, map}
   @callback waiting_for(state) :: [String.t()]
-  @doc "The subflow's owner: `%{\"via\", \"relation\", \"default\", \"preserve_kind\"}`."
+  @doc ~s(The subflow's owner: `%{"via", "relation", "default", "preserve_kind"}`.)
   @callback owner() :: map
   @doc "The owner of `state`: its own, else the subflow's."
   @callback owner(state) :: map
