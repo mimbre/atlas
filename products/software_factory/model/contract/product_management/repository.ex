@@ -1,4 +1,4 @@
-defmodule Model.Repository do
+defmodule Model.ProductManagement.Repository do
   @moduledoc "A product's repository and its release configuration."
   use RelaDSL
 

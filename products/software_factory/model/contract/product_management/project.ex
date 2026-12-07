@@ -1,4 +1,4 @@
-defmodule Model.Project do
+defmodule Model.ProductManagement.Project do
   @moduledoc "A focused effort on one product, initiated by one program."
   use RelaDSL
 

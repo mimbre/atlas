@@ -1,4 +1,4 @@
-defmodule Model.Release do
+defmodule Model.ProductManagement.Release do
   @moduledoc "A versioned release of one repository."
   use RelaDSL
 

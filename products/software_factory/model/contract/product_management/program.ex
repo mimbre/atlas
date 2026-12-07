@@ -1,4 +1,4 @@
-defmodule Model.Program do
+defmodule Model.ProductManagement.Program do
   @moduledoc "A purpose that initiates projects independently of products."
   use RelaDSL
 

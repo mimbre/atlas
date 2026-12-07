@@ -1,4 +1,4 @@
-defmodule Model.Product do
+defmodule Model.ProductManagement.Product do
   @moduledoc "A product and its enduring purpose."
   use RelaDSL
 
