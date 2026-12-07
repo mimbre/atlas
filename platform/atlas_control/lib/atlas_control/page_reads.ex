@@ -11,8 +11,8 @@ defmodule AtlasControl.PageReads do
   waiting `budget` times a read's wait: a page waits as long as its reads would have,
   one by one. When the page read fails, each read has its error.
   """
-  def answers(route, m, ask) do
-    case Pages.reads(route, m) do
+  def answers(route, m, ask, extra \\ []) do
+    case Pages.reads(route, m) ++ extra do
       [] ->
         []
 

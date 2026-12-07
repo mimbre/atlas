@@ -591,23 +591,35 @@ defmodule AtlasControl.Pages do
   def render(route, m, answers, form \\ %{})
 
   def render({:assigned, by}, m, answers, form),
-    do: WorkScreens.assigned(m, by, answers, WorkScreens.marked(form), nil)
+    do: WorkScreens.assigned(m, by, answers, WorkScreens.marked(form), nil, form[:scope])
 
   # A supervision screen without its start entry is no page (`resolve/2`).
   def render({screen, by}, m, answers, form) when screen in [:open_for_you, :supervised_by_you] do
     case {screen, WorkScreens.screen_rule(m, screen)} do
-      {_, nil} -> render(:unknown, m, answers, form)
-      {:open_for_you, _} -> WorkScreens.open_for_you(m, by || form[:by], answers, nil)
-      {:supervised_by_you, _} -> WorkScreens.supervised_by_you(m, by, answers, nil)
+      {_, nil} ->
+        render(:unknown, m, answers, form)
+
+      {:open_for_you, _} ->
+        WorkScreens.open_for_you(m, by || form[:by], answers, nil, form[:scope])
+
+      {:supervised_by_you, _} ->
+        WorkScreens.supervised_by_you(m, by, answers, nil, form[:scope])
     end
   end
 
   def render({:group, screen, key, by} = route, m, answers, form) do
     case {resolve(route, m), screen} do
-      {:unknown, _} -> render(:unknown, m, answers, form)
-      {_, :assigned} -> WorkScreens.assigned(m, by, answers, WorkScreens.marked(form), key)
-      {_, :open_for_you} -> WorkScreens.open_for_you(m, by || form[:by], answers, key)
-      {_, :supervised_by_you} -> WorkScreens.supervised_by_you(m, by, answers, key)
+      {:unknown, _} ->
+        render(:unknown, m, answers, form)
+
+      {_, :assigned} ->
+        WorkScreens.assigned(m, by, answers, WorkScreens.marked(form), key, form[:scope])
+
+      {_, :open_for_you} ->
+        WorkScreens.open_for_you(m, by || form[:by], answers, key, form[:scope])
+
+      {_, :supervised_by_you} ->
+        WorkScreens.supervised_by_you(m, by, answers, key, form[:scope])
     end
   end
 

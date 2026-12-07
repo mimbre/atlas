@@ -6,13 +6,19 @@ defmodule AtlasTui.ConsoleView do
     shell = console.shell
     title = if shell, do: shell["title"], else: "Atlas Console"
     count = if model.count, do: " · " <> model.count, else: ""
+
+    scope =
+      if shell && is_list(shell["scopes"]),
+        do: " · " <> (console.scope.label || "All products"),
+        else: ""
+
     stale = if console.stale && shell, do: " · stale shell", else: ""
     # The environment segment keeps a cell either side, so it reads as a badge.
     suffix = " · #{model.env} "
     title = String.slice(title, 0, max(width - String.length(suffix) - 1, 0))
     # The shell's greeting (the viewer's name) follows the environment, before the count,
     # cut to the room the rest of the bar leaves.
-    room = width - String.length(" #{title}" <> suffix <> "· " <> count) - 1
+    room = width - String.length(" #{title}" <> suffix <> "· " <> count <> scope) - 1
 
     greeting =
       if shell && shell["greeting"],
@@ -20,9 +26,9 @@ defmodule AtlasTui.ConsoleView do
         else: ""
 
     {greeting, count} =
-      if greeting == "",
+      if greeting == "" and scope == "",
         do: {"", String.trim_leading(count)},
-        else: {"· " <> greeting, count}
+        else: {if(greeting == "", do: "", else: "· " <> greeting), count}
 
     # Keep environment and stale state readable even in a narrow viewport.
     {title, stale} =
@@ -35,6 +41,7 @@ defmodule AtlasTui.ConsoleView do
       {:header, " #{title} ·"},
       {if(model.env == "prod", do: :header, else: :env_test), " #{model.env} "},
       {:header, greeting},
+      {:header, scope},
       {:header, count},
       {:pending, stale}
     ]

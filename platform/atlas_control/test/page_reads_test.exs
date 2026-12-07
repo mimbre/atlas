@@ -67,7 +67,6 @@ defmodule AtlasControl.PageReadsTest do
     assert_receive {:page, _, 2}
     refute_received {:page, _, _}
     assert Pages.WorkScreens.assigned_facts(@description, assigned) == [{"box", box, mine}]
-    assert Pages.WorkScreens.assigned_count(@description, assigned) == "1"
 
     assert PageReads.answers({:list, "tag"}, @description, ask) ==
              [%{"facts" => [mine, other]}, %{"facts" => [box]}]

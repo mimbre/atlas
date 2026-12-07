@@ -166,6 +166,32 @@ defmodule AtlasControl.ConsoleTest do
     assert %{"op" => "welcome", "surface" => "console", "spec" => ^version} = read(s)
   end
 
+  test "scope projection respects the client's advertised contract" do
+    stop_supervised!(FakeStore)
+    start_supervised!({FakeStore, model: AtlasControl.Shop.Scoped})
+
+    start_supervised!(
+      {AtlasControl.Gateway, port: 0, name: :scoped_gateway, model: AtlasControl.Shop.Scoped},
+      id: :scoped_gateway
+    )
+
+    port = AtlasControl.Gateway.port(:scoped_gateway)
+
+    for {spec, enabled} <- [{"0.53.0", false}, {"0.54.0", true}, {"invalid", false}] do
+      socket = connect(port, %{"surface" => "console", "spec" => spec})
+      assert %{"op" => "welcome"} = read(socket)
+      page = read(socket)
+      assert {:ok, _} = Console.compile(page)
+      operations = Enum.map(actions(page), & &1["props"]["operation"]["name"])
+      contexts = Enum.map(actions(page), & &1["props"]["scope"]["context"])
+      assert "scope_open" in operations == enabled
+      assert "scope" in contexts == enabled
+      put(socket, %{"op" => "boot"})
+      assert %{"op" => "boot"} = boot = read(socket)
+      assert Map.has_key?(boot, "scopes") == enabled
+    end
+  end
+
   test "form projection reuses its ordinary typed submit and keeps literal question marks", %{
     port: port
   } do

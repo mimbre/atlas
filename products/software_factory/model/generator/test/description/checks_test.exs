@@ -91,6 +91,47 @@ defmodule RelaDSL.Description.ChecksTest do
     assert selects(c) == []
   end
 
+  test "scope validates its kinds, ancestry and declaration shape" do
+    valid =
+      concept(
+        concept: "scope product: :keeper, project: :thing, program: :keeper, through: [:kept_by]"
+      )
+
+    assert shape(valid) == []
+    assert checked(valid) == []
+
+    invalid =
+      concept(
+        concept:
+          "scope product: :missing, project: :thing, program: :keeper, through: [:unknown], extra: true"
+      )
+
+    assert :unknown_keys in Enum.map(shape(invalid), &elem(&1, 0))
+    tags = Enum.map(checked(invalid), &elem(&1, 0))
+    assert :unknown_kind in tags
+    assert :unknown_relation in tags
+
+    duplicate =
+      concept(
+        concept:
+          "scope product: :keeper, project: :thing, program: :keeper, through: [:kept_by, :kept_by]"
+      )
+
+    assert :scope_through in Enum.map(checked(duplicate), &elem(&1, 0))
+
+    disconnected =
+      concept(
+        concept: "scope product: :thing, project: :thing, program: :thing, through: [:kept_by]"
+      )
+
+    assert :scope_ancestry in Enum.map(checked(disconnected), &elem(&1, 0))
+
+    assert :given_twice in Enum.map(
+             keys(Build.shape_problems(valid.items ++ valid.items)),
+             &elem(&1, 0)
+           )
+  end
+
   test "relation guards are scoped to a source kind and reference valid fields" do
     valid =
       concept(

@@ -125,6 +125,9 @@ defmodule AtlasControl.Model do
   """
   @callback machines() :: nil | map
 
+  @doc "The product, project, program and ancestry relation names for context filtering, or nil."
+  @callback scope() :: nil | map
+
   # The callbacks of the component that runs turns that Control calls too, and the
   # configured actors the model's owners name (the flow runner's `actors/0`).
   @shared [turn: 0, guidance: 0, read_first: 2, actors: 0]
@@ -162,7 +165,7 @@ defmodule AtlasControl.Model do
 
   @doc """
   The model as Control serves it: `%{module, kinds, relations, start, turn, guidance,
-  machines, settings}`, its kinds and relations by name, with the environment's settings for
+  machines, scope, settings}`, its kinds and relations by name, with the environment's settings for
   Control (`"tabs"`: the shell's added tabs; `"workers"`: who may read and submit worker
   guidance). Built once, when Control starts.
   """
@@ -178,7 +181,8 @@ defmodule AtlasControl.Model do
       start: model.start_page(),
       turn: model.turn(),
       guidance: model.guidance(),
-      machines: model.machines()
+      machines: model.machines(),
+      scope: model.scope()
     }
   end
 end

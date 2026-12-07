@@ -27,13 +27,34 @@ defmodule AtlasControl.Session.Boot do
            candidate.by_name
          ) do
       {:ok, shell} ->
-        {shell, missing} = counted(shell, state.tab_counts, state.model)
-        Client.send_client(state, Map.put(shell, "op", "boot"))
-        {:noreply, candidate |> listen() |> count_later(missing)}
+        case scopes(state) do
+          {:ok, scopes} ->
+            {shell, missing} = counted(shell, state.tab_counts, state.model)
+            shell = if scopes, do: Map.put(shell, "scopes", scopes), else: shell
+            Client.send_client(state, Map.put(shell, "op", "boot"))
+            {:noreply, candidate |> listen() |> count_later(missing)}
+
+          {:error, why} ->
+            Client.send_client(state, %{"op" => "boot", "error" => why})
+            {:noreply, state}
+        end
 
       {:error, why} ->
         Client.send_client(state, %{"op" => "boot", "error" => why})
         {:noreply, state}
+    end
+  end
+
+  defp scopes(state) do
+    if AtlasControl.Scope.enabled?(state.model) and
+         (state.surface != "console" or
+            AtlasControl.Console.scope_enabled?(state.model, state.specs)) do
+      with {:ok, answers} <-
+             AtlasControl.Scope.fetch_options(state.model, &AtlasControl.Session.Reads.ask/2) do
+        {:ok, AtlasControl.Scope.options(state.model, answers)}
+      end
+    else
+      {:ok, nil}
     end
   end
 
@@ -97,6 +118,7 @@ defmodule AtlasControl.Session.Boot do
           by_kind: nil,
           by_name: nil,
           count: %{text: nil, set: nil},
+          scope: nil,
           tab_counts: %{},
           recent: Recent.new(),
           inbox_page: nil,

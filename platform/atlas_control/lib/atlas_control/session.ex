@@ -79,6 +79,7 @@ defmodule AtlasControl.Session do
        listening: MapSet.new(),
        route: :home,
        form: %{},
+       scope: nil,
        pending: %{},
        output: nil,
        output_connection: false,
@@ -352,6 +353,40 @@ defmodule AtlasControl.Session do
   defp handle_op("boot", message, state),
     do: Boot.boot(message, state)
 
+  defp handle_op("scope", %{"to" => to} = message, state) when is_binary(to) do
+    with true <- AtlasControl.Scope.enabled?(state.model),
+         {:ok, answers} <- AtlasControl.Scope.fetch(state.model, &Reads.ask/2),
+         {:ok, scope} <- AtlasControl.Scope.resolve(state.model, answers, message) do
+      scope =
+        if scope.product == nil and scope.project == nil and scope.program == nil,
+          do: nil,
+          else: scope
+
+      paths = Recent.paths(state.recent) |> Enum.reject(&(&1 == to))
+      {push, drop} = Enum.split(paths, Delivery.pushes())
+
+      state = %{
+        state
+        | scope: scope,
+          form: %{},
+          count: %{text: nil, set: nil},
+          tab_counts: %{},
+          recent: Recent.drop(state.recent, drop),
+          inbox_page: nil,
+          inbox_read: nil
+      }
+
+      state = Delivery.show(state, Routing.route(to, state), "open", nil)
+      {:noreply, Enum.reduce(push, state, &Delivery.push(&2, &1, nil))}
+    else
+      {:error, why} -> scope_refused(state, why)
+      _ -> scope_refused(state, "Scope is unavailable")
+    end
+  end
+
+  defp handle_op("scope", _message, state),
+    do: scope_refused(state, "Scope needs a current path")
+
   # An open while a stored write waits for Flow: the client went elsewhere, so the stored
   # page is not shown; its notice still comes.
   defp handle_op("open", %{"to" => to}, state) do
@@ -437,4 +472,9 @@ defmodule AtlasControl.Session do
 
   defp handle_op(op, _message, state),
     do: {:noreply, Client.notice(state, "error", "Unknown op #{inspect(op)}")}
+
+  defp scope_refused(state, why) do
+    state = Client.notice(state, "error", why)
+    {:noreply, Delivery.show(state, state.route, "refused", nil, [why])}
+  end
 end
