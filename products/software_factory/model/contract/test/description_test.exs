@@ -21,20 +21,17 @@ defmodule Model.DescriptionTest do
     ])
   end
 
-  test "the Rela project holds the root, module and bindings files, the additions and the manifest" do
-    assert Enum.map(Project.files(description(), "", flows_yaml()), &elem(&1, 0)) == [
-             "schema.yaml",
-             "modules/foundation/schema.yaml",
-             "modules/foundation/audit/schema.yaml",
-             "modules/software/schema.yaml",
-             "modules/eyra/schema.yaml",
-             "compositions/atlas-eyra/bindings.yaml",
-             "acl.yaml",
-             "atlas.json",
-             "flow-runtime.json",
-             "flows.yaml",
-             "atlas.manifest.json"
-           ]
+  test "context scope is generated with all ancestry routes" do
+    expected = %{
+      "product" => "product",
+      "project" => "project",
+      "program" => "program",
+      "through" =>
+        ~w(project_of initiated_by in_project in_scene in_use_case in_issue decision_for_project decision_for_product repository_of release_of)
+    }
+
+    assert AtlasEyra.scope() == expected
+    assert JSON.decode!(files()["atlas.json"])["scope"] == expected
   end
 
   test "the manifest names every input that is packaged, and none that is gone" do

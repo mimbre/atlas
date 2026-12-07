@@ -108,6 +108,17 @@ defmodule SceneSuggestionsNativeTest do
 
     put("person", %{"op" => "create", "key" => "ada", "values" => %{"name" => "Ada"}})
 
+    put("program", %{"op" => "create", "key" => "PG-01", "by" => "ada", "values" => %{"name" => "Program"}})
+    put("product", %{"op" => "create", "key" => "PD-01", "by" => "ada", "values" => %{"name" => "Product"}})
+
+    put("project", %{
+      "op" => "create",
+      "key" => "PJ-01",
+      "by" => "ada",
+      "values" => %{"name" => "Project", "goal" => "Build the product", "maturity" => "explore"},
+      "links" => %{"initiated_by" => ["PG-01"], "project_of" => ["PD-01"]}
+    })
+
     put("agent", %{
       "op" => "create",
       "key" => "coordinator",
@@ -161,7 +172,7 @@ defmodule SceneSuggestionsNativeTest do
       "key" => key,
       "by" => "ada",
       "values" => %{"title" => "Scene #{key}", "description" => "A person uses the system."},
-      "links" => %{"produced_by" => ["ada"]}
+      "links" => %{"produced_by" => ["ada"], "in_project" => ["PJ-01"]}
     })
 
     design =

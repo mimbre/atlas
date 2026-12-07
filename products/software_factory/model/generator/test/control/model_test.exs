@@ -6,6 +6,10 @@ defmodule RelaDSL.Control.ModelTest do
 
   defp kind(name), do: Enum.find(Office.kinds(), &(&1.name == name))
 
+  test "a model without a scope disables context filtering" do
+    assert Office.scope() == nil
+  end
+
   describe "the kinds" do
     test "every kind once, sorted, with its names and its id" do
       assert Enum.map(Office.kinds(), & &1.name) == Enum.sort(Enum.map(Office.kinds(), & &1.name))

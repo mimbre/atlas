@@ -73,6 +73,7 @@ defmodule AtlasTui.Keys do
   defp parse(<<127, rest::binary>>, acc), do: parse(rest, [:backspace | acc])
   defp parse(<<8, rest::binary>>, acc), do: parse(rest, [:backspace | acc])
   defp parse(<<3, rest::binary>>, acc), do: parse(rest, [:ctrl_c | acc])
+  defp parse(<<16, rest::binary>>, acc), do: parse(rest, [:ctrl_p | acc])
   defp parse(<<19, rest::binary>>, acc), do: parse(rest, [:ctrl_s | acc])
   defp parse(<<c, rest::binary>>, acc) when c < 32, do: parse(rest, acc)
 

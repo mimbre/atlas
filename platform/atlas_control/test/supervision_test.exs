@@ -149,6 +149,32 @@ defmodule AtlasControl.SupervisionTest do
     assert Map.delete(span(@card), :written_on) == Map.delete(span(@s), :written_on)
   end
 
+  test "scope filters supervision rows and group counts without changing membership" do
+    for m <- @models, screen <- [:open_for_you, :supervised_by_you] do
+      supervisor = if screen == :supervised_by_you, do: ["ada"], else: []
+      items = for key <- ["W-1", "W-2"], do: work(m, key, presented(supervisor: supervisor))
+      route = {screen, "ada"}
+      answers = screen_answers(route, m, items)
+      scope = fn kind, fact -> kind == "widget" and fact["key"] == "W-1" end
+      page = Pages.render(route, m, answers, %{scope: scope})
+      assert page.group_total == 1
+      assert keys_of(block(page, "list")["props"]["rows"]) == ["W-1"]
+
+      group = {:group, screen, {span(m).subflow, span(m).span}, "ada"}
+      grouped = Pages.render(group, m, answers, %{scope: scope})
+      assert grouped.group_total == 1
+      assert keys_of(block(grouped, "list")["props"]["rows"]) == ["W-1"]
+
+      if screen == :open_for_you do
+        assert [{_, rows}] = Pages.WorkScreens.open_for_you_facts(m, answers)
+        assert length(rows) == 2
+      else
+        assert {rows, _} = Pages.WorkScreens.supervised_facts(m, "ada", answers)
+        assert length(rows) == 2
+      end
+    end
+  end
+
   test "Open for you: in the span, active, without a supervisor, not completed" do
     s = span()
     assert Pages.reads({:open_for_you, "ada"}, @s) == [{s.subject, %{"presentation" => true}}]

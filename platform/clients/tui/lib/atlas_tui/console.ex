@@ -23,6 +23,8 @@ defmodule AtlasTui.Console do
             boot_serial: 0,
             expected: nil,
             in_flight: nil,
+            scope: %{label: nil, picker: nil, keys: nil, pending: nil},
+            scope_list_refresh: false,
             restoring: false,
             active: nil,
             # The selection each tab was left with: `%{path => {identity, index}}`.
@@ -87,6 +89,8 @@ defmodule AtlasTui.Console do
             boot_serial: 0,
             expected: nil,
             in_flight: nil,
+            scope: %{model.console.scope | picker: nil, pending: nil},
+            scope_list_refresh: false,
             restoring: false
         }
     }
@@ -127,6 +131,12 @@ defmodule AtlasTui.Console do
         {:ok, shell} ->
           previous_tabs = if model.console.shell, do: model.console.shell["tabs"], else: []
           console = %{model.console | shell: shell, stale: false, error: nil, boot_pending: false}
+
+          console =
+            if console.scope.keys && console.scope.keys["product"] == nil,
+              do: %{console | scope: %{console.scope | keys: nil}},
+              else: console
+
           model = %{model | console: console}
 
           if console.phase == :boot do
@@ -134,10 +144,14 @@ defmodule AtlasTui.Console do
             # successful boot. Keep a local editor intact while restoring server path.
             target =
               cond do
+                console.scope.keys && model.path -> model.path
                 draft?(model) and model.path -> model.path
                 console.start_to -> console.start_to
                 true -> shell["initial_to"]
               end
+
+            restore_scope = console.scope.keys != nil and is_list(shell["scopes"])
+            reset_scope = console.scope.keys != nil
 
             console = %{
               console
@@ -147,10 +161,26 @@ defmodule AtlasTui.Console do
                 in_flight: target,
                 restoring: draft?(model),
                 history: if(draft?(model), do: console.history, else: []),
-                returning: nil
+                returning: nil,
+                cache: if(reset_scope, do: PageCache.new(), else: console.cache),
+                scope_list_refresh: reset_scope and not restore_scope
             }
 
-            {%{model | console: console}, [{:send, Protocol.request(:open, %{"to" => target})}]}
+            request =
+              if restore_scope,
+                do: scope_request(target, console.scope.keys),
+                else: Protocol.request(:open, %{"to" => target})
+
+            scope =
+              cond do
+                restore_scope -> %{console.scope | pending: console.scope.keys}
+                reset_scope -> %{console.scope | label: nil}
+                true -> console.scope
+              end
+
+            console = %{console | scope: scope}
+
+            {%{model | console: console}, [{:send, request}]}
           else
             model = sync_active(model)
 
@@ -176,11 +206,23 @@ defmodule AtlasTui.Console do
     {Model.message(disconnected(model), message), []}
   end
 
+  def receive(
+        %{console: %{scope: %{pending: pending}}} = model,
+        %{"op" => "notice", "tone" => "error"} = message
+      )
+      when pending != nil,
+      do: {Model.message(model, message), []}
+
   def receive(model, message),
     do: WorkerConversation.receive(Model.message(model, message), message)
 
   # A page is kept for its path first, whatever happens to it here.
   defp cache(%{console: %{phase: :unsupported}} = model, _message), do: model
+
+  defp cache(%{console: %{scope: %{pending: pending}}} = model, %{"reason" => reason})
+       when pending != nil and reason != "open",
+       do: model
+
   defp cache(model, message), do: update_in(model.console.cache, &PageCache.put(&1, message))
 
   defp page(%{console: %{phase: :compatibility}} = model, %{"op" => "page"}) do
@@ -190,6 +232,39 @@ defmodule AtlasTui.Console do
   defp page(%{console: %{phase: phase}} = model, %{"op" => "page"})
        when phase in [:welcome, :boot, :unsupported],
        do: {model, []}
+
+  # A refused scope leaves Control's previous scope in place. On reconnect that
+  # is All products, and the refused page can be for Control's initial route.
+  defp page(
+         %{console: %{scope: %{pending: pending}}} = model,
+         %{"op" => "page", "reason" => "refused"} = message
+       )
+       when pending != nil do
+    console = model.console
+    model = put_in(model.console.scope, %{console.scope | pending: nil, label: message["scope"]})
+    console = model.console
+
+    cond do
+      console.phase == :content ->
+        console = %{console | cache: PageCache.new(), scope_list_refresh: true}
+
+        {%{model | console: console},
+         [{:send, Protocol.request(:open, %{"to" => console.expected})}]}
+
+      console.expected != console.in_flight ->
+        {updated, effects} =
+          navigate(
+            %{model | console: %{console | in_flight: nil, scope_list_refresh: true}},
+            console.expected
+          )
+
+        {%{updated | notice: model.notice}, effects}
+
+      true ->
+        model = %{model | console: %{console | expected: nil, in_flight: nil, restoring: false}}
+        refresh_visible_list(model)
+    end
+  end
 
   # Open replies have no request ID and may redirect. Keep only one open on the
   # wire; rapid tab presses change the desired target without queuing old views.
@@ -292,12 +367,42 @@ defmodule AtlasTui.Console do
           {sync_active(updated), []}
       end
 
+    scope_reply =
+      model.console.scope.pending != nil and message["reason"] == "open" and
+        updated.path == message["path"] and updated.console.expected == nil
+
+    updated =
+      if scope_reply do
+        keys =
+          if model.console.scope.pending["product"] == nil,
+            do: nil,
+            else: model.console.scope.pending
+
+        put_in(updated.console.scope, %{
+          updated.console.scope
+          | label: message["scope"],
+            keys: keys,
+            pending: nil
+        })
+      else
+        updated
+      end
+
     {updated, worker_effects} =
       if not redirected and updated.path == message["path"] and updated.console.phase == :ready,
         do: WorkerConversation.install(updated, model),
         else: {updated, []}
 
-    {AtlasTui.Legend.reconcile(updated), effects ++ worker_effects}
+    updated = AtlasTui.Legend.reconcile(updated)
+
+    if scope_reply or updated.console.scope_list_refresh do
+      {updated, refresh_effects} = if scope_reply, do: refresh(updated), else: {updated, []}
+      updated = put_in(updated.console.scope_list_refresh, false)
+      {updated, list_effects} = refresh_visible_list(updated)
+      {updated, effects ++ worker_effects ++ refresh_effects ++ list_effects}
+    else
+      {updated, effects ++ worker_effects}
+    end
   end
 
   def refresh(%{connected: false} = model), do: {model, []}
@@ -316,6 +421,35 @@ defmodule AtlasTui.Console do
          }
      }, [{:send, request}]}
   end
+
+  # Read the list through Control, then the usual in-flight navigation reopens
+  # the item. The old list cannot be displayed under the newly selected scope.
+  defp refresh_visible_list(model) do
+    list = model.columns.list
+
+    if is_binary(list) and list != model.path and is_binary(model.path) do
+      console = %{model.console | expected: model.path, in_flight: list, restoring: draft?(model)}
+      {%{model | console: console}, [{:send, Protocol.request(:open, %{"to" => list})}]}
+    else
+      {model, []}
+    end
+  end
+
+  def scope(model, product, project) do
+    keys = %{"product" => product, "project" => project}
+
+    console = %{
+      model.console
+      | expected: model.path,
+        in_flight: model.path,
+        cache: PageCache.new(),
+        scope: %{model.console.scope | picker: nil, pending: keys}
+    }
+
+    {%{model | console: console, notice: nil}, [{:send, scope_request(model.path, keys)}]}
+  end
+
+  defp scope_request(target, keys), do: Map.merge(%{"op" => "scope", "to" => target}, keys)
 
   def draft?(model),
     do:
@@ -591,17 +725,34 @@ defmodule AtlasTui.Console do
         is_list(tabs) and length(tabs) in 1..64 and Enum.all?(tabs, &valid_tab?/1) and
         distinct?(tabs, "id") and distinct?(tabs, "to") and path?(message["initial_to"]) and
         (is_nil(message["active_tab"]) or Enum.any?(tabs, &(&1["id"] == message["active_tab"]))) and
-        (is_nil(message["greeting"]) or text?(message["greeting"], 1_024))
+        (is_nil(message["greeting"]) or text?(message["greeting"], 1_024)) and
+        (is_nil(message["scopes"]) or valid_scopes?(message["scopes"]))
 
     if valid,
       do:
         {:ok,
          Map.take(
            message,
-           ~w(title env spec revision tabs initial_to active_tab greeting)
+           ~w(title env spec revision tabs initial_to active_tab greeting scopes)
          )},
       else: {:error, "Invalid Console boot response"}
   end
+
+  defp valid_scopes?(scopes) when is_list(scopes) do
+    Enum.all?(scopes, fn
+      %{"key" => key, "label" => label, "projects" => projects} when is_list(projects) ->
+        text?(key, 512) and text?(label, 512) and
+          Enum.all?(projects, fn
+            %{"key" => key, "label" => label} -> text?(key, 512) and text?(label, 512)
+            _ -> false
+          end)
+
+      _ ->
+        false
+    end)
+  end
+
+  defp valid_scopes?(_), do: false
 
   # The index pages Control's shell serves as tabs.
   @tab_pages [

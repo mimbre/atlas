@@ -34,7 +34,8 @@ defmodule AtlasControl.Pages.ListPage do
   @doc false
   def page({:list, kind}, kind, k, m, answers, form) do
     if WorkScreens.open_work?(m, kind),
-      do: WorkScreens.open_work(m, kind, answers, WorkScreens.marked(form), form[:by]),
+      do:
+        WorkScreens.open_work(m, kind, answers, WorkScreens.marked(form), form[:by], form[:scope]),
       else: list_page(kind, k, m, answers, form)
   end
 
@@ -52,6 +53,7 @@ defmodule AtlasControl.Pages.ListPage do
 
         rows =
           facts
+          |> Enum.filter(&WorkScreens.in_scope?(form[:scope], kind, &1))
           |> Values.sort_facts(k)
           |> Enum.map(fn fact ->
             {tone, since} = Values.status(fact, written.(fact) ++ [fact], form[:by])

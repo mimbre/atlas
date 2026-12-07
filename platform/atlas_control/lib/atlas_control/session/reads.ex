@@ -26,6 +26,9 @@ defmodule AtlasControl.Session.Reads do
   end
 
   @doc false
+  def ask("_page", %{"reads" => reads} = content) when is_list(reads),
+    do: ask("_page", content, @read_attempts, read_timeout() * max(length(reads), 1))
+
   def ask(kind, content), do: ask(kind, content, @read_attempts, read_timeout())
 
   def ask(kind, content, attempts, timeout),
@@ -60,10 +63,15 @@ defmodule AtlasControl.Session.Reads do
   def read_timeout, do: Application.get_env(:atlas_control, :read_timeout_ms, 2_000)
 
   @doc false
-  def page_answers(route, m) do
-    PageReads.answers(route, m, fn kind, content, budget ->
-      ask(kind, content, @read_attempts, read_timeout() * budget)
-    end)
+  def page_answers(route, m, extra \\ []) do
+    PageReads.answers(
+      route,
+      m,
+      fn kind, content, budget ->
+        ask(kind, content, @read_attempts, read_timeout() * budget)
+      end,
+      extra
+    )
   end
 
   # What the health page and the decider's alerts are made from.

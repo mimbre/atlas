@@ -98,6 +98,30 @@ defmodule AtlasControl.ConsoleProjectionTest do
     end
   end
 
+  test "scope bindings are projected only for supported clients and configured models" do
+    scoped = %{scope: %{}}
+    unscoped = %{scope: nil}
+
+    for spec <- [nil, "invalid", "0.53.0", "0.54.0-rc.1"] do
+      refute AtlasControl.Console.scope_enabled?(scoped, %{client: spec})
+    end
+
+    assert AtlasControl.Console.scope_enabled?(scoped, %{client: "0.54.0"})
+    assert AtlasControl.Console.scope_enabled?(scoped, %{client: "0.55.0"})
+    refute AtlasControl.Console.scope_enabled?(unscoped, %{client: "0.54.0"})
+    refute AtlasControl.Console.scope_enabled?(scoped, nil)
+
+    for enabled <- [false, true] do
+      assert {:ok, page} = AtlasControl.Console.project(native(), tabs(2), [], enabled)
+      assert {:ok, projection} = Console.compile(page)
+      actions = projection.actions
+      scope_actions = Enum.filter(actions, &(&1["props"]["scope"]["context"] == "scope"))
+      open = Enum.filter(actions, &(&1["props"]["operation"]["name"] == "scope_open"))
+      assert scope_actions != [] == enabled
+      assert open != [] == enabled
+    end
+  end
+
   test "bindings and legend consume the same scoped action objects" do
     assert {:ok, page} = AtlasControl.Console.project(native(), tabs(2))
     assert {:ok, projection} = Console.compile(page)

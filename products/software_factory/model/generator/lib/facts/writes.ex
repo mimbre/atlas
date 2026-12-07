@@ -310,7 +310,8 @@ defmodule RelaDSL.Facts.Writes do
           [no_producer(d, kind, producer, actor)]
 
         true ->
-          closed(d, kind, links, new, lookup) ++
+          required_relations(d, kind, op, links) ++
+            closed(d, kind, links, new, lookup) ++
             limits(d, kind, key, links, new, lookup) ++
             completed_children(d, kind, key, links, new, lookup) ++
             relation_guards(rels, kind, op, values, links, lookup)
@@ -320,6 +321,12 @@ defmodule RelaDSL.Facts.Writes do
   end
 
   defp relations(_d, _kind, _op, _key, _values, _links, _actor, _lookup), do: :ok
+
+  defp required_relations(d, kind, op, links) do
+    for relation <- get_in(d, ["entities", kind, "create", "required_relations"]) || [],
+        (op == "create" or Map.has_key?(links, relation)) and List.wrap(links[relation]) == [],
+        do: "a #{kind} requires #{relation}"
+  end
 
   defp relation_writers(d, kind, "create") do
     {get_in(d, ["entities", kind, "create", "producer"]),

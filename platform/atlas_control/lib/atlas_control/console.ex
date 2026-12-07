@@ -7,9 +7,20 @@ defmodule AtlasControl.Console do
   @max_actions 256
   @max_bytes 3_000_000
 
+  def scope_enabled?(model, %{client: version}) when is_binary(version) do
+    with true <- AtlasControl.Scope.enabled?(model),
+         {:ok, parsed} <- Version.parse(version) do
+      Version.compare(parsed, "0.54.0") != :lt
+    else
+      _ -> false
+    end
+  end
+
+  def scope_enabled?(_model, _specs), do: false
+
   # `tabs`: the shell's tabs as boot sends them. Tab and Shift+Tab go through the work
   # tabs; a browse tab with its own `key` is opened with that.
-  def project(page, tabs, declared_actions \\ []) do
+  def project(page, tabs, declared_actions \\ [], scope_enabled \\ false) do
     revision = Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)
     native = page["blocks"]
 
@@ -21,7 +32,7 @@ defmodule AtlasControl.Console do
              else: :invalid_operations
            ) do
       groups = [
-        {"browse", "Navigation", browsing(page, tabs)},
+        {"browse", "Navigation", browsing(page, tabs, scope_enabled)},
         {"browse", "Active view", view_actions(native) ++ declared_actions},
         {"form", "Editing", editing(native, "form")},
         {"confirm", "Confirmation", confirmation(native)},
@@ -29,6 +40,14 @@ defmodule AtlasControl.Console do
          simple([
            {"Send request", ["Enter"], "ask_send"},
            {"Cancel request", ["Esc"], "ask_cancel"},
+           {"Delete character", ["Backspace"], "input_backspace"}
+         ])},
+        {"scope", "Product and project",
+         simple([
+           {"Previous option", ["Up"], "scope_previous"},
+           {"Next option", ["Down"], "scope_next"},
+           {"Choose option", ["Enter"], "scope_choose"},
+           {"Back", ["Esc"], "scope_back"},
            {"Delete character", ["Backspace"], "input_backspace"}
          ])},
         {"plan_planning", "Planning", simple([{"Cancel planning", ["Esc"], "plan_cancel"}])},
@@ -59,13 +78,15 @@ defmodule AtlasControl.Console do
          ])}
       ]
 
+      groups = if scope_enabled, do: groups, else: Enum.reject(groups, &(elem(&1, 0) == "scope"))
+
       groups =
         Enum.map(groups, fn {context, title, actions} ->
           if context in ["browse", "legend"] do
             {context, title, actions}
           else
             help =
-              if context in ["form", "step_form", "ask"],
+              if context in ["form", "step_form", "ask", "scope"],
                 do: [],
                 else: [command("Keys", ["?"], "legend_open")]
 
@@ -138,7 +159,7 @@ defmodule AtlasControl.Console do
       reason: opts[:reason]
     }
 
-  defp browsing(page, tabs) do
+  defp browsing(page, tabs, scope_enabled) do
     rows? = Enum.any?(page["blocks"], &(&1["type"] == "list" and &1["props"]["rows"] != []))
     work = Enum.count(tabs, &(&1["section"] != "browse"))
 
@@ -163,6 +184,7 @@ defmodule AtlasControl.Console do
       command("Scroll up", ["PageUp"], "scroll_up"),
       command("Scroll down", ["PageDown"], "scroll_down")
     ] ++
+      if(scope_enabled, do: [command("Product and project", ["Ctrl+P"], "scope_open")], else: []) ++
       for %{"section" => "browse", "key" => key} = tab <- tabs, is_binary(key) do
         %{
           command(tab["label"], [key], "open")

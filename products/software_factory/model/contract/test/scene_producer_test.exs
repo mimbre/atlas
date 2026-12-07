@@ -41,7 +41,8 @@ defmodule Model.SceneProducerTest do
   end
 
   defp create(_kind, key, producer) do
-    links = if producer, do: %{"produced_by" => [producer]}, else: %{}
+    links = %{"in_project" => ["PJ-01"]}
+    links = if producer, do: Map.put(links, "produced_by", [producer]), else: links
     %{"op" => "create", "key" => key, "values" => %{"title" => "Newcomers"}, "links" => links}
   end
 

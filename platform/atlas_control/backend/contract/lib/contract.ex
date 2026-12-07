@@ -110,7 +110,8 @@ defmodule AtlasBFFContract.Contract do
   # 0.52.0: the shared block gallery and its individual examples.
   # 0.53.0: an instruction line may be a link (`instruction_line` kind `link`, its `text`
   # an http or https address); an older client shows it as text.
-  version "0.53.0"
+  # 0.54.0: optional context options at boot, scope selection and a page scope label.
+  version "0.54.0"
 
   use AtlasBFFContract.Blocks
   use AtlasBFFContract.Markup

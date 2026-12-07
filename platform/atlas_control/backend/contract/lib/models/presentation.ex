@@ -295,6 +295,17 @@ defmodule AtlasBFFContract.Models.Presentation do
     field :for_you, :boolean
   end
 
+  defmodel :scope_project do
+    field :key, :string, required: true
+    field :label, :string, intent: :label, required: true
+  end
+
+  defmodel :scope_option do
+    field :key, :string, required: true
+    field :label, :string, intent: :label, required: true
+    field :projects, {:list, :scope_project}, required: true
+  end
+
   defmodel :boot_request do
     field :to, :string
   end
@@ -313,6 +324,7 @@ defmodule AtlasBFFContract.Models.Presentation do
     field :active_tab, :string
     field :greeting, :string, intent: :body
     field :name, :string, intent: :label
+    field :scopes, {:list, :scope_option}
   end
 
   defmodel :boot_error do

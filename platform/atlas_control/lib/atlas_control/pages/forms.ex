@@ -8,7 +8,8 @@ defmodule AtlasControl.Pages.Forms do
   alias AtlasControl.Pages.Supervision
   alias AtlasControl.Pages.Values
   @doc false
-  def page({:new, kind, {_relation, parent}} = route, kind, k, m, [], form) do
+  def page({:new, kind, {relation, parent}} = route, kind, k, m, [], form) do
+    form = Map.update(form, :values, %{relation => parent}, &Map.put(&1, relation, parent))
     %{blocks: [form_block]} = page({:new, kind}, kind, k, m, [], form)
     parent_route = {:item, AtlasControl.Pages.parent_kind(m, route), parent}
     title = "#{elem(AtlasControl.Pages.operation(:create, k), 0)} in #{parent}"
@@ -16,6 +17,10 @@ defmodule AtlasControl.Pages.Forms do
     form_block =
       form_block
       |> put_in(["props", "title"], title)
+      |> update_in(
+        ["props", "inputs"],
+        &Enum.reject(&1, fn input -> input["name"] == relation end)
+      )
       |> put_in(["props", "submit_to"], AtlasControl.Pages.call_to(route))
       |> put_in(["props", "cancel_to"], AtlasControl.Pages.path(parent_route))
 
@@ -30,7 +35,7 @@ defmodule AtlasControl.Pages.Forms do
     form_block =
       Blocks.form(
         title: elem(AtlasControl.Pages.operation(:create, k), 0),
-        inputs: inputs(k, values, only: asked),
+        inputs: inputs(k, values, only: asked) ++ required_relation_inputs(m, kind, values),
         submit_label: AtlasControl.Pages.verb(:create),
         submit_to: AtlasControl.Pages.call_to({:new, kind}),
         cancel_to: AtlasControl.Pages.path({:list, kind}),
@@ -169,6 +174,21 @@ defmodule AtlasControl.Pages.Forms do
 
       %{"error" => _} = failed ->
         Frame.unavailable(failed, back)
+    end
+  end
+
+  defp required_relation_inputs(m, kind, values) do
+    for relation <- Map.get(m.module.form(kind, :create), :required_relations, []) do
+      spec = Kinds.rel(m, relation)
+
+      Blocks.input(
+        name: relation,
+        label: String.capitalize(spec.label),
+        kind: "text",
+        value: values[relation],
+        required: true,
+        hint: spec.description
+      )
     end
   end
 

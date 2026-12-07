@@ -73,6 +73,48 @@ defmodule AtlasControl.SessionTest do
     assert {:ok, _} = AtlasBFFContract.Console.compile(page)
   end
 
+  test "scope switches are isolated and refuse invalid project ownership" do
+    port = gateway(Shop.Scoped)
+    FakeStore.put("W-1", %{"title" => "Alpha", "name" => "Alpha"})
+    FakeStore.put("W-2", %{"title" => "Beta", "name" => "Beta"})
+    FakeStore.put("P-1", %{"title" => "One", "name" => "One"}, "part", %{"of_widget" => ["W-1"]})
+    FakeStore.put("P-2", %{"title" => "Two", "name" => "Two"}, "part", %{"of_widget" => ["W-2"]})
+    FakeStore.put("P-3", %{"title" => "Loose", "name" => "Loose"}, "part")
+    a = client(port)
+    b = client(port)
+
+    for socket <- [a, b] do
+      next(socket, "welcome")
+      next(socket, "page")
+      put(socket, %{"op" => "open", "to" => "/k/part"})
+      assert Enum.sort(rows(next(socket, "page"))) == ["Loose", "One", "Two"]
+    end
+
+    put(a, %{"op" => "boot"})
+
+    assert %{
+             "scopes" => [
+               %{"key" => "W-1", "projects" => [%{"key" => "P-1"}]},
+               %{"key" => "W-2", "projects" => [%{"key" => "P-2"}]}
+             ]
+           } = next(a, "boot")
+
+    put(a, %{"op" => "scope", "to" => "/k/part", "product" => "W-1", "project" => "P-1"})
+    assert %{"reason" => "open", "scope" => "Alpha › One"} = scoped = next(a, "page")
+    assert rows(scoped) == ["One"]
+    put(b, %{"op" => "open", "to" => "/k/part"})
+    assert Enum.sort(rows(next(b, "page"))) == ["Loose", "One", "Two"]
+    put(a, %{"op" => "scope", "to" => "/k/part", "product" => "W-2", "project" => "P-1"})
+    assert %{"tone" => "error"} = next(a, "notice")
+    refused = next(a, "page")
+    assert %{"reason" => "refused", "scope" => "Alpha › One", "refused" => [_]} = refused
+    assert rows(refused) == ["One"]
+    put(a, %{"op" => "open", "to" => "/k/part"})
+    assert rows(next(a, "page")) == ["One"]
+    put(a, %{"op" => "scope", "to" => "/k/part", "product" => nil, "project" => nil})
+    assert Enum.sort(rows(next(a, "page"))) == ["Loose", "One", "Two"]
+  end
+
   defp client(port, env \\ "test") do
     {:ok, socket} =
       :gen_tcp.connect(~c"127.0.0.1", port, [
@@ -2047,6 +2089,42 @@ defmodule AtlasControl.SessionTest do
 
     test "the header's count is read again only when what it was read from changed",
          %{port: _port} do
+      Application.put_env(:atlas, :actors, %{"decider" => "K-1"})
+      endpoint = "flow/health-#{System.unique_integer([:positive])}"
+      Application.put_env(:atlas_control, :health_endpoint, endpoint)
+
+      on_exit(fn ->
+        Application.delete_env(:atlas, :actors)
+        Application.delete_env(:atlas_control, :health_endpoint)
+      end)
+
+      parent = self()
+
+      server =
+        spawn_link(fn ->
+          :ok = AtlasBus.attach(endpoint)
+          send(parent, :health_attached)
+
+          serve = fn serve ->
+            receive do
+              {:atlas_bus, request, _} ->
+                send(parent, :health_asked)
+
+                AtlasBus.send(AtlasBus.Envelope.reply(request, "answer"), %{
+                  "runtimes" => [],
+                  "queue" => []
+                })
+
+                serve.(serve)
+            end
+          end
+
+          serve.(serve)
+        end)
+
+      on_exit(fn -> Process.exit(server, :kill) end)
+      assert_receive :health_attached
+
       port = gateway(Shop.Assigning)
       FakeStore.put("K-1", %{"title" => "Kay"}, "keeper")
       FakeStore.put("W-1", %{"title" => "One"}, "widget", %{"kept_by" => ["K-1"]})
@@ -2065,12 +2143,15 @@ defmodule AtlasControl.SessionTest do
       })
 
       assert %{"title" => "Kept by you", "count" => "1 kept by you"} = next(tui, "page")
+      assert_receive :health_asked
+      refute_received :health_asked
 
       # Another page reuses the count: one read, for the page.
       before = FakeStore.reads()
       put(tui, %{"op" => "open", "to" => "/k/part"})
       assert %{"path" => "/k/part", "count" => "1 kept by you"} = next(tui, "page")
       assert reads_since(before) == ["_page"]
+      refute_received :health_asked
 
       # A widget not kept by the client changed: nothing it counts.
       before = FakeStore.reads()
@@ -2101,6 +2182,9 @@ defmodule AtlasControl.SessionTest do
 
       assert rows(kept) == ["One", "Two"] or rows(kept) == ["Two", "One"]
       assert reads_since(before) == ["_page", "_page", "_page"]
+      # Only the actual start page asks for alerts; rebuilding the header count does not.
+      assert_receive :health_asked
+      refute_received :health_asked
     end
 
     test "a marked key's row carries pending on every page and push; an unrelated row is not marked",

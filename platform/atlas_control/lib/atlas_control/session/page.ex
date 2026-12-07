@@ -10,8 +10,14 @@ defmodule AtlasControl.Session.Page do
 
   # The page `route` shows, the answers it was read from and what it depended on.
   @doc false
-  def page(state, route, form) do
-    answers = Reads.page_answers(route, state.model)
+  def page(state, route, form, alerts \\ true) do
+    extra =
+      if state.scope && scoped_route?(route), do: AtlasControl.Scope.reads(state.model), else: []
+
+    {answers, scope_answers} =
+      route
+      |> Reads.page_answers(state.model, extra)
+      |> Enum.split(length(Pages.reads(route, state.model)))
 
     case route do
       route when route == :block_gallery or elem(route, 0) == :block_gallery_sample ->
@@ -63,11 +69,48 @@ defmodule AtlasControl.Session.Page do
         # What this session wrote and Flow has not settled stays on its pages, marked.
         viewer = Map.merge(form, Map.put(Identity.viewer(state), :marked, Map.keys(state.marks)))
 
-        page = route |> Pages.render(state.model, answers, viewer) |> Faults.with_action(route)
+        failed =
+          Enum.find(scope_answers, &(not match?(%{"facts" => facts} when is_list(facts), &1)))
+
+        viewer =
+          if extra != [] and is_nil(failed),
+            do:
+              Map.put(
+                viewer,
+                :scope,
+                AtlasControl.Scope.predicate(state.model, state.scope, scope_answers)
+              ),
+            else: viewer
+
+        page =
+          if failed do
+            AtlasControl.Pages.Frame.unavailable(%{"error" => "Scope is unavailable"}, "/")
+          else
+            route |> Pages.render(state.model, answers, viewer) |> Faults.with_action(route)
+          end
+
         set = ReadSet.of(PageReads.roles(route, state.model), answers, page.blocks)
-        with_alerts(state, route, page, answers, set)
+
+        set =
+          if extra == [],
+            do: set,
+            else:
+              ReadSet.union(
+                set,
+                ReadSet.of(Enum.map(extra, fn {kind, _} -> {kind, :rows} end), scope_answers, [])
+              )
+
+        if alerts, do: with_alerts(state, route, page, answers, set), else: {page, answers, set}
     end
   end
+
+  defp scoped_route?(:home), do: true
+  defp scoped_route?({:list, _}), do: true
+  defp scoped_route?({:assigned, _}), do: true
+  defp scoped_route?({:open_for_you, _}), do: true
+  defp scoped_route?({:supervised_by_you, _}), do: true
+  defp scoped_route?({:group, _, _, _}), do: true
+  defp scoped_route?(_), do: false
 
   # The decider's start page carries the core's alerts on top (IS-Atlas-117): one per
   # stall, worked out from the health report as the page is made, so nothing is stored

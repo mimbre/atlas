@@ -14,7 +14,7 @@ defmodule RelaDSL.Description.Build do
   @entity_keys [:label, :plural, :aliases, :id_type, :id_prefix, :description]
   @field_keys [:required, :unique, :default, :description]
   @field_notes [:set_by, :multiline, :label, :cause, :syntax, :guard]
-  @relation_keys [:label, :description, :from, :to, :max_outgoing, :inverse]
+  @relation_keys [:label, :description, :from, :to, :min_outgoing, :max_outgoing, :inverse]
   @relation_notes [
     :parent,
     :add,
@@ -49,6 +49,7 @@ defmodule RelaDSL.Description.Build do
   @work_keys [:kind, :of, :for, :ended]
   @producer_keys [:relation]
   @machines_keys [:kind, :configuration, :policy_version, :upgrades, :attempts, :work]
+  @scope_keys [:product, :project, :program, :through]
   @operations ["pickup", "hand_over", "retry"]
   @writer "atlas-flow"
 
@@ -113,7 +114,8 @@ defmodule RelaDSL.Description.Build do
 
   @doc "Shape problems of the schema items: keys that no construct holds."
   def shape_problems(items) do
-    machines_twice(items) ++
+    root_twice(items, :machines) ++
+      root_twice(items, :scope) ++
       Enum.flat_map(items, fn
         %{kind: :type, value: {name, opts}} = i ->
           unknown(i, {"type", name}, opts, @type_keys ++ [:format])
@@ -172,6 +174,9 @@ defmodule RelaDSL.Description.Build do
 
         %{kind: :root, value: {:machines, opts}} = i ->
           unknown(i, {"machines"}, opts, @machines_keys)
+
+        %{kind: :root, value: {:scope, opts}} = i ->
+          unknown(i, {"scope"}, opts, @scope_keys)
 
         %{kind: :extend_entity, value: {name, rules}} = i ->
           unknown(i, {"extend_entity", name}, rules, Enum.map(@entity_notes, &String.to_atom/1))
@@ -240,13 +245,11 @@ defmodule RelaDSL.Description.Build do
     end
   end
 
-  # The machines (`machines`) are given once.
-  defp machines_twice(items) do
-    case for(%{kind: :root, value: {:machines, _}} = i <- items, do: i) do
+  defp root_twice(items, name) do
+    case for(%{kind: :root, value: {^name, _}} = i <- items, do: i) do
       [_, i | _] ->
         [
-          {i.file, i.line,
-           problem(:given_twice, ["machines"], "machines is given more than once")}
+          {i.file, i.line, problem(:given_twice, [name], "#{name} is given more than once")}
         ]
 
       _ ->

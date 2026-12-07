@@ -817,4 +817,239 @@ defmodule AtlasTui.ConsoleTest do
     assert Interactions.dispatch(changed, event) == {changed, []}
     assert changed.console.generation == model.console.generation
   end
+
+  defp scoped_boot do
+    Map.put(boot(), "scopes", [
+      %{
+        "key" => "next",
+        "label" => "Next",
+        "projects" => [
+          %{"key" => "mobile", "label" => "Mobile Native"},
+          %{"key" => "server", "label" => "Server"}
+        ]
+      },
+      %{"key" => "other", "label" => "Other", "projects" => []}
+    ])
+  end
+
+  defp scoped_ready do
+    {model, [_]} = Console.receive(handshake(), scoped_boot())
+    browse = declared(page(), "browse", [action("scope", "Ctrl+P", "scope_open")])
+
+    picker =
+      declared(page(), "scope", [
+        action("up", "Up", "scope_previous"),
+        action("down", "Down", "scope_next"),
+        action("choose", "Enter", "scope_choose"),
+        action("back", "Esc", "scope_back"),
+        action("erase", "Backspace", "input_backspace")
+      ])
+
+    projected = %{
+      browse
+      | "blocks" => browse["blocks"] ++ Enum.drop(picker["blocks"], 1),
+        "markup" => browse["markup"] ++ picker["markup"]
+    }
+
+    {model, []} = Console.receive(model, projected)
+    model
+  end
+
+  test "scope picker follows projected keys, filters, backs out and renders" do
+    assert {[:ctrl_p], ""} = AtlasTui.Keys.parse(<<16>>)
+    model = scoped_ready()
+    {model, []} = Model.key(model, :ctrl_p)
+    assert screen(model) =~ "All products"
+    {model, []} = Model.key(model, {:char, "n"})
+    assert screen(model) =~ "Next"
+    refute screen(model) =~ "Other"
+    {model, []} = Model.key(model, :enter)
+    assert screen(model) =~ "All projects"
+    {model, []} = Model.key(model, :down)
+    {model, []} = Model.key(model, :esc)
+    assert screen(model) =~ "All products"
+    {model, []} = Model.key(model, :esc)
+    assert model.console.scope.picker == nil
+    assert model.console.scope.keys == nil
+  end
+
+  test "selection sends scope, keeps the item, updates header and restores on reconnect" do
+    model = scoped_ready()
+    {model, []} = Model.key(model, :ctrl_p)
+    {model, []} = Model.key(model, :down)
+    {model, []} = Model.key(model, :enter)
+    {model, []} = Model.key(model, {:char, "m"})
+    {model, [{:send, request}]} = Model.key(model, :enter)
+
+    assert request == %{
+             "op" => "scope",
+             "to" => "/k/widget",
+             "product" => "next",
+             "project" => "mobile"
+           }
+
+    assert model.console.scope.keys == nil
+
+    {model, [{:send, %{"op" => "boot"}}]} =
+      Console.receive(model, Map.put(page(), "scope", "Next › Mobile Native"))
+
+    assert model.console.scope.keys == %{"product" => "next", "project" => "mobile"}
+    assert screen(model) =~ "Next › Mobile Native"
+    {model, []} = Console.receive(model, scoped_boot())
+    {model, [_]} = Console.navigate(model, "/k/widget/W1")
+    {model, []} = Console.receive(model, page("/k/widget/W1"))
+    model = Console.disconnected(model)
+    model = handshake(model)
+    {model, [{:send, request}]} = Console.receive(model, scoped_boot())
+
+    assert request == %{
+             "op" => "scope",
+             "to" => "/k/widget/W1",
+             "product" => "next",
+             "project" => "mobile"
+           }
+
+    {model, effects} =
+      Console.receive(model, Map.put(page("/k/widget/W1"), "scope", "Next › Mobile Native"))
+
+    assert Enum.any?(effects, fn {:send, request} -> request["op"] == "boot" end)
+
+    assert model.path == "/k/widget/W1"
+  end
+
+  test "all products clears project and refusal retains the confirmed scope" do
+    model = scoped_ready()
+    model = put_in(model.console.scope.label, "Next › Mobile Native")
+    model = put_in(model.console.scope.keys, %{"product" => "next", "project" => "mobile"})
+
+    {model, []} = Model.key(model, :ctrl_p)
+    {model, [{:send, request}]} = Model.key(model, :enter)
+    assert request["product"] == nil and request["project"] == nil
+
+    {model, []} =
+      Console.receive(model, %{"op" => "notice", "tone" => "error", "text" => "Unavailable"})
+
+    assert model.console.expected == "/k/widget"
+
+    {model, []} =
+      Console.receive(
+        model,
+        Map.put(page("/k/widget", "refused"), "scope", "Next › Mobile Native")
+      )
+
+    assert model.console.scope.label == "Next › Mobile Native"
+    assert model.console.scope.keys["project"] == "mobile"
+    assert model.notice.text == "Unavailable"
+    assert model.console.expected == nil
+  end
+
+  test "all projects requests only the product and editing does not open the picker" do
+    model = scoped_ready()
+    editing = %{model | ask: "draft"}
+    assert {unchanged, []} = Model.key(editing, :ctrl_p)
+    assert unchanged.ask == "draft"
+    assert unchanged.console.scope.picker == nil
+    {model, []} = Model.key(model, :ctrl_p)
+    {model, []} = Model.key(model, :down)
+    {model, []} = Model.key(model, :enter)
+    {model, []} = Model.key(model, {:char, "x"})
+    assert screen(model) =~ "Search: x"
+    {model, []} = Model.key(model, :backspace)
+    {_model, [{:send, request}]} = Model.key(model, :enter)
+    assert request["product"] == "next"
+    assert request["project"] == nil
+  end
+
+  test "a pending page cannot be replaced by a scope request" do
+    {model, [_]} = Console.navigate(scoped_ready(), "/k/widget/W1")
+    {model, []} = Model.key(model, :ctrl_p)
+    assert model.console.scope.picker == nil
+    assert model.console.in_flight == "/k/widget/W1"
+  end
+
+  test "a refused reconnect restores the page without hiding the error" do
+    model = scoped_ready()
+    model = put_in(model.console.scope.label, "Next")
+    model = put_in(model.console.scope.keys, %{"product" => "next", "project" => nil})
+    model = %{model | ask: "unfinished draft"}
+
+    model = model |> Console.disconnected() |> handshake()
+    {model, [_]} = Console.receive(model, scoped_boot())
+
+    {model, []} =
+      Console.receive(model, %{"op" => "notice", "tone" => "error", "text" => "Unavailable"})
+
+    assert model.console.expected == "/k/widget"
+
+    {model, [{:send, %{"op" => "open", "to" => "/k/widget"}}]} =
+      Console.receive(model, Map.put(page("/", "refused"), "scope", "All products"))
+
+    assert model.console.scope.keys == %{"product" => "next", "project" => nil}
+    assert model.console.scope.label == "All products"
+    assert model.notice.text == "Unavailable"
+    {model, []} = Console.receive(model, page())
+    assert model.console.phase == :ready
+    assert model.ask == "unfinished draft"
+    assert model.notice.text == "Unavailable"
+    model = model |> Console.disconnected() |> handshake()
+    {_, [{:send, request}]} = Console.receive(model, scoped_boot())
+    assert request["op"] == "scope"
+    assert request["product"] == "next"
+  end
+
+  test "scope refreshes the visible list without showing an old queued hint or leaving the item" do
+    model = scoped_ready()
+    {model, [_]} = Console.navigate(model, "/k/widget/W1")
+    {model, []} = Console.receive(model, page("/k/widget/W1"))
+    model = put_in(model.columns.list, "/k/widget")
+    model = put_in(model.console.viewport, {180, 30})
+    {model, [_]} = Console.scope(model, "next", "mobile")
+
+    {model, []} = Console.receive(model, page("/k/widget", "hint"))
+    assert AtlasTui.PageCache.get(model.console.cache, "/k/widget") == nil
+
+    {model, effects} =
+      Console.receive(model, Map.put(page("/k/widget/W1"), "scope", "Next › Mobile Native"))
+
+    assert {:send, %{"op" => "open", "to" => "/k/widget"}} in effects
+    assert model.path == "/k/widget/W1"
+
+    filtered =
+      put_in(page(), ["blocks", Access.at(0), "props", "rows"], [
+        %{"id" => "W2", "label" => "Second", "to" => "/k/widget/W2"}
+      ])
+
+    {model, [{:send, %{"op" => "open", "to" => "/k/widget/W1"}}]} =
+      Console.receive(model, filtered)
+
+    assert model.path == "/k/widget/W1"
+    assert AtlasTui.PageCache.get(model.console.cache, "/k/widget") == filtered
+    {model, []} = Console.receive(model, page("/k/widget/W1"))
+    assert model.path == "/k/widget/W1"
+    assert model.console.expected == nil
+  end
+
+  test "reconnect to a shell without scopes opens the item instead of sending scope" do
+    model = scoped_ready()
+    model = put_in(model.console.scope.label, "Next")
+    model = put_in(model.console.scope.keys, %{"product" => "next", "project" => nil})
+
+    model = model |> Console.disconnected() |> handshake()
+    {model, [{:send, request}]} = Console.receive(model, boot())
+    assert request == %{"op" => "open", "to" => "/k/widget"}
+    assert model.console.scope.pending == nil
+    assert model.console.scope.label == nil
+    {model, []} = Console.receive(model, page())
+    assert model.console.phase == :ready
+  end
+
+  test "all products is not saved as a reconnect scope" do
+    model = scoped_ready()
+    {model, [_]} = Console.scope(model, nil, nil)
+    {model, [_]} = Console.receive(model, Map.put(page(), "scope", "All products"))
+    assert model.console.scope.keys == nil
+    model = model |> Console.disconnected() |> handshake()
+    {_, [{:send, request}]} = Console.receive(model, boot())
+    assert request["op"] == "open"
+  end
 end

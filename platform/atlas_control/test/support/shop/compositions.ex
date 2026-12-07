@@ -52,6 +52,28 @@ defmodule AtlasControl.Shop do
   use AtlasControl.Shop.Composition, name: "shop", concepts: AtlasControl.Shop.Base.concepts()
 end
 
+defmodule AtlasControl.Shop.Scoped do
+  @moduledoc false
+  use AtlasControl.Shop.Composition,
+    name: "shop-scoped",
+    concepts: AtlasControl.Shop.Base.concepts()
+
+  scope(
+    product: :widget,
+    project: :part,
+    program: :member,
+    through: [:of_widget, :on_part, :checked_by]
+  )
+
+  shell(
+    title: "Private Console",
+    tabs: [
+      [id: "parts", label: "Parts", to: "/k/part"],
+      [id: "widgets", label: "Widgets", to: "/k/widget"]
+    ]
+  )
+end
+
 alias AtlasControl.Shop
 
 defmodule Shop.Fitted do
