@@ -10,13 +10,13 @@ Every item records its producer (`produced_by`): Flow links each use case Design
 atlas tui --env test
 ```
 
-You need a Runtime of yours connected to test, as for any pickup (`docs/guides/agent-cli.md`). `--env test` is needed: `atlas` on its own opens prod.
+You need a Runtime of yours connected to test, as for any pickup (`docs/guides/agent-cli.md`), and an existing test project linked to a product and a program for new scenes. Use its key as `PROJECT` below. `--env test` is needed: `atlas` on its own opens prod.
 
 ## Try
 
 | Step | Where | What you should see |
 |---|---|---|
-| A vague scene | TUI: `c` a scene, title `Things`, description `Make it better.`, `ctrl-s` | `SC-Atlas-NN`, phase **Break down**, state **Break it down**, **Produced by  <you>**. Nothing runs yet. |
+| A vague scene | TUI: `c` a scene, title `Things`, description `Make it better.`, enter the project key, `ctrl-s` | `SC-Atlas-NN`, phase **Break down**, state **Break it down**, **Produced by  <you>**. Nothing runs yet. |
 | Pick it up | `atlas do SC-Atlas-NN "Pick up" --env test` | `Supervised by  <you>`. One task, `TK-SC-Atlas-NN-1`, is offered to your Runtimes. Its instructions, as its agent gets them, end with **If you cannot propose yet**: write the questions to `questions.md` and no proposal. |
 | Suggest during Design | the producer: **Suggest a use case**, enter what a person should be able to do | Suggestions remain available during clarification and while the supervisor reviews a proposal. A suggestion is saved even if Design's task has already picked up its inputs. If that task did not see it, the supervisor can accept its proposal; another Design round becomes available to pick up, with the existing use cases kept. The scene cannot be accepted until that round has considered the suggestion. A concurrent edit may refuse the save: reopen the scene and submit it again. |
 | Its agent asks | wait for the task to end | The scene is in **Answer its questions**. **Its agent's questions** holds what the agent wrote, and no use cases are under the scene. The task ended `completed`, and the run took its `asked` branch. `Supervised by` has not changed. |
@@ -49,10 +49,10 @@ IS-Atlas-70. You need a person of test who is not the configured decider, at the
 
 | Step | Who, where | What you should see |
 |---|---|---|
-| A puts a scene in | A: TUI, `c` a scene, a title and a clear description, `ctrl-s` | The scene's page shows **Produced by  A**, set by A: `Produced by: A (since …, by A)` in `atlas get SC-Atlas-NN --env test`. A's create linked it in the same write. Nothing in the form asked for it. |
+| A puts a scene in | A: TUI, `c` a scene, a title, a clear description and the project, `ctrl-s` | The scene's page shows **Produced by  A**, set by A: `Produced by: A (since …, by A)` in `atlas get SC-Atlas-NN --env test`. A's create linked it in the same write. Nothing in the form asked for it. |
 | Its use cases are accepted | anyone picks up Design and accepts the break-down, then the use cases are planned and built until each is accepted | Once the last one is accepted, the scene's **Accept** is on A's **Assigned to you**, not on the decider's (melle's). |
-| An agent puts a scene in | `ATLAS_AS=coordinator atlas put scene --title "Newcomers" --description "…" --env test` | `atlas get` shows `Produced by: melle (since …, by coordinator: Put in by coordinator on behalf of melle)`. The write is the agent's, on behalf of its person, and its **Accept** goes to melle. |
-| Setting it yourself is refused | `atlas put scene --title x --produced_by A --env test`, `atlas put scene --title x --link produced_by=A --env test`, or `atlas set SC-Atlas-NN produced_by=A --env test` | Refused every time. `atlas put` answers that the form does not ask for `produced_by`. A client that submits it anyway is refused by Control before anything is sent: `produced_by is not set in a form: it is who puts it in, taken from who you are`. A link set afterwards (`--link`, `atlas set`) is a change, and Facts refuses it: only Flow sets it. |
+| An agent puts a scene in | `ATLAS_AS=coordinator atlas put scene --in PROJECT --title "Newcomers" --description "…" --env test` | `atlas get` shows `Produced by: melle (since …, by coordinator: Put in by coordinator on behalf of melle)`. The write is the agent's, on behalf of its person, and its **Accept** goes to melle. |
+| Setting it yourself is refused | `atlas put scene --in PROJECT --title x --produced_by A --env test`, `atlas put scene --in PROJECT --title x --link produced_by=A --env test`, or `atlas set SC-Atlas-NN produced_by=A --env test` | Refused every time. `atlas put` answers that the form does not ask for `produced_by`. A client that submits it anyway is refused by Control before anything is sent: `produced_by is not set in a form: it is who puts it in, taken from who you are`. A link set afterwards (`--link`, `atlas set`) is a change, and Facts refuses it: only Flow sets it. |
 | No producer | a scene from before this change | **Accept** goes to the configured decider, as before. |
 
 ## What changed for this

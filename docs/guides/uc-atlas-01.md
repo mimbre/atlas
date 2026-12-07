@@ -22,12 +22,12 @@ Once, to get the commands: `~/projects/eyra/atlas/bin/atlas-ops install` (it lin
 
 ## Try
 
-In TUI 1:
+In TUI 1, use an existing test project linked to a product and a program; enter its key when creating each scene. Existing scenes from before project assignment remain usable without being migrated.
 
 | Step | Keys | What you should see |
 |---|---|---|
 | List | (start) | **Scenes**, sorted by code. In the status bar: `connected · opened at …`. |
-| Create | `c`, type a title, ↓, a description, `ctrl-s` | The form asks only for a title and a description. `… Sent to Facts; waiting until it is stored…`, then `✓ Stored as SC-Atlas-01 (position N)`, and the new scene opens. The code is made for you: the next free number. The rest takes its default (status Refine). |
+| Create | `c`, type a title, description and project key, `ctrl-s` | The form asks for a title, description and project. `… Sent to Facts; waiting until it is stored…`, then `✓ Stored as SC-Atlas-01 (position N)`, and the new scene opens. The code is made for you: the next free number. The rest takes its default (status Refine). |
 | Open | `esc` back to the list, ↑/↓, `enter` | The scene with its fields. Flux id shows only once a Flux sync has filled it, so not for scenes made in Atlas. |
 | Update | `u`, ↓ to a field, edit (backspace, type; ←/→ for a choice), `ctrl-s` | The form shows the code read-only and every field you may change. `✓ Stored …` and the changed scene. |
 | Delete | `d`, then `y` | `✓ Stored …` and the list without it. |
@@ -38,7 +38,7 @@ Watch TUI 2 while you do this: after every change in TUI 1 its list or scene cha
 Also try:
 
 - **A refusal.** Create a scene with an empty title. The form stays, with a red line saying why (`title is required`).
-- **Two at once.** Press `c` in both TUIs, give each a title, and save both. They get different codes. If both take the same number, Facts refuses the second, and its TUI tries the next number by itself (`… is taken; trying …`).
+- **Two at once.** Press `c` in both TUIs, give each a title and project key, and save both. They get different codes. If both take the same number, Facts refuses the second, and its TUI tries the next number by itself (`… is taken; trying …`).
 - **A deleted code.** Delete the newest scene and create another right away. rela keeps a deleted code reserved for a few minutes, so the TUI says the code is taken and moves on to the next number.
 - **A scene with use cases.** Deleting a scene that still has use cases is refused, with the number of use cases (see UC-Atlas-02).
 - **Losing Control.** Run `atlas-ops tunnel close --env test` in a third terminal (on a private instance: `atlas-ops stop --env test`). Both TUIs empty their content area and say why in their status line: `○ not connected · the tunnel to Control is closed; any atlas command opens it · retries every 2s` (on a private instance: `Control cannot be reached; …`). Run any `atlas` command, for example `atlas list scene --env test`, which opens the tunnel again (on a private instance: `atlas-ops restart --env test`); they come back on the page they were on.
@@ -57,4 +57,4 @@ Also try:
    rela test               http://127.0.0.1:7690, data in ~/.local/share/atlas/test/rela
 ```
 
-Nothing on the BEAM side or in the TUI knows what a scene is. The word does not occur in their code; a test checks that. Scene comes from `products/software_factory/model/targets/rela/schema.yaml`. How a scene is created (title and description only, codes `SC-Atlas-NN`, the defaults, Flux id filled only by a connector) is data in `products/software_factory/model/targets/rela/atlas.json`.
+Nothing on the BEAM side or in the TUI knows what a scene is. The word does not occur in their code; a test checks that. Scene comes from `products/software_factory/model/targets/rela/schema.yaml`. How a scene is created (title, description and required project, codes `SC-Atlas-NN`, the defaults, Flux id filled only by a connector) is data in `products/software_factory/model/targets/rela/atlas.json`.

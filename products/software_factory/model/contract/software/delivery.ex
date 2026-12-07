@@ -104,20 +104,18 @@ defmodule Model.Delivery do
 
   # Build: Issue → Pull request.
   subflow :issue, label: "Build", subject: :issue do
-    run_as("system:sf-flow")
+    run_as "system:sf-flow"
 
-    owner(
-      via: :assignment,
-      relation: :assigned_to,
-      default: {:agent, :coordinator},
-      preserve_kind: [:agent, :person, :machinery]
-    )
+    owner via: :assignment,
+          relation: :assigned_to,
+          default: {:agent, :coordinator},
+          preserve_kind: [:agent, :person, :machinery]
 
-    channel(:work)
-    start(:create)
-    initial(:working)
+    channel :work
+    start :create
+    initial :working
     # Its pull request is its supervisor's to merge: the span holds until it is merged.
-    supervise(:build,
+    supervise :build,
       label: "Build",
       states: [
         :working,
@@ -140,10 +138,9 @@ defmodule Model.Delivery do
         :review_stuck
       ],
       with: [:pull_request]
-    )
 
     state :working, label: "Working" do
-      set(retry_step: :author, task_failure: :none)
+      set retry_step: :author, task_failure: :none
 
       present(
         expected: "Build it",
@@ -178,7 +175,7 @@ defmodule Model.Delivery do
     # changes is never read. Its verdict and findings go with the result to its pull request;
     # a verdict of changes required ends it `changes_required`, which leads to one fix.
     state :reviewing, label: "Reviewing" do
-      set(retry_step: :review, task_failure: :none)
+      set retry_step: :review, task_failure: :none
 
       present(
         expected: "Review it on the machinery",
@@ -214,7 +211,7 @@ defmodule Model.Delivery do
     # gets it): its result commit sits on the author's, so the pull request has both. No
     # second review follows.
     state :fixing, label: "Fixing" do
-      set(retry_step: :fix, task_failure: :none)
+      set retry_step: :fix, task_failure: :none
 
       present(
         expected: "Fix it on the machinery",
@@ -248,7 +245,7 @@ defmodule Model.Delivery do
     # base; Flow names the result by its ref only. Its CI is waited for (`checking`) before
     # anyone is asked to merge it.
     state :publishing, label: "Opening its PR" do
-      set(ci_fixes: :none, pr_updates: :none, ci_green: :none)
+      set ci_fixes: :none, pr_updates: :none, ci_green: :none
 
       present(
         expected: "Let Code open its pull request",
@@ -282,7 +279,7 @@ defmodule Model.Delivery do
     # supervisor decides. Its supervisor is asked to merge it only when it is green and
     # mergeable. Merged meanwhile is done.
     state :checking, label: "Waiting for CI" do
-      set(pr_state: :open)
+      set pr_state: :open
 
       present(
         expected: "Wait for its CI",
@@ -291,49 +288,35 @@ defmodule Model.Delivery do
           "GitHub runs the checks of its pull request; nothing is asked of anyone meanwhile. Passed and mergeable, its supervisor merges it; conflicting with develop, an agent updates it; failed, an agent fixes what failed on its machinery, at most twice."
       )
 
-      branch(to: :done, when: "entity.pr_state == 'merged'")
-      branch(to: :pr_closed, when: "entity.pr_state == 'closed'")
+      branch to: :done, when: "entity.pr_state == 'merged'"
+      branch to: :pr_closed, when: "entity.pr_state == 'closed'"
 
-      branch(
-        to: :update_failing,
-        when:
-          "(entity.pr_mergeable == 'conflicting' or entity.pr_mergeable == 'behind') and entity.pr_updates == 'one' and entity.pr_checks_head == entity.pr_head"
-      )
+      branch to: :update_failing,
+             when:
+               "(entity.pr_mergeable == 'conflicting' or entity.pr_mergeable == 'behind') and entity.pr_updates == 'one' and entity.pr_checks_head == entity.pr_head"
 
-      branch(
-        to: :updating,
-        when:
-          "(entity.pr_mergeable == 'conflicting' or entity.pr_mergeable == 'behind') and entity.pr_checks_head == entity.pr_head"
-      )
+      branch to: :updating,
+             when:
+               "(entity.pr_mergeable == 'conflicting' or entity.pr_mergeable == 'behind') and entity.pr_checks_head == entity.pr_head"
 
-      branch(
-        to: :merging,
-        when:
-          "entity.pr_checks == 'success' and entity.pr_mergeable == 'clean' and entity.pr_checks_head == entity.pr_head"
-      )
+      branch to: :merging,
+             when:
+               "entity.pr_checks == 'success' and entity.pr_mergeable == 'clean' and entity.pr_checks_head == entity.pr_head"
 
-      branch(
-        to: :ci_failing,
-        when:
-          "entity.pr_checks == 'failure' and entity.ci_fixes == 'two' and entity.pr_checks_head == entity.pr_head"
-      )
+      branch to: :ci_failing,
+             when:
+               "entity.pr_checks == 'failure' and entity.ci_fixes == 'two' and entity.pr_checks_head == entity.pr_head"
 
-      branch(
-        to: :ci_fixing_again,
-        when:
-          "entity.pr_checks == 'failure' and entity.ci_fixes == 'one' and entity.pr_checks_head == entity.pr_head"
-      )
+      branch to: :ci_fixing_again,
+             when:
+               "entity.pr_checks == 'failure' and entity.ci_fixes == 'one' and entity.pr_checks_head == entity.pr_head"
 
-      branch(
-        to: :ci_fixing_after_green,
-        when:
-          "entity.pr_checks == 'failure' and entity.ci_green == 'yes' and entity.pr_checks_head == entity.pr_head"
-      )
+      branch to: :ci_fixing_after_green,
+             when:
+               "entity.pr_checks == 'failure' and entity.ci_green == 'yes' and entity.pr_checks_head == entity.pr_head"
 
-      branch(
-        to: :ci_fixing,
-        when: "entity.pr_checks == 'failure' and entity.pr_checks_head == entity.pr_head"
-      )
+      branch to: :ci_fixing,
+             when: "entity.pr_checks == 'failure' and entity.pr_checks_head == entity.pr_head"
     end
 
     # Its pull request conflicts with develop: an agent resolves develop merged into it
@@ -341,7 +324,7 @@ defmodule Model.Delivery do
     # keeping its intent, and Code pushes the result onto the same pull request
     # (`update_pushing`), whose CI is waited for again. One update per conflict.
     state :updating, label: "Updating its branch" do
-      set(pr_updates: :one)
+      set pr_updates: :one
 
       present(
         expected: "Update it with develop on the machinery",
@@ -369,7 +352,7 @@ defmodule Model.Delivery do
         ]
       )
 
-      branch(to: :pr_closed, when: "entity.pr_state == 'closed'")
+      branch to: :pr_closed, when: "entity.pr_state == 'closed'"
     end
 
     # Code pushes the update, on top of the pull request's head, to its branch
@@ -395,15 +378,15 @@ defmodule Model.Delivery do
         on: [done: :checking, no_changes: :update_failing, refused: :update_failing]
       )
 
-      branch(to: :pr_closed, when: "entity.pr_state == 'closed'")
+      branch to: :pr_closed, when: "entity.pr_state == 'closed'"
     end
 
     # Its pull request still conflicts with develop after its update, or the update could
     # not be made or pushed: its supervisor decides. They update it by hand (green and
     # mergeable is theirs to merge) or close it; merged is done.
     state :update_failing, label: "Update conflicts" do
-      owner(via: :assignment, relation: :assigned_to, default: {:person, config: :decider})
-      set(gate_result: :none)
+      owner via: :assignment, relation: :assigned_to, default: {:person, config: :decider}
+      set gate_result: :none
 
       present(
         expected: "Decide what to do with it",
@@ -420,14 +403,12 @@ defmodule Model.Delivery do
         ]
       )
 
-      branch(to: :done, when: "entity.gate_result == 'close'")
-      branch(to: :done, when: "entity.pr_state == 'merged'")
-      branch(to: :pr_closed, when: "entity.pr_state == 'closed'")
+      branch to: :done, when: "entity.gate_result == 'close'"
+      branch to: :done, when: "entity.pr_state == 'merged'"
+      branch to: :pr_closed, when: "entity.pr_state == 'closed'"
 
-      branch(
-        to: :checking,
-        when: "entity.pr_mergeable == 'clean' and entity.pr_checks_head == entity.pr_head"
-      )
+      branch to: :checking,
+             when: "entity.pr_mergeable == 'clean' and entity.pr_checks_head == entity.pr_head"
     end
 
     # A fix of its failing CI, on its pull request's head (IS-Atlas-131): Code's update of
@@ -437,7 +418,7 @@ defmodule Model.Delivery do
     # fast-forwards the branch. What failed, the failing checks with the failing lines of
     # their logs, is what it fixes.
     state :ci_fixing, label: "Fixing its CI" do
-      set(ci_fixes: :one, retry_step: :ci_fix, task_failure: :none)
+      set ci_fixes: :one, retry_step: :ci_fix, task_failure: :none
 
       present(
         expected: "Fix its CI on the machinery",
@@ -467,12 +448,12 @@ defmodule Model.Delivery do
         ]
       )
 
-      branch(to: :pr_closed, when: "entity.pr_state == 'closed'")
+      branch to: :pr_closed, when: "entity.pr_state == 'closed'"
     end
 
     # The second and last fix of its failing CI.
     state :ci_fixing_again, label: "Fixing its CI again" do
-      set(ci_fixes: :two, retry_step: :ci_fix_again, task_failure: :none)
+      set ci_fixes: :two, retry_step: :ci_fix_again, task_failure: :none
 
       present(
         expected: "Fix its CI on the machinery",
@@ -502,13 +483,13 @@ defmodule Model.Delivery do
         ]
       )
 
-      branch(to: :pr_closed, when: "entity.pr_state == 'closed'")
+      branch to: :pr_closed, when: "entity.pr_state == 'closed'"
     end
 
     # Its CI turned red at Merge it, after it was green (a rerun, a push, develop moving): the
     # first fix of this round, as Fixing its CI, saying why its supervisor's to-do went.
     state :ci_fixing_after_green, label: "Fixing CI after green" do
-      set(ci_fixes: :one, retry_step: :ci_fix, task_failure: :none)
+      set ci_fixes: :one, retry_step: :ci_fix, task_failure: :none
 
       present(
         expected: "Fix its CI on the machinery",
@@ -538,7 +519,7 @@ defmodule Model.Delivery do
         ]
       )
 
-      branch(to: :pr_closed, when: "entity.pr_state == 'closed'")
+      branch to: :pr_closed, when: "entity.pr_state == 'closed'"
     end
 
     # Code pushes the CI fix's result, on top of the pull request's head it was made on, to
@@ -574,15 +555,15 @@ defmodule Model.Delivery do
         ]
       )
 
-      branch(to: :pr_closed, when: "entity.pr_state == 'closed'")
+      branch to: :pr_closed, when: "entity.pr_state == 'closed'"
     end
 
     # Its CI still fails after two fixes, or a fix changed nothing, or Code could not push
     # it (`ci_push` says how its last push ended): its supervisor decides, with what failed
     # in front of them. They fix it by hand (passed is merging) or close it; merged is done.
     state :ci_failing, label: "CI still fails" do
-      owner(via: :assignment, relation: :assigned_to, default: {:person, config: :decider})
-      set(gate_result: :none)
+      owner via: :assignment, relation: :assigned_to, default: {:person, config: :decider}
+      set gate_result: :none
 
       present(
         expected: "Decide what to do with it",
@@ -600,15 +581,13 @@ defmodule Model.Delivery do
         ]
       )
 
-      branch(to: :done, when: "entity.gate_result == 'close'")
-      branch(to: :done, when: "entity.pr_state == 'merged'")
-      branch(to: :pr_closed, when: "entity.pr_state == 'closed'")
+      branch to: :done, when: "entity.gate_result == 'close'"
+      branch to: :done, when: "entity.pr_state == 'merged'"
+      branch to: :pr_closed, when: "entity.pr_state == 'closed'"
 
-      branch(
-        to: :merging,
-        when:
-          "entity.pr_checks == 'success' and entity.pr_mergeable == 'clean' and entity.pr_checks_head == entity.pr_head"
-      )
+      branch to: :merging,
+             when:
+               "entity.pr_checks == 'success' and entity.pr_mergeable == 'clean' and entity.pr_checks_head == entity.pr_head"
     end
 
     # Its supervisor is asked to merge it only while its head is green and mergeable:
@@ -617,8 +596,8 @@ defmodule Model.Delivery do
     # or fixes it (IS-Atlas-122). Reaching it ends a round: a later conflict or red gets its
     # update and fixes again, the first fix saying its CI was green before (`ci_green`).
     state :merging, label: "Merge it" do
-      owner(via: :assignment, relation: :assigned_to, default: {:person, config: :decider})
-      set(pr_updates: :none, ci_fixes: :none, ci_green: :yes)
+      owner via: :assignment, relation: :assigned_to, default: {:person, config: :decider}
+      set pr_updates: :none, ci_fixes: :none, ci_green: :yes
 
       present(
         expected: "Review and merge its pull request",
@@ -627,20 +606,16 @@ defmodule Model.Delivery do
           "Its CI passed and it merges into develop. Open its pull request, read its review's verdict and findings and its fix's answer in its body, and merge it on GitHub; the issue is done once GitHub says it is merged."
       )
 
-      branch(to: :done, when: "entity.pr_state == 'merged'")
-      branch(to: :pr_closed, when: "entity.pr_state == 'closed'")
+      branch to: :done, when: "entity.pr_state == 'merged'"
+      branch to: :pr_closed, when: "entity.pr_state == 'closed'"
 
-      branch(
-        to: :checking,
-        when:
-          "(entity.pr_mergeable == 'conflicting' or entity.pr_mergeable == 'behind') and entity.pr_checks_head == entity.pr_head"
-      )
+      branch to: :checking,
+             when:
+               "(entity.pr_mergeable == 'conflicting' or entity.pr_mergeable == 'behind') and entity.pr_checks_head == entity.pr_head"
 
-      branch(
-        to: :checking,
-        when:
-          "(entity.pr_checks == 'failure' or entity.pr_checks == 'pending') and entity.pr_checks_head == entity.pr_head"
-      )
+      branch to: :checking,
+             when:
+               "(entity.pr_checks == 'failure' or entity.pr_checks == 'pending') and entity.pr_checks_head == entity.pr_head"
     end
 
     # Its pull request was closed on GitHub without merging (IS-Atlas-11, IS-Atlas-119),
@@ -650,8 +625,8 @@ defmodule Model.Delivery do
     # Close it ends it (`gate_result: close`, so rela's GitHub sync leaves the pull request
     # closed). Reopened on GitHub, it waits for its CI again; merged meanwhile is done.
     state :pr_closed, label: "PR closed" do
-      owner(via: :assignment, relation: :assigned_to, default: {:person, config: :decider})
-      set(gate_result: :none)
+      owner via: :assignment, relation: :assigned_to, default: {:person, config: :decider}
+      set gate_result: :none
 
       present(
         expected: "Decide what to do with it",
@@ -675,10 +650,10 @@ defmodule Model.Delivery do
         ]
       )
 
-      branch(to: :done, when: "entity.gate_result == 'close'")
-      branch(to: :working, when: "entity.gate_result == 'rebuild'")
-      branch(to: :done, when: "entity.pr_state == 'merged'")
-      branch(to: :checking, when: "entity.pr_state == 'open'")
+      branch to: :done, when: "entity.gate_result == 'close'"
+      branch to: :working, when: "entity.gate_result == 'rebuild'"
+      branch to: :done, when: "entity.pr_state == 'merged'"
+      branch to: :checking, when: "entity.pr_state == 'open'"
     end
 
     # Its agent changed nothing (author's and fix's result alike): Code opened no pull
@@ -686,8 +661,8 @@ defmodule Model.Delivery do
     # choice, `gate_result: close`) when nothing was to change, or build it again: back to
     # Working, for a fresh author on a fresh base of develop (`gate_result: rebuild`).
     state :unchanged, label: "Nothing to merge" do
-      owner(via: :assignment, relation: :assigned_to, default: {:person, config: :decider})
-      set(gate_result: :none)
+      owner via: :assignment, relation: :assigned_to, default: {:person, config: :decider}
+      set gate_result: :none
 
       present(
         expected: "Decide what to do with it",
@@ -711,8 +686,8 @@ defmodule Model.Delivery do
         ]
       )
 
-      branch(to: :done, when: "entity.gate_result == 'close'")
-      branch(to: :working, when: "entity.gate_result == 'rebuild'")
+      branch to: :done, when: "entity.gate_result == 'close'"
+      branch to: :working, when: "entity.gate_result == 'rebuild'"
     end
 
     # An agent task ended without a result (stuck or abandoned), or Code refused to open its
@@ -725,8 +700,8 @@ defmodule Model.Delivery do
     # whose step is not known (stuck before this state was open) is built again. Merged
     # meanwhile is done.
     state :stuck, label: "Stuck" do
-      owner(via: :assignment, relation: :assigned_to, default: {:person, config: :decider})
-      set(gate_result: :none)
+      owner via: :assignment, relation: :assigned_to, default: {:person, config: :decider}
+      set gate_result: :none
 
       present(
         expected: "Decide what to do with it",
@@ -751,29 +726,23 @@ defmodule Model.Delivery do
         ]
       )
 
-      branch(to: :done, when: "entity.gate_result == 'close'")
-      branch(to: :done, when: "entity.pr_state == 'merged'")
+      branch to: :done, when: "entity.gate_result == 'close'"
+      branch to: :done, when: "entity.pr_state == 'merged'"
 
-      branch(
-        to: :reviewing,
-        when: "entity.gate_result == 'retry' and entity.retry_step == 'review'"
-      )
+      branch to: :reviewing,
+             when: "entity.gate_result == 'retry' and entity.retry_step == 'review'"
 
-      branch(to: :fixing, when: "entity.gate_result == 'retry' and entity.retry_step == 'fix'")
+      branch to: :fixing, when: "entity.gate_result == 'retry' and entity.retry_step == 'fix'"
 
-      branch(
-        to: :ci_fixing,
-        when: "entity.gate_result == 'retry' and entity.retry_step == 'ci_fix'"
-      )
+      branch to: :ci_fixing,
+             when: "entity.gate_result == 'retry' and entity.retry_step == 'ci_fix'"
 
-      branch(
-        to: :ci_fixing_again,
-        when: "entity.gate_result == 'retry' and entity.retry_step == 'ci_fix_again'"
-      )
+      branch to: :ci_fixing_again,
+             when: "entity.gate_result == 'retry' and entity.retry_step == 'ci_fix_again'"
 
       # The author's step, or none known (an absent field matches no condition, so this
       # one names none): built again. Last, so every step above is taken first.
-      branch(to: :working, when: "entity.gate_result == 'retry'")
+      branch to: :working, when: "entity.gate_result == 'retry'"
     end
 
     # Its review ended without a result: its author's result, which the review ran on, is
@@ -781,8 +750,8 @@ defmodule Model.Delivery do
     # supervisor retries the review, publishes the result without one (Code's pull request
     # says no review was made), or closes it.
     state :review_stuck, label: "Its review failed" do
-      owner(via: :assignment, relation: :assigned_to, default: {:person, config: :decider})
-      set(gate_result: :none)
+      owner via: :assignment, relation: :assigned_to, default: {:person, config: :decider}
+      set gate_result: :none
 
       present(
         expected: "Decide what to do with it",
@@ -813,11 +782,11 @@ defmodule Model.Delivery do
         ]
       )
 
-      branch(to: :done, when: "entity.gate_result == 'close'")
-      branch(to: :reviewing, when: "entity.gate_result == 'retry'")
-      branch(to: :publishing, when: "entity.gate_result == 'publish'")
+      branch to: :done, when: "entity.gate_result == 'close'"
+      branch to: :reviewing, when: "entity.gate_result == 'retry'"
+      branch to: :publishing, when: "entity.gate_result == 'publish'"
     end
 
-    final(:done, label: "Done")
+    final :done, label: "Done"
   end
 end

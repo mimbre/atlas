@@ -144,6 +144,17 @@ defmodule WorkAnchorsTest do
 
     put("person", %{"op" => "create", "key" => "melle", "values" => %{"name" => "Melle"}})
 
+    put("program", %{"op" => "create", "key" => "PG-01", "by" => "melle", "values" => %{"name" => "Program"}})
+    put("product", %{"op" => "create", "key" => "PD-01", "by" => "melle", "values" => %{"name" => "Product"}})
+
+    put("project", %{
+      "op" => "create",
+      "key" => "PJ-01",
+      "by" => "melle",
+      "values" => %{"name" => "Project", "goal" => "Carry out the work", "maturity" => "explore"},
+      "links" => %{"initiated_by" => ["PG-01"], "project_of" => ["PD-01"]}
+    })
+
     put("agent", %{
       "op" => "create",
       "key" => "coordinator",
@@ -188,7 +199,7 @@ defmodule WorkAnchorsTest do
       "op" => "create",
       "key" => "SC-Atlas-01",
       "values" => %{"title" => "Carry it out"},
-      "links" => %{"based_on" => ["D-0024"]},
+      "links" => %{"based_on" => ["D-0024"], "in_project" => ["PJ-01"], "produced_by" => ["melle"]},
       "by" => "melle"
     })
 
