@@ -33,7 +33,7 @@ def environment(file):
     env["ATLAS_RELA_BIN"] = json.loads(Path(file).read_text())["rela"]["bin"]
     # No model, cloud or keychain credentials are required.
     for key in ("GITHUB_TOKEN", "FLY_API_TOKEN", "ATLAS_BUS_LINK_TOKEN",
-                "ATLAS_RUNTIME_HOME"):
+                "ATLAS_RUNTIME_HOME", "ATLAS_AS"):
         env.pop(key, None)
     return env
 
@@ -74,6 +74,7 @@ def settings(folder, binary):
     file = folder / "test.json"
     file.write_text(json.dumps({
         "env": "test", "tui_user": "rehearsal",
+        "assists": {"agent": "rehearsal"},
         "actors": {"decider": "rehearsal"},
         "control": {"host": "127.0.0.1", "port": control_port},
         "rela": {"url": f"http://127.0.0.1:{rela_port}/api/v1",
@@ -207,12 +208,21 @@ def rehearse(output, binary):
     def key(item):
         return item.get("key") or item["id"]
 
+    def project(file, label):
+        program = record(file, "put", "program", "--name", f"{label} program")
+        product = record(file, "put", "product", "--name", f"{label} product")
+        return record(file, "put", "project", "--in", key(product),
+                      "--name", f"{label} project", "--goal", "Rehearse transfer",
+                      "--maturity", "explore", "--initiated_by", key(program))
+
     files = [source_file, destination_file]
     try:
         ops(source_file, "restart")
+        record(source_file, "put", "person", "--name", "Rehearsal")
         owner = record(source_file, "put", "agent", "--name", "Coordinator")
-        scene = record(source_file, "put", "scene", "--title", "Synthetic source",
-                       "--description", "Offline transfer baseline")
+        source_project = project(source_file, "Source")
+        scene = record(source_file, "put", "scene", "--in", key(source_project),
+                       "--title", "Synthetic source", "--description", "Offline transfer baseline")
         scene_key = key(scene)
         uc = record(source_file, "put", "use_case", "--in", scene_key,
                     "--title", "Synthetic use case", "--description", "Transfer links")
@@ -230,8 +240,10 @@ def rehearse(output, binary):
         assert ownership_origin["since"] and ownership_origin["by"]
         assert ownership_origin["cause"] == ownership_cause
         ops(destination_file, "restart")
-        record(destination_file, "put", "scene",
-                          "--title", "Previous destination", "--description", "Keep me")
+        record(destination_file, "put", "person", "--name", "Rehearsal")
+        destination_project = project(destination_file, "Destination")
+        record(destination_file, "put", "scene", "--in", key(destination_project),
+               "--title", "Previous destination", "--description", "Keep me")
         ops(source_file, "stop", "--rela")
         backup = output / "source-backup"
         backup.mkdir()

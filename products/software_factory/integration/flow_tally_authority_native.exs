@@ -314,12 +314,37 @@ try do
                as_flow.(fn -> AtlasFlow.Runs.Projection.project(runner, "decision", "D-0025") end)
 
       assert {:stored, _} =
+               Talk.put("program", %{
+                 "op" => "create",
+                 "key" => "PG-01",
+                 "by" => "melle",
+                 "values" => %{"name" => "Program"}
+               })
+
+      assert {:stored, _} =
+               Talk.put("product", %{
+                 "op" => "create",
+                 "key" => "PD-01",
+                 "by" => "melle",
+                 "values" => %{"name" => "Product"}
+               })
+
+      assert {:stored, _} =
+               Talk.put("project", %{
+                 "op" => "create",
+                 "key" => "PJ-01",
+                 "by" => "melle",
+                 "values" => %{"name" => "Project", "goal" => "Carry out the work", "maturity" => "explore"},
+                 "links" => %{"initiated_by" => ["PG-01"], "project_of" => ["PD-01"]}
+               })
+
+      assert {:stored, _} =
                Talk.put("scene", %{
                  "op" => "create",
                  "key" => "SC-Atlas-01",
                  "by" => "melle",
                  "values" => %{"title" => "Carry out the historical decision"},
-                 "links" => %{"based_on" => ["D-0025"]}
+                 "links" => %{"based_on" => ["D-0025"], "in_project" => ["PJ-01"], "produced_by" => ["melle"]}
                })
 
       {:ok, [completed]} =

@@ -80,6 +80,7 @@ defmodule AtlasE2E.Instance do
       # Who decides what a person decides (the model names the role, never a person): the
       # TUIs' user, as in test and prod.
       "actors" => %{"decider" => "melle"},
+      "assists" => %{"agent" => "melle"},
       "browser" => browser,
       "control" => %{"host" => "127.0.0.1", "port" => control_port},
       "rela" => %{

@@ -71,8 +71,11 @@ defmodule Model.SupervisionTest do
     AtlasEyra.check(kind, change, env, %{lookup() | "current" => fn -> stored end})
   end
 
-  defp create_with(key, relation),
-    do: %{"op" => "create", "key" => key, "values" => %{}, "links" => %{relation => ["melle"]}}
+  defp create_with(kind, key, relation) do
+    links = %{relation => ["melle"]}
+    links = if kind == "scene", do: Map.put(links, "in_project", ["PJ-01"]), else: links
+    %{"op" => "create", "key" => key, "values" => %{}, "links" => links}
+  end
 
   defp clear(key, relation),
     do: %{"op" => "change", "key" => key, "values" => %{}, "links" => %{relation => []}}
@@ -121,14 +124,14 @@ defmodule Model.SupervisionTest do
 
   test "Flow sets and clears a run's supervisor and a task's done_for" do
     for {kind, key, relation} <- @links do
-      assert check(kind, create_with(key, relation), @flow) == :ok, relation
+      assert check(kind, create_with(kind, key, relation), @flow) == :ok, relation
       assert check_stored(kind, key, relation, clear(key, relation), @flow) == :ok, relation
     end
   end
 
   test "only Flow sets a run's supervisor, a task's done_for or an item's producer: Facts refuses anyone else" do
     for {kind, key, relation} <- @links, env <- @not_flow do
-      assert {:refuse, [why]} = check(kind, create_with(key, relation), env), relation
+      assert {:refuse, [why]} = check(kind, create_with(kind, key, relation), env), relation
       assert why =~ relation
 
       assert {:refuse, [why]} = check_stored(kind, key, relation, clear(key, relation), env),
@@ -142,7 +145,7 @@ defmodule Model.SupervisionTest do
     env = %{@flow | "sender" => "control/session-1"}
     {kind, key, relation} = {"flow_run", "RUN-1", "supervised_by"}
 
-    assert {:refuse, [_]} = check(kind, create_with(key, relation), env)
+    assert {:refuse, [_]} = check(kind, create_with(kind, key, relation), env)
     assert {:refuse, [_]} = check_stored(kind, key, relation, clear(key, relation), env)
   end
 

@@ -2,19 +2,43 @@
 import AtlasE2E.Scenario
 
 scenario "UC-Atlas-01: Manage scenes", fn %{t1: t1, t2: t2, instance: instance} ->
+  {program, _} = atlas_json(instance, ["put", "program", "--name", "E2E program"])
+  {product, _} = atlas_json(instance, ["put", "product", "--name", "E2E product"])
+
+  {project, _} =
+    atlas_json(instance, [
+      "put",
+      "project",
+      "--name",
+      "E2E project",
+      "--goal",
+      "Exercise scenes",
+      "--maturity",
+      "explore",
+      "--initiated_by",
+      program["key"],
+      "--project_of",
+      product["key"]
+    ])
+
   step "List", fn ->
     for t <- [t1, t2], do: see(t, ~r/Scenes.*\n(.*\n)*.*● connected/)
   end
 
-  step "Create asks only a title and a description; the code is made", fn ->
+  step "Create asks for title, description and project; the code is made", fn ->
     press(t1, "c")
     form = see(t1, ~r/^ Create scene$/m)
-    for field <- ["Title *", "Description"], do: form =~ field || raise("no #{field}")
+
+    for field <- ["Title *", "Description", "In project *"],
+        do: form =~ field || raise("no #{field}")
+
     for field <- ["Id", "Flux group", "Status", "Completed", "Flux id"], do: refute_see(t1, field)
 
     type(t1, "Write the first scene")
     press(t1, "Down")
     type(t1, "A scene made by the end-to-end test.")
+    press(t1, "Down")
+    type(t1, project["key"])
     at = press(t1, "C-s")
 
     stored(t1, ~r/✓ Stored as SC-Atlas-\d+/, at)
@@ -60,6 +84,9 @@ scenario "UC-Atlas-01: Manage scenes", fn %{t1: t1, t2: t2, instance: instance} 
     press(t1, "c")
     see(t1, ~r/^ Create scene$/m)
     type(t1, "To be deleted")
+    press(t1, "Down")
+    press(t1, "Down")
+    type(t1, project["key"])
     at = press(t1, "C-s")
     stored(t1, ~r/Scene SC-Atlas-\d+: To be deleted/, at)
     by_hint(t2, "To be deleted", at)
@@ -78,6 +105,7 @@ scenario "UC-Atlas-01: Manage scenes", fn %{t1: t1, t2: t2, instance: instance} 
     for t <- [t1, t2], do: see(t, ~r/○ not connected · Control (cannot be reached|is down)/)
     for t <- [t1, t2], do: refute_see(t, "Write the first scene")
     AtlasE2E.Instance.start_core(instance)
+
     for t <- [t1, t2],
         do: see(t, ~r/› (● )?SC-Atlas-\d+\s+(\w+\s+)?Write the first scene \(changed\)/, 30_000)
   end

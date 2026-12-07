@@ -775,10 +775,23 @@ defmodule RelaDSL.Description.Check do
   defp create(ctx, kind, create, path) do
     id = (is_map(create) && create["id"]) || %{}
 
-    keys(create, ~w(ask id defaults producer proposer replay_identity), path) ++
+    keys(create, ~w(ask id defaults producer proposer replay_identity required_relations), path) ++
       Enum.flat_map(List.wrap(is_map(create) && create["ask"]), &field(ctx, kind, &1, path)) ++
       create_producer(ctx, kind, is_map(create) && create["producer"], path ++ ["producer"]) ++
       create_producer(ctx, kind, is_map(create) && create["proposer"], path ++ ["proposer"]) ++
+      Enum.flat_map(List.wrap(is_map(create) && create["required_relations"]), fn relation ->
+        spec = ctx.relations[relation]
+
+        if is_map(spec) and kind in (spec["from"] || []) and spec["max_outgoing"] == 1,
+          do: [],
+          else:
+            p(
+              path ++ ["required_relations"],
+              :required_relation,
+              [kind, relation],
+              "#{kind}.create: #{inspect(relation)} must be a relation from #{kind} to at most one fact"
+            )
+      end) ++
       if(is_map(create) and Map.has_key?(create, "replay_identity"),
         do: field(ctx, kind, create["replay_identity"], path ++ ["replay_identity"]),
         else: []

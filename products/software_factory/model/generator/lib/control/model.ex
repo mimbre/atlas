@@ -580,7 +580,8 @@ defmodule RelaDSL.Control.Model do
       made_from: rule.from,
       decides: nil,
       producer: rule.producer,
-      proposer: rule.proposer
+      proposer: rule.proposer,
+      required_relations: rule.required_relations
     }
   end
 
@@ -658,7 +659,8 @@ defmodule RelaDSL.Control.Model do
       # The relation the create links to who puts the fact in (IS-Atlas-70), or nil.
       producer: rule["producer"],
       # The relation the create links to the person who proposes it (D-0106), or nil.
-      proposer: rule["proposer"]
+      proposer: rule["proposer"],
+      required_relations: rule["required_relations"] || []
     }
   end
 

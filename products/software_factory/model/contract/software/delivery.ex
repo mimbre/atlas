@@ -157,7 +157,7 @@ defmodule Model.Delivery do
         instructions:
           "Build the issue below in the repository you are given, a Git checkout of its base. Its use case and scene, after it, say why it is to be done. Before you build anything that stores, syncs, schedules or queries data, ask rela what it offers and use that (D-0100): Atlas builds nothing beside rela, and what rela lacks is a request to the rela project, not a workaround in Atlas. Ask the pinned rela itself (docs/guides/rela.md): rela --help, rela <command> --help, or its MCP server, rela mcp. End your answer with what you did and what is left open.",
         fields: [:title, :description],
-        parents: [:title, :description],
+        parents: [:title, :description, :name, :goal, :maturity],
         failure: :task_failure,
         records: [kind: "task", relation: "task_of"],
         machinery: "machinery",
@@ -192,7 +192,7 @@ defmodule Model.Delivery do
         instructions:
           "Review the result of the issue below in the repository you are given: a read-only Git checkout of it. Its last commit only adds the base's dependencies; the change to review is the commit under it (git show HEAD~1). Judge whether it does what the issue asks, and nothing else; its use case and scene, after it, say why. You may run bin/check: its build goes to your scratch. You cannot write in the checkout: the sandbox refuses it.",
         fields: [:title, :description],
-        parents: [:title, :description],
+        parents: [:title, :description, :name, :goal, :maturity],
         follow_ups: :issue,
         failure: :task_failure,
         records: [kind: "task", relation: "task_of"],
@@ -228,7 +228,7 @@ defmodule Model.Delivery do
         instructions:
           "Fix the result of the issue below in the repository you are given: a Git checkout of it. Its last commit only adds the base's dependencies; the issue's change so far is the commit under it (git show HEAD~1). Do what the review's findings below ask, within the issue, and run bin/check. End your answer with what you fixed and what is left open.",
         fields: [:title, :description],
-        parents: [:title, :description],
+        parents: [:title, :description, :name, :goal, :maturity],
         failure: :task_failure,
         records: [kind: "task", relation: "task_of"],
         machinery: "machinery",
@@ -341,7 +341,7 @@ defmodule Model.Delivery do
         instructions:
           "Update the pull request of the issue below with develop, in the repository you are given: a Git checkout of develop merged into its pull request. Its last commit only adds the base's dependencies; under it (HEAD~1) is the merge: its first parent is the pull request's head, its second develop, and its message lists the files that conflict, which hold Git's conflict markers. Resolve every conflict keeping the pull request's intent and develop's changes alike; leave no conflict marker. A lockfile that conflicts (mix.lock, package-lock.json) is not merged by hand: resolve the files it is made from (mix.exs, package.json), then regenerate it (mix deps.get, npm install); the base's dependencies were prepared from develop's version of it. Run bin/check. End your answer with what you resolved and what is left open.",
         fields: [:title, :description],
-        parents: [:title, :description],
+        parents: [:title, :description, :name, :goal, :maturity],
         records: [kind: "task", relation: "task_of"],
         machinery: "machinery",
         on: [
@@ -436,7 +436,7 @@ defmodule Model.Delivery do
         instructions:
           "Fix the failing CI of the pull request of the issue below in the repository you are given: a Git checkout of the pull request's head as GitHub holds it. Its last commit only adds the base's dependencies; under it (HEAD~1) is the pull request's head, which may hold commits someone else pushed onto it: keep them. When the head did not hold develop yet, HEAD~1 is instead Code's merge of develop into it (its first parent the pull request's head, its second develop); it conflicts nowhere. What failed, below, names the failing checks with the failing lines of their logs. Make them pass, within the issue, and run bin/check. End your answer with what you fixed and what is left open.",
         fields: [:title, :description],
-        parents: [:title, :description],
+        parents: [:title, :description, :name, :goal, :maturity],
         failure: :task_failure,
         records: [kind: "task", relation: "task_of"],
         machinery: "machinery",
@@ -471,7 +471,7 @@ defmodule Model.Delivery do
         instructions:
           "Fix the failing CI of the pull request of the issue below in the repository you are given: a Git checkout of the pull request's head as GitHub holds it. Its last commit only adds the base's dependencies; under it (HEAD~1) is the pull request's head, which may hold commits someone else pushed onto it: keep them. When the head did not hold develop yet, HEAD~1 is instead Code's merge of develop into it (its first parent the pull request's head, its second develop); it conflicts nowhere. What failed, below, names the failing checks with the failing lines of their logs. Make them pass, within the issue, and run bin/check. End your answer with what you fixed and what is left open.",
         fields: [:title, :description],
-        parents: [:title, :description],
+        parents: [:title, :description, :name, :goal, :maturity],
         failure: :task_failure,
         records: [kind: "task", relation: "task_of"],
         machinery: "machinery",
@@ -507,7 +507,7 @@ defmodule Model.Delivery do
         instructions:
           "Fix the failing CI of the pull request of the issue below in the repository you are given: a Git checkout of the pull request's head as GitHub holds it. Its last commit only adds the base's dependencies; under it (HEAD~1) is the pull request's head, which may hold commits someone else pushed onto it: keep them. When the head did not hold develop yet, HEAD~1 is instead Code's merge of develop into it (its first parent the pull request's head, its second develop); it conflicts nowhere. Its CI passed before and fails now; what failed, below, names the failing checks with the failing lines of their logs. Make them pass, within the issue, and run bin/check. End your answer with what you fixed and what is left open.",
         fields: [:title, :description],
-        parents: [:title, :description],
+        parents: [:title, :description, :name, :goal, :maturity],
         failure: :task_failure,
         records: [kind: "task", relation: "task_of"],
         machinery: "machinery",

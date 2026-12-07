@@ -43,7 +43,13 @@ defmodule Model.MixProject do
     ]
 
   # The profiles are compiled everywhere but in prod: a private instance (e2e) runs one.
-  @model ["foundation", "software", "eyra", "compositions"]
+  @model [
+    "foundation",
+    "software",
+    "product_management.ex",
+    "product_management",
+    "compositions"
+  ]
   defp elixirc_paths(:prod), do: @model
   defp elixirc_paths(_), do: @model ++ ["profiles"]
 end

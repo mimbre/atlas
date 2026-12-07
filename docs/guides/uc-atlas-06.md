@@ -81,9 +81,11 @@ It is description, plus one general rule in Control. The association `assigned_t
 
 ### Try
 
+Use an existing test project linked to a product and a program for the new scene.
+
 | Step | Keys | What you should see |
 |---|---|---|
-| A new scene | `c` on the scenes list, a title, `ctrl-s` | the scene's page, with `h Hand to…` |
+| A new scene | `c` on the scenes list, a title and the project, `ctrl-s` | the scene's page, with `h Hand to…` |
 | Hand it over at once | `h`, `→` until **To** is `ada`, `↓`, `2099-03-04 09:30`, `ctrl-s` | the Assignment's page: **Assigned to** `ada` (handed to ada by …), **Deadline** `2099-03-04 09:30 UTC` |
 | Flow leaves it | wait a moment, `r` on the scene | **Expected** `Build it`, **Assigned to** still `ada` |
 | Ada's count | `a` | `ada  Ada  N assigned`, one more |

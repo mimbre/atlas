@@ -514,6 +514,16 @@ defmodule AtlasControl.Session.Submit do
   # (`create.proposer`, D-0106).
   defp create(route, kind, raw, links, state) do
     k = Pages.Kinds.kind_view(state.model, kind)
+    required = Map.get(state.model.module.form(kind, :create) || %{}, :required_relations, [])
+
+    form_links =
+      for relation <- required,
+          value = raw[relation],
+          is_binary(value) and String.trim(value) != "",
+          into: %{},
+          do: {relation, [String.trim(value)]}
+
+    links = Map.merge(form_links, links)
 
     case Pages.Forms.put_in_by(state.model, kind, raw, Identity.viewer(state)) do
       {:refuse, reasons} ->

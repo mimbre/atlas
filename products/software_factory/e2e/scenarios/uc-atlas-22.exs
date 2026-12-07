@@ -7,10 +7,37 @@ scenario "UC-Atlas-22: Create and change items from the command line", fn %{
                                                                             instance: i
                                                                           } ->
   title = "A scene from the command line"
+  {program, _} = atlas_json(i, ["put", "program", "--name", "E2E program"])
+  {product, _} = atlas_json(i, ["put", "product", "--name", "E2E product"])
+
+  {project, _} =
+    atlas_json(i, [
+      "put",
+      "project",
+      "--name",
+      "E2E project",
+      "--goal",
+      "Exercise scenes",
+      "--maturity",
+      "explore",
+      "--initiated_by",
+      program["key"],
+      "--project_of",
+      product["key"]
+    ])
 
   step "atlas put: the stored item has its code and can be opened in TUI 2", fn ->
     {scene, _} =
-      atlas_json(i, ["put", "scene", "--title", title, "--description", "Made by an agent."])
+      atlas_json(i, [
+        "put",
+        "scene",
+        "--in",
+        project["key"],
+        "--title",
+        title,
+        "--description",
+        "Made by an agent."
+      ])
 
     scene["key"] =~ ~r/^SC-Atlas-\d+$/ || raise "no code: #{inspect(scene)}"
     scene["values"]["title"] == title || raise inspect(scene)
@@ -53,7 +80,7 @@ scenario "UC-Atlas-22: Create and change items from the command line", fn %{
 
     {answer, _} = atlas_json(i, ["put", "scene", "--colour", "red"], 2)
 
-    answer["error"] =~ "does not ask for colour; it asks for title, description" ||
+    answer["error"] =~ "does not ask for colour" ||
       raise inspect(answer)
 
     refute_see(t1, "Lost")

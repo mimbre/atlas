@@ -49,6 +49,7 @@ defmodule Model.ItemProducerTest do
     {:ok, _} = Application.ensure_all_started(:atlas_bus)
     rela = FakeRela.start(@model)
     for p <- ~w(adrienne melle), do: {:ok, _} = FakeRela.create(rela, "people", p, %{}, %{})
+    {:ok, _} = FakeRela.create(rela, "projects", "PJ-01", %{"name" => "Project"}, %{})
     start_supervised!({AtlasFacts.Server, rela: {FakeRela, rela}, data_dir: dir, model: @model})
     :ok = AtlasBus.attach("control/session-producer-#{System.unique_integer([:positive])}")
 
@@ -116,7 +117,14 @@ defmodule Model.ItemProducerTest do
 
   defp scene(m, key) do
     assert {"stored", _} =
-             create(m, "scene", key, %{"title" => "Newcomers"}, %{}, @adrienne)
+             create(
+               m,
+               "scene",
+               key,
+               %{"title" => "Newcomers"},
+               %{"in_project" => ["PJ-01"]},
+               @adrienne
+             )
   end
 
   test "a use case made by hand under a scene records the person who creates it", c do
@@ -180,7 +188,7 @@ defmodule Model.ItemProducerTest do
              create(c.m, "use_case", "UC-Atlas-01", %{"title" => "U"}, under, @adrienne)
 
     for {kind, key, parent} <- [
-          {"scene", "SC-Atlas-02", %{}},
+          {"scene", "SC-Atlas-02", %{"in_project" => ["PJ-01"]}},
           {"use_case", "UC-Atlas-02", %{"in_scene" => ["SC-Atlas-01"]}},
           {"issue", "IS-Atlas-01", %{"in_use_case" => ["UC-Atlas-01"]}}
         ] do
