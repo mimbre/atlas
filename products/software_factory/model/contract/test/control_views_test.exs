@@ -534,7 +534,7 @@ defmodule Model.ControlViewsTest do
         "note" => "Kept for context",
         "evidence" => "Vault record"
       },
-      "links" => %{"based_on" => ["D-0001"]}
+      "links" => %{"context" => ["D-0001"], "in_inbox" => ["PJ-01"]}
     }
 
     presentation =
@@ -561,15 +561,16 @@ defmodule Model.ControlViewsTest do
     page = AtlasControl.Pages.render(route, m, answers, %{by: "ada", by_kind: "person"})
     blocks = Map.new(page.blocks, &{&1["id"], &1})
     detail = for b <- page.blocks, b["type"] == "item", do: b["props"]
-    assert Enum.map(detail, & &1["title"]) == ["Status", "Outcome", "Assignment", "Other details"]
+    assert Enum.map(detail, & &1["title"]) == ["Status", "Context", "Outcome", "Assignment"]
     pairs = for group <- detail, pair <- group["fields"], into: %{}, do: {pair["label"], pair}
     assert pairs["Status"]["value"] == "Open"
     assert pairs["Note"]["value"] == "Kept for context"
     assert pairs["Evidence"]["value"] == "Vault record"
     assert pairs["Assigned to"]["value"] == "ada"
     assert pairs["Assigned to"]["origin"]["cause"] == "Assigned"
-    assert pairs["Based on"]["value"] == "D-0001"
-    assert Enum.any?(List.last(detail)["fields"], &(&1["label"] == "Based on"))
+    assert pairs["Context"]["value"] == "D-0001"
+    # Its inbox is its parent: the page links to that project, as a scene's page does.
+    assert [%{"id" => "PJ-01"}] = blocks["parent:in_inbox"]["props"]["rows"]
     refute Map.has_key?(pairs, "Instructions")
     assert Enum.all?(detail, &(&1["actions"] in [nil, []]))
 
@@ -577,9 +578,6 @@ defmodule Model.ControlViewsTest do
              blocks["answers"]["props"]["answers"],
              &(&1["to"] == "/k/to_do/TD-01/answer/x")
            )
-
-    assert [%{"id" => "D-0001", "to" => "/k/decision/D-0001"}] =
-             blocks["parent:based_on"]["props"]["rows"]
 
     assert Enum.any?(page.markup, &(&1["kind"] == "part" and &1["props"]["role"] == "details"))
 

@@ -1,27 +1,33 @@
 defmodule Model.ToDo do
   @moduledoc """
-  The To-Do: work no flow definition covers, inside or outside the platform (set up an
-  account, tidy a text), assigned to a person or an agent like any assigned item. Atlas
-  cannot verify such work, so done means its owner says it is done, with a note.
+  The To-Do: an action for a person or an agent, inside or outside the platform (set up an
+  account, choose between options), assigned like any assigned item. Its title is a verb.
+  Atlas cannot verify such work, so done means its owner says it is done, with a note.
 
   How it reads:
 
+    * its `action` is the kind of action: Perform (carry out its steps) or Decide (make a
+      choice about its context); a new one is Perform unless it says otherwise;
+    * it sits in one project's inbox (`in_inbox`, the project the Console's product and
+      project filter shows it under) and acts on one context item (`context`: a decision,
+      scene, use case, issue or pull request). Both are required when it is created; the
+      context never decides where it is shown;
     * a To-Do is assigned through its Assignment (`assigned_to`, a person or an agent), so
       it is under "Assigned to you" for a person, and an agent's Runtime starts a turn on
       it; whoever is assigned (a person, an agent or a machinery) owns it, whoever wrote
       the link; while nobody is assigned, the configured decider owns it;
     * one deadline, its Assignment's (`deadline`, set when it is handed to someone, as
       for every assigned item); a To-Do has none of its own;
-    * `open` presents "Do it" to its owner, with its `instructions` (required) shown in
-      full under "Instructions", so the page, the TUI and an agent's guidance carry them;
-      as its steps, each in full: a lead paragraph (`Why: …`), numbered steps (`1.`, `2.`
-      at a line's start) and in a step its commands (lines starting `$ `), routes (lines
-      starting `> `) and links (a line that is only an http or https address); text
-      without numbered steps is one step;
+    * `open` presents "Do it" to its owner, and `deciding` (a Decide To-Do) "Decide it",
+      with its `instructions` (required) shown in full, so the page, the TUI and an
+      agent's guidance carry them; as its steps, each in full: a lead paragraph
+      (`Why: …`), numbered steps (`1.`, `2.` at a line's start) and in a step its
+      commands (lines starting `$ `), routes (lines starting `> `) and links (a line that
+      is only an http or https address); text without numbered steps is one step;
     * only that owner moves it (the role `assignee`, made by the Assignment's
-      `assigned_to`): Done with a note on how it was done, or Won't do with a note on why
-      not. Facts refuses either without a note (`requires`), and refuses the choice from
-      anyone the Assignment does not name;
+      `assigned_to`): Done (Decided) with a note on how it was done or what was chosen,
+      or Won't do (Won't decide) with a note on why not. Facts refuses either without a
+      note (`requires`), and refuses the choice from anyone the Assignment does not name;
     * no gate and no review, deliberately: Atlas cannot check the work;
     * a done one is not started again when its status is put back: only an explicit
       restart makes a new generation (`reopen: :explicit`).
@@ -33,18 +39,32 @@ defmodule Model.ToDo do
     labels: [open: "Open", done: "Done", wont_do: "Won't do"]
   )
 
+  type(:to_do_action,
+    values: [:decide, :perform],
+    labels: [decide: "Decide", perform: "Perform"],
+    descriptions: [
+      decide: "Make a choice about its context, such as a decision, scene or use case",
+      perform: "Carry out its steps"
+    ]
+  )
+
   entity :to_do,
     label: "To-Do",
     plural: "to_dos",
     id_type: :manual,
     id_prefix: "TD-",
     description: """
-    Work outside the current flow definitions, inside or outside the platform, for a
-    person or an agent. Atlas cannot verify it: it is done when its owner says so, with
-    a note. The id is TD- and a number, e.g. TD-07.
+    An action for a person or an agent, always a verb: Decide (make a choice about its
+    context) or Perform (carry out its steps). It sits in one project's inbox and acts on
+    one context item. Atlas cannot verify it: it is done when its owner says so, with a
+    note. The id is TD- and a number, e.g. TD-07.
     """ do
     icon(:checklist)
-    field(:title, :string, required: true, description: "The work in a few words")
+    field(:title, :string, required: true, description: "The action in a few words, a verb first")
+
+    field(:action, :to_do_action,
+      description: "Decide (make a choice about its context) or Perform (carry out its steps)"
+    )
 
     field(:instructions, :string,
       required: true,
@@ -62,22 +82,14 @@ defmodule Model.ToDo do
 
     field(:evidence, :string, description: "Optional: a link, location or reference")
 
-    page(
-      details: [
-        [title: "Status", fields: [:status]],
-        [title: "Outcome", fields: [:note, :evidence]],
-        [title: "Assignment", relations: [:assigned_to]]
-      ]
-    )
-
     primary(:title)
     plural_label("To-Dos")
     order(:newest)
 
     create(
-      ask: [:title, :instructions],
+      ask: [:title, :action, :instructions],
       id: [prefix: "TD-", digits: 2],
-      defaults: [status: :open]
+      defaults: [status: :open, action: :perform]
     )
 
     completion([
@@ -104,7 +116,11 @@ defmodule Model.ToDo do
     start :create
     initial :open
 
-    state :open, label: "Open" do
+    # Perform: its owner carries out its steps. A Decide To-Do starts in `deciding`
+    # instead (`select`'s imports), or moves there once its action is changed to Decide:
+    # the same closing, worded as the choice it is about.
+    state :open, label: "Do it" do
+      branch(to: :deciding, when: "entity.action == 'decide'")
       wait_for [:assignee], on: :status, reset: false, done: :done, wont_do: :wont_do
 
       present(
@@ -132,6 +148,34 @@ defmodule Model.ToDo do
       )
     end
 
+    state :deciding, label: "Decide it" do
+      wait_for [:assignee], on: :status, reset: false, done: :done, wont_do: :wont_do
+
+      present(
+        expected: "Decide it",
+        why: "it is assigned to you",
+        instructions:
+          "Make the choice its context asks for (open it under Context), then close it: Decided with a note on what you chose, or Won't decide with a note on why not.",
+        section: [field: :instructions, label: "What to decide", steps: true],
+        answers: [
+          [
+            key: "x",
+            label: "Decided",
+            help: "Close it as decided, with a note on what you chose",
+            note: true,
+            change: %{values: %{status: :done, note: "$note"}}
+          ],
+          [
+            key: "n",
+            label: "Won't decide",
+            help: "Close it without deciding, with a note on why not",
+            note: true,
+            change: %{values: %{status: :wont_do, note: "$note"}}
+          ]
+        ]
+      )
+    end
+
     final :done, label: "Done"
     final :wont_do, label: "Won't do"
   end
@@ -139,7 +183,8 @@ defmodule Model.ToDo do
   # How the runs of to_do are selected, imported and presented: on its Assignment, as for
   # every assigned item. Its owner's choice (status) counts only from the one its
   # Assignment's assigned_to names (the role assignee). It admits every To-Do; one closed
-  # already is completed history, and an open one starts in `open`, as a new one does.
+  # already is completed history, an open Decide one starts in `deciding`, and any other
+  # open one in `open`, as a new one does.
   select(:to_do,
     choices: [:status],
     roles: [assignee: :assigned_to],
@@ -153,7 +198,8 @@ defmodule Model.ToDo do
     admission: [],
     imports: [
       [when: [status: [:done]], state: :done],
-      [when: [status: [:wont_do]], state: :wont_do]
+      [when: [status: [:wont_do]], state: :wont_do],
+      [when: [action: [:decide]], state: :deciding]
     ],
     reopen: :explicit
   )

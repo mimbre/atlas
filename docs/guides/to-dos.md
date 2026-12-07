@@ -1,21 +1,38 @@
 # To-Dos
 
-A To-Do is work for a person or an agent that the existing flow definitions do not
-cover. Open To-Dos from the start page and create one with a title and instructions.
-Both fields are required. Atlas assigns the next `TD-NN` id and starts it in `open`.
+A To-Do is an action for a person or an agent; its title starts with a verb. It has
+one of two actions: **Perform** (carry out its steps; the default) or **Decide** (make
+a choice about its context). Open To-Dos from the start page and create one with a
+title, its action and instructions, the project whose inbox it sits in (`in_inbox`)
+and the item it acts on (`context`: a decision, scene, use case, issue or pull
+request). Title, instructions, inbox and context are required. Atlas assigns the next
+`TD-NN` id and starts it in `open`; a Decide To-Do moves on to `deciding` at once.
+
+```sh
+atlas put to_do --in PJ-04 --context SC-Atlas-06 --action perform \
+  --title "Update the Mac mini to macOS 26.7.3" --instructions -
+```
+
+The inbox places it: the Console's product and project filter (Ctrl+P) shows a To-Do
+under the project of its inbox, and its product, never by its context. A To-Do Flow
+makes when a supervisor hands a run over goes in the inbox of the project the
+handed-over item is in, with that item as its context; a hand-over of an item in no
+project is refused.
 
 Hand it to a person or agent through its Assignment. Set the optional deadline there;
 the To-Do has no separate deadline. The deadline marks assigned work late and does not
 close it. Until it is handed on, the configured decider owns it.
 
-The owner can choose Done with a note on how it was done, or Won't do with a note on
-why. Other actors cannot close it. Neither answer is accepted without a note. Atlas
-records the note on the To-Do and as the change's cause. Optional evidence can hold a
+The owner of a Perform To-Do (**Do it**) can choose Done with a note on how it was
+done, or Won't do with a note on why. The owner of a Decide To-Do (**Decide it**) makes
+the choice its context asks for, then chooses Decided with a note on what was chosen, or
+Won't decide with a note on why not. Other actors cannot close it. Neither answer is
+accepted without a note. Atlas records the note on the To-Do and as the change's cause.
+Optional evidence can hold a
 link or reference. There is no gate or review: Atlas cannot verify this work.
 
 `done` and `wont_do` end the run. Putting the status back does not start another run;
-restarting requires an explicit restart. A To-Do can link to the decisions it is based
-on, and counts as work in their follow-through tally.
+restarting requires an explicit restart.
 
 The model declares the whole-field instructions section with
 `section: [field: :instructions, label: "Instructions", steps: true]`; `steps: true`

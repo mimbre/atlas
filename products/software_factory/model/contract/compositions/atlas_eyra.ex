@@ -80,7 +80,7 @@ defmodule Model.AtlasEyra do
   relation(:based_on,
     label: "based on",
     description: "The decisions this work carries out; optional, most work has none.",
-    from: [:scene, :use_case, :issue, :to_do],
+    from: [:scene, :use_case, :issue],
     to: [:decision],
     inverse: {:work, "work"}
   )
@@ -99,6 +99,28 @@ defmodule Model.AtlasEyra do
     to: [:product],
     max_outgoing: 1,
     inverse: {:product_decisions, "product decisions"}
+  )
+
+  # Where a To-Do is shown (its project's inbox; the Console's product and project filter
+  # follows it), and what it acts on (its context, never used to place it).
+  relation(:in_inbox,
+    label: "in inbox of",
+    description: "The project whose inbox the To-Do is in; one.",
+    from: [:to_do],
+    to: [:project],
+    max_outgoing: 1,
+    inverse: {:inbox, "Inbox"},
+    parent: true
+  )
+
+  relation(:context,
+    label: "context",
+    description:
+      "What the To-Do acts on: the decision, scene, use case, issue or pull request; one.",
+    from: [:to_do],
+    to: [:decision, :scene, :use_case, :issue, :pull_request],
+    max_outgoing: 1,
+    inverse: {:to_dos, "To-Dos"}
   )
 
   # A task Flow defines belongs to the issue it builds (the Flow Engine plan, §3.2), or to
@@ -172,6 +194,7 @@ defmodule Model.AtlasEyra do
       :project_of,
       :initiated_by,
       :in_project,
+      :in_inbox,
       :in_scene,
       :in_use_case,
       :in_issue,
@@ -302,6 +325,20 @@ defmodule Model.AtlasEyra do
 
   extend_entity(:pull_request,
     connector: [names: [field: :title, relation: :done_in, when: [state: [:merged]]]]
+  )
+
+  # A To-Do here always sits in a project's inbox and acts on one item; both relations are
+  # this composition's, so its required relations and its page are too.
+  extend_entity(:to_do,
+    create: [required_relations: [:in_inbox, :context]],
+    page: [
+      details: [
+        [title: "Status", fields: [:action, :status]],
+        [title: "Context", relations: [:context]],
+        [title: "Outcome", fields: [:note, :evidence]],
+        [title: "Assignment", relations: [:assigned_to]]
+      ]
+    ]
   )
 
   extend_entity(:agent_request,
