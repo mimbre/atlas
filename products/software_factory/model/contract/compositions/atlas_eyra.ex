@@ -164,6 +164,24 @@ defmodule Model.AtlasEyra do
     ]
   )
 
+  scope(
+    product: :product,
+    project: :project,
+    program: :program,
+    through: [
+      :project_of,
+      :initiated_by,
+      :in_project,
+      :in_scene,
+      :in_use_case,
+      :in_issue,
+      :decision_for_project,
+      :decision_for_product,
+      :repository_of,
+      :release_of
+    ]
+  )
+
   # What a supervisor's running work is (decision 2026-11-17 §6.3, M3b): the tasks
   # Flow defines for the issue (task_of), done for the supervisor
   # (done_for), running while they have no result (result_kind). Supervised by you

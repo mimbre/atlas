@@ -81,13 +81,6 @@ defmodule AtlasControl.Pages.WorkScreens do
         do: {r.name, owner}
   end
 
-  @doc "The count of what is assigned, as the model words it (`count`); `marked` as `assigned_facts/3`."
-  def assigned_count(m, answers, marked \\ []) do
-    rule = assigned_rule(m)
-    n = length(assigned_facts(m, answers, marked))
-    String.replace(rule.count || "{count}", "{count}", Integer.to_string(n))
-  end
-
   @doc false
   def completed?(fact), do: get_in(fact, ["completion", "done"]) == true
 
@@ -141,15 +134,24 @@ defmodule AtlasControl.Pages.WorkScreens do
     |> Enum.sort_by(fn {_, _, link} -> if link["late"] == true, do: 0, else: 1 end)
   end
 
+  @doc false
+  def in_scope?(nil, _kind, _fact), do: true
+  def in_scope?(scope, kind, fact), do: scope.(kind, fact)
+
   # What is assigned to the client, calm (platform/atlas_control/backend/README.md): its
   # groups (per kind) and the list, each row with its key, without technical noise, in
   # work order (`work_order/1`); on a group's page (`active`, a kind) only that kind's. No
   # Overview: the tab and the groups carry the count. The technical details are an agent's
   # or developer's (`atlas get`).
   @doc false
-  def assigned(m, by, answers, marked, active) do
+  def assigned(m, by, answers, marked, active, scope) do
     rule = assigned_rule(m)
-    all = assigned_facts(m, answers, marked)
+
+    all =
+      Enum.filter(assigned_facts(m, answers, marked), fn {kind, fact, _} ->
+        in_scope?(scope, kind, fact)
+      end)
+
     items = Enum.filter(all, &(active in [nil, elem(&1, 0)]))
 
     list =
@@ -303,12 +305,17 @@ defmodule AtlasControl.Pages.WorkScreens do
   # Open work: the list of a kind the start's relation starts at, for everyone; calm by
   # default as what is assigned (`assigned/4`), each row with who it is with.
   @doc false
-  def open_work(m, kind, answers, marked, by) do
+  def open_work(m, kind, answers, marked, by, scope) do
     case Enum.find(answers, &match?(%{"error" => _}, &1)) do
       nil ->
         rule = open_rule(m)
         relation = assigned_rule(m).relation
-        items = open_facts(m, answers, marked)
+
+        items =
+          Enum.filter(open_facts(m, answers, marked), fn {kind, fact, _} ->
+            in_scope?(scope, kind, fact)
+          end)
+
         unassigned = Enum.count(items, fn {_, _, link} -> owners(link, relation) == [] end)
 
         list =
@@ -502,11 +509,16 @@ defmodule AtlasControl.Pages.WorkScreens do
 
   # Open for you is one list; its groups filter the work rather than adding sections.
   @doc false
-  def open_for_you(m, by, answers, active) do
+  def open_for_you(m, by, answers, active, scope) do
     case Enum.find(answers, &match?(%{"error" => _}, &1)) do
       nil ->
         rule = open_for_you_rule(m)
-        per_span = open_for_you_facts(m, answers)
+
+        per_span =
+          Enum.map(open_for_you_facts(m, answers), fn {span, facts} ->
+            {span, Enum.filter(facts, fn {kind, fact, _} -> in_scope?(scope, kind, fact) end)}
+          end)
+
         counts = Map.new(per_span, fn {s, facts} -> {{s.subflow, s.span}, length(facts)} end)
         shown = for {s, _} = group <- per_span, active in [nil, {s.subflow, s.span}], do: group
 
@@ -602,11 +614,12 @@ defmodule AtlasControl.Pages.WorkScreens do
   # Supervised by you, calm: its groups (per span the flows are in) and the flows it
   # supervises (state, who it waits on); on a group's page (`active`) only those in that span.
   @doc false
-  def supervised_by_you(m, by, answers, active) do
+  def supervised_by_you(m, by, answers, active, scope) do
     case Enum.find(answers, &match?(%{"error" => _}, &1)) do
       nil ->
         rule = supervised_rule(m)
         {all, running} = supervised_facts(m, by, answers)
+        all = Enum.filter(all, fn {kind, fact, _} -> in_scope?(scope, kind, fact) end)
 
         span_key = fn {kind, _fact, w} ->
           s = Supervision.span_of(m, kind, w["presentation"])

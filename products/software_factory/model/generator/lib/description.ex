@@ -37,7 +37,7 @@ defmodule RelaDSL.Description do
   ## Anywhere (a concept, a module or a composition)
 
   `todo_words`, `runtime`, `guidance`, `start_page`, `progress_order`, `shell`,
-  `read_first`, `about`, `flow_runtime`, `supervised_work`, `producer`, `machines`, `review relation,
+  `read_first`, `about`, `flow_runtime`, `supervised_work`, `producer`, `machines`, `scope`, `review relation,
   field:, value:, label:`, and `extend_entity kind, rules` / `extend_relation name,
   rules`, which add rules to a kind or relation another file defines. Every leaf has
   one author: two declarations that say the same leaf are refused, even when equal.
@@ -75,6 +75,9 @@ defmodule RelaDSL.Description do
   `work: [of:, stage:]`, the relation from the work to what it is part of and the field of
   the work that says its stage (optional). A shell tab may open
   `/machines` only with it.
+  `scope product:, project:, program:, through:` names the kinds and outgoing relations
+  used to follow work to its product, project and initiating program.
+
 
   Values are written as Elixir terms: atoms become strings (but `true`, `false` and
   `nil`), keyword lists become objects in the order written, other lists stay lists.
@@ -123,6 +126,7 @@ defmodule RelaDSL.Description do
     supervised_work: 1,
     producer: 1,
     machines: 1,
+    scope: 1,
     review: 2,
     extend_entity: 2,
     extend_relation: 2
@@ -140,7 +144,8 @@ defmodule RelaDSL.Description do
     progress_order: "progress",
     shell: "shell",
     read_first: "read_first",
-    machines: "machines"
+    machines: "machines",
+    scope: "scope"
   }
 
   @doc false

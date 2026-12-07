@@ -8,6 +8,7 @@ defmodule RelaDSL.Control.Model do
       on without a target (`"default"`, when the shell names one); nil without `shell`;
     * `machines/0`: the names of the machines a Runtime runs work on (`machines`), as
       written, string-keyed; nil without `machines`;
+    * `scope/0`: the product, project, program and ancestry relation names, or nil;
     * `start_page/0`: what a client opens on (`start_page`): `assigned` (what is assigned
       to it; its `greeting`, nil or the words a client greets its viewer with, `{name}`
       its name), `open` (open work, for everyone), `open_for_you` (the supervised spans a
@@ -63,6 +64,9 @@ defmodule RelaDSL.Control.Model do
 
       @doc "The names of the machines a Runtime runs work on; nil without `machines`."
       def machines, do: unquote(Macro.escape(d["machines"]))
+
+      @doc "The context scope's kinds and ancestry relations; nil without `scope`."
+      def scope, do: unquote(Macro.escape(d["scope"]))
 
       @doc "What a client opens on: what is assigned to it, open work and the start actions."
       def start_page,

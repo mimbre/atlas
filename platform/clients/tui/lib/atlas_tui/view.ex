@@ -129,6 +129,9 @@ defmodule AtlasTui.View do
       when target != nil and target != path,
       do: [[], [{:pending, " Loading…"}]]
 
+  def body(%Model{console: %{scope: %{picker: picker}}} = model, width, room) when picker != nil,
+    do: AtlasTui.ScopePicker.render(model, width, room)
+
   def body(%Model{console: %{legend: legend}} = model, width, room) when legend != nil,
     do: AtlasTui.LegendView.render(model, width, room)
 
@@ -162,7 +165,7 @@ defmodule AtlasTui.View do
   @doc false
   def page_shown?(model) do
     model.connected and model.blocks != [] and model.plan == nil and
-      model.console.legend == nil and
+      model.console.legend == nil and model.console.scope.picker == nil and
       (model.console.expected in [nil, model.path] or model.console.restoring)
   end
 

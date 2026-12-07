@@ -410,6 +410,7 @@ defmodule AtlasTui.Model do
   @doc "Literal editor input; Console commands are dispatched only from BFF actions."
   def literal(model, {:char, _} = key) do
     cond do
+      model.console.scope.picker != nil -> AtlasTui.ScopePicker.input(model, key)
       model.ask != nil -> ask_key(model, model.ask, key)
       form = step_form(model) -> step_form_key(model, form, key)
       form = form(model) -> form_key(model, form, key)
@@ -426,6 +427,15 @@ defmodule AtlasTui.Model do
   def operation(model, "scroll_down"), do: operation(model, "page_next")
   def operation(model, "submit"), do: operation(model, "submit_form")
   def operation(model, "cancel"), do: operation(model, "cancel_form")
+  def operation(model, "scope_open"), do: AtlasTui.ScopePicker.open(model)
+  def operation(model, "scope_next"), do: AtlasTui.ScopePicker.move(model, 1)
+  def operation(model, "scope_previous"), do: AtlasTui.ScopePicker.move(model, -1)
+  def operation(model, "scope_choose"), do: AtlasTui.ScopePicker.choose(model)
+  def operation(model, "scope_back"), do: AtlasTui.ScopePicker.back(model)
+
+  def operation(%{console: %{scope: %{picker: picker}}} = model, "input_backspace")
+      when picker != nil,
+      do: AtlasTui.ScopePicker.input(model, :backspace)
 
   def operation(model, "open_selected") do
     case Enum.at(rows(model), model.selected) do

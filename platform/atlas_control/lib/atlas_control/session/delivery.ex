@@ -5,12 +5,10 @@ defmodule AtlasControl.Session.Delivery do
   alias AtlasControl.Freshness.ReadSet
   alias AtlasControl.Freshness.Recent
   alias AtlasControl.Freshness.RowKey
-  alias AtlasControl.PageReads
   alias AtlasControl.Pages
   alias AtlasControl.Session.Client
   alias AtlasControl.Session.Inbox
   alias AtlasControl.Session.Page
-  alias AtlasControl.Session.Reads
   alias AtlasControl.Session.Routing
 
   # How many recent pages, besides the one on screen, one batch of hints pushes.
@@ -39,7 +37,7 @@ defmodule AtlasControl.Session.Delivery do
       end
 
     {page, answers, set} = Page.page(state, route, state.form)
-    state = count(state, route, answers, set)
+    state = count(state, route, page, set)
 
     # Remember the version a change form was made from, so the change names it; the values
     # it was read with, so only a change to the same fields refuses it; and the parents the
@@ -158,6 +156,12 @@ defmodule AtlasControl.Session.Delivery do
       "position" => position,
       "at" => Client.now()
     }
+    |> then(
+      &if(AtlasControl.Scope.enabled?(state.model),
+        do: Map.put(&1, "scope", if(state.scope, do: state.scope.label, else: "All products")),
+        else: &1
+      )
+    )
     |> then(&if(refused, do: Map.put(&1, "refused", refused), else: &1))
     |> then(&if(text = count_text(state), do: Map.put(&1, "count", text), else: &1))
     |> Map.put(:console_actions, Map.get(page, :console_actions, []))
@@ -176,7 +180,12 @@ defmodule AtlasControl.Session.Delivery do
                  nil,
                  state.by_name
                ) do
-          AtlasControl.Console.project(message, shell["tabs"], console_actions)
+          AtlasControl.Console.project(
+            message,
+            shell["tabs"],
+            console_actions,
+            AtlasControl.Console.scope_enabled?(state.model, state.specs)
+          )
         end
       else
         {:ok, message}
@@ -202,24 +211,24 @@ defmodule AtlasControl.Session.Delivery do
   # The header's count: from the page when it is the start page of assignments (or one of
   # its groups, which reads the same), else read with the page when what it was read from
   # changed (its own read set) or it was never read.
-  defp count(state, {:group, :assigned, _key, by}, answers, set),
-    do: count(state, {:assigned, by}, answers, set)
+  defp count(state, {:group, :assigned, _key, by}, page, set),
+    do: count(state, {:assigned, by}, page, set)
 
-  defp count(state, {:assigned, _} = _route, answers, set),
-    do: %{
-      state
-      | count: %{
-          text: Pages.WorkScreens.assigned_count(state.model, answers, Map.keys(state.marks)),
-          set: set
-        }
-    }
+  defp count(state, {:assigned, _}, %{group_total: n}, set) when is_integer(n) do
+    rule = Pages.WorkScreens.assigned_rule(state.model)
+    text = String.replace(rule.count || "{count}", "{count}", Integer.to_string(n))
+    %{state | count: %{text: text, set: set}}
+  end
 
-  defp count(%{count: %{set: nil}} = state, _route, _answers, _set) do
+  defp count(%{count: %{set: nil}} = state, _route, _page, _set) do
     if Pages.WorkScreens.assigned_start?(state.model, state.by_kind) do
       route = {:assigned, state.by}
-      answers = Reads.page_answers(route, state.model)
-      set = ReadSet.of(PageReads.roles(route, state.model), answers, [])
-      count(state, route, answers, set)
+      {page, _answers, set} = Page.page(state, route, %{}, false)
+
+      case page do
+        %{group_total: _} -> count(state, route, page, set)
+        _ -> %{state | count: %{text: nil, set: set}}
+      end
     else
       %{state | count: %{text: nil, set: ReadSet.none()}}
     end

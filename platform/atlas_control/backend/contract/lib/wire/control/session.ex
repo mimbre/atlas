@@ -1,7 +1,7 @@
 defmodule AtlasBFFContract.Wire.Control.Session do
   @moduledoc "Control page/session and agent wire operations."
   use AtlasControl.Backend.Schema
-  version "0.51.0"
+  version "0.52.0"
 
   models_from(AtlasBFFContract.Models.Presentation)
 
@@ -14,6 +14,7 @@ defmodule AtlasBFFContract.Wire.Control.Session do
     "position" => :integer,
     "at" => :string,
     "count" => :string,
+    "scope" => :string,
     "refused" => :list,
     "actions_revision" => :string
   }
@@ -76,7 +77,8 @@ defmodule AtlasBFFContract.Wire.Control.Session do
         optional: %{
           "active_tab" => :string,
           "greeting" => :string,
-          "name" => :string
+          "name" => :string,
+          "scopes" => :list
         }
       },
       %{
@@ -162,6 +164,17 @@ defmodule AtlasBFFContract.Wire.Control.Session do
                  request: %{select: %{"op" => "open"}, required: %{"to" => :string}},
                  replies: [@open]
                }
+
+  defoperation :scope, %{
+    channel: :control,
+    direction: :request,
+    request: %{
+      select: %{"op" => "scope"},
+      required: %{"to" => :string},
+      optional: %{"product" => :string, "project" => :string, "program" => :string}
+    },
+    replies: [@open, @refused, @notice]
+  }
 
   defoperation :submit, %{
     channel: :control,

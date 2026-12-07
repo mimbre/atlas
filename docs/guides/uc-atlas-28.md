@@ -10,6 +10,14 @@ atlas tui --env test
 
 The TUI's user is `tui_user` in `products/software_factory/environments/<env>.json` (`melle`), and a person of that name must exist (`atlas put person --name Melle --env test`). Select the configured **Assigned to you** tab if it is not the initial view.
 
+In the TUI, press **Ctrl+P** to choose a product and then a project. Type to filter either
+list, or use ↑ and ↓; Enter selects and Esc goes back or closes the picker. Choose **All
+projects** for a whole product, or **All products** to clear the filter. The header shows
+the selection. Work lists, browse lists and their counts follow it, including Assigned to
+you; work with no product or project appears under All products. The selection belongs
+to this Console connection, is restored after a TUI reconnect, and does
+not change inbox read state.
+
 ## Try
 
 | Step | Keys / command | What you should see |

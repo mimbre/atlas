@@ -91,7 +91,8 @@ defmodule AtlasTui.Columns do
     {width, _height} = model.console.viewport
 
     layout(width) != :one and model.connected and model.plan == nil and
-      model.console.legend == nil and list_model(model) != nil
+      model.console.legend == nil and model.console.scope.picker == nil and
+      list_model(model) != nil
   end
 
   @doc "Whether the tabs stand in the sidebar (and not in the tab bar): columns, from #{@four}."
@@ -445,7 +446,8 @@ defmodule AtlasTui.Columns do
     model = track(model)
 
     if model.columns.list != nil and nothing_open?(model) and shown?(model) and
-         model.console.expected in [nil, model.path] and not Console.draft?(model),
+         model.console.scope.pending == nil and model.console.expected in [nil, model.path] and
+         not Console.draft?(model),
        do: follow(model, model.selected),
        else: {model, []}
   end

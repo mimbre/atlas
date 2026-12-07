@@ -21,6 +21,19 @@ defmodule Model.DescriptionTest do
     ])
   end
 
+  test "context scope is generated with all ancestry routes" do
+    expected = %{
+      "product" => "product",
+      "project" => "project",
+      "program" => "program",
+      "through" =>
+        ~w(project_of initiated_by in_project in_scene in_use_case in_issue decision_for_project decision_for_product repository_of release_of)
+    }
+
+    assert AtlasEyra.scope() == expected
+    assert JSON.decode!(files()["atlas.json"])["scope"] == expected
+  end
+
   test "the manifest names every input that is packaged, and none that is gone" do
     files = files()
     manifest = JSON.decode!(files["atlas.manifest.json"])

@@ -1545,6 +1545,47 @@ defmodule AtlasControl.PagesTest do
   # What is assigned is a component (a card, as the Assignment): the start page shows the
   # fact it belongs to, with what is expected on the card and why.
   @carded_start AtlasControl.Model.catalog(Shop.CardedStart)
+  test "scope filters browse, assigned and open work before counts" do
+    scope = fn kind, fact -> kind == "widget" and fact["key"] == "W-1" end
+
+    widgets = %{
+      "facts" =>
+        for(
+          key <- ["W-1", "W-2"],
+          do: fact(key, %{"title" => key}) |> Map.put("links", %{"card" => ["C-" <> key]})
+        )
+    }
+
+    cards = %{
+      "facts" =>
+        for(
+          key <- ["W-1", "W-2"],
+          do:
+            fact("C-" <> key, %{"of" => key, "todo" => "Paint"})
+            |> Map.put("links", %{"held_by" => ["ada"]})
+        )
+    }
+
+    browse = render({:list, "widget"}, @d, [widgets], %{scope: scope})
+    assert Enum.map(by_id(browse)["list"]["rows"], & &1["id"]) == ["W-1"]
+
+    for {route, model} <- [
+          {{:assigned, "ada"}, @carded_start},
+          {{:list, "card"}, AtlasControl.Model.catalog(Shop.Open)}
+        ] do
+      answers = running([cards, widgets], route, model, "open")
+      page = render(route, model, answers, %{scope: scope})
+      assert Enum.map(by_id(page)["list"]["rows"], & &1["id"]) == ["W-1"]
+
+      if elem(route, 0) == :assigned do
+        assert page.group_total == 1
+        assert length(Pages.WorkScreens.assigned_facts(model, answers)) == 2
+      else
+        assert counts(page)["Open"] == "1"
+        assert length(Pages.WorkScreens.open_facts(model, answers)) == 2
+      end
+    end
+  end
 
   test "assigned components select only their owners from full owner lists" do
     assert Pages.reads({:assigned, "ada"}, @carded_start) == [
@@ -1583,7 +1624,7 @@ defmodule AtlasControl.PagesTest do
              %{"id" => "W-1", "label" => "One", "to" => "/k/widget/W-1", "detail" => "open"}
            ] = list["rows"]
 
-    assert Pages.WorkScreens.assigned_count(@carded_start, [cards, widgets]) == "1 held"
+    assert page.group_total == 1
 
     selected_widgets = %{"facts" => Enum.take(widgets["facts"], 2)}
 
@@ -1592,8 +1633,10 @@ defmodule AtlasControl.PagesTest do
 
     assert Pages.WorkScreens.assigned_facts(@carded_start, [%{"facts" => []}, widgets]) == []
 
-    assert Pages.WorkScreens.assigned_count(@carded_start, [%{"facts" => []}, widgets]) ==
-             "0 held"
+    assert render_run({:assigned, "ada"}, @carded_start, "open", [
+             %{"facts" => []},
+             widgets
+           ]).group_total == 0
   end
 
   test "a row this session answered stays, pending, until Flow settles; then it leaves" do
@@ -1631,7 +1674,7 @@ defmodule AtlasControl.PagesTest do
     assert Enum.map(rows, & &1["key"]) == ["W-1", "W-2"]
     assert Enum.find(rows, &(&1["key"] == "W-2"))["pending"] == true
     assert flagged == ["W-2"]
-    assert Pages.WorkScreens.assigned_count(@carded_start, answers, Map.keys(marks)) == "2 held"
+    assert page.group_total == 2
     # The pending row counts.
     assert length(rows) == 2
 
@@ -1641,7 +1684,7 @@ defmodule AtlasControl.PagesTest do
     rows = by_id(%{blocks: AtlasControl.Freshness.RowKey.put(page.blocks)})["list"]["rows"]
     assert Enum.map(rows, & &1["key"]) == ["W-1"]
     refute Enum.any?(rows, &Map.has_key?(&1, "pending"))
-    assert Pages.WorkScreens.assigned_count(@carded_start, answers, Map.keys(marks)) == "1 held"
+    assert page.group_total == 1
   end
 
   test "what is assigned shows the work its presentation has open, and an owner set by hand" do
@@ -2453,7 +2496,7 @@ defmodule AtlasControl.PagesTest do
     assert [%{"to" => "/k/widget/W-1"} = older, %{"to" => "/k/part/P-1"}] = list["rows"]
     assert older["detail"] == "open"
     assert [%{"key" => "s", "label" => "Widgets", "to" => "/k/widget"}] = list["actions"]
-    assert Pages.WorkScreens.assigned_count(@assigning, answers) == "2 kept by you"
+    assert page.group_total == 2
 
     # Its groups: all, then one per kind it may hold, each its own page with only those.
     groups = for g <- by_id(page)["groups"]["groups"], do: {g["to"], g["count"], g["active"]}

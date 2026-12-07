@@ -42,7 +42,7 @@ defmodule RelaDSL.Description.Check do
       types(ctx) ++
       entities(ctx) ++
       relations(ctx) ++
-      progress(ctx) ++ read_first(ctx) ++ runtime(ctx) ++ machines(ctx)
+      progress(ctx) ++ read_first(ctx) ++ runtime(ctx) ++ machines(ctx) ++ scope(ctx)
   end
 
   @doc "Problems requiring the final assembled runtime and its installed write guards."
@@ -1317,6 +1317,52 @@ defmodule RelaDSL.Description.Check do
   end
 
   defp turn(_ctx, _runtime, _path), do: []
+
+  defp scope(%{x: %{"scope" => value}} = ctx) do
+    path = ["scope"]
+    spec = if is_map(value), do: value, else: %{}
+    through = spec["through"]
+    names = if is_list(through), do: through, else: []
+    relations = Enum.map(names, &rel(ctx, &1)) |> Enum.filter(&is_map/1)
+    anchors = Enum.map(~w(product project program), &spec[&1])
+    reachable = scope_reachable(relations, MapSet.new(anchors))
+
+    keys(value, ~w(product project program through), path) ++
+      Enum.flat_map(anchors, &entity(ctx, &1, path)) ++
+      if(is_list(through) and through != [] and Enum.uniq(through) == through,
+        do: [],
+        else:
+          p(
+            path,
+            :scope_through,
+            [],
+            "scope.through must be a non-empty list of distinct relations"
+          )
+      ) ++
+      Enum.flat_map(names, &relation(ctx, &1, path)) ++
+      for(
+        name <- names,
+        spec = rel(ctx, name),
+        is_map(spec),
+        not Enum.any?(spec["to"] || [], &MapSet.member?(reachable, &1)),
+        problem <-
+          p(path, :scope_ancestry, [name], "scope relation #{name} does not reach a scope kind"),
+        do: problem
+      )
+  end
+
+  defp scope(_ctx), do: []
+
+  defp scope_reachable(relations, known) do
+    next =
+      Enum.reduce(relations, known, fn relation, acc ->
+        if Enum.any?(relation["to"] || [], &MapSet.member?(acc, &1)),
+          do: Enum.reduce(relation["from"] || [], acc, &MapSet.put(&2, &1)),
+          else: acc
+      end)
+
+    if MapSet.equal?(known, next), do: known, else: scope_reachable(relations, next)
+  end
 
   # The machines a Runtime runs work on (`machines`): the machine's kind and its fields;
   # its upgrades, each of one machine (`of`), with the step it is at, the steps it ends

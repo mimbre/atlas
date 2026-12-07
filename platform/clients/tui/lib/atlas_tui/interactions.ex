@@ -15,6 +15,9 @@ defmodule AtlasTui.Interactions do
 
   def content_context(model) do
     cond do
+      model.console.scope.picker != nil ->
+        "scope"
+
       Model.step_form(model) ->
         "step_form"
 
@@ -365,6 +368,10 @@ defmodule AtlasTui.Interactions do
 
   # Back follows the user's own history (`Console.back/1`), which only this client knows.
   defp available?(model, %{"name" => "back"}), do: Console.back?(model)
+
+  defp available?(model, %{"name" => "scope_open"}),
+    do: model.console.expected == nil and not Console.draft?(model)
+
   defp available?(_model, _operation), do: true
 
   defp focus(model), do: {model.focus, model.part, model.steps.selected, model.steps.editing}
@@ -386,6 +393,7 @@ defmodule AtlasTui.Interactions do
   def token(:end), do: "End"
   def token(:backspace), do: "Backspace"
   def token(:ctrl_c), do: "Ctrl+C"
+  def token(:ctrl_p), do: "Ctrl+P"
   def token(:ctrl_s), do: "Ctrl+S"
   def token(:page_up), do: "PageUp"
   def token(:page_down), do: "PageDown"
