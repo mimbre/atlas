@@ -616,8 +616,9 @@ defmodule AtlasFlow.Runs.Run do
 
   `to_do` builds the writes that give a hand-over's holder their To-Do
   (`AtlasFlow.Runs.HandOver`): called with the run, its `pending.hand_over` and the
-  supervisor who handed it over, it answers `{:ok, writes}`, or `:unavailable` when they
-  cannot be built now (nothing is decided then). nil builds none.
+  supervisor who handed it over, it answers `{:ok, writes}`, `{:refused, tag}` when the
+  hand-over cannot have one (it is refused then, as a failed check is), or `:unavailable`
+  when they cannot be built now (nothing is decided then). nil builds none.
 
   Inputs are taken in position order: a supervision input waits behind an earlier
   input of the run's entry that the run can take now (a choice, or one it passes over),
@@ -650,6 +651,7 @@ defmodule AtlasFlow.Runs.Run do
         checked ->
           case to_do(to_do, run, input, checked) do
             {:ok, writes} -> {:halt, {:ok, supervise(run, input, checked, writes)}}
+            {:refused, tag} -> {:halt, {:ok, supervise(run, input, {:refused, tag})}}
             _ -> {:halt, {:error, :supervision_unavailable}}
           end
       end

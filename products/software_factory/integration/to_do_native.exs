@@ -117,6 +117,30 @@ try do
     put.(kind, %{"op" => "create", "key" => key, "values" => %{"name" => key}})
   end
 
+  # A To-Do sits in a project's inbox and acts on one item: a project, and a scene in it.
+  put.("program", %{"op" => "create", "key" => "PG-01", "values" => %{"name" => "Make"}})
+  put.("product", %{"op" => "create", "key" => "PD-01", "values" => %{"name" => "Atlas"}})
+
+  put.("project", %{
+    "op" => "create",
+    "key" => "PJ-01",
+    "values" => %{"name" => "Billing", "goal" => "Pay the hosting", "maturity" => "explore"},
+    "links" => %{"initiated_by" => ["PG-01"], "project_of" => ["PD-01"]}
+  })
+
+  put.("scene", %{
+    "op" => "create",
+    "key" => "SC-Atlas-01",
+    "by" => "ada",
+    "values" => %{
+      "title" => "Hosting is paid",
+      "description" => "The account pays the hosting.",
+      "status" => "refine",
+      "phase" => "break_down"
+    },
+    "links" => %{"in_project" => ["PJ-01"], "produced_by" => ["ada"]}
+  })
+
   {:ok, gateway} = AtlasControl.Gateway.start_link(port: 0, model: Model.AtlasEyra)
   control_port = AtlasControl.Gateway.port(gateway)
   environment = AtlasBus.environment()
@@ -168,8 +192,9 @@ try do
   due = "2026-11-14T12:00:00Z"
   catalog = Catalog.catalog(Model.AtlasEyra)
   form = Model.AtlasEyra.form("to_do", :create)
-  assert form.ask == ["title", "instructions"]
-  assert form.defaults == %{"status" => "open"}
+  assert form.ask == ["title", "action", "instructions"]
+  assert form.defaults == %{"status" => "open", "action" => "perform"}
+  assert form.required_relations == ["in_inbox", "context"]
   kind = Enum.find(Model.AtlasEyra.kinds(), &(&1.name == "to_do"))
   assert %{prefix: "TD-", digits: 2} = kind.id
   assert Pages.Forms.next_key(kind, []) == {"TD-01", 1}
@@ -187,7 +212,9 @@ try do
     assert {:ok, ^key} =
              AtlasAgent.put(client, "to_do", %{
                "title" => "Account",
-               "instructions" => instructions
+               "instructions" => instructions,
+               "in_inbox" => "PJ-01",
+               "context" => "SC-Atlas-01"
              })
 
     put.("assignment", %{

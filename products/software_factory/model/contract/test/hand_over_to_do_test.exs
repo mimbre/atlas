@@ -18,6 +18,7 @@ defmodule Model.HandOverToDoTest do
   @now ~U[2026-11-17 09:00:00Z]
   @config Path.expand("../../../config/config.exs", __DIR__)
   @issue "IS-Atlas-01"
+  @project "PJ-01"
   @run "RUN-1"
   @agent "coordinator"
   @machinery "sorter"
@@ -67,13 +68,14 @@ defmodule Model.HandOverToDoTest do
     %{runner: runner, spec: spec}
   end
 
-  # The hand-over of the issue's run from ada to `to` (bea), as Flow builds its writes.
+  # The hand-over of the issue's run from ada to `to` (bea), as Flow builds its writes,
+  # in the inbox of the project the issue is in.
   defp writes(spec, number \\ 1, to \\ "bea"),
     do:
       HandOver.writes(
         spec,
         %{"key" => @run, "subject_key" => @issue},
-        %{"to" => to, "input" => "FI-1"},
+        %{"to" => to, "input" => "FI-1", "inbox" => @project},
         "ada",
         number
       )
@@ -127,18 +129,29 @@ defmodule Model.HandOverToDoTest do
     [create, owner] = writes(c.spec)
     content = create["content"]
 
-    # One To-Do, valid as the model requires it, by Flow.
+    # One To-Do, valid as the model requires it, by Flow: a Perform To-Do about the issue,
+    # in its project's inbox.
     assert create["kind"] == "to_do" and content["op"] == "create"
     assert content["key"] == "TD-01"
     assert String.contains?(content["values"]["instructions"], @issue)
     assert content["values"]["status"] == "open"
+    assert content["values"]["action"] == "perform"
+    assert content["links"] == %{"context" => [@issue], "in_inbox" => [@project]}
 
     assert Model.AtlasEyra.check(
              "to_do",
-             Map.put(content, "links", %{}),
+             content,
              %{"by" => "flow", "sender" => "flow"},
              lookup()
            ) == :ok
+
+    assert {:refuse, [_ | _]} =
+             Model.AtlasEyra.check(
+               "to_do",
+               Map.put(content, "links", %{"context" => [@issue]}),
+               %{"by" => "flow", "sender" => "flow"},
+               lookup()
+             )
 
     # Its create makes its Assignment; the second write links that one to bea.
     assert [%{"as" => "component", "kind" => "assignment", "key" => part}, _] =

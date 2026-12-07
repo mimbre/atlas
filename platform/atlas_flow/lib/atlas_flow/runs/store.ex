@@ -1656,8 +1656,9 @@ defmodule AtlasFlow.Runs.Store do
     end
   end
 
-  # How a hand-over's To-Do is built (`AtlasFlow.Runs.HandOver.writes/5`): numbered after
-  # the To-Dos Facts holds now. nil when no hand-over makes one.
+  # How a hand-over's To-Do is built (`AtlasFlow.Runs.HandOver.writes/5`): in the inbox
+  # its subject is in, numbered after the To-Dos Facts holds now. nil when no hand-over
+  # makes one; a subject in no inbox refuses the hand-over (`no_inbox`).
   defp to_do(config) do
     case config["hand_over"] do
       nil ->
@@ -1665,13 +1666,20 @@ defmodule AtlasFlow.Runs.Store do
 
       spec ->
         fn run, hand_over, from ->
-          case Talk.read(spec["kind"], %{"plain" => true}) do
-            %{"facts" => facts} ->
-              number = HandOver.next_number(spec, Enum.map(facts, & &1["key"]))
-              {:ok, HandOver.writes(spec, run, hand_over, from, number)}
-
-            _ ->
-              :unavailable
+          with {:ok, inbox} <-
+                 HandOver.inbox(
+                   spec,
+                   config["parents"] || %{},
+                   run["subject_kind"],
+                   run["subject_key"],
+                   &Talk.read/2
+                 ),
+               %{"facts" => facts} <- Talk.read(spec["kind"], %{"plain" => true}) do
+            number = HandOver.next_number(spec, Enum.map(facts, & &1["key"]))
+            {:ok, HandOver.writes(spec, run, Map.put(hand_over, "inbox", inbox), from, number)}
+          else
+            :none -> {:refused, "no_inbox"}
+            _ -> :unavailable
           end
         end
     end

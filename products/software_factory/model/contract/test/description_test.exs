@@ -27,7 +27,7 @@ defmodule Model.DescriptionTest do
       "project" => "project",
       "program" => "program",
       "through" =>
-        ~w(project_of initiated_by in_project in_scene in_use_case in_issue decision_for_project decision_for_product repository_of release_of)
+        ~w(project_of initiated_by in_project in_inbox in_scene in_use_case in_issue decision_for_project decision_for_product repository_of release_of)
     }
 
     assert AtlasEyra.scope() == expected

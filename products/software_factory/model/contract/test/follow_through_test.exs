@@ -143,7 +143,7 @@ defmodule Model.FollowThroughTest do
                  "parent_subject" => "decision",
                  "relation" => "based_on",
                  "all" => "work",
-                 "from" => ["scene", "use_case", "issue", "to_do"],
+                 "from" => ["scene", "use_case", "issue"],
                  "readers" => [@name]
                }
              ]
