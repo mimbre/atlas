@@ -1,4 +1,4 @@
-defmodule Model.Scene do
+defmodule Model.ProductManagement.Scene do
   @moduledoc """
   A scene, and its two flows: the start and the end of the scene pipeline (`pipeline
   :scene` in `Model.AtlasEyra`). A person supervises a flow, never a step (D-0099): each

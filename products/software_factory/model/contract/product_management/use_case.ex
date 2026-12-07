@@ -1,4 +1,4 @@
-defmodule Model.UseCase do
+defmodule Model.ProductManagement.UseCase do
   @moduledoc """
   A use case is software design: the technical contract for part of a scene, proposed
   with its Design part by the scene's break-down (Design: Scene → Use cases). Its two flows:

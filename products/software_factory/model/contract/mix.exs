@@ -46,7 +46,6 @@ defmodule Model.MixProject do
   @model [
     "foundation",
     "software",
-    "eyra",
     "product_management.ex",
     "product_management",
     "compositions"

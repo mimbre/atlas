@@ -39,10 +39,10 @@ defmodule Model.AtlasEyra do
     PrTest,
     PullRequest,
     RuntimeUpgrade,
-    Scene,
-    ToDo,
-    UseCase
+    ToDo
   }
+
+  alias Model.ProductManagement.{Scene, UseCase}
 
   schema(
     version: "1.0",
@@ -58,7 +58,6 @@ defmodule Model.AtlasEyra do
     Model.Foundation,
     Model.Foundation.Audit,
     Model.Software,
-    Model.Eyra,
     Model.ProductManagement
   ])
 
