@@ -12,7 +12,7 @@ defmodule AtlasFlow.Runs.HandOverTest do
   alias AtlasFlow.Runs.{HandOver, Run, Store}
 
   defmodule Desk do
-    @moduledoc "The watch model, with a memo kind its hand-overs are given as, through a badge."
+    @moduledoc "The watch model, with a memo kind its hand-overs are given as, through a badge, about the bin, on its shelf."
     @behaviour AtlasFlow.Model
     @watch AtlasFlow.TestModel.Watch
 
@@ -39,7 +39,20 @@ defmodule AtlasFlow.Runs.HandOverTest do
             "max_outgoing" => 1,
             "component" => %{"key" => "B-{key}", "values" => %{"of" => "{key}"}}
           },
-          "held_by" => %{"from" => ["badge"], "to" => ["clerk"], "max_outgoing" => 1}
+          "held_by" => %{"from" => ["badge"], "to" => ["clerk"], "max_outgoing" => 1},
+          "stored_in" => %{
+            "from" => ["bin"],
+            "to" => ["shelf"],
+            "max_outgoing" => 1,
+            "parent" => true
+          },
+          "about" => %{"from" => ["memo"], "to" => ["bin"], "max_outgoing" => 1},
+          "shelved" => %{
+            "from" => ["memo"],
+            "to" => ["shelf"],
+            "max_outgoing" => 1,
+            "parent" => true
+          }
         })
   end
 
@@ -51,6 +64,8 @@ defmodule AtlasFlow.Runs.HandOverTest do
     digits: 2,
     assignment: "card",
     assigned_to: "held_by",
+    context: "about",
+    inbox: "shelved",
     values: [state: "open"],
     title: "Take {subject}",
     instructions: "{from} gave {subject} to you."
@@ -118,9 +133,18 @@ defmodule AtlasFlow.Runs.HandOverTest do
     Enum.find(inputs, &(&1["key"] == input_key))["status"]
   end
 
-  # A bin's run in `packing` (span pack), supervised by `who`.
-  defp supervised(c, who \\ "ada") do
-    FakeFacts.put("bin", %{"key" => "B-1", "values" => %{"phase" => "first", "step" => "pack"}})
+  # A bin's run in `packing` (span pack), supervised by `who`, the bin on shelf SH-1
+  # unless `shelf` says otherwise.
+  defp supervised(c, who \\ "ada", shelf \\ "SH-1") do
+    FakeFacts.put("shelf", %{"key" => "SH-1"})
+    links = if shelf, do: %{"stored_in" => [shelf]}, else: %{}
+
+    FakeFacts.put("bin", %{
+      "key" => "B-1",
+      "values" => %{"phase" => "first", "step" => "pack"},
+      "links" => links
+    })
+
     assert {:ok, [_]} = reconcile(c)
     slip(c, 10, "pickup", who, %{})
     assert {:ok, _} = reconcile(c)
@@ -163,6 +187,9 @@ defmodule AtlasFlow.Runs.HandOverTest do
     assert String.contains?(values["title"], "B-1")
     assert FakeFacts.get("memo", "M-01") != nil
 
+    # About the handed-over bin, in the inbox of the shelf the bin is on.
+    assert create["links"] == %{"about" => ["B-1"], "shelved" => ["SH-1"]}
+
     # Assigned through its part (the component the relation's template names) to the holder
     # it was handed to, never to the supervisor who handed it over. Flow writes both, in its
     # own name; each names the supervisor's hand-over input as its cause.
@@ -195,7 +222,16 @@ defmodule AtlasFlow.Runs.HandOverTest do
 
     # Built again from the same hand-over, the same writes.
     spec = c.config["hand_over"]
-    again = HandOver.writes(spec, run(c), %{"to" => "bea", "input" => "S-11"}, "ada", 1)
+
+    again =
+      HandOver.writes(
+        spec,
+        run(c),
+        %{"to" => "bea", "input" => "S-11", "inbox" => "SH-1"},
+        "ada",
+        1
+      )
+
     assert Enum.map(again, & &1["id"]) == Enum.map(held, & &1["id"])
 
     # Done: no writes left, the hand-over gone, nobody supervising, the input consumed.
@@ -383,6 +419,15 @@ defmodule AtlasFlow.Runs.HandOverTest do
     hand_over(c, 11, "bea", "cid")
     assert {:ok, _} = reconcile(c)
     assert %{"supervision" => "not_supervisor"} = run(c)["last_input"]
+    assert creates() == [] and badge_writes() == []
+  end
+
+  test "a subject in no inbox refuses the hand-over: no To-Do, the supervisor keeps it", c do
+    supervised(c, "ada", nil)
+    hand_over(c, 11, "ada", "bea")
+    assert {:ok, _} = reconcile(c)
+    assert %{"supervision" => "no_inbox", "refused" => true} = run(c)["last_input"]
+    assert run(c)["supervised_by"] == "ada"
     assert creates() == [] and badge_writes() == []
   end
 

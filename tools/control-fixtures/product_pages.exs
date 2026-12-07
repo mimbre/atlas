@@ -111,7 +111,7 @@ defmodule ControlFixtures.ProductPages do
     :ok = store.put("ada", %{"name" => "Ada"}, "person")
     :ok = store.put("D-7", decision, "decision", %{"assignment" => ["AS-D-7"]})
     :ok = store.put("SC-1", scene, "scene", %{"assignment" => ["AS-SC-1"]})
-    :ok = store.put("TD-12", todo, "to_do", %{"assignment" => ["AS-TD-12"], "based_on" => ["D-7"]})
+    :ok = store.put("TD-12", todo, "to_do", %{"assignment" => ["AS-TD-12"], "context" => ["D-7"]})
 
     assignment!("AS-D-7", "D-7", "decide", "for_person_always", decision)
     assignment!("AS-SC-1", "SC-1", "break_down_scene", "break_down", scene)

@@ -91,15 +91,19 @@ defmodule Model.ToDoRunsTest do
       f = flow(env)
       assert Run.validate(f) == :ok
       assert f.initial() == "open"
-      assert Enum.sort(f.states()) == ~w(done open wont_do)
+      assert Enum.sort(f.states()) == ~w(deciding done open wont_do)
       # Atlas cannot check the work: nothing is dispatched, made or due.
       assert Enum.all?(f.states(), &(f.mechanism(&1) == nil))
       assert Enum.all?(f.states(), &(f.timers(&1) == []))
       assert f.waiting_for("open") == ["assignee"]
+      assert f.waiting_for("deciding") == ["assignee"]
     end
 
     s = selection()
-    assert {s["subject"], s["choices"], s["choice_states"]} == {@name, ["status"], ["open"]}
+
+    assert {s["subject"], s["choices"], s["choice_states"]} ==
+             {@name, ["status"], ["open", "deciding"]}
+
     assert s["admission"] == []
     assert s["reopen"] == "explicit"
     refute Map.has_key?(s, "legacy")
@@ -129,6 +133,35 @@ defmodule Model.ToDoRunsTest do
         assert {:ok, %{"state" => ^final, "status" => "completed"}} =
                  Run.step(run, f, written, @now, [choice(run, changed, ["assignee"])])
       end
+    end
+  end
+
+  test "a Decide To-Do asks its owner to decide it, new or changed to Decide, and closes as one" do
+    for env <- @envs do
+      f = flow(env)
+      decide = %{"status" => "open", "action" => "decide"}
+
+      # Created as Decide, it starts in deciding; a Perform one in open.
+      assert new(env, decide)["state"] == "deciding"
+      assert new(env, %{"status" => "open", "action" => "perform"})["state"] == "open"
+      assert f.present("deciding", decide)["expected"] == "Decide it"
+      assert f.present("open", decide)["expected"] == "Do it"
+
+      # A Perform one changed to Decide moves on to deciding.
+      run = new(env, %{"status" => "open", "action" => "perform"}) |> Map.put("key", "R-1")
+      assert {:ok, %{"state" => "deciding"} = deciding} = Run.step(run, f, subject(decide), @now)
+
+      # Its owner closes it with the note on what was chosen.
+      changed = %{"status" => "done", "note" => "Chose B"}
+
+      assert {:ok, %{"state" => "done", "status" => "completed"}} =
+               Run.step(
+                 deciding,
+                 f,
+                 subject(Map.merge(decide, changed)),
+                 @now,
+                 [choice(deciding, changed, ["assignee"])]
+               )
     end
   end
 
@@ -283,7 +316,7 @@ defmodule Model.ToDoRunsTest do
     assert owner["kind"] == "person"
   end
 
-  test "created like any fact: with its Assignment, and the decisions it is based on" do
+  test "created like any fact: with its Assignment, in a project's inbox, about its context" do
     create = %{
       "op" => "create",
       "key" => "TD-01",
@@ -292,23 +325,39 @@ defmodule Model.ToDoRunsTest do
         "instructions" => "Make each scene text one paragraph.",
         "status" => "open"
       },
-      "links" => %{"based_on" => ["D-0024"]}
+      "links" => %{"context" => ["D-0024"], "in_inbox" => ["PJ-01"]}
     }
 
     assert [
              %{"as" => "component", "kind" => "assignment", "key" => "AS-TD-01"},
-             %{"as" => "fact", "key" => "TD-01", "links" => %{"based_on" => ["D-0024"]}}
+             %{"as" => "fact", "key" => "TD-01", "links" => %{"context" => ["D-0024"]}}
            ] = Model.AtlasEyra.with_change(@name, create, lookup())
 
     assert Model.AtlasEyra.check(@name, create, %{"by" => "someone"}, lookup()) == :ok
 
-    assert @name in Model.AtlasEyra.relations()["based_on"]["from"]
-    assert Model.AtlasEyra.relations()["based_on"]["to"] == ["decision"]
+    # Neither its inbox nor its context may be left out.
+    for missing <- ~w(in_inbox context) do
+      without = Map.delete(create["links"], missing)
 
-    # The form asks what to do; its one deadline is its Assignment's, set when it is
-    # handed to someone. The id is TD- and the next number.
-    assert %{ask: ["title", "instructions"], defaults: %{"status" => "open"}} =
-             Model.AtlasEyra.form(@name, :create)
+      assert {:refuse, [reason]} =
+               Model.AtlasEyra.check(
+                 @name,
+                 %{create | "links" => without},
+                 %{"by" => "someone"},
+                 lookup()
+               )
+
+      assert reason =~ missing
+    end
+
+    # The form asks what to do and which action it is, a Perform one unless said otherwise;
+    # its one deadline is its Assignment's, set when it is handed to someone. The id is TD-
+    # and the next number.
+    assert %{
+             ask: ["title", "action", "instructions"],
+             defaults: %{"status" => "open", "action" => "perform"},
+             required_relations: ["in_inbox", "context"]
+           } = Model.AtlasEyra.form(@name, :create)
 
     kinds = Model.AtlasEyra.kinds()
     refute Enum.any?(Enum.find(kinds, &(&1.name == @name)).fields, &(&1.name == "deadline"))
@@ -319,7 +368,8 @@ defmodule Model.ToDoRunsTest do
            )
 
     kind = Enum.find(Model.AtlasEyra.kinds(), &(&1.name == @name))
-    assert %{label: "To-Do", plural: "To-Dos", top: true} = kind
+    # Under its project, as a scene is: the To-Dos tab lists them, not the plain start page.
+    assert %{label: "To-Do", plural: "To-Dos", top: false} = kind
     # What to do is required (Rela refuses a To-Do without it).
     assert Enum.find(kind.fields, &(&1.name == "instructions")).required
     assert %{prefix: "TD-", digits: 2} = kind.id

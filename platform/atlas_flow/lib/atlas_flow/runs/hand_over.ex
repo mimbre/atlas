@@ -16,6 +16,10 @@ defmodule AtlasFlow.Runs.HandOver do
     * `assignment`: the component relation from the To-Do to the part that names who it
       is assigned to (made with the To-Do, key from the relation's own template);
     * `assigned_to`: that part's relation to the holder;
+    * `context`: the To-Do's relation to what it acts on, the handed-over subject;
+    * `inbox`: the To-Do's relation to the one fact whose inbox it is in, found by
+      walking the subject's parent relations up to that relation's kind (`inbox/5`);
+      each is written only when the model has it from the To-Do's kind;
     * `title`, `instructions` (`{subject}`: the handed-over subject's key, `{from}`: the
       supervisor who handed it over) and `values`, the rest of the create.
 
@@ -40,6 +44,8 @@ defmodule AtlasFlow.Runs.HandOver do
     c = Map.new(config, fn {k, v} -> {to_string(k), v} end)
     part = relations[to_string(c["assignment"])] || %{}
     owner = relations[to_string(c["assigned_to"])] || %{}
+    context = relations[to_string(c["context"])] || %{}
+    inbox = relations[to_string(c["inbox"])] || %{}
 
     with kind when is_binary(kind) and kind != "" <- c["kind"],
          prefix when is_binary(prefix) and prefix != "" <- c["id_prefix"],
@@ -57,7 +63,16 @@ defmodule AtlasFlow.Runs.HandOver do
         "title" => c["title"],
         "instructions" => c["instructions"],
         "part" => %{"kind" => part_kind, "key" => template},
-        "owner_relation" => to_string(c["assigned_to"])
+        "owner_relation" => to_string(c["assigned_to"]),
+        "context" => if(kind in (context["from"] || []), do: to_string(c["context"])),
+        "inbox" =>
+          case inbox do
+            %{"from" => from, "to" => [inbox_kind]} ->
+              if kind in from, do: %{"relation" => to_string(c["inbox"]), "kind" => inbox_kind}
+
+            _ ->
+              nil
+          end
       }
     else
       _ -> nil
@@ -86,17 +101,67 @@ defmodule AtlasFlow.Runs.HandOver do
   end
 
   @doc """
+  The key of the fact whose inbox a hand-over's To-Do goes in: the subject `key` of `kind`
+  itself when it is of the inbox kind, else the nearest one up its parent relations
+  (`parents`: `%{kind => [[relation, parent kind]]}`), at most 8 up, each read with
+  `read` (`Talk.read/2`). `{:ok, key}` (`{:ok, nil}` when the model gives a To-Do no
+  inbox), `:none` when the subject is in none, or `:unavailable` when a read failed.
+  """
+  def inbox(%{"inbox" => nil}, _parents, _kind, _key, _read), do: {:ok, nil}
+
+  def inbox(spec, parents, kind, key, read),
+    do: up(spec["inbox"]["kind"], parents, kind, key, read, 8)
+
+  defp up(kind, _parents, kind, key, _read, _depth), do: {:ok, key}
+  defp up(_target, _parents, _kind, _key, _read, 0), do: :none
+
+  defp up(target, parents, kind, key, read, depth) do
+    case read.(kind, %{"key" => key, "plain" => true}) do
+      %{"fact" => %{} = fact} ->
+        next =
+          Enum.find_value(parents[kind] || [], fn [relation, to] ->
+            case List.wrap(get_in(fact, ["links", relation])) do
+              [parent | _] when is_binary(parent) -> {to, parent}
+              _ -> nil
+            end
+          end)
+
+        case next do
+          {to, parent} -> up(target, parents, to, parent, read, depth - 1)
+          nil -> :none
+        end
+
+      %{"fact" => nil} ->
+        :none
+
+      _ ->
+        :unavailable
+    end
+  end
+
+  @doc """
   The writes that give the holder `hand_over["to"]` the To-Do for `run`'s hand-over by
-  `from`, numbered `number`: the To-Do's create, then the link from its part to the
-  holder. Each has a stable id, a digest of the run, the input, `"hand_over"` and the
+  `from`, numbered `number`, in the inbox `hand_over["inbox"]` (`inbox/5`): the To-Do's
+  create, with its context (the run's subject) and inbox, then the link from its part to
+  the holder. Each has a stable id, a digest of the run, the input, `"hand_over"` and the
   To-Do's key, so a resend is stored once; each is marked (`"hand_over"`) with the input
   and the number, so a taken number can be replaced (`renumber/5`).
   """
-  def writes(spec, run, %{"to" => to, "input" => input}, from, number) do
+  def writes(spec, run, %{"to" => to, "input" => input} = hand_over, from, number) do
     key = key(spec, number)
     part = String.replace(spec["part"]["key"], "{key}", key)
-    mark = %{"input" => input, "number" => number, "from" => from, "to" => to}
+    inbox = hand_over["inbox"]
+    mark = %{"input" => input, "number" => number, "from" => from, "to" => to, "inbox" => inbox}
     cause = cause(input, from)
+
+    links =
+      for {relation, target} <- [
+            {spec["context"], run["subject_key"]},
+            {spec["inbox"] && spec["inbox"]["relation"], inbox}
+          ],
+          is_binary(relation) and is_binary(target),
+          into: %{},
+          do: {relation, [target]}
 
     text =
       &(&1 |> String.replace("{subject}", run["subject_key"]) |> String.replace("{from}", from))
@@ -107,18 +172,15 @@ defmodule AtlasFlow.Runs.HandOver do
         "instructions" => text.(spec["instructions"])
       })
 
+    create =
+      %{"op" => "create", "key" => key, "values" => values, "by" => "flow", "cause" => cause}
+
     [
       %{
         "id" => AtlasBus.Digest.of_term([run["key"], input, "hand_over", key]),
         "kind" => spec["kind"],
         "hand_over" => Map.put(mark, "write", "create"),
-        "content" => %{
-          "op" => "create",
-          "key" => key,
-          "values" => values,
-          "by" => "flow",
-          "cause" => cause
-        }
+        "content" => if(links == %{}, do: create, else: Map.put(create, "links", links))
       },
       %{
         "id" =>
@@ -154,7 +216,13 @@ defmodule AtlasFlow.Runs.HandOver do
 
       %{"hand_over" => mark} ->
         [create, owner] =
-          writes(spec, run, %{"to" => mark["to"], "input" => input}, mark["from"], number)
+          writes(
+            spec,
+            run,
+            %{"to" => mark["to"], "input" => input, "inbox" => mark["inbox"]},
+            mark["from"],
+            number
+          )
 
         Enum.map(writes, fn
           %{"hand_over" => %{"input" => ^input, "write" => "create"}} -> create

@@ -79,6 +79,30 @@ try do
     put.(kind, %{"op" => "create", "key" => key, "values" => %{"name" => key}})
   end
 
+  # A To-Do sits in a project's inbox and acts on one item: a project, and a scene in it.
+  put.("program", %{"op" => "create", "key" => "PG-01", "values" => %{"name" => "Make"}})
+  put.("product", %{"op" => "create", "key" => "PD-01", "values" => %{"name" => "Atlas"}})
+
+  put.("project", %{
+    "op" => "create",
+    "key" => "PJ-01",
+    "values" => %{"name" => "Proof", "goal" => "Close work with proof", "maturity" => "explore"},
+    "links" => %{"initiated_by" => ["PG-01"], "project_of" => ["PD-01"]}
+  })
+
+  put.("scene", %{
+    "op" => "create",
+    "key" => "SC-Atlas-01",
+    "by" => "ada",
+    "values" => %{
+      "title" => "Work is closed with proof",
+      "description" => "Every closing keeps its note.",
+      "status" => "refine",
+      "phase" => "break_down"
+    },
+    "links" => %{"in_project" => ["PJ-01"], "produced_by" => ["ada"]}
+  })
+
   # All progression is production Engine processing hints and its own timer. This
   # fixture calls neither Store.reconcile nor Engine.round and presets no run state.
   {:ok, engine} =
@@ -158,7 +182,9 @@ try do
     assert {:ok, key} =
              AtlasAgent.put(client, "to_do", %{
                "title" => "Terminal guidance #{owner} #{ending}",
-               "instructions" => instructions
+               "instructions" => instructions,
+               "in_inbox" => "PJ-01",
+               "context" => "SC-Atlas-01"
              })
 
     put.("assignment", %{
