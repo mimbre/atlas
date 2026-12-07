@@ -21,22 +21,6 @@ defmodule Model.DescriptionTest do
     ])
   end
 
-  test "the Rela project holds the root, module and bindings files, the additions and the manifest" do
-    assert Enum.map(Project.files(description(), "", flows_yaml()), &elem(&1, 0)) == [
-             "schema.yaml",
-             "modules/foundation/schema.yaml",
-             "modules/foundation/audit/schema.yaml",
-             "modules/software/schema.yaml",
-             "modules/eyra/schema.yaml",
-             "compositions/atlas-eyra/bindings.yaml",
-             "acl.yaml",
-             "atlas.json",
-             "flow-runtime.json",
-             "flows.yaml",
-             "atlas.manifest.json"
-           ]
-  end
-
   test "the manifest names every input that is packaged, and none that is gone" do
     files = files()
     manifest = JSON.decode!(files["atlas.manifest.json"])

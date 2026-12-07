@@ -54,7 +54,14 @@ defmodule Model.AtlasEyra do
     comment: "Selected Atlas Eyra composition. Definitions use native rela includes."
   )
 
-  modules([Model.Foundation, Model.Foundation.Audit, Model.Software, Model.Eyra])
+  modules([
+    Model.Foundation,
+    Model.Foundation.Audit,
+    Model.Software,
+    Model.Eyra,
+    Model.ProductManagement
+  ])
+
   environments([:prod, :test])
 
   bindings(
@@ -77,6 +84,22 @@ defmodule Model.AtlasEyra do
     from: [:scene, :use_case, :issue, :to_do],
     to: [:decision],
     inverse: {:work, "work"}
+  )
+
+  relation(:decision_for_project,
+    label: "decision for project",
+    from: [:decision],
+    to: [:project],
+    max_outgoing: 1,
+    inverse: {:project_decisions, "project decisions"}
+  )
+
+  relation(:decision_for_product,
+    label: "decision for product",
+    from: [:decision],
+    to: [:product],
+    max_outgoing: 1,
+    inverse: {:product_decisions, "product decisions"}
   )
 
   # A task Flow defines belongs to the issue it builds (the Flow Engine plan, §3.2), or to
