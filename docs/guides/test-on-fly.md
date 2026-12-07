@@ -171,6 +171,30 @@ If the deploy in step 3 comes first while test is not held, `platform/ops/deploy
 
 A hold ends without a move with `fly ssh console -a <app> -C "rm /data/hold"` on both apps, then `fly machine restart` (rela first).
 
+### Reviewed Atlas scene grouping
+
+`platform/ops/backfill-atlas-scenes.py` uses Control to organize the 19 reviewed scenes into seven projects, with Atlas as product, MAKE as initiating program and Explore as each project's current maturity. It does not change scene pipeline phases, accept anything, recreate deleted scenes, or alter orphaned runs or inputs.
+
+Work only on a fresh isolated copy with a backup retained separately. The model from PR #892 must be available on the private instance. Follow step 2 above, using `env: "test"`, a loopback Control host and a free nonstandard port; unset `ATLAS_CONTROL_ENDPOINT`. Ensure no other writer, including Flow, can modify the selected scenes during the operation: the checks and individual Control writes are not an atomic transaction. A settings file cannot itself prove the instance points at a copy; the operator must establish that before running.
+
+```sh
+python3 platform/ops/backfill-atlas-scenes.py --env-file /absolute/path/to/private.json
+python3 platform/ops/backfill-atlas-scenes.py --env-file /absolute/path/to/private.json --apply
+python3 platform/ops/backfill-atlas-scenes.py --env-file /absolute/path/to/private.json
+```
+
+The first command is read-only and shows the mapping and current scene acceptances. Compare these with the fresh source and reviewed grouping before applying. Apply refuses missing scenes, ambiguous names, mismatched projects and conflicting assignments; it can be rerun after an interrupted write. It rereads scene values and links before writing and verifies them after, except for the intended `in_project` links. Review the backup and resulting copy, including all links, acceptance and historical records, before considering any transfer. The script does not check historical records or provide a transactional compare-and-set. Production deployment or transfer requires separate explicit authorization; neither a preview nor a successful copy run grants it.
+For production, only after separate authorization, deploy the model, retain a verified backup, verify the production target and fresh scene IDs and acceptances, and ensure the affected data has no concurrent writers. The operator must independently establish these prerequisites; the confirmation flag is an attestation, not a check that they occurred. Unset both `ATLAS_ENV_FILE` and `ATLAS_CONTROL_ENDPOINT`, and use the normal production CLI credentials and grants:
+
+```sh
+python3 platform/ops/backfill-atlas-scenes.py --production
+python3 platform/ops/backfill-atlas-scenes.py --production --apply --confirm-production-prerequisites
+python3 platform/ops/backfill-atlas-scenes.py --production
+```
+
+Production selection refuses an overridden environment file or an unexpected repository production target. A failed or interrupted apply can leave partial changes; inspect the refusal and the fresh preview before rerunning. The reads and writes are separate Control requests, not a transaction or compare-and-set. Do not apply while another writer can change these scenes, projects, product or program.
+
+
 ## When something is wrong
 
 - `atlas-ops status --env test`: a machine not `started`, or a check not passing.
