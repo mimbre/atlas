@@ -82,6 +82,12 @@ defmodule Model.ToDo do
 
     field(:evidence, :string, description: "Optional: a link, location or reference")
 
+    field(:closed_by_flow, :boolean,
+      description:
+        "Flow closed it: the step of a flow it was opened for is over (a Decide To-Do of a decision); only Flow sets it",
+      set_by: [:flow]
+    )
+
     primary(:title)
     plural_label("To-Dos")
     order(:newest)
@@ -118,9 +124,12 @@ defmodule Model.ToDo do
 
     # Perform: its owner carries out its steps. A Decide To-Do starts in `deciding`
     # instead (`select`'s imports), or moves there once its action is changed to Decide:
-    # the same closing, worded as the choice it is about.
+    # the same closing, worded as the choice it is about. A To-Do Flow opened for a step
+    # of another flow (`AtlasFlow.Runs.StepToDo`) Flow closes itself once that step is
+    # over (`closed_by_flow`, which only Flow sets): no one's choice, so a branch takes it.
     state :open, label: "Do it" do
       branch(to: :deciding, when: "entity.action == 'decide'")
+      branch(to: :done, when: "entity.closed_by_flow == true")
       wait_for [:assignee], on: :status, reset: false, done: :done, wont_do: :wont_do
 
       present(
@@ -149,6 +158,7 @@ defmodule Model.ToDo do
     end
 
     state :deciding, label: "Decide it" do
+      branch(to: :done, when: "entity.closed_by_flow == true")
       wait_for [:assignee], on: :status, reset: false, done: :done, wont_do: :wont_do
 
       present(

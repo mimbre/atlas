@@ -402,27 +402,30 @@ defmodule AtlasFlow.Engine do
   end
 
   # Project each of `subjects` (`{kind, key}`); one whose owner does not exist yet waits
-  # for it.
+  # for it. The step To-Dos a projection made or closed are reconciled (and projected)
+  # right after it: Flow passes over its own writes' hints.
   defp project_all(state, subjects) do
     Enum.reduce(subjects, {state, :ok}, fn {kind, key}, {state, outcome} ->
       waiting = Map.new(state.waiting, fn {o, s} -> {o, MapSet.delete(s, {kind, key})} end)
       waiting = for {o, s} <- waiting, s != MapSet.new(), into: %{}, do: {o, s}
 
       case Projection.project(state.runner, kind, key) do
-        {:ok, %{waits: {_, _} = owner}} ->
-          {%{
-             state
-             | waiting:
-                 Map.update(
-                   waiting,
-                   owner,
-                   MapSet.new([{kind, key}]),
-                   &MapSet.put(&1, {kind, key})
-                 )
-           }, outcome}
+        {:ok, %{waits: {_, _} = owner} = projected} ->
+          state = %{
+            state
+            | waiting:
+                Map.update(
+                  waiting,
+                  owner,
+                  MapSet.new([{kind, key}]),
+                  &MapSet.put(&1, {kind, key})
+                )
+          }
 
-        {:ok, _} ->
-          {%{state | waiting: waiting}, outcome}
+          {touched(state, projected), outcome}
+
+        {:ok, projected} ->
+          {touched(%{state | waiting: waiting}, projected), outcome}
 
         {:error, why} ->
           Logger.warning("flow could not project #{kind} #{key}: #{inspect(why)}")
@@ -430,6 +433,12 @@ defmodule AtlasFlow.Engine do
       end
     end)
   end
+
+  defp touched(state, %{touched: [_ | _] = touched}),
+    do:
+      Enum.reduce(touched, state, fn {kind, key}, state -> reconcile_subject(state, kind, key) end)
+
+  defp touched(state, _projected), do: state
 
   # The kinds a selected subflow runs on (none while the runs cannot be run).
   defp subjects(%{config: nil}), do: []

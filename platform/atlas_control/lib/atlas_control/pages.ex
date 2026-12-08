@@ -390,7 +390,7 @@ defmodule AtlasControl.Pages do
   end
 
   # What is assigned to `by` (the start page's `assigned`): read its Assignments once,
-  # then their owner kinds. WorkScreens.assigned_facts/2 joins only those selected Assignments;
+  # then their owner kinds. WorkScreens.assigned_facts/4 joins only those selected Assignments;
   # nested linked reads would fetch the same full Assignment list again for every owner.
   def reads({:assigned, by}, m) do
     relation = WorkScreens.assigned_rule(m).relation
@@ -496,6 +496,38 @@ defmodule AtlasControl.Pages do
 
   def reads(:unknown, _), do: []
   def reads(:kinds, _), do: []
+
+  @doc """
+  The fact whose step the fact of an item page may carry, as a To-Do Flow opens for a step
+  of another fact's work does: `{:item, kind, key}` of the first fact it links to whose
+  kind's work is presented with such a To-Do (the kind's `to_do_field`), from the page's
+  answers (`related` names each target's kind); nil when none, or when the page's own kind
+  is such a kind (its steps are carried by others). Its page is read next
+  (`AtlasControl.Session.Page`); `ItemPage` shows the step only while Facts presents the
+  work on it with this fact as its To-Do.
+  """
+  def carrier({:item, kind, _key}, m, [%{"fact" => %{} = fact} = answer | _]) do
+    related = for %{"kind" => k, "key" => key} <- answer["related"] || [], into: %{}, do: {key, k}
+
+    if not to_do_kind?(m, kind) do
+      for(
+        r <- Kinds.relations(m),
+        kind in r.from and not is_map(r.component),
+        key <- get_in(fact, ["links", r.name]) || [],
+        target = related[key] || target_kind(m, r.to, key),
+        target in r.to and to_do_kind?(m, target),
+        do: {:item, target, key}
+      )
+      |> List.first()
+    end
+  end
+
+  def carrier(_route, _m, _answers), do: nil
+
+  defp to_do_kind?(m, kind), do: is_binary(Map.get(Kinds.kind(m, kind) || %{}, :to_do_field))
+
+  defp target_kind(_m, [to], _key), do: to
+  defp target_kind(m, _tos, key), do: Kinds.kind_of_key(m, key)
 
   # A read of a kind whose work is presented asks Facts for each fact's presentation.
   @doc false

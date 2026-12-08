@@ -173,7 +173,45 @@ defmodule AtlasControl.Pages.ItemPage do
           )
         end
 
+        carried = carried_step(m, key, form)
+
         cond do
+          carried != nil ->
+            # A To-Do that carries a step of another fact's work (`carried_step/3`): the
+            # To-Do (its key and title), then where its owner decides on that fact, as that
+            # fact's own page shows it, each answer given on that fact; never the To-Do's own
+            # answers, which Flow gives as the step ends. Then the To-Do's other actions and
+            # its details (its instructions among them).
+            own = ["0" | Enum.map((todo && todo.answers) || [], & &1.key)]
+
+            others =
+              Enum.reject(
+                Enum.reject(next, &(&1["key"] in own)) ++ more,
+                &(&1["key"] in carried.keys)
+              )
+
+            head =
+              [
+                {"to_do",
+                 Blocks.header(
+                   eyebrow: String.upcase(k.label),
+                   key: key,
+                   title: Values.label(k, fact),
+                   icon: Kinds.kind_icon(m, kind)
+                 )}
+              ] ++ carried.head
+
+            detail_content =
+              [{"item", item |> put_in(["props", "actions"], []) |> details.(head)}] ++
+                for({id, {_title, list}} <- judged, do: {id, list}) ++ lists
+
+            Frame.page(
+              "#{k.label} #{key}",
+              back,
+              head ++ others_block(others) ++ detail_content,
+              ItemDetails.details_part(detail_content) ++ sections
+            )
+
           is_map(Map.get(k, :page)) and Map.drop(k.page, ["details"]) != %{} ->
             spec = k.page
 
@@ -701,6 +739,62 @@ defmodule AtlasControl.Pages.ItemPage do
          put_in(item, ["props", "actions"], [])}
     end
   end
+
+  # The step the fact `key` carries, as a To-Do Flow opens for a step of another fact's
+  # work: the page of that fact, read (`form[:carried]`: its route and answers, as
+  # `AtlasControl.Pages.carrier/3` named it), while Facts presents the work on it (on the
+  # fact or a part) with `key` as its To-Do. `%{head, keys}`: where the viewer decides on
+  # it, as its own page shows that (`deciding_head/7`: each answer given on that fact, to
+  # its routes), else what it asks, read-only; and the keys of those answers. Nil else.
+  defp carried_step(m, key, %{carried: {{:item, kind, carrier}, answers}} = form) do
+    with [%{"fact" => %{} = fact} | rest] <- answers,
+         %{} = k <- Kinds.kind(m, kind),
+         parts = AtlasControl.Pages.item_parts(m, kind, rest),
+         true <-
+           Enum.any?(
+             [fact | for({_, _, part, _} <- parts, do: part)],
+             &(get_in(&1, ["presentation", "to_do"]) == key)
+           ) do
+      todo =
+        m.module.todo(
+          kind,
+          fact,
+          AtlasControl.Pages.parts_by_kind(parts),
+          AtlasControl.Pages.viewer(form)
+        )
+
+      panel = todo && Map.get(todo, :panel)
+
+      if todo != nil and (todo.answers != [] or panel != nil) do
+        {next, _more} = offered(m, kind, k, fact, rest, form)
+        next = readable_item_actions(m, kind, fact, parts, form, todo, answers, next)
+        relations = Kinds.child_relations(m, kind)
+
+        {head, _judged, _item} =
+          deciding_head(
+            {m, kind, carrier, fact, todo, k},
+            {panel, Map.get(todo, :choice)},
+            relations,
+            Enum.take(rest, length(relations)),
+            next,
+            [],
+            Blocks.item(title: "", fields: [])
+          )
+
+        %{head: Frame.iconed(head, Kinds.kind_icon(m, kind)), keys: Enum.map(next, & &1["key"])}
+      else
+        head =
+          Decision.decision_read_blocks(k, fact, carrier)
+          |> Frame.iconed(Kinds.kind_icon(m, kind))
+
+        %{head: head, keys: []}
+      end
+    else
+      _ -> nil
+    end
+  end
+
+  defp carried_step(_m, _key, _form), do: nil
 
   defp read_item_page(m, %{decision_options: %{}} = k, fact, item, head, others, lists, sections),
     do: Decision.decision_read_page(m, k, fact, item, head, others, lists, sections)

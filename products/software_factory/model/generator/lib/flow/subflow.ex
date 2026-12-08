@@ -21,6 +21,7 @@ defmodule RelaDSL.Flow.Subflow do
   callbacks, with state names as text:
 
     * `name/0`, `label/0`, `subject/0`, `initial/0`, `states/0` (sorted), `per_subject/0`;
+    * `label(state)`: the state's label, else its name;
     * `start?(:create | :predicate, values)`: whether that trigger starts a run;
     * `enter(state, values)`: what entering the state writes, in order:
       `{:set, %{field => value}}` and `{:create, %{"type", "properties", "relate"}}`;
@@ -33,8 +34,9 @@ defmodule RelaDSL.Flow.Subflow do
     * `mechanism(state)`: nil or `{:gate | :effect | :task, spec}`;
     * `waiting_for(state)`, `final?(state)`;
     * `owner()`: the subflow's owner; `owner(state)`: the state's own, else the subflow's;
-    * `present(state, values)`: nil, or `%{"expected", "why", "todo", "deadline"}` with
-      `expected` filled from `values`.
+    * `present(state, values)`: nil, or `%{"expected", "why", "todo", "deadline", "to_do"}`
+      with `expected` filled from `values` (`to_do`: the To-Do Flow opens for its owner,
+      `%{"title", "instructions", "values"}`, its texts as written).
   """
 
   alias RelaDSL.{Atlas, Limits}
@@ -90,6 +92,9 @@ defmodule RelaDSL.Flow.Subflow do
         quote(do: def(final?(unquote(state)), do: unquote(s["final"] == true)))
       end),
       each.(fn state, s ->
+        quote(do: def(label(unquote(state)), do: unquote(s["label"] || state)))
+      end),
+      each.(fn state, s ->
         quote(do: def(mechanism(unquote(state)), do: unquote(Macro.escape(mechanism(s)))))
       end),
       each.(fn state, s ->
@@ -110,7 +115,7 @@ defmodule RelaDSL.Flow.Subflow do
       each.(fn state, s -> next(state, s["branches"] || [], values, name, file, :input) end)
     ]
 
-    [final?, mechanism, waiting_for, timers, owners, enter, present, plain, result, input] =
+    [final?, labels, mechanism, waiting_for, timers, owners, enter, present, plain, result, input] =
       clauses
 
     quote do
@@ -133,6 +138,8 @@ defmodule RelaDSL.Flow.Subflow do
       # definition) does nothing.
       unquote_splicing(final?)
       def final?(_state), do: false
+      unquote_splicing(labels)
+      def label(state), do: state
       unquote_splicing(mechanism)
       def mechanism(_state), do: nil
       unquote_splicing(waiting_for)
@@ -171,7 +178,9 @@ defmodule RelaDSL.Flow.Subflow do
 
   defp present(state, p, values) do
     parts = parts(p["expected"] || "")
-    fixed = p |> Map.take(["why", "todo", "deadline"]) |> Map.reject(fn {_, v} -> v == nil end)
+
+    fixed =
+      p |> Map.take(["why", "todo", "deadline", "to_do"]) |> Map.reject(fn {_, v} -> v == nil end)
 
     if Enum.any?(parts, &match?({:var, _}, &1)) do
       quote do

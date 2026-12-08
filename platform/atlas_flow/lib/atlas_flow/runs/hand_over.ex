@@ -21,14 +21,17 @@ defmodule AtlasFlow.Runs.HandOver do
       walking the subject's parent relations up to that relation's kind (`inbox/5`);
       each is written only when the model has it from the To-Do's kind;
     * `title`, `instructions` (`{subject}`: the handed-over subject's key, `{from}`: the
-      supervisor who handed it over) and `values`, the rest of the create.
+      supervisor who handed it over) and `values`, the rest of the create;
+    * `closed` and `closed_note` (`field`, `text`): how Flow closes the To-Do it opens for
+      a step of a run (`AtlasFlow.Runs.StepToDo`, which takes this same To-Do
+      configuration), never a hand-over's.
 
   Two writes, in order: the To-Do's create, then the link from its part to the holder.
   Flow writes both (`by` Flow: Flow never writes in anyone else's name), and each names its cause:
   the hand-over input and the supervisor who sent it, so Facts' history says truthfully
   who sent each write and why. That the To-Do's own run keeps the holder as its owner is
-  the model's owner rule (its assignee), not who wrote the link. Flow never closes the
-  To-Do.
+  the model's owner rule (its assignee), not who wrote the link. Flow never closes a
+  hand-over's To-Do.
   """
 
   @doc """
@@ -60,6 +63,8 @@ defmodule AtlasFlow.Runs.HandOver do
         "prefix" => prefix,
         "digits" => c["digits"] || 1,
         "values" => Map.new(c["values"] || %{}, fn {k, v} -> {to_string(k), v} end),
+        "closed" => Map.new(c["closed"] || %{}, fn {k, v} -> {to_string(k), v} end),
+        "closed_note" => Map.new(c["closed_note"] || %{}, fn {k, v} -> {to_string(k), v} end),
         "title" => c["title"],
         "instructions" => c["instructions"],
         "part" => %{"kind" => part_kind, "key" => template},

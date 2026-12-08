@@ -1596,6 +1596,120 @@ defmodule AtlasControl.SessionTest do
     })
   end
 
+  # A chore that carries the check of widget W-01's review (`Shop.Carrying`), both held by
+  # ada, the review in its check state with the To-Do `to_do`; ada is the TUI's user.
+  defp carrying_shop(to_do) do
+    port = gateway(Shop.Carrying)
+    FakeStore.put("ada", %{"name" => "Ada"}, "member")
+
+    FakeStore.put("W-01", %{"title" => "Paint", "state" => "open"}, "widget", %{
+      "card" => ["C-W-01"]
+    })
+
+    FakeStore.put("C-W-01", %{"of" => "W-01", "step" => "check"}, "card", %{"held_by" => ["ada"]})
+
+    FakeStore.put(
+      "CH-01",
+      %{"title" => "Check: Paint", "instructions" => "Check the paint.", "status" => "open"},
+      "chore",
+      %{"card" => ["C-CH-01"], "about" => ["W-01"]}
+    )
+
+    FakeStore.put("C-CH-01", %{"of" => "CH-01", "step" => "open"}, "card", %{"held_by" => ["ada"]})
+
+    carrying("check", to_do)
+    present_carried("C-CH-01", "chore", "open", nil)
+    Application.put_env(:atlas_control, :tui_user, "ada")
+    on_exit(fn -> Application.delete_env(:atlas_control, :tui_user) end)
+    port
+  end
+
+  defp carrying(state, to_do), do: present_carried("C-W-01", "widget", state, to_do)
+
+  defp present_carried(card, subject, state, to_do) do
+    p = Enum.find(Shop.Carrying.presentation(), &(&1["subject"] == subject))
+    shown = p["states"][state]
+
+    FakeStore.present("card", card, %{
+      "flow" => hd(p["flows"])["name"],
+      "status" => "active",
+      "state" => state,
+      "actionable" => true,
+      "reopened" => false,
+      "expected" => shown["expected"],
+      "why" => shown["why"],
+      "todo" => shown["todo"],
+      "owner" => ["ada"],
+      "manual" => false,
+      "handover" => nil,
+      "deadline" => nil,
+      "to_do" => to_do
+    })
+  end
+
+  defp tui(port, surface \\ nil) do
+    {:ok, socket} =
+      :gen_tcp.connect(~c"127.0.0.1", port, [
+        :binary,
+        packet: :line,
+        active: false,
+        buffer: 4_194_304
+      ])
+
+    on_exit(fn -> :gen_tcp.close(socket) end)
+
+    hello = %{
+      "op" => "hello",
+      "env" => "test",
+      "client" => "tui",
+      "spec" => AtlasControl.Blocks.version()
+    }
+
+    put(socket, if(surface, do: Map.put(hello, "surface", surface), else: hello))
+
+    socket
+  end
+
+  # Where the page's action on `key` goes, wherever a block holds it; nil when none.
+  defp answer_to(%{"blocks" => blocks}, key) do
+    blocks
+    |> Enum.flat_map(fn block ->
+      props = block["props"] || %{}
+      (props["answers"] || []) ++ (props["actions"] || []) ++ List.wrap(props["answer"])
+    end)
+    |> Enum.find_value(&(&1["key"] == key && &1["to"]))
+  end
+
+  test "a To-Do that carries a step is listed alone; on its page the step is answered on its fact" do
+    port = carrying_shop("CH-01")
+    a = tui(port)
+    assert rows(next(a, "page")) == ["Check: Paint"]
+
+    put(a, %{"op" => "open", "to" => "/k/chore/CH-01"})
+    page = next(a, "page")
+    assert Enum.any?(page["blocks"], &(&1["props"]["key"] == "CH-01"))
+    assert answer_to(page, "f") == "/k/widget/W-01/answer/f"
+    refute answer_to(page, "x")
+
+    put(a, %{"op" => "submit", "to" => answer_to(page, "a"), "values" => %{}})
+    assert %{"reason" => "stored"} = next(a, "page")
+
+    assert %{"key" => "W-01", "by" => "ada", "values" => %{"state" => "final"}} =
+             List.last(FakeStore.sent())
+
+    # The Console is sent the same page, with an action per answer on its own key.
+    console = tui(port, "console")
+    next(console, "page")
+    put(console, %{"op" => "open", "to" => "/k/chore/CH-01"})
+    assert {:ok, projection} = AtlasBFFContract.Console.compile(next(console, "page"))
+    assert Enum.any?(projection.actions, &(inspect(&1) =~ "/k/widget/W-01/answer/f"))
+
+    # Not its To-Do's any more (Flow closed it, or it was closed by hand): the fact is listed.
+    carrying("check", nil)
+    b = tui(port)
+    assert Enum.sort(rows(next(b, "page"))) == ["Check: Paint", "Paint"]
+  end
+
   test "a declared answer submits one self change, requires its note, and rechecks a stale owner" do
     # A subflow reviews each widget; in its check state the card's holder answers
     # (`Shop.Reviewed`): accept makes its state final, reject (with a note) dropped.
@@ -1986,6 +2100,26 @@ defmodule AtlasControl.SessionTest do
       assert reads_since(before) == ["_page"]
       refute_received {:clock, ^pid, {:settle_timeout, _}, _}
       refute_received {:settled_asked, _}
+    end
+
+    test "a To-Do's page that carries a step is read again when the work on that step's fact changes" do
+      port = carrying_shop("CH-01")
+      hold_clock()
+      # A client with no count in its header: only the page's own reads make it stale.
+      a = client(port)
+      next(a, "page")
+      put(a, %{"op" => "open", "to" => "/k/chore/CH-01"})
+      page = next(a, "page")
+      assert Enum.any?(page["blocks"], &(&1["id"] == "to_do"))
+
+      # Flow ends the step: the To-Do no longer carries it, and is shown as itself again.
+      carrying("check", nil)
+      FakeStore.hint("card", "C-W-01", [changed("card", "C-W-01", ["to_do"])], "flow")
+      {pid, _, _} = flush_wait()
+      send(pid, :flush)
+
+      assert [%{"reason" => "hint", "path" => "/k/chore/CH-01"} = again] = pages(sync(a))
+      refute Enum.any?(again["blocks"], &(&1["id"] == "to_do"))
     end
 
     test "at most 3 recent pages are pushed per flush, the most recently viewed first; the rest are forgotten",

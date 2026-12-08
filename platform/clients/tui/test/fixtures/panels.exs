@@ -106,6 +106,53 @@ defmodule AtlasTui.PanelFixture do
     }
   end
 
+  # A Decide To-Do that carries the decision's step (`:step`): the To-Do (its key and
+  # title), then the decision's choice as its own page shows it, each answer on the
+  # decision; the To-Do's other actions and its details (its instructions).
+  def page(:step, _props) do
+    page = page(:choice)
+    [header, why, files, memory, answers | _rest] = page["blocks"]
+
+    blocks = [
+      %{
+        "id" => "to_do",
+        "type" => "header",
+        "props" => %{
+          "eyebrow" => "TO-DO",
+          "key" => "TD-7",
+          "title" => "Decide: How do we store examples?"
+        }
+      },
+      header,
+      why,
+      files,
+      memory,
+      answers,
+      %{
+        "id" => "actions",
+        "type" => "actions",
+        "props" => %{
+          "actions" => [
+            %{"label" => "Update to-do", "key" => "u", "to" => "/k/to_do/TD-7/edit"}
+          ]
+        }
+      },
+      %{
+        "id" => "item",
+        "type" => "item",
+        "props" => %{
+          "title" => "",
+          "fields" => [
+            %{"label" => "Instructions", "value" => "Choose how D-7 stores its examples."}
+          ],
+          "actions" => []
+        }
+      }
+    ]
+
+    %{page | "path" => "/k/to_do/TD-7", "title" => "To-Do TD-7", "blocks" => blocks}
+  end
+
   def page(:proposal, _props) do
     page = page(:choice)
     [header, why, files, _memory, _answers | rest] = page["blocks"]

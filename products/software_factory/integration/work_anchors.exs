@@ -104,7 +104,7 @@ defmodule WorkAnchorsTest do
           },
           values
         ),
-      "links" => Map.merge(%{"decided_by" => ["melle"]}, links)
+      "links" => Map.merge(%{"decided_by" => ["melle"], "raised_in" => ["PJ-01"]}, links)
     })
   end
 

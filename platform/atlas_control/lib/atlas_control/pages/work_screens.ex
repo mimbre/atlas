@@ -35,9 +35,14 @@ defmodule AtlasControl.Pages.WorkScreens do
   itself, when it is no component), left out once completed, and left out while Facts'
   presentation of the work on it has nothing to do and nobody set its owner by hand: a
   run that ended leaves nothing to act on, whatever is still written. A row whose fact
-  this session just wrote (`marked`, the keys it marks until Flow settles) stays.
+  this session just wrote (`marked`, the keys it marks until Flow settles) stays. Only
+  those in `scope` (nil: all), and not one whose step a To-Do of the same rows carries
+  (`without_carried/1`).
   """
-  def assigned_facts(m, answers, marked \\ []) do
+  def assigned_facts(m, answers, marked \\ [], scope \\ nil),
+    do: m |> work_facts(answers, marked) |> scoped(scope) |> without_carried()
+
+  defp work_facts(m, answers, marked) do
     relation = assigned_rule(m).relation
     froms = (Kinds.rel(m, relation) || %{from: []}).from
     owners = owner_kinds(m, froms)
@@ -55,6 +60,20 @@ defmodule AtlasControl.Pages.WorkScreens do
       fn {_, _, link} -> get_in(link, ["origins", relation, "since"]) || "" end,
       :desc
     )
+  end
+
+  defp scoped(rows, scope),
+    do: Enum.filter(rows, fn {kind, fact, _} -> in_scope?(scope, kind, fact) end)
+
+  # One entry, not two: a row whose work Facts presents with the To-Do that carries its
+  # step (`to_do`, the To-Do's key) leaves while that To-Do is a row of the same list; once
+  # no row is that To-Do (none, closed, or someone else's), it is listed as itself.
+  defp without_carried(rows) do
+    keys = MapSet.new(rows, fn {_, fact, _} -> fact["key"] end)
+
+    Enum.reject(rows, fn {_, fact, link} ->
+      Enum.any?([link, fact], &(get_in(&1, ["presentation", "to_do"]) in keys))
+    end)
   end
 
   # Each component's fact, by the component's key: `%{key => {owner kind, fact}}`, from the
@@ -120,17 +139,19 @@ defmodule AtlasControl.Pages.WorkScreens do
 
   @doc """
   Open work among the answers to `AtlasControl.Pages.reads({:list, kind})` of such a kind: as
-  `assigned_facts/2`, for everyone, of the facts someone is assigned to or something is
+  `assigned_facts/4`, for everyone, of the facts someone is assigned to or something is
   expected of; late first, then the newest link.
   """
-  def open_facts(m, answers, marked \\ []) do
+  def open_facts(m, answers, marked \\ [], scope \\ nil) do
     relation = assigned_rule(m).relation
 
     m
-    |> assigned_facts(answers, marked)
+    |> work_facts(answers, marked)
     |> Enum.filter(fn {_kind, fact, link} ->
       (get_in(link, ["links", relation]) || []) != [] or expected(fact, link) != nil
     end)
+    |> scoped(scope)
+    |> without_carried()
     |> Enum.sort_by(fn {_, _, link} -> if link["late"] == true, do: 0, else: 1 end)
   end
 
@@ -147,10 +168,7 @@ defmodule AtlasControl.Pages.WorkScreens do
   def assigned(m, by, answers, marked, active, scope) do
     rule = assigned_rule(m)
 
-    all =
-      Enum.filter(assigned_facts(m, answers, marked), fn {kind, fact, _} ->
-        in_scope?(scope, kind, fact)
-      end)
+    all = assigned_facts(m, answers, marked, scope)
 
     items = Enum.filter(all, &(active in [nil, elem(&1, 0)]))
 
@@ -311,10 +329,7 @@ defmodule AtlasControl.Pages.WorkScreens do
         rule = open_rule(m)
         relation = assigned_rule(m).relation
 
-        items =
-          Enum.filter(open_facts(m, answers, marked), fn {kind, fact, _} ->
-            in_scope?(scope, kind, fact)
-          end)
+        items = open_facts(m, answers, marked, scope)
 
         unassigned = Enum.count(items, fn {_, _, link} -> owners(link, relation) == [] end)
 

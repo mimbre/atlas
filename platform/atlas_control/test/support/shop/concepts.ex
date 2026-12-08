@@ -756,3 +756,128 @@ defmodule AtlasControl.Shop.Benches do
 
   relation(:shift_on, label: "shift on", from: [:shift], to: [:bench], max_outgoing: 1)
 end
+
+defmodule AtlasControl.Shop.CarriedSteps do
+  @moduledoc """
+  A step of a widget's review carried by a chore, as Flow opens a To-Do for a step of a
+  decision's decide run: the review keeps the chore that carries its step on the widget's
+  card (`to_do_field`); a chore is about one widget, held as a widget is, with its own
+  answer (Done). In check the card's holder accepts or sends it back with a note; sent
+  back, the holder proposes it again. Made-up names.
+  """
+  use RelaDSL
+
+  type(:widget_state, values: [:open, :rework, :final])
+  type(:chore_status, values: [:open, :done])
+
+  entity :widget, label: "Widget", plural: "widgets", id_type: :manual, id_prefix: "W-" do
+    icon(:widget)
+    field(:title, :string, required: true)
+    field(:state, :widget_state)
+    primary(:title)
+    create(ask: [:title], id: [prefix: "W-", digits: 2], defaults: [state: :open])
+  end
+
+  entity :chore, label: "Chore", plural: "chores", id_type: :manual, id_prefix: "CH-" do
+    field(:title, :string, required: true)
+    field(:instructions, :string, multiline: true)
+    field(:status, :chore_status)
+    primary(:title)
+    create(ask: [:title], id: [prefix: "CH-", digits: 2], defaults: [status: :open])
+  end
+
+  entity :card, label: "Card", plural: "cards", id_type: :manual do
+    field(:of, :string, required: true)
+    field(:todo, :string, set_by: [:flow])
+    field(:step, :string)
+    field(:to_do, :string, set_by: [:flow])
+    primary(:of)
+    top(false)
+  end
+
+  relation(:card,
+    label: "card",
+    from: [:widget, :chore],
+    to: [:card],
+    max_outgoing: 1,
+    set_by: [:migration],
+    component: [key: "C-{key}", values: [of: "{key}"]]
+  )
+
+  relation(:held_by, label: "held by", from: [:card], to: [:member], max_outgoing: 1)
+
+  relation(:about,
+    label: "about",
+    from: [:chore],
+    to: [:widget],
+    max_outgoing: 1,
+    inverse: {:chores, "chores"}
+  )
+
+  subflow :review, label: "Review", subject: :widget do
+    owner(via: :card, relation: :held_by, default: {:member, :ada})
+    start(:create)
+    initial(:check)
+
+    state :check, label: "Check" do
+      present(
+        expected: "Check it",
+        answers: [
+          [key: "a", label: "Accept", change: %{values: %{state: :final}}],
+          [key: "f", label: "Send back", note: true, change: %{values: %{state: :rework}}]
+        ]
+      )
+
+      branch(to: :final, when: "entity.state == 'final'")
+      branch(to: :rework, when: "entity.state == 'rework'")
+    end
+
+    state :rework, label: "Rework" do
+      present(
+        expected: "Rework it",
+        answers: [[key: "p", label: "Propose again", change: %{values: %{state: :open}}]]
+      )
+
+      branch(to: :check, when: "entity.state == 'open'")
+    end
+
+    final(:final, label: "Final")
+  end
+
+  select(:review,
+    choices: [],
+    projection: [
+      on: :card,
+      field: :todo,
+      state_field: :step,
+      owner_relation: :held_by,
+      to_do_field: :to_do
+    ],
+    admission: [],
+    imports: []
+  )
+
+  subflow :chore, label: "Chore", subject: :chore do
+    owner(via: :card, relation: :held_by, default: {:member, :ada})
+    start(:create)
+    initial(:open)
+
+    state :open, label: "Do it" do
+      present(
+        expected: "Do it",
+        answers: [[key: "x", label: "Done", note: true, change: %{values: %{status: :done}}]]
+      )
+
+      branch(to: :done, when: "entity.status == 'done'")
+    end
+
+    final(:done, label: "Done")
+  end
+
+  select(:chore,
+    choices: [],
+    projection: [on: :card, field: :todo, state_field: :step, owner_relation: :held_by],
+    admission: [],
+    imports: []
+  )
+end

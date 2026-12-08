@@ -82,6 +82,11 @@ defmodule AtlasControl.Session.Page do
               ),
             else: viewer
 
+        # A To-Do that carries a step of another fact's work shows that fact's step: its
+        # page is read too, and a change to either makes the page stale.
+        {carried, carried_set} = carried(route, state.model, answers)
+        viewer = if carried, do: Map.put(viewer, :carried, carried), else: viewer
+
         page =
           if failed do
             AtlasControl.Pages.Frame.unavailable(%{"error" => "Scope is unavailable"}, "/")
@@ -90,6 +95,7 @@ defmodule AtlasControl.Session.Page do
           end
 
         set = ReadSet.of(PageReads.roles(route, state.model), answers, page.blocks)
+        set = if carried_set, do: ReadSet.union(set, carried_set), else: set
 
         set =
           if extra == [],
@@ -101,6 +107,19 @@ defmodule AtlasControl.Session.Page do
               )
 
         if alerts, do: with_alerts(state, route, page, answers, set), else: {page, answers, set}
+    end
+  end
+
+  # The page of the fact whose step the fact of `route` may carry (`Pages.carrier/3`),
+  # read: `{{route, answers}, read set}`; `{nil, nil}` when there is none.
+  defp carried(route, m, answers) do
+    case Pages.carrier(route, m, answers) do
+      nil ->
+        {nil, nil}
+
+      carrier ->
+        carried = Reads.page_answers(carrier, m)
+        {{carrier, carried}, ReadSet.of(PageReads.roles(carrier, m), carried, [])}
     end
   end
 
