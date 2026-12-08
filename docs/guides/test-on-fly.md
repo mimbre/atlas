@@ -196,6 +196,8 @@ Production selection refuses an overridden environment file or an unexpected rep
 
 ### Instructions replace To-Dos
 
+Release B removes `platform/ops/migrate-to-dos.py` with the To-Do kind: run every step below from a release A checkout (the merge of #900), before release B is merged.
+
 Two releases. Release A adds the Instruction kind (IN-…) and keeps the retired To-Do kind (TD-…), its `in_inbox` and `context`, the Assignment's `to_do` field and the `to_do` flow, so its deploy passes both checks. Release B removes them. `platform/ops/migrate-to-dos.py` moves the data in between, through Control, writing as the migration:
 
 - To-Dos Flow made (a step's "Decide: …", "Revise: …", "Answer the question on: …", a hand-over's "Pick up …") are deleted. The preview names why for each: `closed_by_flow`, an Assignment's `to_do` naming it, or its `in_inbox`/`context` set by Flow.

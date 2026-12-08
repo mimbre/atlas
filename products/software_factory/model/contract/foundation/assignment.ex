@@ -33,14 +33,6 @@ defmodule Model.Assignment do
       description: "The state of its flow it is in; Flow writes it (IS-Atlas-54)"
     )
 
-    # Retired: the step To-Do Flow kept open for its fact; nothing sets it any more. The
-    # migration to Instructions clears it (platform/ops/migrate-to-dos.py), and the field
-    # goes once that ran everywhere.
-    field(:to_do, :string,
-      description: "Retired: the To-Do Flow kept open for a step; the migration clears it",
-      set_by: [:flow, :migration]
-    )
-
     top(false)
     by_hand(:update)
     late(after: :deadline, while: :expected, label: "late")
