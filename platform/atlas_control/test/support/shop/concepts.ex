@@ -761,8 +761,8 @@ defmodule AtlasControl.Shop.CarriedSteps do
   @moduledoc """
   A step of a widget's review carried by a chore, as Flow opens a To-Do for a step of a
   decision's decide run: the review keeps the chore that carries its step on the widget's
-  card (`to_do_field`); a chore is about one widget, held as a widget is, with its own
-  answer (Done). In check the card's holder accepts or sends it back with a note; sent
+  card (`to_do_field`); a chore is about one widget, held as a widget is (handed to
+  another by hand), with its own answer (Done). In check the card's holder accepts or sends it back with a note; sent
   back, the holder proposes it again. Made-up names.
   """
   use RelaDSL
@@ -804,7 +804,13 @@ defmodule AtlasControl.Shop.CarriedSteps do
     component: [key: "C-{key}", values: [of: "{key}"]]
   )
 
-  relation(:held_by, label: "held by", from: [:card], to: [:member], max_outgoing: 1)
+  relation(:held_by,
+    label: "held by",
+    from: [:card],
+    to: [:member],
+    max_outgoing: 1,
+    actions: [change: [label: "Hand to…", key: "h"]]
+  )
 
   relation(:about,
     label: "about",

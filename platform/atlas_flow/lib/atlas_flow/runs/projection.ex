@@ -31,8 +31,10 @@ defmodule AtlasFlow.Runs.Projection do
       such a run, nothing is written: it never falls back to the decider.
 
   A state that declares a To-Do for its owner, on a subject whose projection names a
-  `to_do_field`, has it kept open while the run is there, and closed once it leaves
-  (`AtlasFlow.Runs.StepToDo`), after the work is written.
+  `to_do_field`, has it kept open while the run is there, in the inbox the subject is in
+  now, and closed once it leaves (`AtlasFlow.Runs.StepToDo`), after the work is written. A
+  run that ends without a projection (its subject or subflow removed, or its state) has
+  it closed by the engine, from what the run notes (`AtlasFlow.Runs.StepToDo.release/2`).
   """
 
   require Logger
@@ -104,7 +106,8 @@ defmodule AtlasFlow.Runs.Projection do
   end
 
   # When the run entered its state (F2-P): a manual owner set before that entry is one of
-  # an earlier entry. Which run and entry it is, for the step's To-Do.
+  # an earlier entry. Which run and entry it is, and the step To-Do it notes, for the
+  # step's To-Do.
   defp entered(%{"done" => true} = current, _run), do: current
 
   defp entered(%{} = current, run),
@@ -113,7 +116,8 @@ defmodule AtlasFlow.Runs.Projection do
         "entered_at" => run["entered_at"],
         "flow" => run["flow"],
         "run" => run["key"],
-        "entry" => run["entry"]
+        "entry" => run["entry"],
+        "noted" => (run["pending"] || %{})["step_to_do"]
       })
 
   defp entered(nil, _run), do: nil

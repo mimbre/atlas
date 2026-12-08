@@ -28,6 +28,14 @@ defmodule AtlasFlow.Runs.StepToDo do
     * Leaving the state closes it (`closed`, with the `closed_note` naming where the run
       is now: `{subject}`, `{state}`, the label of its state), unless its owner closed it
       already; the field is then cleared.
+    * Its place follows the subject: each projection finds the inbox again, and moves an
+      open To-Do there when it changed; once the subject is in no inbox any more, the
+      To-Do is closed and the field cleared, so the subject's own work lists again.
+    * The run notes it too (`pending.step_to_do`, `AtlasFlow.Runs.Store.note_step_to_do/3`:
+      the held JSON with the `field` and the fact `on` it is written), so that a run that
+      ends without a projection (its subject or its subflow removed: `ended`; or its state
+      removed: blocked) still has it closed, as removed, and the field cleared
+      (`release/2`, after the run is reconciled).
 
   Every write is by Flow, with its cause.
   """
@@ -60,7 +68,9 @@ defmodule AtlasFlow.Runs.StepToDo do
         kind: kind,
         fact: fact,
         target_kind: target_kind,
-        target: target
+        target: target,
+        run: current["run"],
+        noted: current["noted"]
       }
 
       held = held((target["values"] || %{})[field])
@@ -99,47 +109,46 @@ defmodule AtlasFlow.Runs.StepToDo do
   defp leave(_step, %{"entry" => entry} = held, %{"entry" => entry}), do: {:ok, [], held}
 
   defp leave(step, held, _wanted) do
-    with {:ok, closed} <- close(step, held),
+    with {:ok, label} <- where(step, held),
+         {:ok, closed} <- close(step, held, label),
          :ok <- hold(step, nil) do
       {:ok, closed, nil}
     end
   end
 
-  defp close(step, held) do
+  defp close(step, held, label) do
     spec = step.spec
 
     case Talk.read(spec["kind"], %{"key" => held["key"], "plain" => true}) do
       %{"fact" => %{} = to_do} ->
         if ours?(step, to_do) and open?(spec, to_do) do
-          with {:ok, label} <- where(step, held) do
-            note = spec["closed_note"] || %{}
+          note = spec["closed_note"] || %{}
 
-            values =
-              if is_binary(note["field"]),
-                do: Map.put(spec["closed"], note["field"], fill(note["text"] || "", step, label)),
-                else: spec["closed"]
+          values =
+            if is_binary(note["field"]),
+              do: Map.put(spec["closed"], note["field"], fill(note["text"] || "", step, label)),
+              else: spec["closed"]
 
-            content = %{
-              "op" => "change",
-              "key" => held["key"],
-              "values" => values,
-              "by" => "flow",
-              "cause" => "Flow: #{step.fact["key"]} left the step (#{label})"
-            }
+          content = %{
+            "op" => "change",
+            "key" => held["key"],
+            "values" => values,
+            "by" => "flow",
+            "cause" => "Flow: #{step.fact["key"]} left the step (#{label})"
+          }
 
-            id =
-              AtlasBus.Digest.of_term([
-                step.fact["key"],
-                held["entry"],
-                "to_do",
-                held["key"],
-                "closed"
-              ])
+          id =
+            AtlasBus.Digest.of_term([
+              step.fact["key"],
+              held["entry"],
+              "to_do",
+              held["key"],
+              "closed"
+            ])
 
-            case Talk.put(spec["kind"], content, id) do
-              {:stored, _} -> {:ok, [{spec["kind"], held["key"]}]}
-              other -> failed(step, "close #{held["key"]}", other)
-            end
+          case Talk.put(spec["kind"], content, id) do
+            {:stored, _} -> {:ok, [{spec["kind"], held["key"]}]}
+            other -> failed(step, "close #{held["key"]}", other)
           end
         else
           {:ok, []}
@@ -160,10 +169,16 @@ defmodule AtlasFlow.Runs.StepToDo do
   end
 
   # Whether the To-Do at the held key acts on this subject: else another fact took the key.
+  # Once the subject is gone (`gone`), Facts has dropped that link: none is ours too.
   defp ours?(step, to_do) do
     case step.spec["context"] do
-      nil -> true
-      relation -> List.wrap(get_in(to_do, ["links", relation])) == [step.fact["key"]]
+      nil ->
+        true
+
+      relation ->
+        List.wrap(get_in(to_do, ["links", relation])) in [
+          [step.fact["key"]] | if(step[:gone], do: [[]], else: [])
+        ]
     end
   end
 
@@ -206,7 +221,7 @@ defmodule AtlasFlow.Runs.StepToDo do
 
       %{"fact" => %{} = to_do} ->
         if ours?(step, to_do) do
-          if open?(spec, to_do), do: assign(step, held, assignees), else: {:ok, []}
+          if open?(spec, to_do), do: placed(step, held, to_do, assignees), else: {:ok, []}
         else
           with {:ok, number} <- next(spec),
                do: make(step, Map.delete(held, "key"), number, wanted, assignees, 3)
@@ -313,8 +328,18 @@ defmodule AtlasFlow.Runs.StepToDo do
     end
   end
 
-  # Write `held` (nil: none) in the field, unless it holds that already.
+  # Write `held` (nil: none) in the field, unless it holds that already, with the run's note
+  # (`note/3`): noted before a key is held, cleared once none is.
   defp hold(step, held) do
+    previous = held((step.target["values"] || %{})[step.field])
+
+    with :ok <- if(held, do: note(step, held, noted(step, held)), else: :ok),
+         :ok <- field(step, held) do
+      if held, do: :ok, else: note(step, previous, nil)
+    end
+  end
+
+  defp field(step, held) do
     value = if held, do: JSON.encode!(held), else: ""
     stored = (step.target["values"] || %{})[step.field]
 
@@ -341,6 +366,152 @@ defmodule AtlasFlow.Runs.StepToDo do
       end
     end
   end
+
+  # What the run notes of a held To-Do: the held JSON, the field and the fact it is in.
+  defp noted(step, held),
+    do:
+      Map.merge(held, %{
+        "field" => step.field,
+        "on" => %{"kind" => step.target_kind, "key" => step.target["key"]}
+      })
+
+  # Note `value` on the run `held`'s entry is of, unless it is the run projected now and
+  # notes that already.
+  defp note(step, held, value) do
+    case run_of(held) do
+      nil ->
+        :ok
+
+      run when run == step.run and step.noted == value ->
+        :ok
+
+      run ->
+        case Store.note_step_to_do(step.runner.config, run, value) do
+          :ok -> :ok
+          other -> failed(step, "note on #{run}", other)
+        end
+    end
+  end
+
+  # The run of a held entry (`<run>:<entry>`).
+  defp run_of(%{"entry" => entry}) when is_binary(entry) do
+    case String.split(entry, ":") do
+      [run, _entry] -> run
+      _ -> nil
+    end
+  end
+
+  defp run_of(_held), do: nil
+
+  # An open To-Do, where the subject is now: moved to its inbox when that changed, or
+  # closed (and the field cleared) when it is in none any more; else noted and assigned.
+  defp placed(step, held, to_do, assignees) do
+    case {place(step), held["inbox"]} do
+      {{:ok, inbox}, inbox} ->
+        with :ok <- note(step, held, noted(step, held)), do: assign(step, held, assignees)
+
+      {{:ok, inbox}, _held_inbox} ->
+        held = Map.put(held, "inbox", inbox)
+
+        with :ok <- move(step, held, to_do),
+             :ok <- hold(step, held),
+             do: assign(step, held, assignees)
+
+      {:none, _held_inbox} ->
+        with {:ok, label} <- where(step, held),
+             {:ok, closed} <- close(step, held, label),
+             :ok <- hold(step, nil),
+             do: {:ok, closed}
+
+      {:unavailable, _held_inbox} ->
+        {:error, :to_do_unavailable}
+    end
+  end
+
+  # The To-Do into the inbox `held` names, unless it is there already.
+  defp move(step, held, to_do) do
+    relation = step.spec["inbox"] && step.spec["inbox"]["relation"]
+    was = List.wrap(get_in(to_do, ["links", relation]))
+    wanted = List.wrap(held["inbox"])
+
+    if is_nil(relation) or was == wanted do
+      :ok
+    else
+      content = %{
+        "op" => "change",
+        "key" => held["key"],
+        "values" => %{},
+        "links" => %{relation => wanted},
+        "was" => %{relation => was},
+        "by" => "flow",
+        "cause" => "Flow: #{step.fact["key"]} is in #{Enum.join(wanted, ", ")} now"
+      }
+
+      case Talk.put(step.spec["kind"], content) do
+        {:stored, _} -> :ok
+        other -> failed(step, "move #{held["key"]}", other)
+      end
+    end
+  end
+
+  @doc """
+  Close the step To-Do `run` notes (`pending.step_to_do`) once the run ended without a
+  projection that would (its subject or its subflow removed: `ended`), or sits in a state
+  its subflow no longer has (blocked, `state_removed`): closed as removed (unless its
+  owner closed it already), the field that holds it cleared while that fact is there and
+  holds it still, then the note. `{:ok, touched}` as `keep/7`; `{:error, why}` when Facts
+  did not answer or refused, tried again on the run's next reconcile.
+  """
+  def release(runner, run) do
+    spec = runner.config["hand_over"]
+    noted = (run["pending"] || %{})["step_to_do"]
+
+    if is_map(spec) and is_map(noted) and orphaned?(run) do
+      step = %{
+        runner: runner,
+        spec: spec,
+        field: noted["field"],
+        kind: run["subject_kind"],
+        fact: %{"key" => run["subject_key"]},
+        target_kind: get_in(noted, ["on", "kind"]),
+        target: nil,
+        run: run["key"],
+        noted: noted,
+        gone: true
+      }
+
+      with {:ok, closed} <- close(step, noted, "removed"),
+           :ok <- unhold(step, noted),
+           :ok <- note(step, noted, nil) do
+        {:ok, closed}
+      end
+    else
+      {:ok, []}
+    end
+  end
+
+  defp orphaned?(%{"status" => "ended"}), do: true
+  defp orphaned?(%{"status" => "blocked", "blocked_reason" => "state_removed: " <> _}), do: true
+  defp orphaned?(_run), do: false
+
+  # The field cleared on the fact the note names, while it holds the noted To-Do.
+  defp unhold(%{target_kind: kind, field: field} = step, noted)
+       when is_binary(kind) and is_binary(field) do
+    case Talk.read(kind, %{"key" => get_in(noted, ["on", "key"]), "plain" => true}) do
+      %{"fact" => %{} = target} ->
+        if (held((target["values"] || %{})[field]) || %{})["key"] == noted["key"],
+          do: field(%{step | target: target}, nil),
+          else: :ok
+
+      %{"fact" => nil} ->
+        :ok
+
+      _ ->
+        {:error, :to_do_unavailable}
+    end
+  end
+
+  defp unhold(_step, _noted), do: :ok
 
   # The inbox the subject's `to_do_in` relation leads to: `{:ok, key}` (`{:ok, nil}` when
   # the model gives a To-Do no inbox), `:none` or `:unavailable`.

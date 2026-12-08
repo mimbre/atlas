@@ -13,9 +13,10 @@ defmodule Model.ToDo do
       scene, use case, issue or pull request). Both are required when it is created; the
       context never decides where it is shown;
     * a To-Do is assigned through its Assignment (`assigned_to`, a person or an agent), so
-      it is under "Assigned to you" for a person, and an agent's Runtime starts a turn on
-      it; whoever is assigned (a person, an agent or a machinery) owns it, whoever wrote
-      the link; while nobody is assigned, the configured decider owns it;
+      it is under "Assigned to you" for a person, and in Open work (`atlas list
+      assignment`) for an agent, which finds its work there; whoever is assigned (a
+      person, an agent or a machinery) owns it, whoever wrote the link; while nobody is
+      assigned, the configured decider owns it;
     * one deadline, its Assignment's (`deadline`, set when it is handed to someone, as
       for every assigned item); a To-Do has none of its own;
     * `open` presents "Do it" to its owner, and `deciding` (a Decide To-Do) "Decide it",

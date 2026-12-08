@@ -1277,6 +1277,48 @@ defmodule AtlasControl.SessionTest do
       run_out_unanswered(waits, unanswered)
     end
 
+    test "a To-Do whose step's fact gets no answer is unavailable, never itself with its own actions" do
+      port = carrying_shop("CH-01")
+      # Facts' stand-in was started anew for the shop: it tells this test's clock too.
+      clock = spawn_link(fn -> run_out_unanswered(%{}, %{}) end)
+      FakeStore.tell_unanswered(clock)
+      hold_clock(clock)
+      a = tui(port)
+      next(a, "page", @arrives)
+
+      # The chore's own reads are answered; those of the widget whose step it carries not.
+      FakeStore.silent_reads(["widget"])
+      put(a, %{"op" => "open", "to" => "/k/chore/CH-01"})
+
+      assert %{"title" => "Facts did not answer", "path" => "/k/chore/CH-01"} =
+               page = next(a, "page", @arrives)
+
+      refute answer_to(page, "x")
+      refute answer_to(page, "u")
+
+      # Facts answers again: a reconcile reads both, and the step is shown.
+      FakeStore.silent_reads(false)
+      put(a, %{"op" => "refresh"})
+
+      assert %{"path" => "/k/chore/CH-01", "reason" => "reconcile"} =
+               again = next(a, "page", @arrives)
+
+      assert answer_to(again, "a") == "/k/widget/W-01/answer/a"
+
+      # Submitting its own answer while that is unknown is refused too.
+      FakeStore.silent_reads(["widget"])
+
+      put(a, %{
+        "op" => "submit",
+        "to" => "/k/chore/CH-01/answer/x",
+        "values" => %{"note" => "Done by hand"}
+      })
+
+      assert %{"reason" => "refused"} = refused = next(a, "page", @arrives)
+      assert inspect(refused) =~ "could not be read"
+      assert FakeStore.sent() == []
+    end
+
     test "a page says Facts did not answer; No such page only where Control has no page",
          %{port: port} do
       FakeStore.put("W-1", %{"title" => "One"})
@@ -1678,6 +1720,43 @@ defmodule AtlasControl.SessionTest do
       (props["answers"] || []) ++ (props["actions"] || []) ++ List.wrap(props["answer"])
     end)
     |> Enum.find_value(&(&1["key"] == key && &1["to"]))
+  end
+
+  test "a To-Do that carries a step is Flow's: its own answers, changes, delete and hand-over are refused" do
+    port = carrying_shop("CH-01")
+    a = tui(port)
+    next(a, "page")
+
+    for {to, values} <- [
+          {"/k/chore/CH-01/answer/x", %{"note" => "Done by hand"}},
+          {"/k/chore/CH-01/edit", %{"title" => "Renamed"}},
+          {"/k/chore/CH-01/delete", %{}},
+          # Its card's Hand to…: a part of the To-Do.
+          {"/k/card/C-CH-01/links/held_by", %{"to" => "bob"}}
+        ] do
+      put(a, %{"op" => "submit", "to" => to, "values" => values})
+      # Said on the page: as the refusal, or in the form that was sent.
+      assert %{"reason" => "refused"} = page = next(a, "page")
+      assert inspect(page) =~ "CH-01 carries a step of W-01"
+    end
+
+    assert FakeStore.sent() == []
+
+    # The step itself is answered on the fact it is a step of.
+    put(a, %{"op" => "submit", "to" => "/k/widget/W-01/answer/a", "values" => %{}})
+    assert %{"reason" => "stored"} = next(a, "page")
+
+    # Once it carries no step, it is its owner's again.
+    carrying("check", nil)
+
+    put(a, %{
+      "op" => "submit",
+      "to" => "/k/chore/CH-01/answer/x",
+      "values" => %{"note" => "Done by hand"}
+    })
+
+    assert %{"reason" => "stored"} = next(a, "page")
+    assert %{"key" => "CH-01", "values" => %{"status" => "done"}} = List.last(FakeStore.sent())
   end
 
   test "a To-Do that carries a step is listed alone; on its page the step is answered on its fact" do

@@ -375,8 +375,14 @@ defmodule AtlasFlow.Runs.Store do
   def plan(config, _flows) do
     with {:ok, runs} <- stored_runs(config),
          {:ok, admitted} <- admitted_subjects(config) do
+      # An ended run still noting a step To-Do is reconciled until that is released
+      # (`AtlasFlow.Runs.StepToDo.release/2`).
       subjects =
-        for(run <- runs, run["status"] != "ended", do: {run["subject_kind"], run["subject_key"]}) ++
+        for(
+          run <- runs,
+          run["status"] != "ended" or run["pending"]["step_to_do"] != nil,
+          do: {run["subject_kind"], run["subject_key"]}
+        ) ++
           admitted
 
       {:ok, %{runs: runs, subjects: Enum.uniq(subjects)}}
@@ -404,6 +410,41 @@ defmodule AtlasFlow.Runs.Store do
              do: {:ok, d.stored}
       end
     else
+      other -> {:error, {:invalid_run, key, other}}
+    end
+  end
+
+  @doc """
+  Note on the run `key` names the step To-Do Flow keeps for it (`pending.step_to_do`, nil:
+  none; `AtlasFlow.Runs.StepToDo`), so that one is found once the run ends without a
+  projection. One versioned write, none when the run notes that already, or is not
+  there. `:ok`, or `{:error, why}` (a write another writer beat included).
+  """
+  def note_step_to_do(config, key, noted) do
+    with {:ok, %{} = fact} <- fetch(config, key),
+         {:ok, run} <- decode(config, fact) do
+      if run["pending"]["step_to_do"] == noted do
+        :ok
+      else
+        pending =
+          if noted,
+            do: Map.put(run["pending"], "step_to_do", noted),
+            else: Map.delete(run["pending"], "step_to_do")
+
+        noting = Map.put(run, "pending", pending)
+
+        case write(config, %{fact: fact, stored: run, consumed: nil}, noting) do
+          {:ok, %{stored: stored}} ->
+            if stored["pending"]["step_to_do"] == noted,
+              do: :ok,
+              else: {:error, {:run_changed, key}}
+
+          error ->
+            error
+        end
+      end
+    else
+      {:ok, nil} -> :ok
       other -> {:error, {:invalid_run, key, other}}
     end
   end
@@ -464,7 +505,8 @@ defmodule AtlasFlow.Runs.Store do
   `reconcile/3` does for each: its run as `known` holds it (the latest generation, from
   the last reconcile) is drained; a subject the selection admits that has none gets one.
   A run in `known` of a subflow the model no longer selects is ended
-  (`flow_removed: <flow>`). `{:ok, runs}`: the runs it reconciled.
+  (`flow_removed: <flow>`); one ended so is read again while it notes a step To-Do, for
+  that to be released. `{:ok, runs}`: the runs it reconciled.
   """
   def reconcile_subjects(nil, _flows, _now, _known, _subjects), do: {:ok, []}
 
@@ -475,7 +517,8 @@ defmodule AtlasFlow.Runs.Store do
       for {kind, key} <- subjects,
           run <- known,
           run["subject_kind"] == kind and run["subject_key"] == key,
-          run["status"] != "ended" and not Map.has_key?(config["selection"], run["flow"]),
+          run["status"] != "ended" or run["pending"]["step_to_do"] != nil,
+          not Map.has_key?(config["selection"], run["flow"]),
           do: {:removed, run}
 
     pairs =

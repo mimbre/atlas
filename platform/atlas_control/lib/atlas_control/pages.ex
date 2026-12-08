@@ -498,21 +498,21 @@ defmodule AtlasControl.Pages do
   def reads(:kinds, _), do: []
 
   @doc """
-  The fact whose step the fact of an item page may carry, as a To-Do Flow opens for a step
-  of another fact's work does: `{:item, kind, key}` of the first fact it links to whose
-  kind's work is presented with such a To-Do (the kind's `to_do_field`), from the page's
-  answers (`related` names each target's kind); nil when none, or when the page's own kind
-  is such a kind (its steps are carried by others). Its page is read next
-  (`AtlasControl.Session.Page`); `ItemPage` shows the step only while Facts presents the
-  work on it with this fact as its To-Do.
+  The fact whose step the fact of an item page (or its secondary menu) may carry, as a
+  To-Do Flow opens for a step of another fact's work does: `{:item, kind, key}` of the
+  first fact it links to whose kind's work is presented with such a To-Do (the kind's
+  `to_do_field`), from the page's answers (`related` names each target's kind); nil when
+  none, or when the page's kind may carry none (`may_carry?/2`). Its page is read next
+  (`AtlasControl.Session.Carried`); the step is the fact's only while that page presents
+  it as its To-Do (`carries?/3`).
   """
-  def carrier({:item, kind, _key}, m, [%{"fact" => %{} = fact} = answer | _]) do
+  def carrier({page, kind, _key}, m, [%{"fact" => %{} = fact} = answer | _])
+      when page in [:item, :more] do
     related = for %{"kind" => k, "key" => key} <- answer["related"] || [], into: %{}, do: {key, k}
 
-    if not to_do_kind?(m, kind) do
+    if may_carry?(m, kind) do
       for(
-        r <- Kinds.relations(m),
-        kind in r.from and not is_map(r.component),
+        r <- links_out(m, kind),
         key <- get_in(fact, ["links", r.name]) || [],
         target = related[key] || target_kind(m, r.to, key),
         target in r.to and to_do_kind?(m, target),
@@ -523,6 +523,34 @@ defmodule AtlasControl.Pages do
   end
 
   def carrier(_route, _m, _answers), do: nil
+
+  @doc """
+  Whether a fact of `kind` may carry a step of another fact's work: it may link to a fact
+  whose kind's work is presented with a To-Do for its steps, and is no such kind itself
+  (its steps are carried by others).
+  """
+  def may_carry?(m, kind) do
+    not to_do_kind?(m, kind) and
+      Enum.any?(links_out(m, kind), fn r -> Enum.any?(r.to, &to_do_kind?(m, &1)) end)
+  end
+
+  @doc """
+  Whether the fact `key` carries the step of the fact whose page was read (`carried`: its
+  route and the answers to its reads): Facts presents the work on that fact, on it or on
+  one of its parts, with `key` as the To-Do that carries its step (`to_do`).
+  """
+  def carries?(m, key, {{:item, kind, _carrier}, [%{"fact" => %{} = fact} | rest]}) do
+    Enum.any?(
+      [fact | for({_, _, part, _} <- item_parts(m, kind, rest), do: part)],
+      &(get_in(&1, ["presentation", "to_do"]) == key)
+    )
+  end
+
+  def carries?(_m, _key, _carried), do: false
+
+  # The relations a fact of `kind` links others through: not its components.
+  defp links_out(m, kind),
+    do: for(r <- Kinds.relations(m), kind in r.from and not is_map(r.component), do: r)
 
   defp to_do_kind?(m, kind), do: is_binary(Map.get(Kinds.kind(m, kind) || %{}, :to_do_field))
 

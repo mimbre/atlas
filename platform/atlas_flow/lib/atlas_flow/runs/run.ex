@@ -857,7 +857,8 @@ defmodule AtlasFlow.Runs.Run do
             "former_tasks",
             "ladder",
             "composition",
-            "hand_over"
+            "hand_over",
+            "step_to_do"
           ]),
           %{
             "version" => 1,

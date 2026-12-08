@@ -101,9 +101,18 @@ While the decide run waits for someone, Flow keeps exactly one open To-Do for th
 - While its To-Do is open, the decision's own Assignment is not listed in Assigned to
   you or its counts. With no project to reach (no `raised_in`, or an item in no
   project), Flow opens no To-Do and the decision lists as before.
+- Its place follows `raised_in`: point it at an item of another project and Flow moves
+  the open To-Do to that project's inbox; point it at one in no project and Flow closes
+  the To-Do (done, its note naming the state the decision is in) and the decision lists
+  itself again.
 - Flow keeps which To-Do is the step's on the decision's Assignment (`to_do`, hidden),
   written before the To-Do is made: a run sitting in a waiting state at deploy gets its
-  To-Do on Flow's next round, and a lost create is made again under the same key.
+  To-Do on Flow's next round, and a lost create is made again under the same key. The
+  run notes it too (`pending.step_to_do`), so a run that ends without moving on (its
+  subflow or its state removed from the model, or its subject deleted) still has its
+  To-Do closed, its note saying “removed”.
+- A live decision gets its To-Do only once its `raised_in` is set: decisions made before
+  have none until the release backfills it (below).
 
 ## Deadline
 
@@ -144,4 +153,7 @@ does not stay. `for_person_always` never times out and shows no deadline.
 ## Prod at merge
 
 Deploy as usual: restart the core; rela gets the regenerated description. Live
-decide runs continue on boot without moving.
+decide runs continue on boot without moving. Decisions made before `raised_in` existed
+have none, so they get no Decide To-Do and keep listing themselves in Assigned to you;
+the release backfills `raised_in` on the live ones (where each question came up), and
+Flow opens their To-Dos on its next round.

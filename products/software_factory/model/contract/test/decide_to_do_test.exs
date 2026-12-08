@@ -9,7 +9,7 @@ defmodule Model.DecideToDoTest do
   use ExUnit.Case, async: false
 
   alias AtlasFlow.FakeFacts
-  alias AtlasFlow.Runs.{Projection, Run, Store}
+  alias AtlasFlow.Runs.{Projection, Run, StepToDo, Store}
 
   @now ~U[2026-12-08 09:00:00Z]
   @config Path.expand("../../../config/config.exs", __DIR__)
@@ -107,6 +107,38 @@ defmodule Model.DecideToDoTest do
   defp held, do: FakeFacts.get("assignment", @part)["values"]["to_do"]
   defp held_key, do: held() && JSON.decode!(held())["key"]
   defp assignee(key), do: FakeFacts.get("assignment", "AS-" <> key)["links"]["assigned_to"]
+
+  defp run_key, do: Run.key("decide", "decision", @decision, 1)
+
+  defp stored_run(c) do
+    {:ok, run} = Store.decode(c.runner.config, FakeFacts.get(c.runner.config["kind"], run_key()))
+    run
+  end
+
+  # The decision's runs reconciled as the engine does on a hint about it, with `config`.
+  defp reconcile(c, config \\ nil) do
+    config = config || c.runner.config
+    {:ok, %{runs: known, subjects: subjects}} = Store.plan(config, c.runner.flows)
+    assert {"decision", @decision} in subjects
+
+    {:ok, runs} =
+      Store.reconcile_subjects(config, c.runner.flows, @now, known, [{"decision", @decision}])
+
+    Enum.find(runs, &(&1["key"] == run_key()))
+  end
+
+  @lookup %{
+    "current" => &__MODULE__.no_fact/0,
+    "fact" => &__MODULE__.no_fact/2,
+    "list" => &__MODULE__.no_list/1,
+    "incoming" => &__MODULE__.no_incoming/3,
+    "fingerprint" => &AtlasBus.SubjectFingerprint.of/2
+  }
+
+  def no_fact, do: nil
+  def no_fact(_kind, _key), do: nil
+  def no_list(_kind), do: {:ok, []}
+  def no_incoming(_kind, _key, _relation), do: []
 
   test "a decision waiting for its decider gets one Decide To-Do, in the project it was raised in",
        c do
@@ -355,5 +387,217 @@ defmodule Model.DecideToDoTest do
     assert {:ok, %{touched: [{"to_do", "TD-08"}]}} = project(c)
     assert held_key() == "TD-08"
     assert to_do("TD-07")["values"]["title"] == "Other"
+  end
+
+  describe "a run that ends without a projection" do
+    test "its run notes the step To-Do, and which field on which fact holds it", c do
+      decision("proposed", @issue)
+      run(c, "decide", "for_person", 2)
+      assert {:ok, %{touched: [{"to_do", key}]}} = project(c)
+
+      assert %{
+               "key" => ^key,
+               "entry" => entry,
+               "field" => "to_do",
+               "on" => %{"kind" => "assignment", "key" => @part}
+             } = stored_run(c)["pending"]["step_to_do"]
+
+      assert entry == run_key() <> ":2"
+
+      # Leaving the step clears it with the To-Do.
+      decision("rejected", @issue)
+
+      FakeFacts.put(
+        c.runner.config["kind"],
+        put_in(
+          FakeFacts.get(c.runner.config["kind"], run_key()),
+          ["values"],
+          Store.encode(c.runner.config, %{
+            stored_run(c)
+            | "state" => "rejected",
+              "entry" => 3,
+              "status" => "completed"
+          })
+        )
+      )
+
+      assert {:ok, _} = project(c)
+      assert to_do(key)["values"]["status"] == "done"
+      assert stored_run(c)["pending"]["step_to_do"] == nil
+    end
+
+    test "its subject deleted: the run ends, and its To-Do is closed as removed", c do
+      decision("proposed", @issue)
+      run(c, "decide", "for_person", 2)
+      assert {:ok, %{touched: [{"to_do", key}]}} = project(c)
+
+      # Deleted with its Assignment; Facts drops the To-Do's link to it.
+      GenServer.call(FakeFacts, {:drop, "decision", @decision})
+      GenServer.call(FakeFacts, {:drop, "assignment", @part})
+      FakeFacts.put("to_do", put_in(to_do(key), ["links", "context"], []))
+
+      ended = reconcile(c)
+      assert %{"status" => "ended", "blocked_reason" => "subject_removed"} = ended
+      assert ended["pending"]["step_to_do"]["key"] == key
+
+      assert {:ok, [{"to_do", ^key}]} = StepToDo.release(c.runner, ended)
+      assert to_do(key)["values"]["status"] == "done"
+      assert to_do(key)["values"]["closed_by_flow"] == true
+      assert to_do(key)["values"]["note"] =~ "removed"
+      assert stored_run(c)["pending"]["step_to_do"] == nil
+
+      # Released once: the ended run is planned no more, and a release again does nothing.
+      {:ok, %{subjects: subjects}} = Store.plan(c.runner.config, c.runner.flows)
+      refute {"decision", @decision} in subjects
+      assert {:ok, []} = StepToDo.release(c.runner, stored_run(c))
+    end
+
+    test "the engine releases it on its round, once the decision is deleted", c do
+      decision("proposed", @issue)
+      run(c, "decide", "for_person", 2)
+      assert {:ok, %{touched: [{"to_do", key}]}} = project(c)
+
+      GenServer.call(FakeFacts, {:drop, "decision", @decision})
+      GenServer.call(FakeFacts, {:drop, "assignment", @part})
+      FakeFacts.put("to_do", put_in(to_do(key), ["links", "context"], []))
+
+      # The engine is Flow now.
+      Registry.unregister(AtlasBus.Endpoints, "flow")
+      FakeFacts.set_description(%{"entities" => %{}, "relations" => %{}})
+      clock = start_supervised!({AtlasFlow.ManualClock, @now})
+
+      engine =
+        start_supervised!(
+          {AtlasFlow.Engine,
+           every: 3_600_000,
+           clock: {AtlasFlow.ManualClock, clock},
+           model: Model.AtlasEyra,
+           actors: %{"decider" => "someone"}}
+        )
+
+      AtlasFlow.Engine.round(engine)
+
+      assert to_do(key)["values"]["status"] == "done"
+      assert %{"status" => "ended"} = run = stored_run(c)
+      assert run["pending"]["step_to_do"] == nil
+    end
+
+    test "its subflow removed: the run ends; its To-Do is closed and the field cleared", c do
+      decision("proposed", @issue)
+      run(c, "decide", "for_person", 2)
+      assert {:ok, %{touched: [{"to_do", key}]}} = project(c)
+
+      config = Map.update!(c.runner.config, "selection", &Map.delete(&1, "decide"))
+      ended = reconcile(c, config)
+      assert %{"status" => "ended", "blocked_reason" => "flow_removed: decide"} = ended
+
+      assert {:ok, [{"to_do", ^key}]} = StepToDo.release(c.runner, ended)
+      assert to_do(key)["values"]["status"] == "done"
+      assert held() in [nil, ""]
+      assert stored_run(c)["pending"]["step_to_do"] == nil
+    end
+
+    test "its state removed: the run is blocked; its To-Do is closed and the field cleared",
+         c do
+      decision("proposed", @issue)
+      run(c, "decide", "for_person", 2)
+      assert {:ok, %{touched: [{"to_do", key}]}} = project(c)
+
+      fact = FakeFacts.get(c.runner.config["kind"], run_key())
+
+      FakeFacts.put(
+        c.runner.config["kind"],
+        put_in(
+          fact,
+          ["values"],
+          Store.encode(c.runner.config, %{stored_run(c) | "state" => "no_longer_there"})
+        )
+      )
+
+      blocked = reconcile(c)
+
+      assert %{"status" => "blocked", "blocked_reason" => "state_removed: no_longer_there"} =
+               blocked
+
+      assert {:ok, [{"to_do", ^key}]} = StepToDo.release(c.runner, blocked)
+      assert to_do(key)["values"]["status"] == "done"
+      assert held() in [nil, ""]
+      assert stored_run(c)["pending"]["step_to_do"] == nil
+
+      # Nothing opens it again while the state is missing.
+      assert {:ok, :none} = project(c)
+      assert length(to_dos()) == 1
+    end
+
+    test "a run that ends otherwise is not released here: its projection closes the To-Do",
+         c do
+      decision("proposed", @issue)
+      run(c, "decide", "for_person", 2)
+      assert {:ok, %{touched: [{"to_do", key}]}} = project(c)
+
+      assert {:ok, []} = StepToDo.release(c.runner, stored_run(c))
+      assert to_do(key)["values"]["status"] == "open"
+    end
+  end
+
+  describe "where the To-Do is placed follows the decision" do
+    test "raised in another project: the open To-Do moves to that project's inbox", c do
+      decision("proposed", @issue)
+      run(c, "decide", "for_person", 2)
+      assert {:ok, %{touched: [{"to_do", key}]}} = project(c)
+      before = to_do(key)
+
+      decision("proposed", "PJ-02")
+      assert {:ok, %{touched: []}} = project(c)
+
+      assert [%{"key" => ^key}] = to_dos()
+      assert to_do(key)["links"]["in_inbox"] == ["PJ-02"]
+      assert to_do(key)["values"]["status"] == "open"
+      assert JSON.decode!(held())["inbox"] == "PJ-02"
+      assert stored_run(c)["pending"]["step_to_do"]["inbox"] == "PJ-02"
+
+      # By Flow, and the model takes it.
+      move =
+        Enum.find(
+          FakeFacts.sent(),
+          &(&1["op"] == "change" and &1["key"] == key and Map.has_key?(&1, "links"))
+        )
+
+      assert move["by"] == "flow"
+      assert move["links"] == %{"in_inbox" => ["PJ-02"]}
+
+      assert Model.AtlasEyra.check(
+               "to_do",
+               move,
+               %{"by" => "flow", "sender" => "flow"},
+               %{@lookup | "current" => fn -> before end}
+             ) == :ok
+
+      # Projected again: it stays.
+      sent = length(FakeFacts.sent())
+      assert {:ok, %{touched: []}} = project(c)
+      assert length(FakeFacts.sent()) == sent
+    end
+
+    test "raised where no project is reached any more: closed, and the decision lists again",
+         c do
+      decision("proposed", @issue)
+      run(c, "decide", "for_person", 2)
+      assert {:ok, %{touched: [{"to_do", key}]}} = project(c)
+
+      decision("proposed", "IS-Atlas-99")
+      assert {:ok, %{touched: [{"to_do", ^key}]}} = project(c)
+      assert to_do(key)["values"]["status"] == "done"
+      assert held() in [nil, ""]
+      assert stored_run(c)["pending"]["step_to_do"] == nil
+
+      assignment = FakeFacts.get("assignment", @part)
+      assert assignment["values"]["expected"] not in [nil, ""]
+      assert assignment["links"]["assigned_to"] == ["someone"]
+
+      # And no other opens while it is in none.
+      assert {:ok, %{touched: []}} = project(c)
+      assert length(to_dos()) == 1
+    end
   end
 end

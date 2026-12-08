@@ -108,7 +108,8 @@ defmodule AtlasTui.PanelFixture do
 
   # A Decide To-Do that carries the decision's step (`:step`): the To-Do (its key and
   # title), then the decision's choice as its own page shows it, each answer on the
-  # decision; the To-Do's other actions and its details (its instructions).
+  # decision; then its details (its instructions). Flow keeps the To-Do while it carries
+  # the step: nothing of its own is offered.
   def page(:step, _props) do
     page = page(:choice)
     [header, why, files, memory, answers | _rest] = page["blocks"]
@@ -128,15 +129,6 @@ defmodule AtlasTui.PanelFixture do
       files,
       memory,
       answers,
-      %{
-        "id" => "actions",
-        "type" => "actions",
-        "props" => %{
-          "actions" => [
-            %{"label" => "Update to-do", "key" => "u", "to" => "/k/to_do/TD-7/edit"}
-          ]
-        }
-      },
       %{
         "id" => "item",
         "type" => "item",

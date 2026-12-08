@@ -49,8 +49,10 @@ defmodule AtlasTui.StepToDoTest do
     note_form = "/k/decision/D-7/answer/decline"
     assert {_, [{:send, %{"op" => "open", "to" => ^note_form}}]} = Model.key(model, {:char, "3"})
 
-    # The To-Do's own actions stay its own.
-    assert {_, [{:send, %{"op" => "open", "to" => "/k/to_do/TD-7/edit"}}]} =
-             Model.key(model, {:char, "u"})
+    # Nothing of the To-Do's own: no key opens or sends anything about it.
+    for key <- ["u", "d", "h", "x"] do
+      {_, effects} = Model.key(model, {:char, key})
+      refute Enum.any?(effects, &(inspect(&1) =~ "TD-7"))
+    end
   end
 end

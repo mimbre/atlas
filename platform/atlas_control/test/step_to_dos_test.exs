@@ -166,6 +166,14 @@ defmodule AtlasControl.StepToDosTest do
 
   defp keys(page), do: page |> actions() |> Enum.map(& &1["key"]) |> Enum.uniq() |> Enum.sort()
 
+  # The actions on the chore itself or its card (its own answers, Update, Delete, Hand to…).
+  defp own_actions(page),
+    do:
+      Enum.filter(
+        actions(page),
+        &String.starts_with?(&1["to"] || "", ["/k/chore/CH-01/", "/k/card/C-CH-01/"])
+      )
+
   describe "the To-Do's page" do
     test "names the fact it carries a step of, read after it" do
       assert Pages.carrier({:item, "chore", "CH-01"}, @m, chore_answers(nil)) ==
@@ -189,15 +197,25 @@ defmodule AtlasControl.StepToDosTest do
       by_key = Map.new(actions(page), &{&1["key"], &1})
       assert by_key["a"]["to"] == Pages.path({:answer, "widget", "W-01", "a"})
       assert by_key["f"]["to"] == Pages.path({:answer, "widget", "W-01", "f"})
-      # The To-Do's own answer is not offered while it carries the step.
-      refute Map.has_key?(by_key, "x")
 
-      refute Enum.any?(actions(page), fn a ->
-               String.starts_with?(
-                 a["to"] || "",
-                 Pages.path({:item, "chore", "CH-01"}) <> "/answer"
-               )
-             end)
+      # Nothing of the To-Do's own while it carries the step: no answer (Done), no Update,
+      # Delete or Hand to… (of it, or of its card).
+      assert own_actions(page) == []
+
+      # Its secondary menu neither; it has them once the step is not its own.
+      more = fn widget_card ->
+        Pages.render(
+          {:more, "chore", "CH-01"},
+          @m,
+          chore_answers(card("CH-01", ["ada"], shown("chore", "open", ["ada"]))),
+          Map.put(@ada, :carried, carried(widget_card))
+        )
+      end
+
+      assert own_actions(more.(card("W-01", ["ada"], shown("widget", "check", ["ada"], "CH-01")))) ==
+               []
+
+      assert own_actions(more.(card("W-01", ["ada"], shown("widget", "check", ["ada"])))) != []
     end
 
     test "the same answers as the fact's own page, on the same keys and routes" do
@@ -231,7 +249,7 @@ defmodule AtlasControl.StepToDosTest do
             card("W-01", ["ada"], shown("widget", "check", ["ada"], "CH-09"))
           ] do
         page = chore_page(widget_card)
-        assert "x" in keys(page)
+        assert Enum.sort(for(a <- own_actions(page), uniq: true, do: a["key"])) == ~w(d h u x)
         refute "a" in keys(page)
       end
 

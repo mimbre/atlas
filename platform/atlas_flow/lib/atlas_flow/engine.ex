@@ -86,7 +86,7 @@ defmodule AtlasFlow.Engine do
   require Logger
 
   alias AtlasBus.Envelope
-  alias AtlasFlow.Runs.{Clock, Projection, Store}
+  alias AtlasFlow.Runs.{Clock, Projection, StepToDo, Store}
   alias AtlasFlow.{Settled, Talk}
 
   # How far up a hint looks for facts whose state it may change.
@@ -561,7 +561,9 @@ defmodule AtlasFlow.Engine do
   end
 
   # One subject's runs reconciled, its back-off noted: `{:ok, state, runs}` or
-  # `{:error, state}`.
+  # `{:error, state}`. A run that ended or lost its state without a projection to close its
+  # step To-Do has it released here (`AtlasFlow.Runs.StepToDo.release/2`); the To-Dos
+  # closed so are reconciled at once, as a projection's are.
   defp reconcile_one(state, {kind, key} = subject) do
     case Store.reconcile_subjects(
            state.runner.config,
@@ -572,11 +574,28 @@ defmodule AtlasFlow.Engine do
          ) do
       {:ok, runs} ->
         state = %{state | runs: Store.merge(state.runs, runs)}
-        {:ok, reconciled(state, subject, :ok), runs}
+
+        case release(state.runner, runs) do
+          {:ok, released} ->
+            state = reconciled(state, subject, :ok)
+            {:ok, touched(state, %{touched: released}), runs}
+
+          {:error, why} ->
+            {:error, reconciled(state, subject, {:error, why})}
+        end
 
       {:error, why} ->
         {:error, reconciled(state, {kind, key}, {:error, why})}
     end
+  end
+
+  defp release(runner, runs) do
+    Enum.reduce_while(runs, {:ok, []}, fn run, {:ok, acc} ->
+      case StepToDo.release(runner, run) do
+        {:ok, touched} -> {:cont, {:ok, acc ++ touched}}
+        error -> {:halt, error}
+      end
+    end)
   end
 
   # A subject reconciled: it is due again on the round (and its runs' timers). One that
