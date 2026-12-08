@@ -33,6 +33,12 @@ defmodule Model.Assignment do
       description: "The state of its flow it is in; Flow writes it (IS-Atlas-54)"
     )
 
+    field(:to_do, :string,
+      description:
+        "The To-Do Flow keeps open for the step its fact is at, and for which entry; Flow keeps it",
+      set_by: [:flow]
+    )
+
     top(false)
     by_hand(:update)
     late(after: :deadline, while: :expected, label: "late")

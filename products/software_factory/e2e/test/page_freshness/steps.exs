@@ -34,6 +34,24 @@ try do
   assert person["key"] == user
   {agent, _} = atlas_json(instance, ["put", "agent", "--name", "Coordinator"])
   assert agent["key"] == "coordinator"
+  {program, _} = atlas_json(instance, ["put", "program", "--name", "Program"])
+  {product, _} = atlas_json(instance, ["put", "product", "--name", "Product"])
+
+  {project, _} =
+    atlas_json(instance, [
+      "put",
+      "project",
+      "--name",
+      "Project",
+      "--goal",
+      "Decide",
+      "--maturity",
+      "explore",
+      "--initiated_by",
+      program["key"],
+      "--project_of",
+      product["key"]
+    ])
 
   t1 = Tui.start(instance, socket, "tui1", "TUI 1")
   ready(t1, 120_000)
@@ -56,7 +74,9 @@ try do
           "--decision",
           "Choose #{n}.",
           "--category",
-          "product"
+          "product",
+          "--raised_in",
+          project["key"]
         ])
 
       {decision["key"], "Choice #{n}"}

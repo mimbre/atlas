@@ -76,11 +76,15 @@ defmodule AtlasControl.Freshness.ReadSet do
     }
   end
 
-  @doc "Deps and positions of several read sets as one (a page with its header's count)."
+  @doc """
+  Deps and positions of several read sets as one (a page with its header's count, or with
+  the page of the fact whose step it carries). One as of no position (a read Facts did
+  not answer) makes the whole as of none: any change, or a reconcile, reads it again.
+  """
   def union(a, b) do
     %__MODULE__{
       deps: Enum.sort(Enum.uniq(a.deps ++ b.deps)),
-      as_of: lowest([a.as_of, b.as_of]),
+      as_of: if(nil in [a.as_of, b.as_of], do: nil, else: min(a.as_of, b.as_of)),
       until: earliest(a.until, b.until),
       row_keys: Map.merge(b.row_keys, a.row_keys)
     }

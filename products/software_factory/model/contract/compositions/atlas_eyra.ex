@@ -101,6 +101,19 @@ defmodule Model.AtlasEyra do
     inverse: {:product_decisions, "product decisions"}
   )
 
+  # Where a decision's question came up: a project, or a scene, use case or issue in one.
+  # Its To-Dos go in that project's inbox (`select(:decide)`'s `to_do_in`); where it lands
+  # once decided is `decision_for_project` / `decision_for_product`, a separate matter.
+  relation(:raised_in,
+    label: "raised in",
+    description:
+      "Where its question came up: a project, or a scene, use case or issue; one. Its To-Dos go in that project's inbox.",
+    from: [:decision],
+    to: [:project, :scene, :use_case, :issue],
+    max_outgoing: 1,
+    inverse: {:raised_decisions, "decisions raised here"}
+  )
+
   # Where a To-Do is shown (its project's inbox; the Console's product and project filter
   # follows it), and what it acts on (its context, never used to place it).
   relation(:in_inbox,
@@ -326,6 +339,10 @@ defmodule Model.AtlasEyra do
   extend_entity(:pull_request,
     connector: [names: [field: :title, relation: :done_in, when: [state: [:merged]]]]
   )
+
+  # A decision is proposed where its question came up (`raised_in`), so its To-Dos have an
+  # inbox; one made before it was asked stays as it is.
+  extend_entity(:decision, create: [required_relations: [:raised_in]])
 
   # A To-Do here always sits in a project's inbox and acts on one item; both relations are
   # this composition's, so its required relations and its page are too.

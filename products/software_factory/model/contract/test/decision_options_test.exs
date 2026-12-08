@@ -49,14 +49,13 @@ defmodule Model.DecisionOptionsTest do
       "fingerprint" => &AtlasBus.SubjectFingerprint.of/2
     }
 
+    # A decision is created where its question came up (`raised_in`).
+    links = %{"decided_by" => [actor]}
+    links = if op == "create", do: Map.put(links, "raised_in", ["PJ-01"]), else: links
+
     Model.AtlasEyra.check(
       "decision",
-      %{
-        "op" => op,
-        "key" => "D-private",
-        "values" => values,
-        "links" => %{"decided_by" => [actor]}
-      },
+      %{"op" => op, "key" => "D-private", "values" => values, "links" => links},
       %{"by" => actor},
       lookup
     )

@@ -21,6 +21,12 @@ defmodule RelaDSL.Flow.SubflowTest do
     assert {Letter.name(), Letter.subject(), Letter.initial()} == {"letter", "letter", "draft"}
   end
 
+  test "a state's label is its own, else its name" do
+    assert Letter.label("draft") == definition()["states"]["draft"]["label"]
+    assert Letter.label("proofread") == "proofread"
+    assert Letter.label("nowhere") == "nowhere"
+  end
+
   test "where a run starts: on create, or when its predicate holds" do
     assert Letter.start?(:create, %{})
     assert Letter.start?(:predicate, %{"kind" => "reply"})

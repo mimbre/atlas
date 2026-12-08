@@ -24,7 +24,7 @@ Any newly supplied definition must omit the decline option.
 
 ```sh
 atlas put decision --env test --title 'Example storage' \
-  --decision 'Choose how to store this example' \
+  --raised_in PJ-02 --decision 'Choose how to store this example' \
   --options-file /path/to/options.json --category product \
   --scope software --reversibility two_way --force direction
 ```

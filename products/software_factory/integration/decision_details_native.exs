@@ -71,6 +71,19 @@ try do
   assert {:stored, _} =
            Talk.put("person", %{"op" => "create", "key" => "ada", "values" => %{"name" => "ada"}})
 
+  for {kind, key} <- [{"program", "PG-01"}, {"product", "PD-01"}] do
+    assert {:stored, _} =
+             Talk.put(kind, %{"op" => "create", "key" => key, "values" => %{"name" => key}})
+  end
+
+  assert {:stored, _} =
+           Talk.put("project", %{
+             "op" => "create",
+             "key" => "PJ-01",
+             "values" => %{"name" => "Project", "goal" => "Decide", "maturity" => "explore"},
+             "links" => %{"initiated_by" => ["PG-01"], "project_of" => ["PD-01"]}
+           })
+
   {:ok, gateway} = AtlasControl.Gateway.start_link(port: 0, model: Model.AtlasEyra)
 
   settings = %{
@@ -86,6 +99,7 @@ try do
              "op" => "create",
              "key" => "D-private-details",
              "by" => "ada",
+             "links" => %{"raised_in" => ["PJ-01"]},
              "values" => %{
                "title" => "Private details",
                "decision" => "A private rule",

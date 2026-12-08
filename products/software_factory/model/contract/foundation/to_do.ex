@@ -13,9 +13,10 @@ defmodule Model.ToDo do
       scene, use case, issue or pull request). Both are required when it is created; the
       context never decides where it is shown;
     * a To-Do is assigned through its Assignment (`assigned_to`, a person or an agent), so
-      it is under "Assigned to you" for a person, and an agent's Runtime starts a turn on
-      it; whoever is assigned (a person, an agent or a machinery) owns it, whoever wrote
-      the link; while nobody is assigned, the configured decider owns it;
+      it is under "Assigned to you" for a person, and in Open work (`atlas list
+      assignment`) for an agent, which finds its work there; whoever is assigned (a
+      person, an agent or a machinery) owns it, whoever wrote the link; while nobody is
+      assigned, the configured decider owns it;
     * one deadline, its Assignment's (`deadline`, set when it is handed to someone, as
       for every assigned item); a To-Do has none of its own;
     * `open` presents "Do it" to its owner, and `deciding` (a Decide To-Do) "Decide it",
@@ -82,6 +83,12 @@ defmodule Model.ToDo do
 
     field(:evidence, :string, description: "Optional: a link, location or reference")
 
+    field(:closed_by_flow, :boolean,
+      description:
+        "Flow closed it: the step of a flow it was opened for is over (a Decide To-Do of a decision); only Flow sets it",
+      set_by: [:flow]
+    )
+
     primary(:title)
     plural_label("To-Dos")
     order(:newest)
@@ -118,9 +125,12 @@ defmodule Model.ToDo do
 
     # Perform: its owner carries out its steps. A Decide To-Do starts in `deciding`
     # instead (`select`'s imports), or moves there once its action is changed to Decide:
-    # the same closing, worded as the choice it is about.
+    # the same closing, worded as the choice it is about. A To-Do Flow opened for a step
+    # of another flow (`AtlasFlow.Runs.StepToDo`) Flow closes itself once that step is
+    # over (`closed_by_flow`, which only Flow sets): no one's choice, so a branch takes it.
     state :open, label: "Do it" do
       branch(to: :deciding, when: "entity.action == 'decide'")
+      branch(to: :done, when: "entity.closed_by_flow == true")
       wait_for [:assignee], on: :status, reset: false, done: :done, wont_do: :wont_do
 
       present(
@@ -149,6 +159,7 @@ defmodule Model.ToDo do
     end
 
     state :deciding, label: "Decide it" do
+      branch(to: :done, when: "entity.closed_by_flow == true")
       wait_for [:assignee], on: :status, reset: false, done: :done, wont_do: :wont_do
 
       present(

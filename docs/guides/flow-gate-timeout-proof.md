@@ -30,10 +30,10 @@ The manual-clock Bus proof uses a memory store; it proves the Flow/Gates boundar
 
 ## Real behaviour on the deployed test environment
 
-These commands create demonstration facts on test. Keep the returned keys. They assume `coordinator` and `melle` already exist there; Melle runs the confirmation and overrule commands as themselves.
+These commands create demonstration facts on test. Keep the returned keys. They assume `coordinator` and `melle` already exist there; Melle runs the confirmation and overrule commands as themselves. Each decision is raised in a project (`raised_in`, required on create): set `PJ` to one that exists on test, such as `PJ=PJ-02`.
 
 ```sh
-D=$(ATLAS_AS=coordinator bin/atlas put decision --env test --json \
+D=$(ATLAS_AS=coordinator bin/atlas put decision --env test --json --raised_in "$PJ" \
   --title 'Timeout proof: unanswered direction' \
   --decision 'Exercise the five-minute decider timeout' \
   --category process --scope platform --reversibility two_way --force direction | jq -er .key)
@@ -77,7 +77,7 @@ bin/atlas get "$W" --env test
 To demonstrate overrule, create a replacement, wait for its run to reach a `for_*` state, and accept it as Melle. The existing replacement rule changes the original decision to `superseded`; its work now shows “Review: based on a superseded decision”. The review is recorded on the original verdict:
 
 ```sh
-NEW=$(ATLAS_AS=melle bin/atlas put decision --env test --json \
+NEW=$(ATLAS_AS=melle bin/atlas put decision --env test --json --raised_in "$PJ" \
   --title 'Timeout proof: replacement' --decision 'Replace the demonstration direction' \
   --category process --scope platform --reversibility two_way --force direction \
   --link "supersedes=$D" | jq -er .key)
@@ -93,7 +93,7 @@ bin/atlas get "$W" --env test
 Finally create a principle and leave it past five minutes. Its run must remain `for_person_always` with an empty timer list and one verdict:
 
 ```sh
-P=$(ATLAS_AS=melle bin/atlas put decision --env test --json \
+P=$(ATLAS_AS=melle bin/atlas put decision --env test --json --raised_in "$PJ" \
   --title 'Timeout proof: fixed rule' --decision 'Demonstrate the fixed-rule wait' \
   --category process --scope platform --reversibility two_way --force principle \
   --enforced_by 'Manual timeout proof' | jq -er .key)

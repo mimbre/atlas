@@ -219,13 +219,39 @@ try do
                  })
                end)
 
+      assert {:stored, _} =
+               Talk.put("program", %{
+                 "op" => "create",
+                 "key" => "PG-01",
+                 "by" => "melle",
+                 "values" => %{"name" => "Program"}
+               })
+
+      assert {:stored, _} =
+               Talk.put("product", %{
+                 "op" => "create",
+                 "key" => "PD-01",
+                 "by" => "melle",
+                 "values" => %{"name" => "Product"}
+               })
+
+      assert {:stored, _} =
+               Talk.put("project", %{
+                 "op" => "create",
+                 "key" => "PJ-01",
+                 "by" => "melle",
+                 "values" => %{"name" => "Project", "goal" => "Carry out the work", "maturity" => "explore"},
+                 "links" => %{"initiated_by" => ["PG-01"], "project_of" => ["PD-01"]}
+               })
+
       # The same agent still cannot newly accept without a fresh verdict.
       assert {:stored, _} =
                Talk.put("decision", %{
                  "op" => "create",
                  "key" => "D-0026",
                  "by" => "melle",
-                 "values" => Map.put(values, "status", "proposed")
+                 "values" => Map.put(values, "status", "proposed"),
+                 "links" => %{"raised_in" => ["PJ-01"]}
                })
 
       for by <- ["coordinator", "flow", false], tally <- [%{}, %{"work" => 0}] do
@@ -312,31 +338,6 @@ try do
 
       assert {:ok, _} =
                as_flow.(fn -> AtlasFlow.Runs.Projection.project(runner, "decision", "D-0025") end)
-
-      assert {:stored, _} =
-               Talk.put("program", %{
-                 "op" => "create",
-                 "key" => "PG-01",
-                 "by" => "melle",
-                 "values" => %{"name" => "Program"}
-               })
-
-      assert {:stored, _} =
-               Talk.put("product", %{
-                 "op" => "create",
-                 "key" => "PD-01",
-                 "by" => "melle",
-                 "values" => %{"name" => "Product"}
-               })
-
-      assert {:stored, _} =
-               Talk.put("project", %{
-                 "op" => "create",
-                 "key" => "PJ-01",
-                 "by" => "melle",
-                 "values" => %{"name" => "Project", "goal" => "Carry out the work", "maturity" => "explore"},
-                 "links" => %{"initiated_by" => ["PG-01"], "project_of" => ["PD-01"]}
-               })
 
       assert {:stored, _} =
                Talk.put("scene", %{

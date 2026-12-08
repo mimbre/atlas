@@ -19,6 +19,17 @@ makes when a supervisor hands a run over goes in the inbox of the project the
 handed-over item is in, with that item as its context; a hand-over of an item in no
 project is refused.
 
+Flow also opens a To-Do for a step of another flow when that step's state declares one
+(`present(to_do: [title:, instructions:, values:])`, on a selection whose projection
+names a `to_do_field` and a `to_do_in`). Today that is a proposed decision: its decider
+gets a Decide To-Do `Decide: <title>`, its proposer a Perform To-Do `Revise: <title>` or
+`Answer the question on: <title>`, in the inbox of the project the decision was raised
+in, with the decision as its context ([Decide To-Dos](decision-answers.md#decide-to-dos)).
+Its page carries the decision's own answers, written on the decision; its own Done /
+Decided are not offered. Flow closes it once the decision leaves that step: `done`,
+with a note naming where the decision is now, and `closed_by_flow` set, which only Flow
+sets and which ends its run. One its owner closed by hand stays closed.
+
 Hand it to a person or agent through its Assignment. Set the optional deadline there;
 the To-Do has no separate deadline. The deadline marks assigned work late and does not
 close it. Until it is handed on, the configured decider owns it.
