@@ -1289,6 +1289,24 @@ defmodule RelaDSL.SchemaTest do
       )
     end
 
+    test "a present's To-Do has a title, instructions and the To-Do's own values" do
+      assert compile!(
+               presented(
+                 ~s|present expected: "A", to_do: [title: "Do {title}", instructions: "Why: it waits.", values: [action: :decide]]|
+               )
+             )
+
+      for bad <- [
+            ~s|to_do: [title: "T"]|,
+            ~s|to_do: [title: "T", instructions: "I", owner: :ada]|,
+            ~s|to_do: [title: "T", instructions: "I", values: [action: [1]]]|
+          ] do
+        assert_raise CompileError, fn ->
+          compile!(presented(~s|present expected: "A", #{bad}|))
+        end
+      end
+    end
+
     test "a present whose section is not a field and a heading" do
       refused(
         presented(~s|present expected: "A", section: [field: :body]|),

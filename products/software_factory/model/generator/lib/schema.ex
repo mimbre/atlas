@@ -323,7 +323,7 @@ defmodule RelaDSL.Schema do
   @once [:run_as, :per_subject, :owner, :channel, :initial]
   @owner_keys [:via, :relation, :default, :preserve_kind]
   @span_keys [:states, :label, :with]
-  @present_keys [:expected, :why, :instructions, :section, :answers, :deadline]
+  @present_keys [:expected, :why, :instructions, :section, :answers, :deadline, :to_do]
 
   @macros [
     subflow: 2,
@@ -526,6 +526,11 @@ defmodule RelaDSL.Schema do
   whom the change leaves it) and handing it over to someone else, in its `choices:` words
   (`[change: [label:, help:], hand_over: [label:, help:]]`; `{relation}` in a label is the
   keys the fact links through it).
+  `to_do:` (`[title:, instructions:, values:]`) is the To-Do Flow opens for the one the
+  state is assigned to while a run is in it, and closes once the run leaves it, when the
+  selection's projection names a `to_do_field` (`AtlasFlow.Runs.Projection`): its title
+  and instructions (`{subject}` the subject's key, `{field}` a field of the subject), and
+  `values:` the To-Do's own (such as `action: :decide`).
   """
   defmacro present(opts), do: item(:present, [opts])
 
@@ -1341,6 +1346,8 @@ defmodule RelaDSL.Schema do
         present =
           if opts[:deadline], do: Map.put(present, :deadline, opts[:deadline]), else: present
 
+        present = if opts[:to_do], do: Map.put(present, :to_do, opts[:to_do]), else: present
+
         {%{s | present: present}, Enum.filter(present_problems(opts, present), & &1)}
     end
   end
@@ -1627,7 +1634,9 @@ defmodule RelaDSL.Schema do
                 (text?.(p.section[:heading]) or text?.(p.section[:label])))) &&
         "present's section: must be [field: name, heading: text] or [field: name, label: text], with steps: true or not",
       keys != Enum.uniq(keys) &&
-        "present gives answer key #{list(Enum.uniq(keys -- Enum.uniq(keys)))} twice"
+        "present gives answer key #{list(Enum.uniq(keys -- Enum.uniq(keys)))} twice",
+      (p[:to_do] != nil and not to_do?(p[:to_do], text?)) &&
+        "present's to_do: must be [title: a text, instructions: a text, values: [field: value]]"
     ] ++
       for a <- p.answers,
           not answer?(a, text?),
@@ -1638,6 +1647,14 @@ defmodule RelaDSL.Schema do
               "none, icon: a name, help: a text, by: a relation, fallback: :decider, and for a change cause: a text, " <>
               "note: true with prompt: a text (append needs it), and with hand_over: true " <>
               "choices: [change: [label:, help:], hand_over: [label:, help:]]"
+  end
+
+  # The To-Do a state opens: its title and instructions, and the To-Do's own values.
+  defp to_do?(to_do, text?) do
+    Keyword.keyword?(to_do) and Keyword.keys(to_do) -- [:title, :instructions, :values] == [] and
+      text?.(to_do[:title]) and text?.(to_do[:instructions]) and
+      Keyword.keyword?(to_do[:values] || []) and
+      Enum.all?(to_do[:values] || [], fn {_f, v} -> is_atom(v) or is_binary(v) end)
   end
 
   # A change writes values, or adds a line to fields (`append`, the note `{note}` in it,

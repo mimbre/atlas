@@ -104,10 +104,21 @@ try do
     "values" => %{"name" => "Coordinator"}
   })
 
+  put.("program", %{"op" => "create", "key" => "PG-01", "values" => %{"name" => "Program"}})
+  put.("product", %{"op" => "create", "key" => "PD-01", "values" => %{"name" => "Product"}})
+
+  put.("project", %{
+    "op" => "create",
+    "key" => "PJ-01",
+    "values" => %{"name" => "Project", "goal" => "Prove the gate", "maturity" => "explore"},
+    "links" => %{"initiated_by" => ["PG-01"], "project_of" => ["PD-01"]}
+  })
+
   create = fn key, force ->
     put.("decision", %{
       "op" => "create",
       "key" => key,
+      "links" => %{"raised_in" => ["PJ-01"]},
       "values" => %{
         "title" => "Timeout proof #{key}",
         "decision" => "Exercise the gate",

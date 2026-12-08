@@ -53,7 +53,9 @@ defmodule Model.FollowThrough do
   #     work based on it is offered to the run: one with work moves to `carried_out` in
   #     that same reaction, one without stays owned, as the old flow presented them.
   #
-  # A decision accepted later matches a row too, and takes the same way.
+  # A decision accepted later matches a row too, and takes the same way. Its projection is
+  # decide's, so the Decide To-Do Flow kept for its last step is closed once it is accepted
+  # (`to_do_field`; no state here opens one).
   select(:follow_through,
     choices: [],
     projection: [
@@ -61,6 +63,8 @@ defmodule Model.FollowThrough do
       state_field: :flow_state,
       deadline_field: :deadline,
       handover_field: :handover,
+      to_do_field: :to_do,
+      to_do_in: :raised_in,
       owner_relation: :assigned_to,
       field: :expected
     ],

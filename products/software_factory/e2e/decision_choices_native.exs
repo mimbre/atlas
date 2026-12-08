@@ -194,6 +194,16 @@ try do
     put.(kind, %{"op" => "create", "key" => key, "values" => %{"name" => key}})
   end
 
+  put.("program", %{"op" => "create", "key" => "PG-01", "values" => %{"name" => "Program"}})
+  put.("product", %{"op" => "create", "key" => "PD-01", "values" => %{"name" => "Product"}})
+
+  put.("project", %{
+    "op" => "create",
+    "key" => "PJ-01",
+    "values" => %{"name" => "Project", "goal" => "Choose storage", "maturity" => "explore"},
+    "links" => %{"initiated_by" => ["PG-01"], "project_of" => ["PD-01"]}
+  })
+
   {:ok, gates} = AtlasGates.Endpoint.start_link([])
 
   {:ok, engine} =
@@ -220,6 +230,7 @@ try do
       "op" => "create",
       "key" => key,
       "by" => "migration",
+      "links" => %{"raised_in" => ["PJ-01"]},
       "values" => %{
         "title" => key,
         "decision" => "Prior private storage rule",
@@ -239,7 +250,7 @@ try do
       "op" => "create",
       "key" => key,
       "by" => "choice-tester",
-      "links" => %{"supersedes" => Map.get(supersedes, key, [])},
+      "links" => %{"supersedes" => Map.get(supersedes, key, []), "raised_in" => ["PJ-01"]},
       "values" => %{
         "title" => key,
         "decision" => "A private storage question",
@@ -258,6 +269,7 @@ try do
     "op" => "create",
     "key" => "D-private-legacy",
     "by" => "migration",
+    "links" => %{"raised_in" => ["PJ-01"]},
     "values" => %{
       "title" => "Legacy private question",
       "decision" => "Original legacy rule",
