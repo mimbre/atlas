@@ -30,7 +30,7 @@ An item made before producers were recorded is not migrated (IS-Atlas-164, Melle
 | Step | Who, where | What you should see |
 |---|---|---|
 | An old scene | anyone: open a scene from before (its page shows no **Produced by**), edit its title, `ctrl-s` | Stored, as before. Flow's writes to it are stored too. |
-| Its Accept | its use cases all accepted | **Accept** is on the configured decider's **Assigned to you**. |
+| Its Accept | its use cases all accepted | **Accept** is in the configured decider's **Inbox**. |
 
 ## What changed for this
 

@@ -205,7 +205,7 @@ defmodule AtlasFlow.Runs.SupervisionInputsTest do
     run(c)
   end
 
-  test "a checked hand-over clears the supervisor and keeps the holder for its To-Do, in one write",
+  test "a checked hand-over clears the supervisor and keeps the holder and who handed it over, in one write",
        c do
     supervised(c)
     input = slip(c, 11, "hand_over", "ada", %{"hand_to" => "bea"})
@@ -214,7 +214,7 @@ defmodule AtlasFlow.Runs.SupervisionInputsTest do
     r = run(c)
     refute Map.has_key?(r, "supervised_by")
     assert link() == []
-    assert r["pending"]["hand_over"] == %{"to" => "bea", "input" => "S-11"}
+    assert r["pending"]["hand_over"] == %{"to" => "bea", "from" => "ada", "input" => "S-11"}
     assert %{"supervision" => "hand_over", "input" => "S-11"} = r["last_input"]
 
     assert [_, write] = link_writes()
@@ -229,7 +229,7 @@ defmodule AtlasFlow.Runs.SupervisionInputsTest do
     assert run(c)["supervised_by"] == "bea"
   end
 
-  test "the held hand-over survives the run entering its next state, for its To-Do", c do
+  test "the held hand-over ends with the span the run leaves", c do
     supervised(c)
     slip(c, 11, "hand_over", "ada", %{"hand_to" => "bea"})
     assert {:ok, _} = reconcile(c)
@@ -241,7 +241,7 @@ defmodule AtlasFlow.Runs.SupervisionInputsTest do
     r = run(c)
     assert r["state"] == "checking" and r["entry"] == left["entry"] + 1
     assert r["input_cursor"] == 12 and status("S-12") == "consumed"
-    assert r["pending"]["hand_over"] == %{"to" => "bea", "input" => "S-11"}
+    refute Map.has_key?(r["pending"], "hand_over")
   end
 
   test "a hand-over needs exactly one target that is a holder (target, target_kind)", c do

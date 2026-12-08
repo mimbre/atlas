@@ -7,8 +7,7 @@ defmodule RelaDSL.Presentation do
     * `subject`: the kind of fact the work is on; `kind`: the kind it is written on (the
       one `on`, a component relation of the subject, points at; else the subject's own);
     * the fields it is written in: `field` (what is expected), `state_field`,
-      `handover_field` (a deferred handover), `deadline_field`, `to_do_field` (the To-Do
-      Flow keeps open for the step the run is at), and `owner_relation`;
+      `handover_field` (a deferred handover), `deadline_field`, and `owner_relation`;
     * `flows`: the selected subflows whose runs present it, in name order, each with its
       `reopen`, `admission` and `order` (its subjects picked up one at a time; nil when not);
     * `states`: what each state of those subflows shows its owner (`expected`, `why`,
@@ -81,7 +80,6 @@ defmodule RelaDSL.Presentation do
       "state_field" => projection["state_field"],
       "handover_field" => projection["handover_field"],
       "deadline_field" => projection["deadline_field"],
-      "to_do_field" => projection["to_do_field"],
       "owner_relation" => projection["owner_relation"],
       "states" => states
     }

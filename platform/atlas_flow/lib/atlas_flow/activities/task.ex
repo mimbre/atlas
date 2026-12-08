@@ -158,7 +158,6 @@ defmodule AtlasFlow.Activities.Task do
 
   alias AtlasBus.Digest
   alias AtlasFlow.{Answers, Bases, Dispatch, Talk}
-  alias AtlasFlow.Runs.HandOver
   alias AtlasFlow.WorkSource.Translate
 
   @results ~w(completed check_failed stuck abandoned)
@@ -1160,7 +1159,7 @@ defmodule AtlasFlow.Activities.Task do
          %{"prefix" => prefix, "digits" => digits} = ids <- (ctx[:ids] || %{})[kind],
          %{"facts" => facts} when is_list(facts) <-
            Talk.read(kind, %{"plain" => true}) do
-      first = HandOver.next_number(%{"prefix" => prefix}, Enum.map(facts, & &1["key"]))
+      first = next_number(prefix, Enum.map(facts, & &1["key"]))
       by = if is_binary(supervisor), do: "For #{supervisor}: ", else: ""
       cause = "#{by}proposed by #{intent["key"]} in the #{what} of #{run["subject_key"]}"
 
@@ -1205,6 +1204,21 @@ defmodule AtlasFlow.Activities.Task do
       Map.put(content, "key", key)
     )
     |> Map.put("numbered", mark)
+  end
+
+  @doc "The first number after every one of `keys` that is an id of `prefix` and a number."
+  def next_number(prefix, keys) do
+    pattern = ~r/\A#{Regex.escape(prefix)}([0-9]+)\z/
+
+    keys
+    |> Enum.flat_map(fn key ->
+      case is_binary(key) && Regex.run(pattern, key) do
+        [_, n] -> [String.to_integer(n)]
+        _ -> []
+      end
+    end)
+    |> Enum.max(fn -> 0 end)
+    |> Kernel.+(1)
   end
 
   @doc """

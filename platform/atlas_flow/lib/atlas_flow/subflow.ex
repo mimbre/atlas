@@ -12,8 +12,6 @@ defmodule AtlasFlow.Subflow do
   @callback name() :: String.t()
   @doc "Its label, the name a page shows (such as \"Design\"), or nil."
   @callback label() :: String.t() | nil
-  @doc "The label of `state` (such as \"Decide it\"), else its name."
-  @callback label(state) :: String.t()
   @doc "The kind of fact it runs on."
   @callback subject() :: String.t()
   @callback initial() :: state
@@ -38,7 +36,7 @@ defmodule AtlasFlow.Subflow do
   @callback owner() :: map
   @doc "The owner of `state`: its own, else the subflow's."
   @callback owner(state) :: map
-  @doc "What the owner sees in `state`: `expected` (filled from `values`), `why`, `todo`, `deadline` (a timer's name), and `to_do`: the To-Do Flow opens for its owner (`AtlasFlow.Runs.Projection`)."
+  @doc "What the owner sees in `state`: `expected` (filled from `values`), `why`, `todo`, `deadline` (a timer's name)."
   @callback present(state, values) :: nil | map
   @callback final?(state) :: boolean
 end

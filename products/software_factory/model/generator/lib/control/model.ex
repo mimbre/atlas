@@ -22,7 +22,7 @@ defmodule RelaDSL.Control.Model do
       supervision, the start page's `actions`, and `flows`: each subflow's short name (its
       `label:`) by subflow name, which a person's list row shows for the flow its work is
       in, and `states`: each subflow's states' short names (`label:`) by state name, which
-      Assigned to you shows as what is to be done. Both carry the supervision `relation` and the kind a pickup or hand-over is sent
+      the Inbox shows as what is to be done. Both carry the supervision `relation` and the kind a pickup or hand-over is sent
       as (`inputs`, the run mapping's inputs);
     * `kinds/0`: every kind, sorted by name, with its names, its id, its fields in the
       order pages show them, the relations that start at it, and what its pages show
@@ -315,9 +315,6 @@ defmodule RelaDSL.Control.Model do
         hidden: state_fields(presenters, kind),
         decision_options: spec["decision_options"],
         presented: Enum.any?(presenters, &(&1["kind"] == kind)),
-        # The field its work's presenter keeps the To-Do Flow opens for a step in (on the
-        # part it is written on), when it keeps one: a To-Do may carry a step of it.
-        to_do_field: Enum.find_value(presenters, &(&1["subject"] == kind && &1["to_do_field"])),
         # Whom its decider may delegate it to (a Delegate's other person): the kinds the
         # relation its single choice names as the delegating one points at.
         delegate_kinds:
@@ -443,11 +440,11 @@ defmodule RelaDSL.Control.Model do
   end
 
   # The fields a presenter keeps on `kind` to itself: the state is shown in What to do;
-  # bookkeeping (a deferred handover, the To-Do Flow keeps for a step) stays hidden.
+  # bookkeeping (a deferred handover) stays hidden.
   defp state_fields(presenters, kind) do
     for p <- presenters,
         p["kind"] == kind,
-        field <- [p["state_field"], p["handover_field"], p["to_do_field"]],
+        field <- [p["state_field"], p["handover_field"]],
         is_binary(field),
         uniq: true,
         do: field

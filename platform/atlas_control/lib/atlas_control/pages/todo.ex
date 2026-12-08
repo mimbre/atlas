@@ -5,12 +5,14 @@ defmodule AtlasControl.Pages.Todo do
 
   alias AtlasControl.Pages.Supervision
   # A to-do with steps (`AtlasControl.Steps`) as a stack of simple blocks: a header (the
-  # work's title and key), its why since when it is theirs, each step in full, then the
+  # work's title and key), its why since when it is theirs (the field the section names
+  # for it, else the steps' lead paragraph), each step in full, then the
   # answers: the page's next steps (`actions`), each on its key and with its weight, those
   # that ask a note saying so.
   @doc false
   def todo_blocks(todo, key, title, actions) do
-    %{why: why, steps: steps} = AtlasControl.Steps.parse(todo.section.text)
+    %{why: lead, steps: steps} = AtlasControl.Steps.parse(todo.section.text)
+    why = todo.section[:why] || lead
 
     why =
       if why,

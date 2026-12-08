@@ -195,7 +195,7 @@ defmodule AtlasE2E.CompositionTest do
     kinds = command(ctx, ["help"]) |> Enum.map(& &1["kind"])
 
     assert Enum.sort(kinds) ==
-             ~w(agent assignment decision flow_input flow_run gate_verdict interaction interaction_receipt machinery person task task_attempt to_do turn worker_execution)
+             ~w(agent assignment decision flow_input flow_run gate_verdict instruction interaction interaction_receipt machinery person task task_attempt to_do turn worker_execution)
 
     tools = command(ctx, ["tools"]) |> JSON.encode!()
 

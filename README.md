@@ -173,8 +173,8 @@ production environment configuration. Regenerate the product artifact after BFF,
 product model or fixture-data changes. Contract versions in the artifact and hello are
 provenance; a difference alone does not reject replay or a client.
 
-Choose `decision`, `scene`, `todo`, `lists`, `assigned`, or `empty`; the selected scenario is the
-initial page, and the fixture tabs link the other examples. `assigned` includes synthetic read
+Choose `decision`, `scene`, `instruction`, `lists`, `assigned`, or `empty`; the selected scenario is the
+initial page, and the fixture tabs link the other examples. `assigned` (the Inbox) includes synthetic read
 and unread rows for client presentation work, not persisted inbox state. In the TUI, `*` marks
 unread rows alongside the independent selection arrow; read titles are muted. Rows without a
 read state retain their previous appearance, and kind glyphs still carry status colours.
@@ -183,7 +183,7 @@ actual Console action projection; a native hello receives the same unprojected c
 The fixture implements hello, boot, open and refresh only. It explicitly rejects unknown
 pages and operations, including submits: the visible examples do not write any data and
 are not a substitute for real-server or mutation verification. Stop it with Ctrl-C.
-The To-Do routes use the product's `/k/to_do` kind. Long Scene content and the empty Issue
+The `instruction` scenario's routes use the product's `/k/instruction` kind (`IN-12`). Long Scene content and the empty Issue
 list are synthetic facts rendered by the same BFF, not handwritten block JSON. Only the
 fixture's listed targets are navigable; submissions and unrelated targets are refused.
 To check the BFF pages and Console projection independently, run

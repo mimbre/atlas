@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--scenario', required=True, choices=['decision', 'scene', 'todo', 'lists', 'assigned', 'empty'])
+parser.add_argument('--scenario', required=True, choices=['decision', 'scene', 'instruction', 'lists', 'assigned', 'empty'])
 parser.add_argument('--port', type=int, default=4747)
 parser.add_argument('--artifact', type=Path)
 args = parser.parse_args()

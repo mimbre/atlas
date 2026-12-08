@@ -86,7 +86,7 @@ defmodule AtlasFlow.Engine do
   require Logger
 
   alias AtlasBus.Envelope
-  alias AtlasFlow.Runs.{Clock, Projection, StepToDo, Store}
+  alias AtlasFlow.Runs.{Clock, Projection, Store}
   alias AtlasFlow.{Settled, Talk}
 
   # How far up a hint looks for facts whose state it may change.
@@ -402,30 +402,27 @@ defmodule AtlasFlow.Engine do
   end
 
   # Project each of `subjects` (`{kind, key}`); one whose owner does not exist yet waits
-  # for it. The step To-Dos a projection made or closed are reconciled (and projected)
-  # right after it: Flow passes over its own writes' hints.
+  # for it.
   defp project_all(state, subjects) do
     Enum.reduce(subjects, {state, :ok}, fn {kind, key}, {state, outcome} ->
       waiting = Map.new(state.waiting, fn {o, s} -> {o, MapSet.delete(s, {kind, key})} end)
       waiting = for {o, s} <- waiting, s != MapSet.new(), into: %{}, do: {o, s}
 
       case Projection.project(state.runner, kind, key) do
-        {:ok, %{waits: {_, _} = owner} = projected} ->
-          state = %{
-            state
-            | waiting:
-                Map.update(
-                  waiting,
-                  owner,
-                  MapSet.new([{kind, key}]),
-                  &MapSet.put(&1, {kind, key})
-                )
-          }
+        {:ok, %{waits: {_, _} = owner}} ->
+          {%{
+             state
+             | waiting:
+                 Map.update(
+                   waiting,
+                   owner,
+                   MapSet.new([{kind, key}]),
+                   &MapSet.put(&1, {kind, key})
+                 )
+           }, outcome}
 
-          {touched(state, projected), outcome}
-
-        {:ok, projected} ->
-          {touched(%{state | waiting: waiting}, projected), outcome}
+        {:ok, _} ->
+          {%{state | waiting: waiting}, outcome}
 
         {:error, why} ->
           Logger.warning("flow could not project #{kind} #{key}: #{inspect(why)}")
@@ -433,12 +430,6 @@ defmodule AtlasFlow.Engine do
       end
     end)
   end
-
-  defp touched(state, %{touched: [_ | _] = touched}),
-    do:
-      Enum.reduce(touched, state, fn {kind, key}, state -> reconcile_subject(state, kind, key) end)
-
-  defp touched(state, _projected), do: state
 
   # The kinds a selected subflow runs on (none while the runs cannot be run).
   defp subjects(%{config: nil}), do: []
@@ -561,9 +552,7 @@ defmodule AtlasFlow.Engine do
   end
 
   # One subject's runs reconciled, its back-off noted: `{:ok, state, runs}` or
-  # `{:error, state}`. A run that ended or lost its state without a projection to close its
-  # step To-Do has it released here (`AtlasFlow.Runs.StepToDo.release/2`); the To-Dos
-  # closed so are reconciled at once, as a projection's are.
+  # `{:error, state}`.
   defp reconcile_one(state, {kind, key} = subject) do
     case Store.reconcile_subjects(
            state.runner.config,
@@ -574,28 +563,11 @@ defmodule AtlasFlow.Engine do
          ) do
       {:ok, runs} ->
         state = %{state | runs: Store.merge(state.runs, runs)}
-
-        case release(state.runner, runs) do
-          {:ok, released} ->
-            state = reconciled(state, subject, :ok)
-            {:ok, touched(state, %{touched: released}), runs}
-
-          {:error, why} ->
-            {:error, reconciled(state, subject, {:error, why})}
-        end
+        {:ok, reconciled(state, subject, :ok), runs}
 
       {:error, why} ->
         {:error, reconciled(state, {kind, key}, {:error, why})}
     end
-  end
-
-  defp release(runner, runs) do
-    Enum.reduce_while(runs, {:ok, []}, fn run, {:ok, acc} ->
-      case StepToDo.release(runner, run) do
-        {:ok, touched} -> {:cont, {:ok, acc ++ touched}}
-        error -> {:halt, error}
-      end
-    end)
   end
 
   # A subject reconciled: it is due again on the round (and its runs' timers). One that

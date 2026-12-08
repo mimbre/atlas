@@ -329,7 +329,7 @@ defmodule RelaDSL.Composition do
     definitions = RelaDSL.Flow.Subflow.definitions(flows, gates, hd(environments))
 
     # Each subflow's short name, which a person's list row shows for the flow its work is
-    # in; and each of its states' (`Merge it`), which Assigned to you shows as the to-do.
+    # in; and each of its states' (`Merge it`), which the Inbox shows as what is to be done.
     flow_labels =
       for {name, definition} <- definitions,
           is_binary(definition["label"]),

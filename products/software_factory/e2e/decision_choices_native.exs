@@ -503,7 +503,7 @@ try do
       ChoiceProof.tmux(tmux_socket, ["send-keys", "-t", "choices", "Escape"])
 
       ChoiceProof.await(fn ->
-        String.contains?(ChoiceProof.screen(tmux_socket, "choices"), "│ Assigned to you ·")
+        String.contains?(ChoiceProof.screen(tmux_socket, "choices"), "│ Inbox ·")
       end)
 
       ChoiceProof.select_row(tmux_socket, key)

@@ -50,7 +50,6 @@ defmodule AtlasControl.Session do
   alias AtlasControl.Freshness.{Batch, Marks, Recent}
   alias AtlasControl.Pages
   alias AtlasControl.Session.Boot
-  alias AtlasControl.Session.Carried
   alias AtlasControl.Session.Client
   alias AtlasControl.Session.Delivery
   alias AtlasControl.Session.Hints
@@ -462,17 +461,7 @@ defmodule AtlasControl.Session do
     case Pages.submit_call(message) do
       {:ok, endpoint, params} ->
         route = endpoint |> Pages.submit_route(params) |> Pages.resolve(state.model)
-
-        # A fact that carries a step of another fact's work is Flow's while it does.
-        state =
-          case Carried.refusal(route, state.model) do
-            nil ->
-              Submit.submit(route, raw, %{state | cause: cause})
-
-            why ->
-              PendingFacts.not_sent(%{state | route: route}, route, [why])
-          end
-
+        state = Submit.submit(route, raw, %{state | cause: cause})
         {:noreply, %{state | cause: nil}}
 
       :error ->

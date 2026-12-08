@@ -501,6 +501,21 @@ brief hold; `--hold` keeps both services held. A migration follows
 `docs/guides/test-on-fly.md`, "A migration", with its own authorization. Preserve
 previous worktrees, branches and backups; cleanup needs separate authorization.
 
+### Instructions replace To-Dos
+
+As on test (`docs/guides/test-on-fly.md`, "Instructions replace To-Dos"), after test went through it:
+
+1. Deploy release A (merge to master). Both deploy checks pass.
+2. Back up prod and rehearse on that copy: `atlas-ops fetch-from-fly --env prod --to ~/.local/share/atlas/prod-backup-$(date -u +%Y%m%dT%H%M%SZ)`, then the private instance and `--env-file` runs of test's step 2, and B's `move-to-fly --env prod --from <folder> --dry-run`. Keep the backup.
+3. With authorization, the prerequisites established (release A deployed, the backup kept, the target checked, no other writer of To-Dos and Assignments), `ATLAS_ENV_FILE` and `ATLAS_CONTROL_ENDPOINT` unset:
+   ```sh
+   python3 platform/ops/migrate-to-dos.py --production
+   python3 platform/ops/migrate-to-dos.py --production --apply --confirm-production-prerequisites
+   python3 platform/ops/migrate-to-dos.py --production
+   ```
+   The last preview lists nothing to convert, delete or clear, and no open `to_do` run.
+4. Deploy release B (merge to master). Without step 3 the deploy refuses, as on test, and prod keeps release A.
+
 ### Private transfer rehearsal
 
 Run from this worktree, with a NEW output folder and the pinned rela executables:

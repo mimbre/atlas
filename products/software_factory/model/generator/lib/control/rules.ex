@@ -82,8 +82,9 @@ defmodule RelaDSL.Control.Rules do
   `%{title, expected, why, instructions, section, answers, words, choice, panel}`: `why` is
   `%{text, since, by}`; `section` what the state shows of a fact's field (`%{heading,
   text}`): the part under its `heading`, or the whole field under its `label`; nil when
-  that is empty. A section shown as steps (`steps: true`) has `steps: %{from}` too: the
-  field the section shows. Each answer is `%{key, label, help, note, change, set,
+  that is empty. A section shown as steps (`steps: true`) has `steps: %{from, why}` too
+  (the field the section shows, and the field it shows above them as why, or nil) and
+  `why`, that field's text (nil when it names none or that is empty). Each answer is `%{key, label, help, note, change, set,
   remove, weight, hand_over, choices}`, `weight` `"main"` (exactly one), `"decline"` (at most one) or `"other"`:
   as the model declares it, else the first answer main and the first other that asks a
   note decline. `panel` is the panel the kind's `panel` annotation declares for the state the
@@ -134,12 +135,25 @@ defmodule RelaDSL.Control.Rules do
       shown = %{heading: spec["heading"] || spec["label"], text: text}
 
       if spec["steps"] == true,
-        do: Map.put(shown, :steps, %{from: field}),
+        do:
+          Map.merge(shown, %{
+            steps: %{from: field, why: spec["why"] && to_string(spec["why"])},
+            why: why_text(spec["why"], fact)
+          }),
         else: shown
     end
   end
 
   defp shown_section(_spec, _fact), do: nil
+
+  defp why_text(nil, _fact), do: nil
+
+  defp why_text(field, fact) do
+    case String.trim(to_text(get_in(fact, ["values", to_string(field)]))) do
+      "" -> nil
+      text -> text
+    end
+  end
 
   # Reopened work whose run ended: nothing is expected until its run is restarted
   # explicitly, and nobody owns it; said to anyone, in the model's words.

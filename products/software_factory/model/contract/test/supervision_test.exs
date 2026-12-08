@@ -240,7 +240,7 @@ defmodule Model.SupervisionTest do
     assert runtime()["supervision"] == AtlasEyra.supervision()
   end
 
-  test "the start page: Open for you and Supervised by you, beside Assigned to you" do
+  test "the start page: Open for you and Supervised by you, beside the Inbox" do
     start = AtlasEyra.start_page()
     assert %{relation: "assigned_to"} = start.assigned
 
@@ -272,9 +272,9 @@ defmodule Model.SupervisionTest do
     tabs = AtlasEyra.shell(%{})["tabs"]
     start = AtlasEyra.start_page()
 
-    # Melle (2026-11-24): most urgent first, Assigned to you first; then what one browses.
+    # Melle (2026-11-24): most urgent first, the Inbox first; then what one browses.
     assert Enum.map(tabs, & &1["id"]) ==
-             ~w(assigned supervised_by_you open_for_you scenes to_dos blocks machines)
+             ~w(assigned supervised_by_you open_for_you scenes instructions blocks machines)
 
     for {id, to, entry} <- [
           {"open_for_you", "/_open", start.open_for_you},
@@ -344,7 +344,7 @@ defmodule Model.SupervisionTest do
     refute Map.has_key?(Model.Profiles.Foundation.supervision(), "work")
   end
 
-  test "the Console opens on Assigned to you, which the shell names; the work tabs, then browse" do
+  test "the Console opens on the Inbox, which the shell names; the work tabs, then browse" do
     shell = AtlasEyra.shell(%{})
     default = Enum.find(shell["tabs"], &(&1["id"] == shell["default"]))
 
@@ -366,7 +366,7 @@ defmodule Model.SupervisionTest do
     assert AtlasEyra.start_page().actions == []
   end
 
-  test "Q4 boot: Control's shell opens a person on Assigned to you, the screens are tabs" do
+  test "Q4 boot: Control's shell opens a person on the Inbox, the screens are tabs" do
     old = Application.get_env(:atlas_bus, :environment)
     Application.put_env(:atlas_bus, :environment, old || "test")
     on_exit(fn -> if old == nil, do: Application.delete_env(:atlas_bus, :environment) end)
@@ -375,7 +375,7 @@ defmodule Model.SupervisionTest do
     shell = AtlasEyra.shell(%{})
     person = hd(m.relations[AtlasEyra.start_page().assigned.relation].to)
 
-    # With no target, the default tab, Assigned to you; every model tab is offered.
+    # With no target, the default tab, the Inbox; every model tab is offered.
     assert {:ok, booted} = AtlasControl.Shell.boot(m, person)
     assert booted["active_tab"] == shell["default"]
     assert booted["initial_to"] == Enum.find(shell["tabs"], &(&1["id"] == shell["default"]))["to"]

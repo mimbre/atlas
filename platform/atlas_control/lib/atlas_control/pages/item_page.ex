@@ -173,38 +173,7 @@ defmodule AtlasControl.Pages.ItemPage do
           )
         end
 
-        carried = carried_step(m, key, form)
-
         cond do
-          carried != nil ->
-            # A To-Do that carries a step of another fact's work (`carried_step/3`): the
-            # To-Do (its key and title), then where its owner decides on that fact, as that
-            # fact's own page shows it, each answer given on that fact; then its details (its
-            # instructions among them). Flow keeps it while it carries the step: nothing of
-            # its own is offered (no answer, change, delete or hand-over; Control refuses
-            # them, `AtlasControl.Session.Carried`).
-            head =
-              [
-                {"to_do",
-                 Blocks.header(
-                   eyebrow: String.upcase(k.label),
-                   key: key,
-                   title: Values.label(k, fact),
-                   icon: Kinds.kind_icon(m, kind)
-                 )}
-              ] ++ carried
-
-            detail_content =
-              [{"item", item |> put_in(["props", "actions"], []) |> details.(head)}] ++
-                for({id, {_title, list}} <- judged, do: {id, list}) ++ lists
-
-            Frame.page(
-              "#{k.label} #{key}",
-              back,
-              head ++ detail_content,
-              ItemDetails.details_part(detail_content) ++ sections
-            )
-
           is_map(Map.get(k, :page)) and Map.drop(k.page, ["details"]) != %{} ->
             spec = k.page
 
@@ -359,8 +328,8 @@ defmodule AtlasControl.Pages.ItemPage do
             # A to-do with steps, as a stack of simple blocks: its header, why, each step,
             # its answers and the page's next steps; what is judged; then the details,
             # without what the steps already show.
-            %{steps: %{from: from}} = todo.section
-            shown = for f <- k.fields, f.name == from, do: f.label
+            %{steps: steps} = todo.section
+            shown = for f <- k.fields, f.name in [steps.from, steps[:why]], do: f.label
 
             head =
               Todo.todo_blocks(todo, key, Values.label(k, fact), next)
@@ -483,8 +452,6 @@ defmodule AtlasControl.Pages.ItemPage do
 
       %{"fact" => fact} ->
         {_next, more} = offered(m, kind, k, fact, rest, form)
-        # A To-Do that carries a step offers nothing of its own (`carried_step/3`).
-        more = if AtlasControl.Pages.carries?(m, key, form[:carried]), do: [], else: more
 
         Frame.page(title, AtlasControl.Pages.path({:item, kind, key}), [
           Blocks.item(
@@ -734,58 +701,6 @@ defmodule AtlasControl.Pages.ItemPage do
          put_in(item, ["props", "actions"], [])}
     end
   end
-
-  # The step the fact `key` carries, as a To-Do Flow opens for a step of another fact's
-  # work: the page of that fact, read (`form[:carried]`: its route and answers, as
-  # `AtlasControl.Pages.carrier/3` named it), while Facts presents the work on it with
-  # `key` as its To-Do (`AtlasControl.Pages.carries?/3`). Its blocks: where the viewer
-  # decides on it, as its own page shows that (`deciding_head/7`: each answer given on
-  # that fact, to its routes), else what it asks, read-only. Nil else.
-  defp carried_step(m, key, %{carried: {{:item, kind, carrier}, answers} = carried} = form) do
-    with true <- AtlasControl.Pages.carries?(m, key, carried),
-         [%{"fact" => %{} = fact} | rest] <- answers,
-         %{} = k <- Kinds.kind(m, kind) do
-      parts = AtlasControl.Pages.item_parts(m, kind, rest)
-
-      todo =
-        m.module.todo(
-          kind,
-          fact,
-          AtlasControl.Pages.parts_by_kind(parts),
-          AtlasControl.Pages.viewer(form)
-        )
-
-      panel = todo && Map.get(todo, :panel)
-
-      head =
-        if todo != nil and (todo.answers != [] or panel != nil) do
-          {next, _more} = offered(m, kind, k, fact, rest, form)
-          next = readable_item_actions(m, kind, fact, parts, form, todo, answers, next)
-          relations = Kinds.child_relations(m, kind)
-
-          {head, _judged, _item} =
-            deciding_head(
-              {m, kind, carrier, fact, todo, k},
-              {panel, Map.get(todo, :choice)},
-              relations,
-              Enum.take(rest, length(relations)),
-              next,
-              [],
-              Blocks.item(title: "", fields: [])
-            )
-
-          head
-        else
-          Decision.decision_read_blocks(k, fact, carrier)
-        end
-
-      Frame.iconed(head, Kinds.kind_icon(m, kind))
-    else
-      _ -> nil
-    end
-  end
-
-  defp carried_step(_m, _key, _form), do: nil
 
   defp read_item_page(m, %{decision_options: %{}} = k, fact, item, head, others, lists, sections),
     do: Decision.decision_read_page(m, k, fact, item, head, others, lists, sections)

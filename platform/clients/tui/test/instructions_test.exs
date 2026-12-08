@@ -1,7 +1,7 @@
 defmodule AtlasTui.InstructionsTest do
   @moduledoc """
-  A to-do's page as Control sends it: a stack of generic blocks (a header, the why, one
-  instruction per step, the answers) and its details (docs/guides/to-dos.md).
+  An Instruction's page as Control sends it: a stack of generic blocks (a header, the
+  why, one instruction per step, the answers) and its details (docs/guides/instructions.md).
   """
   use ExUnit.Case, async: true
   alias AtlasTui.{Clipboard, ConsoleProjectionFixture, Model, PanelFixture, View}

@@ -259,8 +259,8 @@ defmodule Model.DeciderTest do
     # slice 8 the pull request and slice 9 the issue (Model.DeliveryRunsTest), slice 10 the
     # design of a use case and slice 11 its building and testing (Model.AcceptanceRunsTest),
     # slice 12 the scene (Model.SceneRunsTest), slice 14 the follow-through of an accepted
-    # decision (Model.FollowThroughTest) and the To-Do: all ten (IS-Atlas-100 retired the
-    # package).
+    # decision (Model.FollowThroughTest), the Instruction and the retired To-Do: all of them
+    # (IS-Atlas-100 retired the package).
 
     assert length(selected) == length(Model.AtlasEyra.subflows(:prod))
 
