@@ -52,11 +52,15 @@ if [ "$moved" = --moved ]; then
     done
 fi
 
-# Stale entries in every project's _build.
+# Stale entries in every project's _build. A fetched dependency is one in any deps/ of the
+# tree: a project may fetch into another's (`deps_path`, as the model's contract does).
+fetched="$(
+  find "$root" \( -name .git -o -name _build \) -prune -o -type d -name deps -print -prune |
+    while IFS= read -r deps; do ls "$deps"; done | sort -u
+)"
+
 find "$root" \( -name .git -o -name deps \) -prune -o -type d -name _build -print -prune |
   while IFS= read -r build; do
-    project="$(dirname "$build")"
-    fetched="$(ls "$project/deps" 2>/dev/null || true)"
 
     for lib in "$build"/*/lib; do
       [ -d "$lib" ] || continue

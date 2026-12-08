@@ -1,5 +1,5 @@
 # Real automatic Flow, Facts, Control, Console and agent proof of terminal/reopened work.
-# MIX_ENV=test mix run integration/to_do_guidance_native.exs PRIVATE_DIR RELA_BIN_DIR
+# MIX_ENV=test mix run integration/instruction_guidance_native.exs PRIVATE_DIR RELA_BIN_DIR
 import ExUnit.Assertions
 alias AtlasFlow.Talk
 
@@ -79,7 +79,7 @@ try do
     put.(kind, %{"op" => "create", "key" => key, "values" => %{"name" => key}})
   end
 
-  # A To-Do sits in a project's inbox and acts on one item: a project, and a scene in it.
+  # An Instruction is for one project, whose Inbox shows it.
   put.("program", %{"op" => "create", "key" => "PG-01", "values" => %{"name" => "Make"}})
   put.("product", %{"op" => "create", "key" => "PD-01", "values" => %{"name" => "Atlas"}})
 
@@ -88,19 +88,6 @@ try do
     "key" => "PJ-01",
     "values" => %{"name" => "Proof", "goal" => "Close work with proof", "maturity" => "explore"},
     "links" => %{"initiated_by" => ["PG-01"], "project_of" => ["PD-01"]}
-  })
-
-  put.("scene", %{
-    "op" => "create",
-    "key" => "SC-Atlas-01",
-    "by" => "ada",
-    "values" => %{
-      "title" => "Work is closed with proof",
-      "description" => "Every closing keeps its note.",
-      "status" => "refine",
-      "phase" => "break_down"
-    },
-    "links" => %{"in_project" => ["PJ-01"], "produced_by" => ["ada"]}
   })
 
   # All progression is production Engine processing hints and its own timer. This
@@ -169,22 +156,20 @@ try do
   note =
     "  Finished this work through the actual Console and retained the complete note, even when its display wraps across several terminal rows.  "
 
-  for {owner, owner_kind, ending, shortcut} <- [
-        {"ada", "person", "done", "x"},
-        {"ada", "person", "wont_do", "n"},
-        {"helper", "agent", "done", "x"},
-        {"helper", "agent", "wont_do", "n"}
-      ] do
+  ending = "done"
+  shortcut = "x"
+
+  for {owner, owner_kind} <- [{"ada", "person"}, {"helper", "agent"}] do
     System.put_env("ATLAS_AS", owner)
     assert {:ok, client} = AtlasAgent.Client.connect(environment, settings)
-    instructions = "Why: closing needs proof.\n1. Check the actual result.\n$ git status"
+    steps = "1. Check the actual result.\n$ git status"
 
     assert {:ok, key} =
-             AtlasAgent.put(client, "to_do", %{
-               "title" => "Terminal guidance #{owner} #{ending}",
-               "instructions" => instructions,
-               "in_inbox" => "PJ-01",
-               "context" => "SC-Atlas-01"
+             AtlasAgent.put(client, "instruction", %{
+               "title" => "Check terminal guidance for #{owner}",
+               "why" => "Closing needs proof.",
+               "steps" => steps,
+               "for_project" => "PJ-01"
              })
 
     put.("assignment", %{
@@ -195,22 +180,27 @@ try do
       "links" => %{"assigned_to" => [owner]}
     })
 
-    subject = read.("to_do", key)
+    subject = read.("instruction", key)
     assignment = read.("assignment", "AS-#{key}")
     viewer = %{key: owner, kind: owner_kind}
     parts = %{"assignment" => assignment}
-    assert Model.AtlasEyra.todo("to_do", subject, parts, viewer).section.text == instructions
+    assert Model.AtlasEyra.todo("instruction", subject, parts, viewer).section.text == steps
     assert assignment["values"]["deadline"] == due
     refute Map.has_key?(subject["values"], "deadline")
 
     assert {:refuse, _} =
-             Model.AtlasEyra.answer("to_do", shortcut, %{"fact" => subject, "parts" => parts}, %{
-               key: "bo",
-               kind: "person"
-             })
+             Model.AtlasEyra.answer(
+               "instruction",
+               shortcut,
+               %{"fact" => subject, "parts" => parts},
+               %{
+                 key: "bo",
+                 kind: "person"
+               }
+             )
 
     assert {:refused, [_ | _]} =
-             Talk.put("to_do", %{
+             Talk.put("instruction", %{
                "op" => "change",
                "key" => key,
                "by" => owner,
@@ -230,10 +220,10 @@ try do
     tui = AtlasTui.Model.new(environment)
     send_tui.(socket, [{:send, AtlasTui.Console.hello(tui)}])
     tui = receive_tui.(receive_tui, socket, tui, page_ready)
-    path = "/k/to_do/#{key}"
+    path = "/k/instruction/#{key}"
     tui = navigate.(socket, tui, path)
-    assert "steps" in tui.ids
-    assert tui |> AtlasTui.View.render(110, 80, 5) |> AtlasTui.View.plain() =~ "│ git status"
+    assert "step-1" in tui.ids
+    assert tui |> AtlasTui.View.render(110, 80, 5) |> AtlasTui.View.plain() =~ "git status"
     {tui, effects} = AtlasTui.Model.key(tui, {:char, shortcut})
     send_tui.(socket, effects)
 
@@ -251,7 +241,7 @@ try do
     {tui, effects} = AtlasTui.Model.key(tui, :ctrl_s)
     send_tui.(socket, effects)
     tui = receive_tui.(receive_tui, socket, tui, &(page_ready.(&1) and &1.path == path))
-    subject = read.("to_do", key)
+    subject = read.("instruction", key)
     assignment = read.("assignment", "AS-#{key}")
     assert subject["values"]["status"] == ending
     assert subject["values"]["note"] == String.trim(note)
@@ -261,8 +251,12 @@ try do
     refute view["actionable"]
     refute view["reopened"]
     assert view["owner"] == []
-    assert is_nil(Model.AtlasEyra.todo("to_do", subject, %{"assignment" => assignment}, viewer))
-    refute "steps" in tui.ids
+
+    assert is_nil(
+             Model.AtlasEyra.todo("instruction", subject, %{"assignment" => assignment}, viewer)
+           )
+
+    refute "step-1" in tui.ids
     assert {:ok, agent} = AtlasAgent.get(client, key)
     refute Map.has_key?(agent, "todo")
     history = runs_summary.(key)
@@ -284,7 +278,7 @@ try do
     )
 
     assert {:ok, ^key} = AtlasAgent.set(client, key, %{"status" => "open"})
-    subject = read.("to_do", key)
+    subject = read.("instruction", key)
     assignment = read.("assignment", "AS-#{key}")
     assert subject["values"]["status"] == "open"
     assert subject["values"]["note"] == String.trim(note)
@@ -292,14 +286,14 @@ try do
     assert assignment["presentation"]["reopened"]
     refute assignment["presentation"]["actionable"]
     assert assignment["presentation"]["owner"] == []
-    todo = Model.AtlasEyra.todo("to_do", subject, %{"assignment" => assignment}, viewer)
+    todo = Model.AtlasEyra.todo("instruction", subject, %{"assignment" => assignment}, viewer)
     assert todo.answers == []
     assert is_nil(todo.section)
     assert is_nil(todo.instructions)
 
     assert {:refuse, _} =
              Model.AtlasEyra.answer(
-               "to_do",
+               "instruction",
                shortcut,
                %{"fact" => subject, "parts" => %{"assignment" => assignment}},
                viewer

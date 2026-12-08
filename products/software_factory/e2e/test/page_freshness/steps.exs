@@ -82,7 +82,7 @@ try do
       {decision["key"], "Choice #{n}"}
     end
 
-  see(t1, "4 assigned to you", 30_000)
+  see(t1, "4 in your Inbox", 30_000)
 
   step("Precision: an unrelated page gets no push; a page that depends on the write does", fn ->
     press(t2, "w")
@@ -121,10 +121,10 @@ try do
       at = press(t1, "y")
 
       # The first page after the key is the stored one, and it already shows what Flow
-      # did with the answer: the decision handed on, one fewer assigned to you.
+      # did with the answer: the decision handed on, one fewer in your Inbox.
       stored(
         t1,
-        ~r/3 assigned to you.*Decision #{first.key}: .*· stored at \d\d:\d\d:\d\d · position \d+/s,
+        ~r/3 in your Inbox.*Decision #{first.key}: .*· stored at \d\d:\d\d:\d\d · position \d+/s,
         at
       )
 
@@ -132,7 +132,7 @@ try do
       stored = Enum.find(pages, &(&1["reason"] == "stored"))
       assert stored["path"] == "/k/decision/#{first.key}"
       assert "coordinator" in Enum.map(Sessions.rows(stored), & &1.key)
-      assert stored["count"] =~ ~r/^3 assigned to you/
+      assert stored["count"] =~ ~r/^3 in your Inbox/
       # Meanwhile the list it came from was flagged, without a read.
       assert Enum.any?(pages, fn page ->
                page["path"] == "/" and page["reason"] == "pending" and

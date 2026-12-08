@@ -616,7 +616,7 @@ defmodule AtlasControl.Session.Submit do
     content = %{
       "op" => "create",
       "key" => key,
-      "values" => Pages.Forms.create_values(state.model, kind, raw),
+      "values" => Pages.Forms.create_values(state.model, kind, raw, state.by),
       "version" => nil
     }
 

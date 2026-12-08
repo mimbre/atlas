@@ -23,7 +23,7 @@ defmodule Model.Delivery do
   supervisor to merge it on GitHub (`merging`): the GitHub connector copies the pull's
   state, and merged is done. Its supervisor gets it only while its head is mergeable and
   green: conflicting, red or running again meanwhile takes it back to `checking`, and its
-  supervisor's to-do with it (IS-Atlas-122); red after it was green is fixed saying so
+  supervisor's turn with it (IS-Atlas-122); red after it was green is fixed saying so
   (`ci_fixing_after_green`). Failed, a fix task
   works on its pull request's head with what failed (`ci_fixing`, its `findings:` that
   field; its base `update: :pr_url`, as an update's, IS-Atlas-131): the head as GitHub
@@ -487,7 +487,7 @@ defmodule Model.Delivery do
     end
 
     # Its CI turned red at Merge it, after it was green (a rerun, a push, develop moving): the
-    # first fix of this round, as Fixing its CI, saying why its supervisor's to-do went.
+    # first fix of this round, as Fixing its CI, saying why its supervisor's turn went.
     state :ci_fixing_after_green, label: "Fixing CI after green" do
       set ci_fixes: :one, retry_step: :ci_fix, task_failure: :none
 
@@ -592,7 +592,7 @@ defmodule Model.Delivery do
 
     # Its supervisor is asked to merge it only while its head is green and mergeable:
     # conflicting, red or running again on its head meanwhile (develop moved, a push, a
-    # rerun), it goes back to the CI gate, its supervisor's to-do withdrawn, which updates
+    # rerun), it goes back to the CI gate, its supervisor's turn withdrawn, which updates
     # or fixes it (IS-Atlas-122). Reaching it ends a round: a later conflict or red gets its
     # update and fixes again, the first fix saying its CI was green before (`ci_green`).
     state :merging, label: "Merge it" do

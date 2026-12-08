@@ -24,7 +24,7 @@ defmodule AtlasTui.CardsTest do
         %{
           "id" => "header",
           "type" => "header",
-          "props" => %{"eyebrow" => "TO DO FOR YOU", "key" => "TD-1", "title" => "Rotate"}
+          "props" => %{"eyebrow" => "CARRY IT OUT", "key" => "TD-1", "title" => "Rotate"}
         },
         step.(1, [
           %{"kind" => "text", "text" => "Open it"},

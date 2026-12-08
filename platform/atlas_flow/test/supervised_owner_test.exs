@@ -489,6 +489,80 @@ defmodule AtlasFlow.SupervisedOwnerTest do
       assert held("tin", tin) == ["dee"]
     end
 
+    test "a hand-over moves the run's own subject to the holder, naming who handed it over, until a pickup",
+         %{box: box} do
+      engine = start(Withed)
+      Engine.round(engine)
+      send_input(box, 1, "pickup", "sam")
+      assert owner(box) == ["sam"]
+
+      send_input(box, 2, "hand_over", "sam", %{"hand_to" => "ada"})
+      assert sort_run(box)["supervised_by"] == nil
+      assert owner(box) == ["ada"]
+
+      moved =
+        Enum.find(FakeFacts.sent(), &(&1["key"] == box and &1["links"]["owned_by"] == ["ada"]))
+
+      assert moved["by"] == "flow"
+      assert moved["cause"] =~ "sam"
+
+      # A later round keeps it with the holder (never the decider), in another state of
+      # the span too, until someone picks it up.
+      Engine.round(engine)
+      assert owner(box) == ["ada"]
+      result(box, "pack")
+      Engine.round(engine)
+      assert state(box) == "Pack it"
+      assert owner(box) == ["ada"]
+
+      send_input(box, 3, "pickup", "ada")
+      assert sort_run(box)["supervised_by"] == "ada"
+      assert owner(box) == ["ada"]
+    end
+
+    # An owner set by hand (`Hand to…`), as Facts keeps its origin: by a clerk, at `position`.
+    defp by_hand(box, owner, position) do
+      fact = FakeFacts.get("box", box)
+
+      FakeFacts.put(
+        "box",
+        fact
+        |> put_in(["links", "owned_by"], [owner])
+        |> put_in(["origins", "owned_by"], %{"by" => "dee", "position" => position})
+      )
+    end
+
+    test "a hand-over moves an owner set by hand before it; one set by hand after it stays",
+         %{box: box} do
+      engine = start(Withed)
+      Engine.round(engine)
+      picked = put_input(box, 1, "pickup", "sam")
+      settled(picked)
+      by_hand(box, "dee", picked)
+      Engine.round(engine)
+      assert owner(box) == ["dee"]
+
+      send_input(box, 2, "hand_over", "sam", %{"hand_to" => "ada"})
+      assert owner(box) == ["ada"]
+
+      by_hand(box, "dee", picked + 1_000_000)
+      Engine.round(engine)
+      assert owner(box) == ["dee"]
+    end
+
+    test "a handed-over run that leaves its span is the state's owner's again", %{box: box} do
+      engine = start(Withed)
+      Engine.round(engine)
+      send_input(box, 1, "pickup", "sam")
+      send_input(box, 2, "hand_over", "sam", %{"hand_to" => "ada"})
+      assert owner(box) == ["ada"]
+
+      result(box, "again")
+      Engine.round(engine)
+      assert state(box) == "Check it again"
+      assert owner(box) == ["dee"]
+    end
+
     test "a child state with a fixed owner never moves to the supervisor",
          %{box: box, crate: crate} do
       engine = start(Withed)

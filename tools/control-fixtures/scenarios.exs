@@ -7,9 +7,9 @@ defmodule ControlFixtures.Scenarios do
     [
       {"decision", "Decisions", "/k/decision"},
       {"scene", "Scenes", "/k/scene"},
-      {"todo", "To-Dos", "/k/to_do"},
+      {"instruction", "Instructions", "/k/instruction"},
       {"lists", "Open work", "/_open"},
-      {"assigned", "Assigned to you", "/"},
+      {"assigned", "Inbox", "/"},
       {"empty", "Issues", "/k/issue"}
     ]
     |> Enum.map(fn {id, label, to} ->
@@ -19,7 +19,7 @@ defmodule ControlFixtures.Scenarios do
 
   def initial("decision"), do: "/k/decision/D-7"
   def initial("scene"), do: "/k/scene/SC-1"
-  def initial("todo"), do: "/k/to_do/TD-12"
+  def initial("instruction"), do: "/k/instruction/IN-12"
   def initial("lists"), do: "/_open"
   def initial("assigned"), do: "/"
   def initial("empty"), do: "/k/issue"

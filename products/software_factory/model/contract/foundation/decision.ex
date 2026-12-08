@@ -553,37 +553,6 @@ defmodule Model.Decision do
   # coordinator, which answers through Control; never a worker agent (D-0106).
   @proposer {:agent, :coordinator, producer: :proposed_by, producer_kind: :person}
 
-  # The To-Do Flow opens for whoever a step is assigned to, in the inbox of the project its
-  # question came up in (`raised_in`), and closes once the run leaves the step
-  # (`select(:decide)`'s `to_do_field`): the choice itself is written on the decision.
-  @decide_to_do [
-    title: "Decide: {title}",
-    instructions:
-      "Why: {subject} is proposed and waits for your decision.\n1. Read its question and options here.\n2. Answer on this page: accept an option, decline with your alternative, ask its proposer a question, or delegate. Your answer is recorded on {subject}, as yours; Flow then closes this To-Do.",
-    values: [action: :decide]
-  ]
-
-  @delegated_to_do [
-    title: "Decide: {title}",
-    instructions:
-      "Why: its decider left {subject} to you, its proposer.\n1. Read its question and options here.\n2. Accept an option on this page: it is decided by you on their behalf, delegated. Flow then closes this To-Do.",
-    values: [action: :decide]
-  ]
-
-  @revise_to_do [
-    title: "Revise: {title}",
-    instructions:
-      "Why: its decider declined {subject} and gave an alternative.\n1. Work the alternative out on {subject}: its rule and consequences, and the recommendation, with Update.\n2. Propose it again on this page: it returns to its decider, and Flow closes this To-Do.",
-    values: [action: :perform]
-  ]
-
-  @answer_to_do [
-    title: "Answer the question on: {title}",
-    instructions:
-      "Why: its decider asked a question about {subject}.\n1. Add what answers it to {subject} with Update, if you like.\n2. Answer on this page: it returns to its decider, and Flow closes this To-Do.",
-    values: [action: :perform]
-  ]
-
   subflow :decide, label: "Decide", subject: :decision do
     run_as "system:atlas-flow"
     owner via: :assignment, relation: :assigned_to, default: {:agent, :coordinator}
@@ -619,12 +588,11 @@ defmodule Model.Decision do
         answering: :answering
 
       present(
-        expected: "Have a person decide",
+        expected: "Decide it",
         answers: [@accept, @decline, @ask, @hand_over],
         why: "a fixed person rule holds",
         instructions:
-          "A person accepts it, or declines with an alternative or asks a question: it then goes back to its proposer, and returns. Delegate hands it to another person. A principle names enforced_by. This wait never times out.",
-        to_do: @decide_to_do
+          "A person accepts it, or declines with an alternative or asks a question: it then goes back to its proposer, and returns. Delegate hands it to another person. A principle names enforced_by. This wait never times out."
       )
     end
 
@@ -646,13 +614,12 @@ defmodule Model.Decision do
       branch to: :deciding, when: "entity.left_to_proposer == true"
 
       present(
-        expected: "Have a person decide",
+        expected: "Decide it",
         deadline: :no_answer,
         answers: [@accept, @decline, @ask, @delegate],
         why: "the decider gate requires a person",
         instructions:
-          "Accept it, or decline with an alternative or ask a question: it then goes back to its proposer, and returns. Or delegate it: to its proposer, who then decides as you delegate it, or to another person, who decides instead. After the answer limit Flow asks the gate again.",
-        to_do: @decide_to_do
+          "Accept it, or decline with an alternative or ask a question: it then goes back to its proposer, and returns. Or delegate it: to its proposer, who then decides as you delegate it, or to another person, who decides instead. After the answer limit Flow asks the gate again."
       )
     end
 
@@ -672,8 +639,7 @@ defmodule Model.Decision do
         answers: [@accept],
         why: "its decider left it to its proposer",
         instructions:
-          "Its decider left it to you, its proposer: choose, and it is decided by you on their behalf, delegated.",
-        to_do: @delegated_to_do
+          "Its decider left it to you, its proposer: choose, and it is decided by you on their behalf, delegated."
       )
     end
 
@@ -705,7 +671,6 @@ defmodule Model.Decision do
         instructions:
           "Its decider declined it and gave the alternative below; it is among its options now, as theirs, with its title only. Work it out: give it its rule and consequences (Facts refuses proposing it again before), word it as you like, and set the recommendation (the recommended option first) with Update, then propose it again: it returns to its decider.",
         section: [field: :alternative, label: "Their alternative"],
-        to_do: @revise_to_do,
         answers: [
           [
             key: "p",
@@ -731,7 +696,6 @@ defmodule Model.Decision do
         instructions:
           "Its decider asks the question below. Add what answers it to the decision (its context, or an option's details) with Update if you like, then answer: it returns to its decider.",
         section: [field: :question, label: "Their question"],
-        to_do: @answer_to_do,
         answers: [
           [
             key: "a",
@@ -758,8 +722,7 @@ defmodule Model.Decision do
   # (`Model.FollowThrough`), which presents it until work carries it out: the two admit
   # disjoint statuses, so one run presents a decision at any moment. A decision decide
   # runs on keeps its run when it is accepted; the run reaches `accepted` and presents
-  # nothing more. Its projection keeps the To-Do Flow opens for a step (`to_do_field`) on
-  # the Assignment, placed in the inbox of the project its question came up in (`to_do_in`).
+  # nothing more.
   select(:decide,
     choices: [:status],
     roles: [decider: :decided_by, principle_authority: :decided_by, delegate: :decided_by],
@@ -768,8 +731,6 @@ defmodule Model.Decision do
       state_field: :flow_state,
       deadline_field: :deadline,
       handover_field: :handover,
-      to_do_field: :to_do,
-      to_do_in: :raised_in,
       owner_relation: :assigned_to,
       field: :expected
     ],

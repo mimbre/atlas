@@ -33,10 +33,12 @@ defmodule Model.Assignment do
       description: "The state of its flow it is in; Flow writes it (IS-Atlas-54)"
     )
 
+    # Retired: the step To-Do Flow kept open for its fact; nothing sets it any more. The
+    # migration to Instructions clears it (platform/ops/migrate-to-dos.py), and the field
+    # goes once that ran everywhere.
     field(:to_do, :string,
-      description:
-        "The To-Do Flow keeps open for the step its fact is at, and for which entry; Flow keeps it",
-      set_by: [:flow]
+      description: "Retired: the To-Do Flow kept open for a step; the migration clears it",
+      set_by: [:flow, :migration]
     )
 
     top(false)
@@ -85,12 +87,12 @@ defmodule Model.Assignment do
   )
 
   start_page(
-    # The TUI's title bar names the person (UC-Atlas-46; the producer's wording,
-    # 2026-11-24): "Atlas Console · prod · <name> · 3 assigned to you".
+    # The TUI's title bar names the person (UC-Atlas-46): "Atlas Console · prod · <name> ·
+    # 3 in your Inbox". The Inbox holds every Assignment assigned to the viewer.
     assigned: [
       relation: :assigned_to,
-      title: "Assigned to you",
-      count: "{count} assigned to you",
+      title: "Inbox",
+      count: "{count} in your Inbox",
       greeting: "{name}"
     ],
     open: [

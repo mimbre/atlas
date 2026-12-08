@@ -262,8 +262,8 @@ defmodule Model.IssueRunsTest do
   end
 
   # IS-Atlas-122: once at Merge it, its CI turning red on its head (a rerun, a push) takes it
-  # back to the CI gate, its supervisor's to-do withdrawn, and one fix says why.
-  test "red on its head at Merge it: back to the CI gate, one fix saying it was green, its supervisor's to-do withdrawn",
+  # back to the CI gate, its supervisor's turn withdrawn, and one fix says why.
+  test "red on its head at Merge it: back to the CI gate, one fix saying it was green, its supervisor's turn withdrawn",
        c do
     published(c)
     sync(%{"pr_checks" => "success", "pr_mergeable" => "clean"})
@@ -289,7 +289,7 @@ defmodule Model.IssueRunsTest do
     assert FakeFacts.get("task", "TK-IS-Atlas-01-4") == nil
     assert FakeFacts.get("issue", @key)["values"]["ci_fixes"] == "one"
 
-    # The Merge it to-do is withdrawn, and the item says why.
+    # The Merge it turn is withdrawn, and the item says why.
     assert {:ok, _} = AtlasFlow.Runs.Projection.project(c.runner, "issue", @key)
     to_do = FakeFacts.get("assignment", "AS-" <> @key)["values"]
     assert to_do["flow_state"] == "ci_fixing_after_green"

@@ -80,13 +80,8 @@ defmodule AtlasE2E.Pull.Facts do
   def links(nil, _relation), do: []
   def links(fact, relation), do: fact["links"][relation] || []
 
-  @doc "The To-Dos whose Assignment is assigned to `person`."
-  def to_dos_for(url, person) do
-    for to_do <- list(url, "to_dos"),
-        assignment = get(url, "assignments", "AS-" <> to_do["key"]),
-        person in links(assignment, "assigned_to"),
-        do: Map.put(to_do, "assignment", assignment)
-  end
+  @doc "The Assignment of the fact `key` (`AS-<key>`), nil when there is none."
+  def assignment(url, key), do: get(url, "assignments", "AS-" <> key)
 
   # ---- the result store ---------------------------------------------------------------
 
