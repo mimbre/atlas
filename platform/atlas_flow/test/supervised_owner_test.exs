@@ -520,7 +520,7 @@ defmodule AtlasFlow.SupervisedOwnerTest do
       assert owner(box) == ["ada"]
     end
 
-    # An owner set by hand (`Hand to…`), as Facts keeps its origin: by a person, at `position`.
+    # An owner set by hand (`Hand to…`), as Facts keeps its origin: by a clerk, at `position`.
     defp by_hand(box, owner, position) do
       fact = FakeFacts.get("box", box)
 
