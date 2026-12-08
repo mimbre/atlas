@@ -8,7 +8,7 @@ import tempfile
 from unittest.mock import patch
 import unittest
 
-spec = importlib.util.spec_from_file_location("migrate", Path(__file__).with_name("migrate-to-dos.py"))
+spec = importlib.util.spec_from_file_location("migrate", Path(__file__).resolve().parents[1] / "migrate-to-dos.py")
 migrate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(migrate)
 

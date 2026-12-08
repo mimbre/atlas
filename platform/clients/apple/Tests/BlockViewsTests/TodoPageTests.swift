@@ -19,7 +19,7 @@ final class TodoPageTests: XCTestCase {
     }
 
     private static let blocks: [[String: Any]] = [
-        ["id": "header", "type": "header", "props": ["eyebrow": "TO DO FOR YOU", "key": "TD-12", "title": "Rotate the key"]],
+        ["id": "header", "type": "header", "props": ["eyebrow": "CARRY IT OUT", "key": "TD-12", "title": "Rotate the key"]],
         ["id": "why", "type": "text", "props": ["text": "the old key leaked.", "since": "2026-11-26T09:00:00Z"]],
         step(1, [["kind": "text", "text": "Make a new key."]]),
         step(2, [["kind": "text", "text": "Drop the old tags.\nBoth of them."],

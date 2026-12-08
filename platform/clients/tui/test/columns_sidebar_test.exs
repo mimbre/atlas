@@ -127,7 +127,7 @@ defmodule AtlasTui.ColumnsSidebarTest do
   defp grouped(model) do
     groups = [
       %{"label" => "Decisions", "count" => 2, "to" => "/_supervised/decide/open"},
-      %{"label" => "To-Dos", "count" => 3, "to" => "/_supervised/todo/open"}
+      %{"label" => "Instructions", "count" => 3, "to" => "/_supervised/todo/open"}
     ]
 
     rows = [%{"label" => "Widget W-3", "id" => "W-3", "to" => "/k/widget/W-3"}]
@@ -161,7 +161,7 @@ defmodule AtlasTui.ColumnsSidebarTest do
       {model, [{:send, %{"op" => "open", "to" => "/_supervised"}}]} = Model.key(model, :tab)
       text = screen(grouped(model), width)
       assert length(Regex.scan(~r/\[Decisions 2\]/u, text)) == 1
-      assert text =~ "[To-Dos 3]"
+      assert text =~ "[Instructions 3]"
     end
   end
 
@@ -188,7 +188,7 @@ defmodule AtlasTui.ColumnsSidebarTest do
       "props" => %{
         "groups" => [
           %{"label" => "Decisions", "count" => 2, "to" => "/_supervised/decide/open"},
-          %{"label" => "To-Dos", "count" => 3, "to" => "/_supervised/todo/open"}
+          %{"label" => "Instructions", "count" => 3, "to" => "/_supervised/todo/open"}
         ],
         "actions" => [
           %{"key" => "]", "label" => "Next group", "to" => "/_supervised/decide/open"},

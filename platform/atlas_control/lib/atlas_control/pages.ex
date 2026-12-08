@@ -634,7 +634,8 @@ defmodule AtlasControl.Pages do
   end
 
   # What a client can create and where, for one that has no screen to find out on, such
-  # as an agent (`atlas help`): one item per kind, from the model alone.
+  # as an agent (`atlas help`): one item per kind, from the model alone, with its create
+  # rule's fields; a migration's create takes more (`Pages.Forms.create_ask/4`).
   def render(:kinds, m, [], _form) do
     items =
       for k <- Kinds.kinds(m) do

@@ -19,7 +19,7 @@ defmodule AtlasControl.Pages.Todo do
         do: [{"why", Blocks.text(text: why, since: todo.why.since)}],
         else: []
 
-    [{"header", Blocks.header(eyebrow: "TO DO FOR YOU", key: key, title: title)}] ++
+    [{"header", Blocks.header(eyebrow: "CARRY IT OUT", key: key, title: title)}] ++
       why ++
       for(
         s <- steps,

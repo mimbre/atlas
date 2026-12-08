@@ -39,7 +39,7 @@ defmodule AtlasTui.InstructionsTest do
           "id" => "header",
           "type" => "header",
           "props" => %{
-            "eyebrow" => "TO DO FOR YOU",
+            "eyebrow" => "CARRY IT OUT",
             "key" => "TD-12",
             "title" => "Rotate the key"
           }
@@ -123,7 +123,7 @@ defmodule AtlasTui.InstructionsTest do
 
   test "the header, the why and every step in full, one under the other, then the answers" do
     text = screen(model())
-    assert text =~ " ◆ TO DO FOR YOU · TD-12\n Rotate the key\n"
+    assert text =~ " ◆ CARRY IT OUT · TD-12\n Rotate the key\n"
     assert text =~ "The old key leaked. · 3h ago"
     refute text =~ "Why:"
 
