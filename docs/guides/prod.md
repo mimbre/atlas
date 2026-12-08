@@ -503,6 +503,8 @@ previous worktrees, branches and backups; cleanup needs separate authorization.
 
 ### Instructions replace To-Dos
 
+Release B removes `platform/ops/migrate-to-dos.py` with the To-Do kind: run every step below from a release A checkout (the merge of #900), before release B is merged.
+
 As on test (`docs/guides/test-on-fly.md`, "Instructions replace To-Dos"), after test went through it:
 
 1. Deploy release A (merge to master). Both deploy checks pass.

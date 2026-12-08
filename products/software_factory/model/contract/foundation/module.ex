@@ -22,7 +22,6 @@ defmodule Model.Foundation do
       Model.Inbox,
       Model.Decision,
       Model.Instruction,
-      Model.ToDo,
       Model.GateVerdict,
       Model.FlowRun
     ]

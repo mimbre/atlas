@@ -39,8 +39,7 @@ defmodule Model.AtlasEyra do
     PrReview,
     PrTest,
     PullRequest,
-    RuntimeUpgrade,
-    ToDo
+    RuntimeUpgrade
   }
 
   alias Model.ProductManagement.{Scene, UseCase}
@@ -72,7 +71,7 @@ defmodule Model.AtlasEyra do
   relation(:assignment,
     label: "assignment",
     description: "What belongs to being assigned, for one fact; made and deleted with it.",
-    from: [:scene, :use_case, :issue, :pull_request, :decision, :instruction, :to_do],
+    from: [:scene, :use_case, :issue, :pull_request, :decision, :instruction],
     to: [:assignment],
     max_outgoing: 1,
     inverse: {:assignment_of, "assignment of"}
@@ -127,27 +126,6 @@ defmodule Model.AtlasEyra do
     max_outgoing: 1,
     inverse: {:instructions, "Instructions"},
     parent: true
-  )
-
-  # The retired To-Do's placement and context, kept only until its facts are migrated to
-  # Instructions (platform/ops/migrate-to-dos.py); removed with the kind.
-  relation(:in_inbox,
-    label: "in inbox of",
-    description: "Retired: the project a To-Do was placed in; one.",
-    from: [:to_do],
-    to: [:project],
-    max_outgoing: 1,
-    inverse: {:inbox, "Inbox"},
-    parent: true
-  )
-
-  relation(:context,
-    label: "context",
-    description: "Retired: what a To-Do acted on; one.",
-    from: [:to_do],
-    to: [:decision, :scene, :use_case, :issue, :pull_request],
-    max_outgoing: 1,
-    inverse: {:to_dos, "To-Dos"}
   )
 
   # A task Flow defines belongs to the issue it builds (the Flow Engine plan, §3.2), or to
@@ -223,7 +201,6 @@ defmodule Model.AtlasEyra do
       :in_project,
       :for_project,
       :raised_in,
-      :in_inbox,
       :in_scene,
       :in_use_case,
       :in_issue,
@@ -379,19 +356,6 @@ defmodule Model.AtlasEyra do
     ]
   )
 
-  # The retired To-Do, kept only until its facts are migrated to Instructions.
-  extend_entity(:to_do,
-    create: [required_relations: [:in_inbox, :context]],
-    page: [
-      details: [
-        [title: "Status", fields: [:action, :status]],
-        [title: "Context", relations: [:context]],
-        [title: "Outcome", fields: [:note, :evidence]],
-        [title: "Assignment", relations: [:assigned_to]]
-      ]
-    ]
-  )
-
   extend_entity(:agent_request,
     create: [id: [prefix: "RQ-Atlas-", digits: 2]]
   )
@@ -489,7 +453,7 @@ defmodule Model.AtlasEyra do
   role("decider", read: ["*"], update: [:decision])
   role("principle_authority", read: ["*"], update: [:decision])
   role("delegate", read: ["*"], update: [:decision])
-  role("assignee", read: ["*"], update: [:instruction, :to_do])
+  role("assignee", read: ["*"], update: [:instruction])
 
   assign("system:atlas-flow", "atlas-flow")
   assign("system:sf-flow", "sf-flow")
@@ -505,7 +469,6 @@ defmodule Model.AtlasEyra do
       Decision,
       FollowThrough,
       Instruction,
-      ToDo,
       RuntimeUpgrade
     ])
 
