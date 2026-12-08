@@ -40,7 +40,15 @@ class FakeAtlas:
         self.fact("assignment", "AS-D-0124", {"of": "D-0124", "to_do": json.dumps({"key": "TD-09"})})
         for key in ("TD-07", "TD-09", "TD-11"):
             self.fact("flow_run", f"RUN-{key}", {"flow": "to_do", "state": "open", "status": "active",
-                                                 "subject": key})
+                                                 "subject_key": key})
+
+    def hand_over(self, supervised_by=(), status="active"):
+        """IS-5 handed over to ada before release A: Flow's "Pick up" To-Do, and IS-5's run."""
+        self.to_do("TD-12", {"title": "Pick up IS-5", "instructions": "Pick it up.", "status": "open"},
+                   owner="ada", by="flow", context=["IS-5"])
+        self.fact("flow_run", "RUN-IS-5", {"flow": "build", "state": "building", "status": status,
+                                           "subject_key": "IS-5"},
+                  {"supervised_by": list(supervised_by)})
 
     def fact(self, kind, key, values, links=None, origins=None):
         self.data[kind][key] = {"key": key, "values": values, "links": links or {}, "origins": origins or {}}
@@ -88,7 +96,7 @@ class FakeAtlas:
         del self.data["to_do"][key]
         del self.data["assignment"][f"AS-{key}"]
         for run in self.data["flow_run"].values():
-            if run["values"]["subject"] == key:
+            if run["values"]["subject_key"] == key:
                 run["values"]["status"] = "ended"
 
 
@@ -200,6 +208,26 @@ class MigrateTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.run_migration(atlas, True, project="PJ-99")
         self.assertEqual(atlas.writes, [])
+
+    def test_a_hand_over_nobody_picked_up_yet_refuses_without_writes(self):
+        atlas = FakeAtlas()
+        atlas.hand_over()
+        preview = self.run_migration(atlas)
+        self.assertEqual([(h["to_do"], h["subject"], h["holder"]) for h in preview["pending_hand_overs"]],
+                         [("TD-12", "IS-5", ["ada"])])
+        with self.assertRaisesRegex(ValueError, "IS-5"):
+            self.run_migration(atlas, True)
+        self.assertEqual(atlas.writes, [])
+
+    def test_a_hand_over_picked_up_or_ended_is_deleted_as_flows_to_do(self):
+        for supervised_by, status in ((["ada"], "active"), ([], "ended")):
+            atlas = FakeAtlas()
+            atlas.hand_over(supervised_by, status)
+            self.assertEqual(self.run_migration(atlas)["pending_hand_overs"], [])
+            applied = self.run_migration(atlas, True)
+            self.assertEqual(applied["problems"], [])
+            self.assertIn("TD-12", applied["deleted"])
+            self.assertEqual(atlas.data["to_do"], {})
 
     def test_a_to_do_changed_after_the_read_is_not_converted(self):
         atlas = FakeAtlas()

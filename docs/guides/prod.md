@@ -507,7 +507,7 @@ As on test (`docs/guides/test-on-fly.md`, "Instructions replace To-Dos"), after 
 
 1. Deploy release A (merge to master). Both deploy checks pass.
 2. Back up prod and rehearse on that copy: `atlas-ops fetch-from-fly --env prod --to ~/.local/share/atlas/prod-backup-$(date -u +%Y%m%dT%H%M%SZ)`, then the private instance and `--env-file` runs of test's step 2, and B's `move-to-fly --env prod --from <folder> --dry-run`. Keep the backup.
-3. With authorization, the prerequisites established (release A deployed, the backup kept, the target checked, no other writer of To-Dos and Assignments), `ATLAS_ENV_FILE` and `ATLAS_CONTROL_ENDPOINT` unset:
+3. With authorization, the prerequisites established (release A deployed, the backup kept, the target checked, no other writer of To-Dos and Assignments), `ATLAS_ENV_FILE` and `ATLAS_CONTROL_ENDPOINT` unset. First the preview: each of its `pending_hand_overs` is a subject handed over and not picked up yet; have its holder pick it up (or its supervisor pick it up again) until the preview lists none, as apply refuses while one is there. Then:
    ```sh
    python3 platform/ops/migrate-to-dos.py --production
    python3 platform/ops/migrate-to-dos.py --production --apply --confirm-production-prerequisites

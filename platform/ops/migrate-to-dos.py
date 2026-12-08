@@ -2,7 +2,8 @@
 """Turn the retired To-Dos into Instructions through Control, as the migration.
 
 Every To-Do Flow made (a step's "Decide: …", "Revise: …", "Answer the question on: …",
-or a hand-over's "Pick up …") is deleted. Every other To-Do becomes an Instruction:
+or a hand-over's "Pick up …", once its subject is picked up: apply refuses before) is
+deleted. Every other To-Do becomes an Instruction:
 the same title, why and steps from its instructions, its status, note and evidence,
 for the project it was in, assigned to whom its Assignment named. Then the To-Do is
 deleted, its Assignment with it, and every Assignment's `to_do` value is cleared, so
@@ -193,12 +194,25 @@ def plan(atlas, project=None):
                 if source.get("cause") == MIGRATED.format(key=to_do["key"]):
                     made[to_do["key"]] = instruction
     following = max([number(f["key"], "IN-") for f in instructions], default=0)
-    convert, delete, homeless = [], [], []
+    # A hand-over's To-Do (Flow made it, it names no step: no Assignment holds it, Flow
+    # never closes it) is how its holder learns the subject waits for them. While the
+    # subject's run is open and nobody supervises it, deleting it would lose that.
+    unsupervised = {}
+    for run in atlas.facts("flow_run"):
+        if values(run).get("status") not in ("completed", "ended") and not links(run, "supervised_by"):
+            unsupervised.setdefault(values(run).get("subject_key"), []).append(run["key"])
+    convert, delete, homeless, hand_overs = [], [], [], []
     for to_do in to_dos:
         reasons = flow_made(to_do, held)
         if reasons:
             delete.append({"to_do": to_do["key"], "title": text(values(to_do).get("title")),
                            "reasons": reasons})
+            hand_over = to_do["key"] not in held and values(to_do).get("closed_by_flow") is not True
+            for subject in links(to_do, "context") if hand_over and values(to_do).get("status") == "open" else []:
+                for run in unsupervised.get(subject, []):
+                    part = assignments.get(f"AS-{to_do['key']}") or {}
+                    hand_overs.append({"to_do": to_do["key"], "subject": subject, "run": run,
+                                       "holder": links(part, "assigned_to")})
             continue
         inbox = links(to_do, "in_inbox") or ([project] if project else [])
         if not inbox:
@@ -225,7 +239,8 @@ def plan(atlas, project=None):
             "context": links(to_do, "context"), "fact": to_do,
         })
     require(not homeless, "To-Dos in no project's inbox (give --project PJ-…): " + ", ".join(homeless))
-    return {"convert": convert, "delete": delete, "clear": clear, "made": made}
+    return {"convert": convert, "delete": delete, "clear": clear, "made": made,
+            "hand_overs": hand_overs}
 
 
 def open_runs(atlas):
@@ -303,11 +318,17 @@ def run(atlas, apply=False, project=None, wait=60):
         "convert": [shown(item) for item in planned["convert"]],
         "delete": planned["delete"],
         "clear": planned["clear"],
+        "pending_hand_overs": planned["hand_overs"],
         "open_to_do_runs": open_runs(atlas),
     }
     if not apply:
         print(json.dumps(dict(mode="preview", **summary), indent=2, ensure_ascii=False))
         return
+    require(not planned["hand_overs"],
+            "subjects handed over and not picked up yet: " +
+            ", ".join(f"{h['subject']} (handed to {', '.join(h['holder']) or 'nobody'}, {h['to_do']})"
+                      for h in planned["hand_overs"]) +
+            "; have the holder pick each up (or its supervisor pick it up again) first, then run again")
     # Flow's To-Dos go first: while one is left, the Assignment value naming it may be all
     # that says Flow made it, so the values are cleared after; a rerun still knows it.
     for item in planned["delete"]:

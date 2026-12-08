@@ -96,7 +96,14 @@ defmodule AtlasFlow.Runs.HandOverTest do
     r = run(c)
     refute Map.has_key?(r, "supervised_by")
     assert FakeFacts.get("cursor", key())["links"][@relation] == []
-    assert r["pending"]["hand_over"] == %{"to" => "bea", "from" => "ada", "input" => "S-11"}
+
+    assert r["pending"]["hand_over"] == %{
+             "to" => "bea",
+             "from" => "ada",
+             "input" => "S-11",
+             "position" => 11
+           }
+
     assert %{"supervision" => "hand_over", "input" => "S-11"} = r["last_input"]
     assert r["pending"]["writes"] == []
     assert status("S-11") == "consumed"
@@ -160,7 +167,12 @@ defmodule AtlasFlow.Runs.HandOverTest do
     hand_over(c, 13, "bea", "cid")
     assert {:ok, _} = reconcile(c)
 
-    assert run(c)["pending"]["hand_over"] == %{"to" => "cid", "from" => "bea", "input" => "S-13"}
+    assert run(c)["pending"]["hand_over"] == %{
+             "to" => "cid",
+             "from" => "bea",
+             "input" => "S-13",
+             "position" => 13
+           }
   end
 
   test "a refused hand-over changes nothing: the supervisor keeps it", c do

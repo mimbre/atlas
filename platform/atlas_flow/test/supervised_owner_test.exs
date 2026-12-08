@@ -520,6 +520,36 @@ defmodule AtlasFlow.SupervisedOwnerTest do
       assert owner(box) == ["ada"]
     end
 
+    # An owner set by hand (`Hand to…`), as Facts keeps its origin: by a person, at `position`.
+    defp by_hand(box, owner, position) do
+      fact = FakeFacts.get("box", box)
+
+      FakeFacts.put(
+        "box",
+        fact
+        |> put_in(["links", "owned_by"], [owner])
+        |> put_in(["origins", "owned_by"], %{"by" => "dee", "position" => position})
+      )
+    end
+
+    test "a hand-over moves an owner set by hand before it; one set by hand after it stays",
+         %{box: box} do
+      engine = start(Withed)
+      Engine.round(engine)
+      picked = put_input(box, 1, "pickup", "sam")
+      settled(picked)
+      by_hand(box, "dee", picked)
+      Engine.round(engine)
+      assert owner(box) == ["dee"]
+
+      send_input(box, 2, "hand_over", "sam", %{"hand_to" => "ada"})
+      assert owner(box) == ["ada"]
+
+      by_hand(box, "dee", picked + 1_000_000)
+      Engine.round(engine)
+      assert owner(box) == ["dee"]
+    end
+
     test "a handed-over run that leaves its span is the state's owner's again", %{box: box} do
       engine = start(Withed)
       Engine.round(engine)

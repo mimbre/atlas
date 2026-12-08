@@ -214,7 +214,14 @@ defmodule AtlasFlow.Runs.SupervisionInputsTest do
     r = run(c)
     refute Map.has_key?(r, "supervised_by")
     assert link() == []
-    assert r["pending"]["hand_over"] == %{"to" => "bea", "from" => "ada", "input" => "S-11"}
+
+    assert r["pending"]["hand_over"] == %{
+             "to" => "bea",
+             "from" => "ada",
+             "input" => "S-11",
+             "position" => 11
+           }
+
     assert %{"supervision" => "hand_over", "input" => "S-11"} = r["last_input"]
 
     assert [_, write] = link_writes()

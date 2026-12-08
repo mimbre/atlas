@@ -104,7 +104,8 @@ defmodule AtlasFlow.Runs.Projection do
   # its subject's Assignment is the holder's, in whatever state of its span it is (nothing
   # of it runs without a supervisor), with the cause naming who handed it over. Its
   # holder picks it up from the subject's page; a pickup, or the run leaving the span,
-  # ends it.
+  # ends it. The hand-over is a move (`handed`, its input's position): an owner set by
+  # hand before it gives way, one set by hand after it stays.
   defp handed(%{"owner" => _} = current, runner, %{"pending" => %{"hand_over" => %{} = h}} = run) do
     case {run["supervised_by"], holder(runner.config["supervision"] || %{}, h["to"])} do
       {nil, %{} = holder} ->
@@ -113,7 +114,8 @@ defmodule AtlasFlow.Runs.Projection do
         Map.merge(current, %{
           "owner" => holder,
           "preserve_kind" => nil,
-          "why" => "handed over#{by}"
+          "why" => "handed over#{by}",
+          "handed" => h["position"]
         })
 
       _ ->
@@ -122,6 +124,11 @@ defmodule AtlasFlow.Runs.Projection do
   end
 
   defp handed(current, _runner, _run), do: current
+
+  defp handed_after?(handed, origin) when is_integer(handed),
+    do: not is_integer(origin) or origin < handed
+
+  defp handed_after?(_handed, _origin), do: false
 
   # When the run entered its state (F2-P): a manual owner set before that entry is one of
   # an earlier entry.
@@ -311,6 +318,10 @@ defmodule AtlasFlow.Runs.Projection do
     held_field = projection["handover_field"]
     owners = get_in(fact, ["links", relation]) || []
     origin = get_in(fact, ["origins", relation, "position"])
+
+    # A hand-over the owner link is older than is a move too: a supervisor's hand-over wins
+    # over an owner set by hand before it, never over one set after it.
+    moved? = moved? or handed_after?(current["handed"], origin)
     pending = Presentation.handover(fact, held_field)
     deferred? = Presentation.deferred?(pending, owners, origin)
     cancelled? = pending != %{} and not deferred?

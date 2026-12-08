@@ -649,8 +649,8 @@ defmodule AtlasFlow.Runs.Run do
   @doc """
   Apply one checked supervision input (`AtlasFlow.Runs.Inputs.supervision/4`) to `run`:
   a pickup sets its supervisor (`supervised_by`) and ends a hand-over the run held; a
-  hand-over clears it and keeps the holder it is handed to, who handed it over and the
-  input, as `pending.hand_over` (`%{"to", "from", "input"}`) until someone picks it up:
+  hand-over clears it and keeps the holder it is handed to, who handed it over, the
+  input and its position, as `pending.hand_over` (`%{"to", "from", "input", "position"}`) until someone picks it up:
   until then its subject's Assignment is the holder's (`AtlasFlow.Runs.Projection`); a
   retry is only named here (the store takes the run back, `retry/5`); a refusal changes
   nothing else. Each moves the cursor to the input and names it as the last input, with
@@ -674,7 +674,8 @@ defmodule AtlasFlow.Runs.Run do
            |> put_in(["pending", "hand_over"], %{
              "to" => to,
              "from" => from,
-             "input" => input["key"]
+             "input" => input["key"],
+             "position" => input["position"]
            }), %{"supervision" => "hand_over"}}
 
         {:retry, holder} ->
