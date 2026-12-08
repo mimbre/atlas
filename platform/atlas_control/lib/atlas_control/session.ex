@@ -36,7 +36,8 @@ defmodule AtlasControl.Session do
     compiled in, so a reconcile never works it out again.
   - Each fact says who sent it (`by`): the user at a TUI (`tui_user` in the environment's
     settings; one for now), `migration` for a migration (which may set what the
-    model marks `set_by: migration`), or `agent` for any other client, as its hello
+    model marks `set_by: migration`, and create a fact whole: its create also takes every
+    field a change asks, `AtlasControl.Pages.Forms.create_ask/4`), or `agent` for any other client, as its hello
     says.
   - Every page is worked out from the model Control is wired to (`AtlasControl.Model`,
     as the Gateway hands it over); only facts are read from Facts.
@@ -50,7 +51,6 @@ defmodule AtlasControl.Session do
   alias AtlasControl.Freshness.{Batch, Marks, Recent}
   alias AtlasControl.Pages
   alias AtlasControl.Session.Boot
-  alias AtlasControl.Session.Carried
   alias AtlasControl.Session.Client
   alias AtlasControl.Session.Delivery
   alias AtlasControl.Session.Hints
@@ -462,17 +462,7 @@ defmodule AtlasControl.Session do
     case Pages.submit_call(message) do
       {:ok, endpoint, params} ->
         route = endpoint |> Pages.submit_route(params) |> Pages.resolve(state.model)
-
-        # A fact that carries a step of another fact's work is Flow's while it does.
-        state =
-          case Carried.refusal(route, state.model) do
-            nil ->
-              Submit.submit(route, raw, %{state | cause: cause})
-
-            why ->
-              PendingFacts.not_sent(%{state | route: route}, route, [why])
-          end
-
+        state = Submit.submit(route, raw, %{state | cause: cause})
         {:noreply, %{state | cause: nil}}
 
       :error ->

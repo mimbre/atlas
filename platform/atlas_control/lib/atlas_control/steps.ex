@@ -1,6 +1,6 @@
 defmodule AtlasControl.Steps do
   @moduledoc """
-  Instructions as steps (a to-do's, each step shown in full): an optional lead paragraph (its
+  Instructions as steps (an Instruction's, each step shown in full): an optional lead paragraph (its
   "Why:" taken off), then the numbered steps, each from a line that starts with a number
   and a dot (`1.`, `2.`) to the next. Within a step a line is one of four kinds: a line
   that starts with `$ ` is a command (shown and copied without the `$ `); a line that

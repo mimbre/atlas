@@ -715,7 +715,7 @@ defmodule Model.DecisionOptionsTest do
     end
   end
 
-  # The page a TUI opens from Assigned to you, as Control serves it to a Console client:
+  # The page a TUI opens from the Inbox, as Control serves it to a Console client:
   # its blocks besides console actions, and how a key resolves on it.
   defp served(text, values \\ %{}, state \\ "for_person", viewer \\ "ada") do
     m = AtlasControl.Model.catalog(Model.AtlasEyra)

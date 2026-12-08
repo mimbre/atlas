@@ -15,7 +15,7 @@ atlas put pull_request --url https://github.com/mimbre/atlas/pull/14 --in IS-Atl
 
 For Scene, use case and issue descriptions, use Markdown to structure longer text; keep concise descriptions plain.
 
-For its owner, `atlas get` (and `set`, which prints the item after) first prints what there is to do: a decision's choice (its question, the recommendation and each option by its key), a to-do's steps (its why, every step in full, then its answers on their keys), or the to-do's own fields. Blocks, fields and step lines this client does not know yet are left out, never fatal; `--json` keeps them as Control sent them.
+For its owner, `atlas get` (and `set`, which prints the item after) first prints what there is to do: a decision's choice (its question, the recommendation and each option by its key), or an Instruction's steps (its why, every step in full, then its answers on their keys). Blocks, fields and step lines this client does not know yet are left out, never fatal; `--json` keeps them as Control sent them.
 
 When a fact's page groups its fields into several item blocks, `atlas get` combines their fields and relation origins in page order; the exact edit-form values remain unchanged.
 
@@ -54,7 +54,7 @@ atlas get IS-Atlas-07
 #   Supervised by: melle (since …, by flow: Picked up by coordinator on behalf of melle)
 ```
 
-Hand over… stays the supervisor's own; an agent that assists nobody picks nothing up.
+Hand over… stays the supervisor's own; an agent that assists nobody picks nothing up. A hand-over clears the run's supervisor and moves the item's Assignment to whom it was handed (`Flow <flow>: handed over by <from> → <to>`), so it is in their Inbox; it stays there, whatever state the run is in within its span, until someone picks the run up from the item's page or the run leaves the span. Nothing else is made for it.
 
 The scene pipeline's flows a person picks up are **Design** (Scene → Use cases), **Plan** (Use case → Issues) and **Build** (Issue → Pull request): each is a group of Open for you and of Supervised by you. A use case is design (D-0099): Design makes it with its Design part, and there is no design step or design status after it. A use case has no Accept of its own: it is accepted by itself once all its issues are done. **Accept** (Accept the scene) goes to the scene's producer once all its use cases are accepted. What Flow writes names the flow so too: `Assigned to: melle (since …, by flow: Flow Design: its agent's break-down is done → melle)`.
 

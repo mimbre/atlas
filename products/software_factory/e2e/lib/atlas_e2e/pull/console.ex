@@ -181,7 +181,7 @@ defmodule AtlasE2E.Pull.Console do
   Pick up the issue `subject` from Open for you (`p`, then the submit key of its confirm
   dialog, `submit_key(:confirm)`: Control's pick-up page is a confirm, not a form). An issue
   nobody supervises yet is listed there (Control's `/_open`: its run in the issue build's
-  span, no human supervisor), not on the start page (Assigned to you: its Assignment names
+  span, no human supervisor), not on the start page (Inbox: its Assignment names
   nobody; gatefix round 2).
   """
   def pick_up(c, subject) do

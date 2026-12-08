@@ -79,8 +79,8 @@ defmodule AtlasFacts.Model do
 
   @doc """
   Who presents the work on each kind of fact: `[presenter]`, each `%{"subject", "kind",
-  "on", "field", "state_field", "handover_field", "deadline_field", "to_do_field",
-  "owner_relation", "flows", "states"}` (`AtlasFacts.Presentation`). A read that asks for it
+  "on", "field", "state_field", "handover_field", "deadline_field", "owner_relation",
+  "flows", "states"}` (`AtlasFacts.Presentation`). A read that asks for it
   (`"presentation" => true`) answers each fact of a presenter's `kind` with its
   `"presentation"`, derived from the runs of the subject its work is on.
   """

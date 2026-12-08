@@ -120,7 +120,7 @@ In prod, after the merge, every scene without use cases moves from "Build it" to
 
 ## IS-Atlas-85: Open work, every open fact with its owner, what is expected, its deadline and late
 
-`atlas list assignment` lists every open fact: one that someone is assigned to, or of which something is expected. It is for agents and the command line; people have no Open work tab or start action (Open for you, Supervised by you and Assigned to you cover their work). Each row shows
+`atlas list assignment` lists every open fact: one that someone is assigned to, or of which something is expected. It is for agents and the command line; people have no Open work tab or start action (Open for you, Supervised by you and the Inbox cover their work). Each row shows
 - who it is assigned to (`—` for nobody),
 - what is expected,
 - its deadline, or `Late · deadline …`,
@@ -128,7 +128,7 @@ In prod, after the merge, every scene without use cases moves from "Build it" to
 
 Late ones come first, then the newest. `enter` opens the fact. SC-Atlas-02's "Done when" asks for this at every moment.
 
-My work (IS-Atlas-55, the start page "Assigned to you") is the same list, filtered on you: the same reads and the same rows, without the owner. My work now shows the deadline too.
+My work (IS-Atlas-55, the start page, now the "Inbox") is the same list, filtered on you: the same reads and the same rows, without the owner. My work now shows the deadline too.
 
 It is description, plus Control's list of the kind the start's relation starts at:
 

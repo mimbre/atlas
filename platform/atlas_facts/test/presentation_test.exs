@@ -16,7 +16,6 @@ defmodule AtlasFacts.PresentationTest do
     "state_field" => "step",
     "handover_field" => "later",
     "deadline_field" => "due",
-    "to_do_field" => "chore",
     "owner_relation" => "held_by",
     "flows" => [
       %{
@@ -147,24 +146,6 @@ defmodule AtlasFacts.PresentationTest do
              view(label(%{"step" => "weigh", "later" => "?"}), [
                run("sorting", 1, "active", "weigh")
              ])
-  end
-
-  test "the step's To-Do Flow keeps is presented while the step is actionable" do
-    held = JSON.encode!(%{"key" => "C-7", "entry" => "sorting-1:2"})
-
-    assert %{"to_do" => "C-7", "actionable" => true} =
-             view(label(%{"step" => "weigh", "chore" => held}), [
-               run("sorting", 1, "active", "weigh")
-             ])
-
-    for {values, runs} <- [
-          {%{"step" => "weigh"}, [run("sorting", 1, "active", "weigh")]},
-          {%{"step" => "weigh", "chore" => "?"}, [run("sorting", 1, "active", "weigh")]},
-          {%{"step" => "weigh", "chore" => held}, [run("sorting", 1, "completed", "done")]},
-          {%{"step" => "other", "chore" => held}, [run("sorting", 1, "active", "weigh")]}
-        ] do
-      assert %{"to_do" => nil} = view(label(values), runs)
-    end
   end
 
   test "reopened work: its run ended, a phase admits it, and it is not completed" do

@@ -2311,7 +2311,7 @@ defmodule AtlasControl.PagesTest do
 
     # The header carries the icon of the fact's kind, as its rows do.
     assert blocks["header"] == %{
-             "eyebrow" => "TO DO FOR YOU",
+             "eyebrow" => "CARRY IT OUT",
              "key" => "W-1",
              "title" => "Rotate the key",
              "icon" => "widget"

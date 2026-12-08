@@ -13,8 +13,7 @@ defmodule RelaDSL.Atlas do
       subflow's is written), its mechanism as `kind` and `spec`, and
       `present`: what its owner sees, as `expected`, `why` and `todo` (`instructions`,
       `section` as `{field, heading}` or `{field, label}`, `answers` as
-      `[{key, label, set | remove}]`), and the `to_do` Flow opens for its owner
-      (`title`, `instructions`, `values`), when it declares one;
+      `[{key, label, set | remove}]`);
     * executable start, per-subject policy, state status, waiting roles, awaited
       fields, ordered branches, entry sets, creates and timers. Empty execution lists
       are explicit;
@@ -181,8 +180,7 @@ defmodule RelaDSL.Atlas do
   end
 
   # What the owner sees, in the shape the description's flows have always given it:
-  # `expected` and `why`, and `todo` with the instructions, the section and the answers;
-  # and the To-Do Flow opens for its owner (`to_do`), when the state declares one.
+  # `expected` and `why`, and `todo` with the instructions, the section and the answers.
   defp present(nil), do: nil
 
   defp present(p) do
@@ -190,13 +188,7 @@ defmodule RelaDSL.Atlas do
       %{instructions: p.instructions, section: p.section, answers: nonempty(p.answers)}
       |> Map.reject(fn {_, v} -> v == nil end)
 
-    %{
-      expected: p.expected,
-      why: p.why,
-      deadline: p[:deadline],
-      todo: if(todo != %{}, do: todo),
-      to_do: p[:to_do]
-    }
+    %{expected: p.expected, why: p.why, deadline: p[:deadline], todo: if(todo != %{}, do: todo)}
   end
 
   defp nonempty([]), do: nil

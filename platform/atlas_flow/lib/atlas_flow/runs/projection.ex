@@ -29,25 +29,17 @@ defmodule AtlasFlow.Runs.Projection do
       of a subflow a span names in its `with:`, the span of the nearest spanned run above
       its subject (`AtlasFlow.Supervision.of/3`). When Facts does not say who supervises
       such a run, nothing is written: it never falls back to the decider.
-
-  A state that declares a To-Do for its owner, on a subject whose projection names a
-  `to_do_field`, has it kept open while the run is there, in the inbox the subject is in
-  now, and closed once it leaves (`AtlasFlow.Runs.StepToDo`), after the work is written. A
-  run that ends without a projection (its subject or subflow removed, or its state) has
-  it closed by the engine, from what the run notes (`AtlasFlow.Runs.StepToDo.release/2`).
   """
 
   require Logger
 
-  alias AtlasFlow.Runs.{Presentation, Run, StepToDo, Store}
+  alias AtlasFlow.Runs.{Presentation, Run, Store}
   alias AtlasFlow.Talk
 
   @doc """
   Project `{kind, key}` with `runner` (`AtlasFlow.Model.load/3`): `{:ok, :none}`
-  when no selected subflow presents it (or it is gone), else `{:ok, %{waits: owner | nil,
-  touched: [{kind, key}]}}`, `touched` the step To-Dos it made or closed
-  (`AtlasFlow.Runs.StepToDo`), whose runs the caller reconciles now. A missing owner is
-  a successful projection that waits for its creation. Unavailable
+  when no selected subflow presents it (or it is gone), else `{:ok, %{waits: owner | nil}}`.
+  A missing owner is a successful projection that waits for its creation. Unavailable
   reads, missing required targets and unsuccessful writes return `{:error, reason}`;
   callers must not settle the originating input until recovery succeeds.
   """
@@ -73,9 +65,8 @@ defmodule AtlasFlow.Runs.Projection do
         {:ok, :none}
 
       {:ok, current} ->
-        with {:ok, waits, touched} <-
-               move(runner, kind, {name, selection["projection"]}, fact, current) do
-          {:ok, %{waits: waits, touched: touched}}
+        with {:ok, waits} <- move(runner, kind, {name, selection["projection"]}, fact, current) do
+          {:ok, %{waits: waits}}
         end
 
       {:error, _} = error ->
@@ -96,7 +87,11 @@ defmodule AtlasFlow.Runs.Projection do
          false <- Run.state_removed?(run, subflow),
          {:ok, run} <- supervised(runner, subflow, run) do
       run = produced(subflow, run, fact)
-      {:ok, Presentation.of_run(run, subflow, fact, &owner(runner, &1, run)) |> entered(run)}
+
+      {:ok,
+       Presentation.of_run(run, subflow, fact, &owner(runner, &1, run))
+       |> handed(runner, run)
+       |> entered(run)}
     else
       # Facts did not say who supervises the run: write nothing, never the decider.
       {:error, :supervision_unavailable} = error -> error
@@ -105,21 +100,40 @@ defmodule AtlasFlow.Runs.Projection do
     end
   end
 
+  # A run handed over and not picked up yet (`pending.hand_over`, `AtlasFlow.Runs.Run.supervise/3`):
+  # its subject's Assignment is the holder's, in whatever state of its span it is (nothing
+  # of it runs without a supervisor), with the cause naming who handed it over. Its
+  # holder picks it up from the subject's page; a pickup, or the run leaving the span,
+  # ends it. The hand-over is a move (`handed`, its input's position): an owner set by
+  # hand before it gives way, one set by hand after it stays.
+  defp handed(%{"owner" => _} = current, runner, %{"pending" => %{"hand_over" => %{} = h}} = run) do
+    case {run["supervised_by"], holder(runner.config["supervision"] || %{}, h["to"])} do
+      {nil, %{} = holder} ->
+        by = if is_binary(h["from"]), do: " by #{h["from"]}", else: ""
+
+        Map.merge(current, %{
+          "owner" => holder,
+          "preserve_kind" => nil,
+          "why" => "handed over#{by}",
+          "handed" => h["position"]
+        })
+
+      _ ->
+        current
+    end
+  end
+
+  defp handed(current, _runner, _run), do: current
+
+  defp handed_after?(handed, origin) when is_integer(handed),
+    do: not is_integer(origin) or origin < handed
+
+  defp handed_after?(_handed, _origin), do: false
+
   # When the run entered its state (F2-P): a manual owner set before that entry is one of
-  # an earlier entry. Which run and entry it is, and the step To-Do it notes, for the
-  # step's To-Do.
+  # an earlier entry.
   defp entered(%{"done" => true} = current, _run), do: current
-
-  defp entered(%{} = current, run),
-    do:
-      Map.merge(current, %{
-        "entered_at" => run["entered_at"],
-        "flow" => run["flow"],
-        "run" => run["key"],
-        "entry" => run["entry"],
-        "noted" => (run["pending"] || %{})["step_to_do"]
-      })
-
+  defp entered(%{} = current, run), do: Map.put(current, "entered_at", run["entered_at"])
   defp entered(nil, _run), do: nil
 
   # Who the state names, with a configured actor (`config`) as the environment's settings
@@ -247,25 +261,11 @@ defmodule AtlasFlow.Runs.Projection do
   end
 
   # Store what differs on the fact the projection writes on: its own, or the one its
-  # `on` relation points at; then keep the step's To-Do. The owner it waits for, or nil,
-  # and the To-Dos made or closed.
+  # `on` relation points at. The owner it waits for, or nil.
   defp move(runner, kind, {name, projection}, fact, current) do
     case written(runner.relations, projection, kind, fact) do
-      {:ok, target_kind, target} ->
-        with {:ok, waits, assignees} <-
-               write(runner, fact["key"], name, projection, target_kind, target, current),
-             {:ok, touched} <-
-               StepToDo.keep(
-                 runner,
-                 projection,
-                 kind,
-                 fact,
-                 {target_kind, target},
-                 current,
-                 assignees
-               ) do
-          {:ok, waits, touched}
-        end
+      {:ok, kind, target} ->
+        write(runner, fact["key"], name, projection, kind, target, current)
 
       {:missing, relation} ->
         Logger.warning("flow #{name}: #{fact["key"]} has no #{relation} to write on; tried again")
@@ -318,6 +318,10 @@ defmodule AtlasFlow.Runs.Projection do
     held_field = projection["handover_field"]
     owners = get_in(fact, ["links", relation]) || []
     origin = get_in(fact, ["origins", relation, "position"])
+
+    # A hand-over the owner link is older than is a move too: a supervisor's hand-over wins
+    # over an owner set by hand before it, never over one set after it.
+    moved? = moved? or handed_after?(current["handed"], origin)
     pending = Presentation.handover(fact, held_field)
     deferred? = Presentation.deferred?(pending, owners, origin)
     cancelled? = pending != %{} and not deferred?
@@ -415,7 +419,7 @@ defmodule AtlasFlow.Runs.Projection do
        case owner? do
          {:no, waits} -> waits
          _ -> nil
-       end, if(links == %{}, do: owners, else: links[relation])}
+       end}
     end
   end
 

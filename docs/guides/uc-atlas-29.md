@@ -12,10 +12,10 @@ atlas tui --env test
 
 | Step | Keys / command | What you should see |
 |---|---|---|
-| A use case to test | on **Assigned to you**: a use case whose issues are all done (Flow made it yours: `Test it`) | Its row, with `Test it · since … · Flow test_and_accept: all under it is completed → melle`. |
+| A use case to test | in the **Inbox**: a use case whose issues are all done (Flow made it yours: `Test it`) | Its row, with `Test it · since … · Flow test_and_accept: all under it is completed → melle`. |
 | Its page | `↵` on it | **What to do: Test it**, with **Answers** `a Accept   f Reject`. The `?` key legend also lists Accept and Reject with their declared keys. |
-| Reject | `f`, a note (several lines if you like), `ctrl-s` | **Reject UC-Atlas-NN** asks only for the note. Stored: the use case is the coordinator's again, `Expected: Rework: <your note>`, and it leaves Assigned to you. Its answers are gone from its page, since it is no longer yours. |
-| Accept | on another one: `a`, `y` | `Done · … · accepted by melle`, and it leaves Assigned to you. Flow takes the owner off: nothing is expected of anyone. |
+| Reject | `f`, a note (several lines if you like), `ctrl-s` | **Reject UC-Atlas-NN** asks only for the note. Stored: the use case is the coordinator's again, `Expected: Rework: <your note>`, and it leaves your Inbox. Its answers are gone from its page, since it is no longer yours. |
+| Accept | on another one: `a`, `y` | `Done · … · accepted by melle`, and it leaves your Inbox. Flow takes the owner off: nothing is expected of anyone. |
 | Not yours | a use case the coordinator owns | No `f Reject`; `a Accept` stays as IS-Atlas-64 has it (only a person accepts, as themself). |
 
 ## How it works

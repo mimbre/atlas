@@ -535,7 +535,7 @@ defmodule RelaDSL.Description.Subflows do
               else: []
             ) ++
             for(
-              k <- [:state_field, :deadline_field, :handover_field, :to_do_field, :field],
+              k <- [:state_field, :deadline_field, :handover_field, :field],
               target,
               projection[k],
               not field?(schema, target, projection[k]),
@@ -557,18 +557,6 @@ defmodule RelaDSL.Description.Subflows do
                     :projection_owner_relation,
                     [projection[:owner_relation], target],
                     "projection owner_relation #{projection[:owner_relation]} does not lead from #{target}"
-                  )
-                )
-              ],
-              else: []
-            ) ++
-            if(projection[:to_do_in] && not from?(schema, projection[:to_do_in], kind),
-              do: [
-                at.(
-                  problem(
-                    :projection_to_do_in,
-                    [projection[:to_do_in], kind],
-                    "projection to_do_in #{projection[:to_do_in]} does not lead from #{kind}"
                   )
                 )
               ],

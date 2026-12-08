@@ -55,7 +55,7 @@ class ControlFixtureTest(unittest.TestCase):
         return json.loads(stream.readline())
 
     def test_scenarios_and_console_projection(self):
-        for scenario, path in [('decision', '/k/decision/D-7'), ('scene', '/k/scene/SC-1'), ('todo', '/k/to_do/TD-12'), ('lists', '/_open'), ('assigned', '/'), ('empty', '/k/issue')]:
+        for scenario, path in [('decision', '/k/decision/D-7'), ('scene', '/k/scene/SC-1'), ('instruction', '/k/instruction/IN-12'), ('lists', '/_open'), ('assigned', '/'), ('empty', '/k/issue')]:
             with self.subTest(scenario=scenario):
                 stream = self.start_server(scenario)
                 welcome = self.exchange(stream, {'op': 'hello', 'env': 'test', 'client': 'tui', 'spec': '999.0.0', 'surface': 'console'})
@@ -70,8 +70,8 @@ class ControlFixtureTest(unittest.TestCase):
                         {block['props']['text'] for block in first['blocks'] if block['type'] == 'option'},
                         {option['text'] for option in offer['options']},
                     )
-                elif scenario in {'scene', 'todo'}:
-                    title = {'scene': 'Make examples easy to inspect', 'todo': 'Prepare the local examples'}[scenario]
+                elif scenario in {'scene', 'instruction'}:
+                    title = {'scene': 'Make examples easy to inspect', 'instruction': 'Prepare the local examples'}[scenario]
                     self.assertTrue(any(block.get('props', {}).get('title') == title for block in first['blocks']))
                 elif scenario == 'assigned':
                     rows = [row for block in first['blocks'] if block['type'] == 'list'

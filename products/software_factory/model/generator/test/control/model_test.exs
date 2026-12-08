@@ -295,6 +295,40 @@ defmodule RelaDSL.Control.ModelTest do
     assert todo.(fact.(labelled, nil)).section == nil
   end
 
+  test "a section shown as steps carries the text of the field that says why, when there is one" do
+    flow = %{on: nil, on_kind: nil, owner_relation: "held_by", words: %{title: "Letter"}}
+    section = %{"field" => "body", "label" => "Steps", "steps" => true, "why" => "reason"}
+
+    todo = fn values ->
+      Rules.todo(
+        flow,
+        %{
+          "key" => "LE-01",
+          "values" => values,
+          "presentation" => %{
+            "owner" => ["ada"],
+            "actionable" => true,
+            "expected" => "Do it",
+            "todo" => %{"section" => section}
+          }
+        },
+        %{},
+        %{key: "ada"}
+      ).section
+    end
+
+    assert todo.(%{"body" => "1. Go", "reason" => " It is due. "}) ==
+             %{
+               heading: "Steps",
+               text: "1. Go",
+               steps: %{from: "body", why: "reason"},
+               why: "It is due."
+             }
+
+    assert todo.(%{"body" => "1. Go", "reason" => "  "}).why == nil
+    assert todo.(%{"body" => "1. Go"}).why == nil
+  end
+
   test "the section a heading names: to the next heading" do
     assert Rules.section("Ada can test: open it.\nThen look.", "Ada can test") ==
              "open it.\nThen look."

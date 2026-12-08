@@ -7,7 +7,7 @@ defmodule Model.FlowRun do
   human supervisor (`supervised_by`, run → person). Only the run's writer, Flow, sets
   it: from a checked pickup input (`operation` `pickup`, from a person at the TUI, for
   themselves alone) and clears it from a hand-over (`hand_over`, naming in `hand_to`
-  the person who is given a To-Do to pick it up), and in the same write as the run
+  the person its subject's Assignment moves to, who picks it up from there), and in the same write as the run
   leaves the span. A new run generation starts without one. A retry (`retry`, from its
   supervisor) takes the run back to the first step of its span, where its agent work is
   offered again, fresh. A choice input
@@ -22,7 +22,8 @@ defmodule Model.FlowRun do
     descriptions: [
       choice: "A choice its owner makes, written on the subject (the default when empty)",
       pickup: "Makes the person who sends it the run's human supervisor",
-      hand_over: "Clears the run's human supervisor and gives hand_to a To-Do to pick it up",
+      hand_over:
+        "Clears the run's human supervisor and moves its subject's Assignment to hand_to, who picks it up",
       retry:
         "Its supervisor takes the run back to the first step of its span, with fresh agent work"
     ]
@@ -86,7 +87,8 @@ defmodule Model.FlowRun do
     )
 
     field(:hand_to, :string,
-      description: "A hand-over's person, who is given a To-Do to pick the run up"
+      description:
+        "A hand-over's person, whose Inbox the run's subject moves to until they pick it up"
     )
 
     top(false)

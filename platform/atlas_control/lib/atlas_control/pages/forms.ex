@@ -27,15 +27,18 @@ defmodule AtlasControl.Pages.Forms do
     Frame.page(title, AtlasControl.Pages.path(parent_route), [form_block])
   end
 
-  # A create asks only what the kind's create rule asks; the id is made, never typed.
+  # A create asks only what the kind's create rule asks (`create_ask/4`); the id is made,
+  # never typed.
   def page({:new, kind}, kind, k, m, [], form) do
     values = form[:values] || %{}
-    asked = m.module.form(kind, :create).ask
+    asked = create_ask(m, kind, k, form[:by])
 
     form_block =
       Blocks.form(
         title: elem(AtlasControl.Pages.operation(:create, k), 0),
-        inputs: inputs(k, values, only: asked) ++ required_relation_inputs(m, kind, values),
+        inputs:
+          inputs(k, values, only: asked, by: form[:by]) ++
+            required_relation_inputs(m, kind, values),
         submit_label: AtlasControl.Pages.verb(:create),
         submit_to: AtlasControl.Pages.call_to({:new, kind}),
         cancel_to: AtlasControl.Pages.path({:list, kind}),
@@ -74,12 +77,13 @@ defmodule AtlasControl.Pages.Forms do
           Blocks.form(
             title: "#{AtlasControl.Pages.verb(:update)} #{key}",
             # The id is shown, never changed; nor is the field it was made from, nor a
-            # guard someone else sets, which the change is made over.
+            # guard someone else sets, which the change is made over. A field the model
+            # leaves to a writer (`set_by`) is offered to a client that says it is one.
             inputs:
               [Blocks.input(name: "_key", label: "Id", kind: "readonly", value: key)] ++
                 from_input(k, values) ++
-                inputs(k, values, only: edit.ask) ++
-                guard_inputs(k, values) ++
+                inputs(k, values, only: edit.ask ++ written_by(k, form[:by]), by: form[:by]) ++
+                guard_inputs(k, values, form[:by]) ++
                 parent_inputs(m, kind, values, parent_answers),
             submit_label: AtlasControl.Pages.verb(:update),
             submit_to: AtlasControl.Pages.call_to({:edit, kind, key}),
@@ -192,10 +196,13 @@ defmodule AtlasControl.Pages.Forms do
     end
   end
 
-  # These fields, in this order, those a user may set.
+  # These fields, in this order, those a user may set; and one the model leaves to a
+  # writer (`set_by`, a migration say) when the client says it is that writer (`by`).
   @doc false
-  def inputs(k, values, only: names) do
-    for name <- names, f = Kinds.field(k, name), f.settable do
+  def inputs(k, values, opts) do
+    by = opts[:by]
+
+    for name <- Keyword.fetch!(opts, :only), f = Kinds.field(k, name), settable?(f, by) do
       Blocks.input(
         name: f.name,
         label: f.label,
@@ -225,10 +232,36 @@ defmodule AtlasControl.Pages.Forms do
     end
   end
 
-  defp guard_inputs(k, values) do
+  defp guard_inputs(k, values, by) do
     for f <- k.fields,
-        f.guard and not f.settable,
+        f.guard and not settable?(f, by),
         do: Blocks.input(name: f.name, label: f.label, kind: "readonly", value: values[f.name])
+  end
+
+  defp settable?(f, by), do: f.settable or (is_binary(by) and by in List.wrap(f.set_by))
+
+  # The fields the model leaves to the writer `by` (`set_by`), but for the id's own.
+  defp written_by(k, by) when not is_binary(by) or is_nil(k), do: []
+
+  defp written_by(k, by) do
+    for f <- k.fields,
+        not f.settable,
+        by in List.wrap(f.set_by),
+        f.name != k.id.from,
+        do: f.name
+  end
+
+  @doc """
+  The fields a create of `kind` asks the client `by`: its create rule's; a migration, which
+  brings a fact over whole (a closed one closed already, so its flow imports it as such),
+  also every field a change asks and those the model leaves to it (`set_by`).
+  """
+  def create_ask(m, kind, k, by) do
+    ask = m.module.form(kind, :create).ask
+
+    if by == "migration",
+      do: Enum.uniq(ask ++ m.module.form(kind, :edit).ask ++ written_by(k, by)),
+      else: ask
   end
 
   @doc "The parent a fact points at through each of its parent relations: `%{relation => key}`."
@@ -320,10 +353,14 @@ defmodule AtlasControl.Pages.Forms do
     {prefix <> String.pad_leading(Integer.to_string(number), digits, "0"), number}
   end
 
-  @doc "The values of a new fact: what was asked, then the create form's defaults for the rest."
-  def create_values(m, kind, raw) do
+  @doc """
+  The values of a new fact: what was asked (`create_ask/4`, of the client `by`), then the
+  create form's defaults for the rest.
+  """
+  def create_values(m, kind, raw, by \\ nil) do
     form = m.module.form(kind, :create)
-    Map.merge(form.defaults, values_for(Kinds.kind(m, kind), Map.take(raw, form.ask)))
+    k = Kinds.kind(m, kind)
+    Map.merge(form.defaults, values_for(k, Map.take(raw, create_ask(m, kind, k, by))))
   end
 
   @doc """

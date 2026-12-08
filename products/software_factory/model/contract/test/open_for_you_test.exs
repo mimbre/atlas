@@ -162,6 +162,89 @@ defmodule Model.OpenForYouTest do
     assert to in tos(rows(render({:list, from}, m), "list"))
   end
 
+  test "a hand-over moves the issue's Assignment to the holder's Inbox; they pick it up from its page",
+       c do
+    m = c.m
+    to = Pages.path({:item, "issue", @issue})
+
+    put("issue", %{
+      "op" => "create",
+      "key" => @issue,
+      "values" => %{"title" => "Open"},
+      "links" => %{"produced_by" => ["ada"]},
+      "by" => "ada"
+    })
+
+    Engine.round(c.engine)
+    [spec] = for {_relation, "assignment", spec} <- Pages.Kinds.components(m, "issue"), do: spec
+    assignment = Pages.Kinds.part_key(spec, @issue)
+    relation = Pages.WorkScreens.open_for_you_rule(m).relation
+    owners = fn -> read("assignment", %{"key" => assignment})["fact"]["links"]["assigned_to"] end
+
+    inbox = fn by ->
+      tos(rows(render({:assigned, by}, m, %{by: by, by_kind: "person"}), "list"))
+    end
+
+    await("assignment", fn ->
+      match?([_ | _], actions(render({:item, "issue", @issue}, m)))
+    end)
+
+    [{:pick_up, "issue", @issue, run}] = actions(render({:item, "issue", @issue}, m))
+    request = fn -> Envelope.new("fact", "flow_input").id end
+    inputs = Pages.Supervision.inputs_kind(m)
+
+    put(inputs, %{
+      "op" => "pickup",
+      "values" => %{"run" => run, "request_id" => request.()},
+      "by" => "ada"
+    })
+
+    await(c.runs, fn -> read(c.runs, %{"key" => run})["fact"]["links"][relation] == ["ada"] end)
+    refute to in inbox.("bea")
+
+    # ada hands it over to bea: nobody supervises it, and its Assignment is bea's, the cause
+    # naming who handed it over.
+    put(inputs, %{
+      "op" => "hand_over",
+      "values" => %{"run" => run, "request_id" => request.(), "hand_to" => "bea"},
+      "by" => "ada"
+    })
+
+    await("assignment", fn -> owners.() == ["bea"] end)
+    assert read(c.runs, %{"key" => run})["fact"]["links"][relation] in [nil, []]
+
+    origin =
+      read("assignment", %{"key" => assignment})["fact"]["origins"]["assigned_to"]
+
+    assert origin["by"] == "flow"
+    assert origin["cause"] =~ "ada"
+
+    # It is in bea's Inbox, no longer in ada's; Flow keeps it there on later rounds.
+    assert to in inbox.("bea")
+    refute to in inbox.("ada")
+    Engine.round(c.engine)
+    assert owners.() == ["bea"]
+
+    # bea picks it up from the issue's page: she supervises it, and it stays hers.
+    bea = %{by: "bea", by_kind: "person", client: "tui"}
+
+    assert [{:pick_up, "issue", @issue, ^run} = pick] =
+             actions(render({:item, "issue", @issue}, m, bea))
+
+    assert Pages.Supervision.pick_up_problem(m, pick, answers(pick, m), bea) == nil
+
+    put(inputs, %{
+      "op" => "pickup",
+      "values" => %{"run" => run, "request_id" => request.()},
+      "by" => "bea"
+    })
+
+    await(c.runs, fn -> read(c.runs, %{"key" => run})["fact"]["links"][relation] == ["bea"] end)
+    Engine.round(c.engine)
+    assert owners.() == ["bea"]
+    assert to in inbox.("bea")
+  end
+
   test "issues with distinct numbers are picked up one at a time: a later one waits", c do
     m = c.m
     list = "list"

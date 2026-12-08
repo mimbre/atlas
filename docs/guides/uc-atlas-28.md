@@ -1,6 +1,6 @@
 # Try UC-Atlas-28: My work on the front page
 
-This guide grows with the use case. IS-Atlas-55: **Assigned to you** shows your Assignments (IS-Atlas-78), each shown as the open fact it belongs to. Each row shows what is expected; the fact's page shows since when and why (UC-Atlas-44: a Console row is one line). Console boot supplies the configured tabs and initial view; the header counts assignments on every page.
+This guide grows with the use case. IS-Atlas-55: the **Inbox** shows your Assignments (IS-Atlas-78), each shown as the open fact it belongs to. Each row shows what is expected; the fact's page shows since when and why (UC-Atlas-44: a Console row is one line). Console boot supplies the configured tabs and initial view; the header counts assignments on every page.
 
 ## Start
 
@@ -8,7 +8,7 @@ This guide grows with the use case. IS-Atlas-55: **Assigned to you** shows your 
 atlas tui --env test
 ```
 
-The TUI's user is `tui_user` in `products/software_factory/environments/<env>.json` (`melle`), and a person of that name must exist (`atlas put person --name Melle --env test`). Select the configured **Assigned to you** tab if it is not the initial view.
+The TUI's user is `tui_user` in `products/software_factory/environments/<env>.json` (`melle`), and a person of that name must exist (`atlas put person --name Melle --env test`). Select the configured **Inbox** tab if it is not the initial view.
 
 In the TUI, press **Ctrl+P** to choose a product and then a project. Type to filter either
 list, or use ↑ and ↓; Enter selects and Esc goes back or closes the picker. Choose **All
@@ -22,8 +22,8 @@ not change inbox read state.
 
 | Step | Keys / command | What you should see |
 |---|---|---|
-| Empty | `atlas tui --env test`, select **Assigned to you** | With no assignments, the list explains that nothing is assigned to you. The header says `Atlas Console · test · 0 assigned to you`. Existing open assignments to `melle` appear here when present. |
-| One for you | in a second terminal: `atlas set UC-Atlas-NN assigned_to=melle --cause "all its issues are completed" --env test` | Within a second, in every open TUI, one line: `UC-Atlas-NN  Its title  Build it`. The header says `1 assigned to you`. Its page says why: **What to do: Build it**, **Why** `all its issues are completed`, `since 3 Nov 19:14 · by agent`. |
+| Empty | `atlas tui --env test`, select **Inbox** | With no assignments, the list explains that nothing is assigned to you. The header says `Atlas Console · test · 0 in your Inbox`. Existing open assignments to `melle` appear here when present. |
+| One for you | in a second terminal: `atlas set UC-Atlas-NN assigned_to=melle --cause "all its issues are completed" --env test` | Within a second, in every open TUI, one line: `UC-Atlas-NN  Its title  Build it`. The header says `1 in your Inbox`. Its page says why: **What to do: Build it**, **Why** `all its issues are completed`, `since 3 Nov 19:14 · by agent`. |
 | Newest first | assign a second one | It comes first. |
 | Moved away | `atlas set UC-Atlas-NN assigned_to=coordinator --cause … --env test` | Gone, in every TUI; the count goes down. |
 | The scenes | `s` | The scenes list, with the count in the header; `esc` comes back. |
@@ -38,10 +38,10 @@ A session that is not a person (an agent on the command line, a migration) opens
 
 - **The start page is data:** `start.assigned` in `products/software_factory/model/targets/rela/atlas.json`:
   - `relation`: the association whose inverse it reads, `assigned_to`;
-  - `title`: "Assigned to you";
-  - `count`: "{count} assigned to you", for the header;
+  - `title`: "Inbox";
+  - `count`: "{count} in your Inbox", for the header;
   - `empty`: what fills it.
-  - A kind's `start: {key, label}` puts its key on the start page. Atlas uses none: Scenes, Agents, To-Dos and What the agent did are Browse tabs (`g s`, `g a`, `g t`, `g d`).
+  - A kind's `start: {key, label}` puts its key on the start page. Atlas uses none: Scenes, Agents, Instructions and What the agent did are Browse tabs (`g s`, `g a`, `g i`, `g d`).
   - Every word comes from there, so naming these things (d-0022) is a change to `products/software_factory/model/targets/rela/atlas.json` only. No noun is in code.
 - **Control:**
   - For a session whose user is a fact of a kind `assigned_to` points at (a person at the TUI), `/` is what points at it: its Assignments, one kind (IS-Atlas-78).
@@ -62,7 +62,7 @@ A session that is not a person (an agent on the command line, a migration) opens
 
 ## IS-Atlas-54: What to do, the owner's part of a fact's page
 
-What you can see: open a fact that is yours, from Assigned to you or anywhere. Above its content and references, a part **What to do** says:
+What you can see: open a fact that is yours, from the Inbox or anywhere. Above its content and references, a part **What to do** says:
 - **What to do: Test it**: what is expected of you;
 - **Why**: why it came to you, the cause of the fact that made you its owner (`Flow test_and_accept: all under it is completed → melle`), with since and by;
 - **How**: the instructions of the state it is in;
@@ -75,7 +75,7 @@ Nobody else sees the part. `atlas get` shows it to a client that is the owner: a
 
 | Step | Keys / command | What you should see |
 |---|---|---|
-| A use case to test | a use case whose issues are all done (its pull requests merged); Flow makes it yours | On Assigned to you: `UC-Atlas-NN  …  Test it`. |
+| A use case to test | a use case whose issues are all done (its pull requests merged); Flow makes it yours | In the Inbox: `UC-Atlas-NN  …  Test it`. |
 | Its page | `↵` on it | **What to do: Test it** first, with Why, How (`Try the test below, then accept it, or reject it with a note.`), **Melle can test** with the text from its description, and **Answers** `a Accept   f Reject` (IS-Atlas-56). |
 | Not yours | a fact the coordinator owns | No What to do part. |
 | An agent's | `ATLAS_AS=coordinator atlas get IS-Atlas-NN --env test` on an open issue | `What to do: Build it`, `Why: …`, `How: Build it in one pull request and get that merged; link the pull request to it.`, before the issue itself. Without `ATLAS_AS`, no such part. |

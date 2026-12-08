@@ -18,8 +18,6 @@ defmodule AtlasFacts.Presentation do
       presents anything;
     * `expected`, `why`, `todo` (the state's `instructions`, `section`, `answers`) and
       `deadline`;
-    * `to_do`: the key of the To-Do Flow keeps open for the step the run is at (written
-      in the presenter's `to_do_field`), while it is actionable; else nil;
     * `owner` (the keys the owner relation links), `manual` (a user or an agent set it,
       not Flow, a migration or nobody), `handover` (the deferred handover Flow holds,
       `%{"from", "position"}`, or nil);
@@ -78,19 +76,8 @@ defmodule AtlasFacts.Presentation do
     Map.merge(view, %{
       "expected" => if(view["actionable"], do: blank(field(values, presenter["field"]))),
       "why" => shown["why"],
-      "todo" => if(view["actionable"], do: shown["todo"]),
-      "to_do" => if(view["actionable"], do: to_do(values, presenter["to_do_field"]))
+      "todo" => if(view["actionable"], do: shown["todo"])
     })
-  end
-
-  # The key of the To-Do Flow keeps in `field` (`%{"key", "entry"}`, as JSON), or nil.
-  defp to_do(_values, nil), do: nil
-
-  defp to_do(values, field) do
-    case JSON.decode(values[field] || "") do
-      {:ok, %{"key" => key}} when is_binary(key) and key != "" -> key
-      _ -> nil
-    end
   end
 
   # Several subflows may hold an active run on one subject (one waits while another has

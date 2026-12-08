@@ -39,7 +39,7 @@ defmodule Model.ProductManagement.Scene do
       (`children`, `open_children`: the composition's count of the use cases in the scene,
       and of those without an accepted `accept_use_case` run), then asks its producer
       (`produced_by`: who put it in; the configured decider for a scene that records none). While it waits
-      (`building`) it is its producer's, with no to-do: nothing is built on the scene and
+      (`building`) it is its producer's, with nothing to carry out: nothing is built on the scene and
       nobody has anything to do on it. Accept ends the
       pipeline; Not accepted keeps the producer's note (`note`) and starts a new round of
       `break_down_scene` (`phase: break_down`), which this run waits for
@@ -440,8 +440,8 @@ defmodule Model.ProductManagement.Scene do
     initial(:building)
 
     # Nothing is built on the scene itself, and nobody has anything to do on it: it is
-    # assigned to nobody (no default, so Flow removes the owner it gave), and it gives no
-    # to-do (no instructions; its one answer is its producer's, not an owner's). Its
+    # assigned to nobody (no default, so Flow removes the owner it gave), and it presents
+    # nothing to do (no instructions; its one answer is its producer's, not an owner's). Its
     # producer gets it once Accept is next; until then they may suggest a use case, which
     # hands it to an extra round of its break-down.
     state :building, label: "Waiting for use cases" do

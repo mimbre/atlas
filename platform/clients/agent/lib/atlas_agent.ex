@@ -270,7 +270,7 @@ defmodule AtlasAgent do
     end
   end
 
-  # A to-do as its steps (the page's `instruction` blocks), headed by its `header` and why
+  # What to do as its steps (the page's `instruction` blocks), headed by its `header` and why
   # (`text`), with its `answers`; nil without steps.
   defp steps_of(blocks) do
     of = fn type -> for %{"type" => ^type, "props" => props} <- blocks, do: props end

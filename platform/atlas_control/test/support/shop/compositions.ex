@@ -583,31 +583,3 @@ defmodule Shop.Benched do
     ]
   )
 end
-
-defmodule Shop.Carrying do
-  @moduledoc """
-  A chore carries a step of a widget's review (`Shop.CarriedSteps`); cards are held, and
-  the Console shows what is held.
-  """
-  use Shop.Composition,
-    name: "shop-carrying",
-    concepts: [Shop.CarriedSteps, Shop.Member, Shop.Runs],
-    subflows: [AtlasControl.Shop.CarriedSteps]
-
-  start_page(
-    assigned: [
-      relation: :held_by,
-      title: "Held by you",
-      count: "{count} held",
-      empty: "Nothing is held."
-    ]
-  )
-
-  shell(
-    title: "Private Console",
-    tabs: [
-      [id: "held", label: "Held", to: "/", assigned: true],
-      [id: "chores", label: "Chores", to: "/k/chore"]
-    ]
-  )
-end

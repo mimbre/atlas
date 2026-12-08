@@ -15,8 +15,8 @@ defmodule ControlFixtures.ProductPages do
     {:list, "decision"},
     {:item, "scene", "SC-1"},
     {:list, "scene"},
-    {:item, "to_do", "TD-12"},
-    {:list, "to_do"},
+    {:item, "instruction", "IN-12"},
+    {:list, "instruction"},
     {:list, "issue"},
     {:open_for_you, "ada"},
     {:assigned, "ada"}
@@ -69,7 +69,7 @@ defmodule ControlFixtures.ProductPages do
   defp fixture_read_states({:assigned, _}, blocks) do
     Enum.map(blocks, fn
       %{"type" => "list", "props" => %{"rows" => rows} = props} = block ->
-        rows = Enum.map(rows, fn row -> Map.put(row, "unread", row["id"] != "TD-12") end)
+        rows = Enum.map(rows, fn row -> Map.put(row, "unread", row["id"] != "IN-12") end)
         put_in(block, ["props"], Map.put(props, "rows", rows))
 
       block ->
@@ -97,25 +97,26 @@ defmodule ControlFixtures.ProductPages do
 
     scene = %{
       "title" => "Make examples easy to inspect",
-      "description" => "Review the same decision and To-Do across clients.\n\n" <>
+      "description" => "Review the same decision and Instruction across clients.\n\n" <>
         String.duplicate("The description remains visible at different widths and while scrolling. ", 12),
       "phase" => "break_down"
     }
 
-    todo = %{
+    instruction = %{
       "title" => "Prepare the local examples",
-      "instructions" => "Why: make the same content available to both clients.\n\n1. Open the gallery\n\n2. Compare both clients",
+      "why" => "Make the same content available to both clients.",
+      "steps" => "1. Open the gallery\n\n2. Compare both clients",
       "status" => "open"
     }
 
     :ok = store.put("ada", %{"name" => "Ada"}, "person")
     :ok = store.put("D-7", decision, "decision", %{"assignment" => ["AS-D-7"]})
     :ok = store.put("SC-1", scene, "scene", %{"assignment" => ["AS-SC-1"]})
-    :ok = store.put("TD-12", todo, "to_do", %{"assignment" => ["AS-TD-12"], "context" => ["D-7"]})
+    :ok = store.put("IN-12", instruction, "instruction", %{"assignment" => ["AS-IN-12"]})
 
     assignment!("AS-D-7", "D-7", "decide", "for_person_always", decision)
     assignment!("AS-SC-1", "SC-1", "break_down_scene", "break_down", scene)
-    assignment!("AS-TD-12", "TD-12", "to_do", "open", todo)
+    assignment!("AS-IN-12", "IN-12", "instruction", "open", instruction)
   end
 
   defp assignment!(key, subject, flow_name, state, values) do

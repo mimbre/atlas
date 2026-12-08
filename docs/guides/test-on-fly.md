@@ -194,6 +194,34 @@ python3 platform/ops/backfill-atlas-scenes.py --production
 
 Production selection refuses an overridden environment file or an unexpected repository production target. A failed or interrupted apply can leave partial changes; inspect the refusal and the fresh preview before rerunning. The reads and writes are separate Control requests, not a transaction or compare-and-set. Do not apply while another writer can change these scenes, projects, product or program.
 
+### Instructions replace To-Dos
+
+Two releases. Release A adds the Instruction kind (IN-…) and keeps the retired To-Do kind (TD-…), its `in_inbox` and `context`, the Assignment's `to_do` field and the `to_do` flow, so its deploy passes both checks. Release B removes them. `platform/ops/migrate-to-dos.py` moves the data in between, through Control, writing as the migration:
+
+- To-Dos Flow made (a step's "Decide: …", "Revise: …", "Answer the question on: …", a hand-over's "Pick up …") are deleted. The preview names why for each: `closed_by_flow`, an Assignment's `to_do` naming it, or its `in_inbox`/`context` set by Flow.
+- A hand-over's open "Pick up …" To-Do whose subject's run is open and supervised by nobody is the holder's only sign the subject waits for them. The preview lists each under `pending_hand_overs` (To-Do, subject, holder, run), and apply refuses while there is one. Once the subject is picked up (or its run ended), its To-Do is deleted like the others.
+- Every other To-Do becomes an Instruction: its title; its instructions' lead (without "Why:") as `why`, the rest as `steps`; its status (Won't do becomes Done, the note starting "Won't do: "), note and evidence; `for_project` from `in_inbox` (none: give `--project PJ-…`, else it refuses and names them); its Assignment's `assigned_to` and deadline, with a cause naming where they came from. Control picks the IN- key; the preview shows the expected one.
+- Then the To-Do is deleted (its Assignment and links with it), every Assignment's `to_do` is cleared, and Flow ends the deleted To-Dos' runs (`subject_removed`). Apply checks all of that after; rerun it after an interruption.
+
+1. **Deploy release A** (merge to develop). Both checks pass.
+2. **Rehearse on a private copy**, on the release A checkout: `atlas-ops fetch-from-fly --env test --to <folder>`, a private settings file as in step 2 of "A migration" (no `"fly"`, free ports, data in `<folder>`), `ATLAS_ENV_FILE=<file> atlas-ops restart --env test`, then:
+   ```sh
+   python3 platform/ops/migrate-to-dos.py --env-file <file>            # preview: writes nothing
+   python3 platform/ops/migrate-to-dos.py --env-file <file> --apply
+   python3 platform/ops/migrate-to-dos.py --env-file <file>            # nothing left to do
+   ```
+   Stop it (`atlas-ops stop --rela --env test`, same `ATLAS_ENV_FILE`). On the release B checkout, `atlas-ops move-to-fly --env test --from <folder> --dry-run` checks that B's description describes the migrated copy; it sends nothing.
+3. **Run it on test** (unset `ATLAS_ENV_FILE`; `atlas` opens the tunnel). First the preview; for each of its `pending_hand_overs`, have the holder pick the subject up (or its supervisor pick it up again), until the preview lists none. Then:
+   ```sh
+   python3 platform/ops/migrate-to-dos.py --test
+   python3 platform/ops/migrate-to-dos.py --test --apply
+   python3 platform/ops/migrate-to-dos.py --test
+   ```
+   The last preview must list nothing to convert, delete or clear, and no open `to_do` run. Check the Instructions in the Inbox (`atlas list instruction --env test`).
+4. **Deploy release B** (merge to develop). Skipped step 3, the deploy refuses and test keeps release A: the description check names `to_dos (a kind this build has no more)`, the relations `in_inbox` and `context`, and `assignment.to_do`; runs-fit names every open run of flow `to_do`. Run step 3, then re-run `deploy-test`.
+
+Prod: `docs/guides/prod.md`, "Instructions replace To-Dos".
+
 
 ## When something is wrong
 

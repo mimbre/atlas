@@ -5,7 +5,7 @@ import SwiftUI
 
 /// A `header` block, on the page itself (no card): the icon of its fact's kind (`KindIcon`,
 /// grey; none for a kind this app does not know), the eyebrow and the key in small caps in
-/// the accent's text colour ("TO DO FOR YOU · TD-12"), then the title as the page's title;
+/// the accent's text colour ("CARRY IT OUT · IN-12"), then the title as the page's title;
 /// `actions`, the page's own (`PageActions.ofPage`), beside it as `PageHeader` has them.
 /// What else can be done with its subject is in the window's toolbar (`ItemToolbar`).
 struct HeaderBlockView: View {

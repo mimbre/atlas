@@ -9,11 +9,11 @@ defmodule AtlasE2E.Pull.ConsoleTest do
   alias AtlasE2E.Pull.{Bench, Console}
 
   # The tab bar of LC3's failing run (develop 897c0125 + F10): the TUI opened on the shell's
-  # default tab, Assigned to you, which listed nothing.
+  # default tab, Inbox, which listed nothing.
   @lc3_screen """
-   Atlas Console · test · 0 assigned to you
+   Atlas Console · test · 0 in your Inbox
   ┌──────────────────────────────────────────────────────────────────────────────────────────────────┐
-  │   Open for you    Supervised by you  ▸ Assigned to you    Scenes    Open work                    │
+  │ ▸ Inbox    Supervised by you    Open for you  │   Scenes    Instructions    Blocks    Machines         │
   └──────────────────────────────────────────────────────────────────────────────────────────────────┘
    Overview
   """
@@ -29,7 +29,7 @@ defmodule AtlasE2E.Pull.ConsoleTest do
     assert_raise RuntimeError, fn -> Console.tab_label("/k/nothing") end
   end
 
-  test "the tab a client opens on is Assigned to you, not where an unsupervised issue is" do
+  test "the tab a client opens on is the Inbox, not where an unsupervised issue is" do
     shell = Console.tabs()
     [assigned] = Enum.filter(shell, &(&1["assigned"] == true))
     refute assigned["to"] in ["/_open", "/_supervised"]

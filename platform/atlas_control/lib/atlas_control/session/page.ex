@@ -5,7 +5,6 @@ defmodule AtlasControl.Session.Page do
   alias AtlasControl.Freshness.ReadSet
   alias AtlasControl.PageReads
   alias AtlasControl.Pages
-  alias AtlasControl.Session.Carried
   alias AtlasControl.Session.Identity
   alias AtlasControl.Session.Reads
 
@@ -83,30 +82,14 @@ defmodule AtlasControl.Session.Page do
               ),
             else: viewer
 
-        # A To-Do that carries a step of another fact's work shows that fact's step: its
-        # page is read too, and a change to either makes the page stale. Unread, whether
-        # it carries the step is unknown: the page is unavailable, never the To-Do as if
-        # it carried none, and is read again (its read set is as of no position).
-        {carried, carried_set} = Carried.read(route, state.model, answers)
-        viewer = if carried, do: Map.put(viewer, :carried, carried), else: viewer
-
         page =
-          cond do
-            failed ->
-              AtlasControl.Pages.Frame.unavailable(%{"error" => "Scope is unavailable"}, "/")
-
-            unread = Carried.failed(carried) ->
-              AtlasControl.Pages.Frame.unavailable(
-                unread,
-                Pages.path({:list, Pages.kind_of(route)})
-              )
-
-            true ->
-              route |> Pages.render(state.model, answers, viewer) |> Faults.with_action(route)
+          if failed do
+            AtlasControl.Pages.Frame.unavailable(%{"error" => "Scope is unavailable"}, "/")
+          else
+            route |> Pages.render(state.model, answers, viewer) |> Faults.with_action(route)
           end
 
         set = ReadSet.of(PageReads.roles(route, state.model), answers, page.blocks)
-        set = if carried_set, do: ReadSet.union(set, carried_set), else: set
 
         set =
           if extra == [],

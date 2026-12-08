@@ -248,7 +248,7 @@ defmodule AtlasAgent.CLITest do
     block = &%{"id" => &1, "type" => &2, "props" => &3}
 
     FakeControl.lead(c, widget, [
-      block.("header", "header", %{"eyebrow" => "TO DO FOR YOU", "title" => "Rotate the key"}),
+      block.("header", "header", %{"eyebrow" => "CARRY IT OUT", "title" => "Rotate the key"}),
       block.("why", "text", %{"label" => "Why", "text" => "it leaked."}),
       block.("step-1", "instruction", %{
         "n" => 1,

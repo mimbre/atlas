@@ -520,21 +520,22 @@ defmodule Model.ControlViewsTest do
            end)
   end
 
-  test "a To-Do owner's step page groups details without losing pairs, answers or references" do
+  test "an Instruction owner's step page groups details without losing pairs, answers or references" do
     m = AtlasControl.Model.catalog(Model.AtlasEyra)
-    route = {:item, "to_do", "TD-01"}
-    flow = Enum.find(Model.AtlasEyra.subflows(:test), &(&1.name() == "to_do"))
+    route = {:item, "instruction", "IN-01"}
+    flow = Enum.find(Model.AtlasEyra.subflows(:test), &(&1.name() == "instruction"))
 
     fact = %{
-      "key" => "TD-01",
+      "key" => "IN-01",
       "values" => %{
         "title" => "Rotate the key",
-        "instructions" => "Why: leaked\n\n1. Rotate it",
+        "why" => "It leaked",
+        "steps" => "1. Rotate it",
         "status" => "open",
         "note" => "Kept for context",
         "evidence" => "Vault record"
       },
-      "links" => %{"context" => ["D-0001"], "in_inbox" => ["PJ-01"]}
+      "links" => %{"for_project" => ["PJ-01"]}
     }
 
     presentation =
@@ -542,7 +543,7 @@ defmodule Model.ControlViewsTest do
       |> Map.merge(%{"owner" => ["ada"], "actionable" => true})
 
     assignment = %{
-      "key" => "AS-TD-01",
+      "key" => "AS-IN-01",
       "values" => %{},
       "links" => %{"assigned_to" => ["ada"]},
       "origins" => %{"assigned_to" => %{"by" => "flow", "cause" => "Assigned"}},
@@ -561,33 +562,36 @@ defmodule Model.ControlViewsTest do
     page = AtlasControl.Pages.render(route, m, answers, %{by: "ada", by_kind: "person"})
     blocks = Map.new(page.blocks, &{&1["id"], &1})
     detail = for b <- page.blocks, b["type"] == "item", do: b["props"]
-    assert Enum.map(detail, & &1["title"]) == ["Status", "Context", "Outcome", "Assignment"]
+    assert Enum.map(detail, & &1["title"]) == ["Status", "Outcome", "Assignment"]
     pairs = for group <- detail, pair <- group["fields"], into: %{}, do: {pair["label"], pair}
     assert pairs["Status"]["value"] == "Open"
     assert pairs["Note"]["value"] == "Kept for context"
     assert pairs["Evidence"]["value"] == "Vault record"
     assert pairs["Assigned to"]["value"] == "ada"
     assert pairs["Assigned to"]["origin"]["cause"] == "Assigned"
-    assert pairs["Context"]["value"] == "D-0001"
-    # Its inbox is its parent: the page links to that project, as a scene's page does.
-    assert [%{"id" => "PJ-01"}] = blocks["parent:in_inbox"]["props"]["rows"]
-    refute Map.has_key?(pairs, "Instructions")
+    # Its project is its parent: the page links to that project, as a scene's page does.
+    assert [%{"id" => "PJ-01"}] = blocks["parent:for_project"]["props"]["rows"]
+    # Its why and steps are on the page above the answers, not again in the details.
+    assert blocks["why"]["props"]["text"] == "It leaked"
+    assert blocks["step-1"]["type"] == "instruction"
+    refute Map.has_key?(pairs, "Steps")
+    refute Map.has_key?(pairs, "Why")
     assert Enum.all?(detail, &(&1["actions"] in [nil, []]))
 
     assert Enum.any?(
              blocks["answers"]["props"]["answers"],
-             &(&1["to"] == "/k/to_do/TD-01/answer/x")
+             &(&1["to"] == "/k/instruction/IN-01/answer/x")
            )
 
     assert Enum.any?(page.markup, &(&1["kind"] == "part" and &1["props"]["role"] == "details"))
 
-    sparse = put_in(fact, ["values"], %{"title" => "Rotate the key", "instructions" => "Tidy it"})
+    sparse = put_in(fact, ["values"], %{"title" => "Rotate the key", "steps" => "Tidy it"})
     sparse = put_in(sparse, ["links"], %{})
     sparse_answers = List.replace_at(answers, 0, %{"fact" => sparse})
 
     sparse_answers =
       Enum.map(sparse_answers, fn
-        %{"fact" => %{"key" => "AS-TD-01"} = part} ->
+        %{"fact" => %{"key" => "AS-IN-01"} = part} ->
           %{"fact" => part |> Map.put("links", %{}) |> Map.put("origins", %{})}
 
         answer ->
@@ -724,27 +728,27 @@ defmodule Model.ControlViewsTest do
   end
 
   # Every action and answer a page offers explains itself (`help`, a client's tooltip):
-  # the model's words for its own, Control's for the rest. A to-do's page, an item's page
+  # the model's words for its own, Control's for the rest. An Instruction's page, an item's page
   # and a list (the decisions' pages: Model.DecisionOptionsTest).
-  test "every action and answer on a to-do, an item and a list explains itself" do
+  test "every action and answer on an Instruction, an item and a list explains itself" do
     m = AtlasControl.Model.catalog(Model.AtlasEyra)
     form = %{by: "ada", by_kind: "person"}
-    to_do_flow = Enum.find(Model.AtlasEyra.subflows(:test), &(&1.name() == "to_do"))
+    instruction_flow = Enum.find(Model.AtlasEyra.subflows(:test), &(&1.name() == "instruction"))
 
-    to_do = %{
-      "key" => "TD-01",
-      "values" => %{"title" => "Rotate the key", "instructions" => "1. Rotate it"},
+    instruction = %{
+      "key" => "IN-01",
+      "values" => %{"title" => "Rotate the key", "steps" => "1. Rotate it"},
       "links" => %{}
     }
 
     open =
-      to_do_flow.present("open", to_do["values"])
+      instruction_flow.present("open", instruction["values"])
       |> Map.merge(%{"owner" => ["ada"], "actionable" => true})
 
     issue = %{"key" => "IS-Atlas-01", "values" => %{"title" => "Build it"}, "links" => %{}}
 
     for {route, fact, presentation} <- [
-          {{:item, "to_do", "TD-01"}, to_do, open},
+          {{:item, "instruction", "IN-01"}, instruction, open},
           {{:item, "issue", "IS-Atlas-01"}, issue, nil}
         ] do
       answers =
