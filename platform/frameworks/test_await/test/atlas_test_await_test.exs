@@ -91,6 +91,13 @@ defmodule AtlasTestAwaitTest do
 
     test "on the cap, reports the process" do
       pid = spawn(fn -> receive(do: (:never -> :ok)) end)
+      # Only once it waits in its receive is its status :waiting; until then it may still run.
+      waiting = fn waiting ->
+        if Process.info(pid, :status) != {:status, :waiting},
+          do: :erlang.yield() && waiting.(waiting)
+      end
+
+      waiting.(waiting)
       error = assert_raise CapReachedError, fn -> Await.down(pid, cap: 1) end
       assert error.report.process[:status] == :waiting
       ref = Process.monitor(pid)

@@ -5,6 +5,9 @@ defmodule AtlasFlow.WorkSource.ConfigurationTest do
   use ExUnit.Case, async: false
   @moduletag :capture_log
 
+  import ExUnit.CaptureLog
+
+  alias AtlasBus.Envelope
   alias AtlasFlow.{FakeFacts, WorkSource}
   alias AtlasFlow.FakeFacts.Leasing, as: L
   alias AtlasFlow.WorkSource.Configuration
@@ -76,5 +79,25 @@ defmodule AtlasFlow.WorkSource.ConfigurationTest do
     machinery(%{"name" => "mini"})
     refute Map.has_key?(poll(1), :configuration)
     assert values()["applied_version"] == 1
+  end
+
+  # Facts answered a read after Talk's wait (2 s): Talk asked again under a new id, and the
+  # first answer comes to Delivery after the poll it was for.
+  test "an answer that comes after its wait is dropped" do
+    machinery(%{"name" => "mini", "configuration" => document(2)})
+
+    late = %{
+      Envelope.reply(Envelope.new("read", Configuration.kind()), "answer")
+      | sender: "state"
+    }
+
+    log =
+      capture_log(fn ->
+        send(AtlasFlow.Delivery, {:atlas_bus, late, %{"fact" => nil}})
+        :sys.get_state(AtlasFlow.Delivery)
+      end)
+
+    refute log =~ "unexpected message"
+    assert poll(1).configuration == document(2)
   end
 end
