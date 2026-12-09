@@ -1071,9 +1071,9 @@ defmodule Model.DecisionOptionsTest do
     assert content["values"]["status"] == "accepted"
     assert cause =~ "decided by coordinator on behalf of ada, delegated"
 
-    # Facts stores it, though decided_by names someone already (they asked a question
-    # before part 2): who decides takes decided_by in the write that decides, in anyone's
-    # place. Nobody takes it without deciding.
+    # Who decides takes decided_by in the write that decides: a person in anyone's place
+    # (they asked a question before part 2), an agent only while it is empty. Nobody takes
+    # it without deciding.
     stored =
       put_in(fact, ["links"], %{
         "decided_by" => ["ada"],
@@ -1135,7 +1135,14 @@ defmodule Model.DecisionOptionsTest do
       )
     end
 
-    assert :ok == stores.(stored, "coordinator")
+    # The coordinator, left to decide, sets it while it is empty; it never replaces the
+    # one decided_by names. A person may.
+    empty = update_in(stored, ["links"], &Map.delete(&1, "decided_by"))
+    assert :ok == stores.(empty, "coordinator")
+    assert {:refuse, reasons} = stores.(stored, "coordinator")
+
+    assert "decided_by names who decides it, set to themselves in the write that accepts or rejects it" in reasons
+
     assert :ok == stores.(stored, "bob")
 
     for writer <- ["coordinator", "bob"] do

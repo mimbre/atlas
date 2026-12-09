@@ -349,7 +349,8 @@ defmodule Model.Decision do
     max_outgoing: 1,
     inverse: {:decided, "decided"},
     # A person or agent takes it, to themselves, only in the write that decides it (the
-    # authority rule's `writes`), in anyone's place: nobody holds it without deciding.
+    # authority rule's `writes`): nobody holds it without deciding. A person may take it
+    # in someone else's place; an agent only while it is empty.
     # Its proposer decides only once it was forwarded to them on purpose, or left to them
     # by a delegation someone else recorded before part 2 of the Inbox design, never when
     # it was sent back to them (`only_target.proposer`, where the assignment is:

@@ -61,9 +61,10 @@ defmodule RelaDSL.Facts.Writes do
     `mover`'s only target as stored and not after (its holder, moving it away); `also`
     writers name anyone. A move that leaves the relation out clears it (`with_change/4`).
     The relation the kind's `authority` names (`by`, who decides) is taken by a writer,
-    to themselves, only in a write that decides (sets a value of its `writes`), then in
-    anyone's place; its old target may let go of it. The `proposer` rule below then holds
-    for every write that decides, also when the proposer was linked before.
+    to themselves, only in a write that decides (sets a value of its `writes`); in
+    someone else's place only by a writer of the authority's `kind`; its old target may
+    let go of it. The `proposer` rule below then holds for every write that decides, also
+    when the proposer was linked before.
     With `proposer: %{"by", "delegated", "owner" => %{"via", "relation", "forwarded",
     "sender"}, "error"}`, the fact's proposer (whom `by` links) links itself only once it
     was handed to them: the fact links someone through `delegated` (the old delegation),
@@ -925,18 +926,24 @@ defmodule RelaDSL.Facts.Writes do
   end
 
   # The relation that names who decides: a writer takes it, to themselves, only in a write
-  # that decides, then in anyone's place (who may decide is `decides`' and the proposer
-  # rule's to check); its old target may let go of it.
+  # that decides; in someone else's place only when the writer is of the authority's
+  # `kind` (a person; an agent sets it only while it is empty or its own). Who may decide
+  # is `decides`' and the proposer rule's to check; its old target may let go of it.
   defp takes_decider?(relation, was, keys, writer, env) do
+    kind_of = env["kind_of"] || fn _, _ -> nil end
+
     (keys == [] and Enum.all?(was, &(&1 == writer))) or
-      (env["deciding"] == relation and keys == [writer])
+      (env["deciding"] == relation and keys == [writer] and
+         (Enum.all?(was, &(&1 == writer)) or kind_of.(relation, writer) == env["decider_kind"]))
   end
 
-  # What the authority rule lets a write decide: `"decider_relation"` (its `by`), and
-  # `"deciding"` (that relation, when this write sets one of its `writes` values).
+  # What the authority rule lets a write decide: `"decider_relation"` (its `by`), its
+  # `"decider_kind"`, and `"deciding"` (that relation, when this write sets one of its
+  # `writes` values).
   defp deciding(env, %{"by" => by} = rule, current, values) do
     env
     |> Map.put("decider_relation", by)
+    |> Map.put("decider_kind", rule["kind"])
     |> Map.put("deciding", if(sets_writes?(rule, current, values), do: by))
   end
 

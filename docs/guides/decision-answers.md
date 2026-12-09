@@ -86,9 +86,10 @@ checks it on every write that decides, not only one that newly links them.
 
 What these rules read is guarded too:
 
-- `decided_by` is taken, to oneself, only in the write that accepts or rejects (in
-  anyone's place, so nobody blocks a decider by claiming it first); a write that only
-  links it is refused.
+- `decided_by` is taken, to oneself, only in the write that accepts or rejects; a person
+  may take it in anyone's place, so nobody blocks a decider by claiming it first, while
+  an agent never replaces someone else (it sets it only while it is empty). A write that
+  only links it is refused.
 - `delegated_by` is history: only the migration writes it, so no person or agent sets
   the gate's `delegated` evidence or leaves a decision to themselves.
 - `sent_by` and `forwarded_by` change only in a write that moves `assigned_to`: to the

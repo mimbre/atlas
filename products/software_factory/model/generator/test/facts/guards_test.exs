@@ -156,19 +156,31 @@ defmodule RelaDSL.Facts.GuardsTest do
       if relation == "ruled_by" do
         assert {:refused, [_]} = check.(nil, ["J-1"], "J-1")
 
-        decided =
+        decide = fn stored, writer_kind ->
           Writes.check_rules(
             rules,
             "change",
             "R-2",
-            %{"values" => %{"state" => "draft"}, "links" => %{"ruled_by" => ["C-9"]}},
+            %{"values" => %{"state" => "draft"}, "links" => %{"ruled_by" => stored}},
             %{"state" => "dropped"},
             %{"ruled_by" => ["J-1"]},
-            %{"writer" => "J-1", "kind_of" => fn _, _ -> "judge" end}
+            %{"writer" => "J-1", "kind_of" => fn _, _ -> writer_kind end}
           )
+        end
 
-        # In anyone's place, even one who claimed it without deciding.
-        assert decided == :ok
+        # Of the authority's kind (a person), in anyone's place, even one who claimed it
+        # without deciding.
+        assert decide.(["C-9"], "judge") == :ok
+
+        # Of another kind (an agent): never in someone else's place; while it is empty,
+        # this rule lets it (who may decide is the authority's to say).
+        assert {:refused, reasons} = decide.(["C-9"], "clerk")
+        assert "only the delegator sets under, to themselves" in reasons
+
+        case decide.([], "clerk") do
+          :ok -> :ok
+          {:refused, reasons} -> refute "only the delegator sets under, to themselves" in reasons
+        end
       else
         assert :ok = check.(nil, ["J-1"], "J-1")
       end
