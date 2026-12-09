@@ -128,10 +128,24 @@ defmodule AtlasTui.ColumnsTest do
   defp screen(model, width \\ 220), do: model |> View.render(width, 40, 5) |> View.plain()
   defp selected_to(model), do: Enum.at(Model.rows(model), model.selected).to
 
-  # The lit heading: the one of the column with the focus.
-  defp lit(model, width \\ 220) do
-    for line <- View.render(model, width, 40, 5), {:lit, text} <- line, do: text
+  # The selection as drawn, line by line: `:lit` in the column with the focus (and the tab
+  # bar), `:quiet` in every other column.
+  defp selection(model, kind, width) do
+    for line <- View.render(model, width, 40, 5),
+        text = for({style, text} <- line, drawn?(style, kind), into: "", do: text),
+        String.trim(text) != "",
+        do: String.trim(text)
   end
+
+  defp drawn?(:selected, :lit), do: true
+  defp drawn?({:selected, _}, :lit), do: true
+  defp drawn?(:selected_quiet, :quiet), do: true
+  defp drawn?({:selected_quiet, _}, :quiet), do: true
+
+  defp drawn?({surface, style}, kind) when surface in [:card, :card_selected],
+    do: drawn?(style, kind)
+
+  defp drawn?(_style, _kind), do: false
 
   test "drawn subject content and navigation fence the inbox interval" do
     {_, preview} = View.frame(wide(), 220, 40, 5)
@@ -208,7 +222,9 @@ defmodule AtlasTui.ColumnsTest do
     assert Columns.layout(289) == :three
     assert Columns.layout(290) == :four
 
-    assert screen(wide(220)) =~ "▸Assigned to you"
+    # No column heading: the list's rows start right under the tab bar.
+    refute screen(wide(220)) =~ "▸Assigned to you"
+    assert screen(wide(220)) =~ ~r/└─+┘\n   › W-1  Widget 1 /u
     # One thin line between two columns, and nothing else: no frames.
     three = screen(wide(220))
     assert three =~ ~r/^   › W-1  Widget 1 .*│  Decide on widget W-1 .*│  Widget W-1/mu
@@ -287,18 +303,15 @@ defmodule AtlasTui.ColumnsTest do
 
     {model, []} = press(model, [:right])
     assert Columns.focus(model) == :page
-    assert lit(model) == ["Widget W-1"]
 
     {model, []} = press(model, [:right])
     assert Columns.focus(model) == :details
-    assert lit(model) == ["Details"]
     {model, []} = press(model, [:left])
     assert Columns.focus(model) == :page
     {model, []} = press(model, [:left])
     assert Columns.focus(model) == :list
     {model, []} = press(model, [:left])
     assert Columns.focus(model) == :list
-    assert lit(model) == ["Assigned to you"]
 
     {model, []} = press(model, [:enter])
     assert Columns.focus(model) == :page
@@ -308,17 +321,31 @@ defmodule AtlasTui.ColumnsTest do
     assert model.path == "/k/widget/W-1"
   end
 
-  test "the focused details retain a heading when they move under the page" do
+  test "only the column with the focus draws its selection lit; the others draw it quiet" do
+    row = "› W-1  Widget 1"
+    part = "› P-1  Part P-1"
+
     for width <- [144, 160, 209, 210, 290] do
-      model = wide(width)
-      assert lit(model, width) == ["Assigned to you"]
-      {page, []} = press(model, [:right])
-      assert lit(page, width) == ["Widget W-1"]
+      beside? = width >= 210
+      list = wide(width)
+      assert row in selection(list, :lit, width)
+      refute row in selection(list, :quiet, width)
+      assert part in selection(list, :quiet, width)
+      refute part in selection(list, :lit, width)
+
+      # → the page: the list keeps its row, quiet; the details' row is lit only where the
+      # details are in the page's column (under it), quiet beside it.
+      {page, []} = press(list, [:right])
+      assert row in selection(page, :quiet, width)
+      refute row in selection(page, :lit, width)
+      assert part in selection(page, if(beside?, do: :quiet, else: :lit), width)
+
+      # → the details, beside the page or under it (where they share its column).
       {details, []} = press(page, [:right])
-      assert lit(details, width) == ["Details"]
-      assert screen(details, width) =~ "▸Details"
-      {page, []} = press(details, [:left])
-      assert lit(page, width) == ["Widget W-1"]
+      assert part in selection(details, :lit, width)
+      refute part in selection(details, :quiet, width)
+      assert row in selection(details, :quiet, width)
+      refute screen(details, width) =~ "▸Details"
     end
   end
 
