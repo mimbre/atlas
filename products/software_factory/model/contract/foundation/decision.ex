@@ -348,30 +348,31 @@ defmodule Model.Decision do
     to: [:person, :agent],
     max_outgoing: 1,
     inverse: {:decided, "decided"},
-    # Its decider left it to its proposer (D-0106): the proposer it is assigned to then
-    # takes their place, deciding on their behalf (`only_target.delegated`, where the
-    # assignment is: `Model.AtlasEyra`). Otherwise its proposer takes it only once it was
-    # forwarded to them on purpose, never when it was sent back to them
-    # (`only_target.proposer`, there too).
+    # A person or agent takes it, to themselves, only in the write that decides it (the
+    # authority rule's `writes`), in anyone's place: nobody holds it without deciding.
+    # Its proposer decides only once it was forwarded to them on purpose, or left to them
+    # by a delegation someone else recorded before part 2 of the Inbox design, never when
+    # it was sent back to them (`only_target.proposer`, where the assignment is:
+    # `Model.AtlasEyra`).
     only_target: [
       error:
-        "only the one who decides sets decided_by, to themselves; another only once its decider left it to them, its proposer",
+        "decided_by names who decides it, set to themselves in the write that accepts or rejects it",
       also: [:migration]
     ]
   )
 
+  # History of Delegate, removed in part 2 of the Inbox design: nobody writes it any more
+  # but the migration, so neither the gate's `delegated` evidence nor the proposer's old
+  # way to decide can be set by a person or an agent.
   relation(:delegated_by,
     label: "delegated by",
     description:
-      "The person who left it to its proposer (Delegate, to the proposer, D-0106), the one way an agent decides; at most one.",
+      "The person who left it to its proposer (Delegate, to the proposer, D-0106, before part 2 of the Inbox design), the one way an agent decides; at most one. History: only the migration sets it.",
     from: [:decision],
     to: [:person],
     max_outgoing: 1,
     inverse: {:delegated, "delegated"},
-    only_target: [
-      error: "only the person who delegates sets delegated_by, to themselves",
-      also: [:migration]
-    ]
+    set_by: [:migration]
   )
 
   # Who proposed it (D-0106): the person who put it in, the sender of its Assignment when

@@ -52,7 +52,18 @@ defmodule Model.ProposerHandOverTest do
   defp viewer(key), do: %{key: key, kind: "person"}
 
   # Facts' check of `writer` accepting it, its Assignment linked as `links`.
-  defp accept(fact, links, writer) do
+  defp accept(fact, links, writer),
+    do:
+      write(
+        fact,
+        links,
+        writer,
+        %{"status" => "accepted", "decided_at" => "2026-12-09T12:00:00Z"},
+        %{"decided_by" => [writer]}
+      )
+
+  # Facts' check of `writer` writing `values` and `write_links` on it.
+  defp write(fact, links, writer, values, write_links) do
     lookup = %{
       "current" => fn -> fact end,
       "fact" => fn
@@ -66,12 +77,7 @@ defmodule Model.ProposerHandOverTest do
 
     Model.AtlasEyra.check(
       "decision",
-      %{
-        "op" => "change",
-        "key" => @key,
-        "values" => %{"status" => "accepted", "decided_at" => "2026-12-09T12:00:00Z"},
-        "links" => %{"decided_by" => [writer]}
-      },
+      %{"op" => "change", "key" => @key, "values" => values, "links" => write_links},
       %{"by" => writer},
       lookup
     )
@@ -128,6 +134,37 @@ defmodule Model.ProposerHandOverTest do
   test "left to its proposer by the old delegation, they still decide on its behalf" do
     fact = decision(%{"delegated_by" => ["ada"]})
     assert :ok = accept(fact, held("pat", "ada", nil), "pat")
+  end
+
+  test "nobody records a delegation any more: not its proposer, not its decider" do
+    back = held("pat", "ada", nil)
+
+    # The proposer cannot leave it to themselves, nor the decider set the gate's
+    # `delegated` evidence (which would let an agent decide).
+    for writer <- ["pat", "ada"] do
+      assert {:refuse, _} = write(decision(), back, writer, %{}, %{"delegated_by" => [writer]})
+    end
+
+    # A delegation that names the proposer themselves hands them nothing.
+    assert {:refuse, _} = accept(decision(%{"delegated_by" => ["pat"]}), back, "pat")
+  end
+
+  test "decided_by is taken only by deciding: no claim kept after a forward ends" do
+    forwarded = held("pat", "ada", "ada")
+
+    # Linking oneself without deciding is refused, even while it is forwarded to them.
+    assert {:refuse, _} = write(decision(), forwarded, "pat", %{}, %{"decided_by" => ["pat"]})
+
+    # Had they linked themselves then, deciding after the forward ended is refused: every
+    # write that decides is checked, not only one that newly links them.
+    claimed = decision(%{"decided_by" => ["pat"]})
+    assert :ok = accept(claimed, forwarded, "pat")
+    assert {:refuse, reasons} = accept(claimed, held("pat", "bob", nil), "pat")
+    assert @refusal in reasons
+
+    # A link someone took without deciding does not block its decider's Accept.
+    squatted = decision(%{"decided_by" => ["bob"]})
+    assert :ok = accept(squatted, held("ada", "pat", nil), "ada")
   end
 end
 
@@ -201,5 +238,18 @@ defmodule Model.SenderGuardTest do
   test "Flow's moves still name their sender" do
     assert {:ok, _} =
              write(@back, %{"assigned_to" => ["ada"], "sent_by" => ["pat"]}, "flow")
+  end
+
+  test "nobody re-sends someone else's forward with a move" do
+    forwarded = %{"assigned_to" => ["bob"], "sent_by" => ["ada"], "forwarded_by" => ["ada"]}
+
+    for {links, by} <- [
+          {%{"assigned_to" => ["pat"], "sent_by" => ["ada"], "forwarded_by" => ["ada"]}, "pat"},
+          {%{"assigned_to" => ["pat"], "forwarded_by" => ["ada"]}, "pat"},
+          # not even its holder: they name only themselves
+          {%{"assigned_to" => ["pat"], "sent_by" => ["ada"], "forwarded_by" => ["ada"]}, "bob"}
+        ] do
+      assert {{:refuse, _}, _} = write(forwarded, links, by), inspect({links, by})
+    end
   end
 end

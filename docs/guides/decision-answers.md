@@ -79,9 +79,22 @@ timeout never hands a decision to an agent.
 
 On top of the gate, the proposer rule (`only_target.proposer` on `decided_by`, from
 `products/software_factory/model/contract/compositions/atlas_eyra.ex`): its proposer
-may not set `decided_by` to themselves while it was sent back to them, only once it
-was forwarded to them on purpose (its Assignment's `forwarded_by` equals its `sent_by`
-and they hold it), or a legacy `delegated_by` left it to them.
+may not decide it while it was sent back to them, only once it was forwarded to them on
+purpose (its Assignment's `forwarded_by` equals its `sent_by`, names someone else, and
+they hold it), or a legacy `delegated_by` that names someone else left it to them. Facts
+checks it on every write that decides, not only one that newly links them.
+
+What these rules read is guarded too:
+
+- `decided_by` is taken, to oneself, only in the write that accepts or rejects (in
+  anyone's place, so nobody blocks a decider by claiming it first); a write that only
+  links it is refused.
+- `delegated_by` is history: only the migration writes it, so no person or agent sets
+  the gate's `delegated` evidence or leaves a decision to themselves.
+- `sent_by` and `forwarded_by` change only in a write that moves `assigned_to`: to the
+  writer, by its current holder moving it to someone else, or to nobody; Flow and the
+  migration name any sender. Every such move is checked, even when it names the keys
+  they already have, and a move that leaves them out clears them.
 
 ## Placement
 

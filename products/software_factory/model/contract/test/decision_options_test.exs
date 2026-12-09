@@ -48,8 +48,13 @@ defmodule Model.DecisionOptionsTest do
       "fingerprint" => &AtlasBus.SubjectFingerprint.of/2
     }
 
-    # A decision is created where its question came up (`raised_in`).
-    links = %{"decided_by" => [actor]}
+    # A decision is created where its question came up (`raised_in`); the one who decides
+    # it links themselves only in the write that does (Facts refuses it in any other).
+    links =
+      if values["status"] in ["accepted", "rejected"],
+        do: %{"decided_by" => [actor]},
+        else: %{}
+
     links = if op == "create", do: Map.put(links, "raised_in", ["PJ-01"]), else: links
 
     Model.AtlasEyra.check(
@@ -988,9 +993,9 @@ defmodule Model.DecisionOptionsTest do
     assert todo.answers == []
   end
 
-  # A delegation recorded before part 2 of the Inbox design (`delegated_by`) is its
-  # decider's alone; the proposer then decides on their behalf.
-  test "a recorded delegation is the decider's alone; the proposer then decides on their behalf" do
+  # A delegation recorded before part 2 of the Inbox design (`delegated_by`) is history
+  # only the migration writes; the proposer then decides on its decider's behalf.
+  test "a recorded delegation is the migration's alone; the proposer then decides on their behalf" do
     fact = Map.put(current(), "key", "D-private")
     decide = Enum.find(Model.AtlasEyra.subflows(:test), &(&1.name() == "decide"))
 
@@ -998,7 +1003,8 @@ defmodule Model.DecisionOptionsTest do
       decide.present(state, values) |> Map.merge(%{"owner" => [owner], "actionable" => true})
     end
 
-    # Facts refuses anyone but the delegating person setting delegated_by, to themselves.
+    # Facts refuses delegated_by from anyone but the migration: nobody sets the gate's
+    # `delegated` evidence, and no proposer hands a decision to themselves.
     leave = %{"left_to_proposer" => true}
 
     refuse = fn actor, kind, delegator ->
@@ -1023,9 +1029,16 @@ defmodule Model.DecisionOptionsTest do
       )
     end
 
-    assert :ok == refuse.("ada", "person", "ada")
-    assert {:refuse, _} = refuse.("coordinator", "agent", "ada")
-    assert {:refuse, _} = refuse.("bob", "person", "ada")
+    assert :ok == refuse.("migration", "person", "ada")
+
+    for {actor, kind, delegator} <- [
+          {"ada", "person", "ada"},
+          {"pat", "person", "pat"},
+          {"coordinator", "agent", "ada"},
+          {"bob", "person", "ada"}
+        ] do
+      assert {:refuse, _} = refuse.(actor, kind, delegator)
+    end
 
     # Left to its proposer (the coordinator, as an agent put it in): it chooses through
     # Control, and its answer says it decided on the decider's behalf, delegated.
@@ -1058,9 +1071,9 @@ defmodule Model.DecisionOptionsTest do
     assert content["values"]["status"] == "accepted"
     assert cause =~ "decided by coordinator on behalf of ada, delegated"
 
-    # Facts stores it, though its decider is decided_by already (they asked a question
-    # first): the proposer it is assigned to takes their place. Nobody else does, and not
-    # without the delegation.
+    # Facts stores it, though decided_by names someone already (they asked a question
+    # before part 2): who decides takes decided_by in the write that decides, in anyone's
+    # place. Nobody takes it without deciding.
     stored =
       put_in(fact, ["links"], %{
         "decided_by" => ["ada"],
@@ -1123,16 +1136,30 @@ defmodule Model.DecisionOptionsTest do
     end
 
     assert :ok == stores.(stored, "coordinator")
+    assert :ok == stores.(stored, "bob")
 
-    for {current, writer} <- [
-          {stored, "dev1"},
-          {stored, "bob"},
-          {put_in(stored, ["links", "delegated_by"], ["bob"]), "coordinator"},
-          {update_in(stored, ["links"], &Map.delete(&1, "delegated_by")), "coordinator"}
-        ] do
-      assert {:refuse, reasons} = stores.(current, writer)
+    for writer <- ["coordinator", "bob"] do
+      lookup = %{
+        "current" => fn -> stored end,
+        "fact" => fn of, key ->
+          if kinds[key] == of, do: %{key: key, properties: %{}, links: %{}}
+        end,
+        "list" => fn _ -> {:ok, []} end,
+        "incoming" => fn _, _, _ -> [] end,
+        "fingerprint" => &AtlasBus.SubjectFingerprint.of/2
+      }
 
-      assert "only the one who decides sets decided_by, to themselves; another only once its decider left it to them, its proposer" in reasons
+      claim = %{
+        "op" => "change",
+        "key" => "D-private",
+        "values" => %{},
+        "links" => %{"decided_by" => [writer]}
+      }
+
+      assert {:refuse, reasons} =
+               Model.AtlasEyra.check("decision", claim, %{"by" => writer}, lookup)
+
+      assert "decided_by names who decides it, set to themselves in the write that accepts or rejects it" in reasons
     end
 
     # A worker agent is never its proposer: it gets nothing to answer.

@@ -286,7 +286,8 @@ defmodule RelaDSL.Control.Rules do
     with %{"by" => by, "owner" => owner} = rule <- flow[:proposer],
          key when is_binary(key) <- viewer && viewer[:key],
          true <- key in List.wrap(get_in(fact, ["links", by])),
-         [] <- List.wrap(get_in(fact, ["links", rule["delegated"] || ""])) do
+         false <-
+           Enum.any?(List.wrap(get_in(fact, ["links", rule["delegated"] || ""])), &(&1 != key)) do
       held = (written || %{})["links"] || %{}
       forwarded = List.wrap(held[owner["forwarded"]])
 

@@ -152,7 +152,27 @@ defmodule RelaDSL.Facts.GuardsTest do
                check.(nil, ["J-1"], "C-1")
 
       assert {:refused, [_]} = check.(nil, ["J-1"], nil)
-      assert :ok = check.(nil, ["J-1"], "J-1")
+      # Who decides (the authority's `by`) takes it only in a write that decides.
+      if relation == "ruled_by" do
+        assert {:refused, [_]} = check.(nil, ["J-1"], "J-1")
+
+        decided =
+          Writes.check_rules(
+            rules,
+            "change",
+            "R-2",
+            %{"values" => %{"state" => "draft"}, "links" => %{"ruled_by" => ["C-9"]}},
+            %{"state" => "dropped"},
+            %{"ruled_by" => ["J-1"]},
+            %{"writer" => "J-1", "kind_of" => fn _, _ -> "judge" end}
+          )
+
+        # In anyone's place, even one who claimed it without deciding.
+        assert decided == :ok
+      else
+        assert :ok = check.(nil, ["J-1"], "J-1")
+      end
+
       assert {:refused, [_]} = check.(nil, ["J-2"], "J-1")
       assert :ok = check.(nil, ["J-1"], "importer")
 
@@ -292,7 +312,9 @@ defmodule RelaDSL.Facts.GuardsTest do
           {%{"sent_by" => ["P"]}, "P"},
           {%{"held_by" => ["P", "K"], "sent_by" => ["P"]}, "P"},
           {%{"held_by" => ["K"], "sent_by" => ["J2"]}, "P"},
-          {%{"held_by" => ["K"], "sent_by" => ["K"]}, "K"}
+          {%{"held_by" => ["K"], "sent_by" => ["K"]}, "K"},
+          # re-sending the sender it has, with a move, is checked too
+          {%{"held_by" => ["K"], "sent_by" => ["J"]}, "P"}
         ] do
       assert {:refused, ["no"]} = check.(links, writer), inspect({links, writer})
     end

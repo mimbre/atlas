@@ -367,14 +367,12 @@ defmodule Model.AtlasEyra do
     set_by: [:migration]
   )
 
-  # A decision its decider left to its proposer (D-0106): the proposer it is assigned to
-  # takes the decider's place in decided_by. Otherwise its proposer decides it only when
-  # it was forwarded to them on purpose (Forward…, which records forwarded_by as the
-  # sender): sent back to them with a reason, they may improve it and send it on, never
-  # decide it themselves.
+  # Its proposer decides it only when it was forwarded to them on purpose (Forward…, which
+  # records forwarded_by as the sender), or left to them by a delegation recorded before
+  # part 2 of the Inbox design by someone else: sent back to them with a reason, they may
+  # improve it and send it on, never decide it themselves.
   extend_relation(:decided_by,
     only_target: [
-      delegated: [by: :delegated_by, owner: [via: :assignment, relation: :assigned_to]],
       proposer: [
         by: :proposed_by,
         delegated: :delegated_by,
