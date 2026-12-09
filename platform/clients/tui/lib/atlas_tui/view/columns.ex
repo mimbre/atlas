@@ -8,9 +8,12 @@ defmodule AtlasTui.View.Columns do
 
   import AtlasTui.View.Cells
 
+  @surfaces AtlasTui.Palette.surfaces()
+
   # Columns (`AtlasTui.Columns`): the sidebar, the list, the page of its selected row and
-  # that page's details, each scrolled on its own under its heading, one thin grey line
-  # between two columns and nothing else; the column with the focus has its heading lit.
+  # that page's details, each scrolled on its own, one thin grey line between two columns
+  # and nothing else. No heading names a column: as in Finder, the column with the focus
+  # draws its selection lit (`:selected`), every other one quiet (`:selected_quiet`).
   @doc false
   def in_columns(model, width, room) do
     focus = Columns.focus(model)
@@ -22,33 +25,23 @@ defmodule AtlasTui.View.Columns do
       for {column, x, w} <- geometry do
         inner = w - 3
 
-        {lines, title} =
+        lines =
           case column do
             :sidebar ->
-              {sidebar_lines(model, inner), "Tabs"}
+              sidebar_lines(model, inner)
 
             :list ->
               list = Columns.list_model(model)
-
-              {AtlasTui.View.nodes(AtlasTui.View.content(list), list, inner, :all),
-               list_title(model, list)}
+              AtlasTui.View.nodes(AtlasTui.View.content(list), list, inner, :all)
 
             :page ->
-              title =
-                cond do
-                  focus == :details and not beside? -> details_title(details)
-                  Columns.nothing_open?(model) -> "Page"
-                  true -> model.title
-                end
-
-              {page_lines(model, main, if(beside?, do: [], else: details), inner, room), title}
+              page_lines(model, main, if(beside?, do: [], else: details), inner, room)
 
             :details when details == [] ->
-              {[[], [{:dim, " No details beside this page."}]], "Details"}
+              [[], [{:dim, " No details beside this page."}]]
 
             :details ->
-              {AtlasTui.View.nodes(Enum.flat_map(details, &inside/1), model, inner, :all),
-               details_title(details)}
+              AtlasTui.View.nodes(Enum.flat_map(details, &inside/1), model, inner, :all)
           end
 
         # The sidebar and the list follow their selection; the page opens at its top as in
@@ -62,9 +55,10 @@ defmodule AtlasTui.View.Columns do
             :details -> model.columns.scroll[:details] || if(focus != :details, do: 0)
           end
 
-        {body, _cut, viewport} = Scroll.scrolled(lines, scroll, max(room - 1, 1))
+        {body, _cut, viewport} = Scroll.scrolled(lines, scroll, room)
         focused = column == focus or (column == :page and focus == :details and not beside?)
-        {column, w, headed(body, title, focused, x > 0, w), viewport}
+        body = if focused, do: body, else: Enum.map(body, &quiet/1)
+        {column, w, edged(body, x > 0, w), viewport}
       end
 
     lines =
@@ -103,29 +97,27 @@ defmodule AtlasTui.View.Columns do
     lines
   end
 
-  # A column: its heading (lit with the focus, else grey), then its lines, a cell clear
-  # either side; from the second column on, a thin grey line at its left edge.
-  defp headed(body, title, focused, line?, width) do
+  # A column: its lines, a cell clear either side; from the second column on, a thin grey
+  # line at its left edge.
+  defp edged(body, line?, width) do
     inner = width - 3
     edge = {:rest_frame, if(line?, do: "│", else: " ")}
-    heading = {if(focused, do: :lit, else: :dim), cell_cut(title, inner)}
-
-    [[edge, if(focused, do: {:header, "▸"}, else: {:plain, " "}), heading]] ++
-      Enum.map(body, &([edge, {:plain, " "}] ++ pad_line(fit(&1, inner), inner)))
+    Enum.map(body, &([edge, {:plain, " "}] ++ pad_line(fit(&1, inner), inner)))
   end
 
-  defp list_title(model, list) do
-    tabs = (model.console.shell || %{})["tabs"] || []
+  # A line of a column without the focus: its selection quiet, still where it is. Faint
+  # stays faint; a selected status or read tone gives way to the quiet highlight.
+  defp quiet(line), do: Enum.map(line, fn {style, text} -> {quiet_style(style), text} end)
 
-    case Enum.find(tabs, &(&1["to"] == list.path)) do
-      %{"label" => label} -> label
-      nil -> list.title
-    end
-  end
+  defp quiet_style(:selected), do: :selected_quiet
+  defp quiet_style(:pending_selected), do: :selected_quiet
+  defp quiet_style({:selected, :muted}), do: {:selected_quiet, :muted}
+  defp quiet_style({:selected, _tone}), do: :selected_quiet
 
-  defp details_title([{:markup, %{"value" => %Part{title: title}}, _} | _]), do: title
+  defp quiet_style({wrap, style}) when wrap in [:inbox_subject | @surfaces],
+    do: {wrap, quiet_style(style)}
 
-  defp details_title(_details), do: "Details"
+  defp quiet_style(style), do: style
 
   # The page column: the page open beside the list, the details under it when they do not
   # stand beside it; while one is on its way, as a page on its way shows.

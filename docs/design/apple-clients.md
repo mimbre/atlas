@@ -206,8 +206,9 @@ and details) and `ShellView` (column widths, the sidebar's fold); `WindowLayoutT
 #### Columns in the TUI
 
 The TUI's cell widths, focus and keys between its columns are in `AtlasTui.Columns`'s
-moduledoc; columns are separated by one thin grey line (`:rest_frame`), and the column
-with the focus has its heading lit (`:lit`, `AtlasTui.Palette`).
+moduledoc; columns are separated by one thin grey line (`:rest_frame`), and only the
+column with the focus draws its selection lit; the others draw it quiet
+(`:selected_quiet`, `AtlasTui.Palette`).
 
 ### The shell (approved, 2026-11-13)
 

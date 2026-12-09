@@ -30,8 +30,9 @@ defmodule AtlasTui.Palette do
   `:info`'s colours, primarylight on dark and grey1 on primarylight in light, where
   primary text on white is under 4.5:1.
   `:rest_frame` is the thin line between two columns: grey2 in dark; in light grey1, as
-  grey2 on white stays under 3:1 (2.85:1). `:lit` is the focused column's heading:
-  white on primaryshade, with a visible focus marker.
+  grey2 on white stays under 3:1 (2.85:1). `:selected_quiet` is the selection of a column
+  without the focus (Finder's unfocused selection): a quiet grey highlight, never bold, the
+  theme's text on grey3 in light (9.9:1) and on a dark grey in dark (9.3:1).
   `:eyebrow` is a page's eyebrow ("◆ YOUR DECISION · D-0104"): bold light blue on the page,
   primarylight in dark, primaryshade in light (primary on white is under 4.5:1).
 
@@ -63,6 +64,8 @@ defmodule AtlasTui.Palette do
     grey2: {153, 153, 153},
     # A quieter icon on the selected surface, still above 4.5:1.
     selected_muted: {98, 103, 115},
+    # Not a Prism token: the quiet selection in dark, two steps above grey1.
+    selected_quiet: {68, 68, 68},
     grey3: {204, 204, 204},
     grey6: {250, 250, 250},
     white: {255, 255, 255}
@@ -138,6 +141,7 @@ defmodule AtlasTui.Palette do
     {fg, bg} =
       case style do
         style when style in [:selected, :active] -> {:grey1, :primarylight}
+        :selected_quiet -> if dark, do: {:grey6, :selected_quiet}, else: {:grey1, :grey3}
         :cursor -> {:grey1, :tertiary}
         :header -> {:white, :primaryshade}
         :env_test -> {:grey1, :warning}
@@ -146,7 +150,6 @@ defmodule AtlasTui.Palette do
         :frame -> if dark, do: {:primary, :grey1}, else: {:primary, :white}
         :error_frame -> if dark, do: {:error, :grey1}, else: {:error, :white}
         :rest_frame -> if dark, do: {:grey2, :grey1}, else: {:grey1, :white}
-        :lit -> {:white, :primaryshade}
         :key -> {:grey1, :grey3}
         :warning -> if dark, do: {:warning, :grey1}, else: {:grey1, :warninglight}
         :ok -> if dark, do: {:success, :grey1}, else: {:grey1, :successlight}
@@ -178,13 +181,15 @@ defmodule AtlasTui.Palette do
     role =
       case role(style) do
         {:selected, _} -> :selected
+        {:selected_quiet, _} -> :selected_quiet
         other -> other
       end
 
     attribute =
       cond do
         role in [:selected, :active, :cursor, :pending_selected] -> "7"
-        role in [:bold, :header, :env_test, :route, :lit, :eyebrow] -> "1"
+        role == :selected_quiet -> "4"
+        role in [:bold, :header, :env_test, :route, :eyebrow] -> "1"
         true -> "0"
       end
 
@@ -198,7 +203,7 @@ defmodule AtlasTui.Palette do
     weight =
       cond do
         muted?(role) -> "2;"
-        role in [:bold, :selected, :active, :header, :env_test, :route, :lit, :eyebrow] -> "1;"
+        role in [:bold, :selected, :active, :header, :env_test, :route, :eyebrow] -> "1;"
         true -> ""
       end
 
