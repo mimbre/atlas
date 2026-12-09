@@ -136,6 +136,19 @@ defmodule AtlasFacts.WriteVisibilityTest do
     assert %{"key" => "jar-2", "version" => nil} = point("jar", "jar-2")
   end
 
+  # rela lists the links that point at a fact under their relation's inverse; its single read
+  # has the fact's own links only. Such a fact still gets its version from its first single
+  # read, so later reads are answered from memory, not by Facts' process asking rela again.
+  test "a fact others link to is read from rela once, then from memory", c do
+    Agent.update(c.backend, &%{&1 | inverse: %{{"boxes", "box-1"} => %{"jars" => ["jar-1"]}}})
+    assert :ok = AtlasFacts.Server.reload(c.server)
+    CountingRela.reset(c.backend)
+
+    assert %{"version" => "v1", "links" => %{"jars" => ["jar-1"]}} = point("box", "box-1")
+    assert %{"version" => "v1", "links" => %{"jars" => ["jar-1"]}} = point("box", "box-1")
+    assert CountingRela.calls(c.backend) == %{get: 1}
+  end
+
   test "a Facts write is visible in later requests and carries rela's version", c do
     assert hd(read("jar"))["version"] == nil
     assert point("jar", "jar-1")["version"] == "v1"

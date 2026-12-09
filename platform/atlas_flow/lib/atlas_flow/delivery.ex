@@ -242,6 +242,10 @@ defmodule AtlasFlow.Delivery do
     {:reply, mode, state}
   end
 
+  # Answers that came after their wait (`Talk` asks again under a new id), and anything else.
+  @impl true
+  def handle_info(_message, state), do: {:noreply, state}
+
   ## Reports
 
   # The report, and the capability its request presented (`Lease-Capability`), or nil.

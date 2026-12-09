@@ -179,7 +179,8 @@ defmodule AtlasFacts.Server do
         Keyword.get_lazy(opts, :reserved, fn ->
           Application.get_env(:atlas_facts, :reserved, %{})
         end),
-      inbox_initialized: false
+      inbox_initialized: false,
+      inbox_due: false
     }
 
     :ok = publish(state)
@@ -199,15 +200,32 @@ defmodule AtlasFacts.Server do
   def handle_info(message, state) do
     published(state, fn ->
       {:noreply, state} = handle(message, state)
-
-      {:noreply,
-       if(inbox_change?(message), do: reconcile_inbox(state, "transition"), else: state)}
+      {:noreply, if(inbox_change?(message), do: inbox_due(state), else: state)}
     end)
   end
 
   defp inbox_change?({:atlas_bus, %Envelope{class: "fact"}, _}), do: true
   defp inbox_change?({:rela_changed, _}), do: true
   defp inbox_change?(_), do: false
+
+  # Membership is reconciled once after a burst of changes, not after each fact and each
+  # echo of it from rela's change feed: a run reads a whole snapshot in Facts' process, and
+  # a later run covers what an earlier one would have seen.
+  @inbox_after 1_000
+
+  defp inbox_due(%{inbox_due: true} = state), do: state
+
+  defp inbox_due(state) do
+    if Application.get_env(:atlas_facts, :inbox_membership) do
+      Process.send_after(self(), :inbox_transition, @inbox_after)
+      %{state | inbox_due: true}
+    else
+      state
+    end
+  end
+
+  defp handle(:inbox_transition, state),
+    do: {:noreply, reconcile_inbox(%{state | inbox_due: false}, "transition")}
 
   defp handle(:inbox_baseline, state) do
     if Application.get_env(:atlas_facts, :inbox_membership),

@@ -96,6 +96,7 @@ defmodule AtlasFacts.CountingRela do
       %{
         facts: facts,
         calls: %{},
+        inverse: %{},
         down: false,
         schema: Keyword.get_lazy(opts, :schema, fn -> AtlasFacts.Counting.rela_schema() end)
       }
@@ -114,9 +115,19 @@ defmodule AtlasFacts.CountingRela do
 
   @impl true
   def description(pid), do: call(pid, :description, &{{:ok, &1.schema}, &1})
+
+  # As rela: a list also has the links that point at a fact, under their relation's inverse
+  # (`inverse`: `{plural, key} => links`); a single read (`get/3`) has its own links only.
   @impl true
-  def list(pid, plural),
-    do: call(pid, {:list, plural}, &{{:ok, Map.get(&1.facts, plural, [])}, &1})
+  def list(pid, plural) do
+    call(pid, {:list, plural}, fn s ->
+      facts =
+        for fact <- Map.get(s.facts, plural, []),
+            do: %{fact | links: Map.merge(fact.links, s.inverse[{plural, fact.key}] || %{})}
+
+      {{:ok, facts}, s}
+    end)
+  end
 
   @impl true
   def get(pid, plural, key) do

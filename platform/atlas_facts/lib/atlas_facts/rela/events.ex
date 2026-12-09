@@ -11,6 +11,11 @@ defmodule AtlasFacts.Rela.Events do
   while nobody listened is not known. Each frame's `id:` is kept, and a lost stream is
   opened again with it (`Last-Event-ID`), so rela repeats what changed meanwhile. rela
   pings every 25 s; a stream silent for longer than `@silence` is opened again.
+
+  The stream has a profile of `:httpc`'s own (`@profile`). On the default one, which Facts'
+  requests to rela use, it would take over an idle kept-alive connection to rela, and
+  `:httpc` queues later requests on that connection behind a response that never ends:
+  each would wait for its timeout (5 s, `AtlasFacts.Rela.Http`) and fail.
   """
   use GenServer
 
@@ -18,11 +23,21 @@ defmodule AtlasFacts.Rela.Events do
 
   @silence 60_000
   @again 5_000
+  @profile __MODULE__
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts)
 
   @impl true
   def init(opts) do
+    case :inets.start(:httpc, profile: @profile) do
+      {:ok, _} -> :ok
+      {:error, {:already_started, _}} -> :ok
+    end
+
+    # On Fly rela has an IPv6 address only, as for Facts' requests (`AtlasFacts.Application`).
+    if Application.get_env(:atlas_facts, :rela_ipv6),
+      do: :ok = :httpc.set_options([ipfamily: :inet6fb4], @profile)
+
     send(self(), :open)
 
     {:ok,
@@ -47,9 +62,12 @@ defmodule AtlasFacts.Rela.Events do
 
     request = {String.to_charlist(state.url), Enum.map(headers, &charlists/1)}
 
-    case :httpc.request(:get, request, [connect_timeout: 5_000, timeout: :infinity],
-           sync: false,
-           stream: :self
+    case :httpc.request(
+           :get,
+           request,
+           [connect_timeout: 5_000, timeout: :infinity],
+           [sync: false, stream: :self],
+           @profile
          ) do
       {:ok, ref} -> {:noreply, watch(%{state | request: ref, buffer: ""})}
       {:error, reason} -> again(state, reason)
@@ -76,7 +94,7 @@ defmodule AtlasFacts.Rela.Events do
     do: again(state, reason)
 
   def handle_info(:silent, state) do
-    if state.request, do: :httpc.cancel_request(state.request)
+    if state.request, do: :httpc.cancel_request(state.request, @profile)
     again(state, :silent)
   end
 

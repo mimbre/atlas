@@ -24,6 +24,8 @@ defmodule AtlasFacts.InboxTest do
     def catalog(_model), do: :widgets
 
     def snapshot(:widgets, reader) do
+      if watcher = Process.whereis(AtlasFacts.InboxTest.Snapshots), do: send(watcher, :snapshot)
+
       with {:ok, [%{"facts" => facts}]} <- reader.([{"widget", %{}}]) do
         {:ok, for(%{"key" => key} <- facts, do: {"open", "widget", key, nil})}
       end
@@ -277,7 +279,8 @@ defmodule AtlasFacts.InboxTest do
     refute other["read"]
   end
 
-  test "Facts captures membership after a fact write without an inbox client", c do
+  test "Facts captures membership once after a burst of fact writes, without an inbox client",
+       c do
     previous = Application.fetch_env(:atlas_facts, :inbox_membership)
     Application.put_env(:atlas_facts, :inbox_membership, Membership)
 
@@ -288,23 +291,35 @@ defmodule AtlasFacts.InboxTest do
       end
     end)
 
-    server = start_supervised!({AtlasFacts.Server, rela: c.rela, data_dir: c.dir, model: Model})
+    Process.register(self(), AtlasFacts.InboxTest.Snapshots)
+    start_supervised!({AtlasFacts.Server, rela: c.rela, data_dir: c.dir, model: Model})
     :ok = AtlasBus.attach("producer-inbox-test")
+    # The baseline, as Facts starts.
+    assert_receive :snapshot, 1_000
 
-    assert {"stored", _} =
-             request("fact", "widget", %{
-               "op" => "create",
-               "key" => "W-1",
-               "values" => %{"title" => "A widget"}
-             })
+    for key <- ~w(W-1 W-2 W-3) do
+      assert {"stored", _} =
+               request("fact", "widget", %{
+                 "op" => "create",
+                 "key" => key,
+                 "values" => %{"title" => "A widget"}
+               })
+    end
 
-    :sys.get_state(server)
-    assert {:ok, [occurrence]} = Rela.list(c.rela, "inbox_occurrences")
-    assert occurrence.properties["scope"] == "open"
-    assert occurrence.properties["subject_kind"] == "widget"
-    assert occurrence.properties["subject_key"] == "W-1"
-    assert occurrence.properties["origin"] == "transition"
-    assert occurrence.properties["active"]
+    # One snapshot for the three writes, after them.
+    assert_receive :snapshot, 3_000
+    refute_receive :snapshot, 1_500
+    assert {:ok, occurrences} = Rela.list(c.rela, "inbox_occurrences")
+
+    assert occurrences |> Enum.map(& &1.properties["subject_key"]) |> Enum.sort() ==
+             ~w(W-1 W-2 W-3)
+
+    for occurrence <- occurrences do
+      assert occurrence.properties["scope"] == "open"
+      assert occurrence.properties["subject_kind"] == "widget"
+      assert occurrence.properties["origin"] == "transition"
+      assert occurrence.properties["active"]
+    end
   end
 
   defp as(endpoint, class, content) do
