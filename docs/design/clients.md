@@ -105,10 +105,11 @@ What gives way as the room narrows, in this order:
 Below 80 columns a TUI row keeps its icon, key and title only. Chrome (title bar, toolbar,
 status and key lines) is not a column and takes the full width. Text wraps at its
 column's width.
-The focused TUI column has a primary-colour heading and a ▸ marker in both themes.
-When interactive details are under the page rather than beside it, the page column's
-heading names the details while they have focus, distinguishing focus from the
-persistently selected list row.
+TUI columns have no headings (the tab bar and the page's own header already name them).
+As in Finder, the focused column draws its selection in the solid selection colour;
+every other column draws its selection quiet (grey), so it still shows where it is.
+When interactive details are under the page rather than beside it, they share the page
+column's focus.
 
 Where the rule lives: `AtlasTui.Columns` (applied by `AtlasTui.View` and
 `AtlasTui.ConsoleView`); `WindowLayout` in BlockViews (applied by `PageView` and

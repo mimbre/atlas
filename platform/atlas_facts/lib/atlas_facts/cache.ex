@@ -455,7 +455,7 @@ defmodule AtlasFacts.Cache do
 
     case Rela.get(c.backend, plural, held.key) do
       {:ok, %{version: version} = fact} when version != nil ->
-        if same?(held, fact) do
+        if same_as_read?(c, plural, held, fact) do
           fact = %{held | version: version}
           put(c, plural, fact)
           {:ok, fact}
@@ -466,6 +466,17 @@ defmodule AtlasFacts.Cache do
       _ ->
         {:ok, held}
     end
+  end
+
+  # rela's single read has a fact's own links only; its list also has the links that point
+  # at it, under their relation's inverse (a machinery's `upgrades`). Held as listed, the
+  # fact is compared on what the single read has: else one that others link to never gets
+  # its version, and every read of it waits on Facts' process and asks rela again.
+  defp same_as_read?(c, plural, held, fact) do
+    own = for {relation, {froms, _tos}} <- relations(c), plural in froms, do: relation
+
+    held.properties == fact.properties and
+      Map.take(held.links, own) == Map.take(fact.links, own)
   end
 
   @impl true

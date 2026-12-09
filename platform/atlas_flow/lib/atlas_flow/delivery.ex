@@ -242,6 +242,17 @@ defmodule AtlasFlow.Delivery do
     {:reply, mode, state}
   end
 
+  # An answer that came after its wait (`Talk` asks again under a new id): nothing waits for
+  # it any more. Any other message is still logged, as GenServer's default would.
+  @impl true
+  def handle_info({:atlas_bus, %AtlasBus.Envelope{class: "answer"}, _answer}, state),
+    do: {:noreply, state}
+
+  def handle_info(message, state) do
+    Logger.error("#{inspect(__MODULE__)} received unexpected message: #{inspect(message)}")
+    {:noreply, state}
+  end
+
   ## Reports
 
   # The report, and the capability its request presented (`Lease-Capability`), or nil.

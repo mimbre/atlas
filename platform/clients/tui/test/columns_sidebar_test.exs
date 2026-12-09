@@ -71,9 +71,20 @@ defmodule AtlasTui.ColumnsSidebarTest do
 
   defp screen(model, width), do: model |> View.render(width, 40, 5) |> View.plain()
 
-  defp lit(model, width) do
-    for line <- View.render(model, width, 40, 5), {:lit, text} <- line, do: text
+  # The selection as drawn, line by line: `:lit` in the column with the focus, `:quiet` in
+  # every other column.
+  defp selection(model, kind, width) do
+    for line <- View.render(model, width, 40, 5),
+        text = for({style, text} <- line, drawn?(style, kind), into: "", do: text),
+        String.trim(text) != "",
+        do: String.trim(text)
   end
+
+  defp drawn?(:selected, :lit), do: true
+  defp drawn?({:selected, _}, :lit), do: true
+  defp drawn?(:selected_quiet, :quiet), do: true
+  defp drawn?({:selected_quiet, _}, :quiet), do: true
+  defp drawn?(_style, _kind), do: false
 
   # A list arrives; the page of its first row, which it opens at once, too.
   defp open_list(model, path, title, [first | _] = keys) do
@@ -110,7 +121,10 @@ defmodule AtlasTui.ColumnsSidebarTest do
     model = wide(300)
     {model, []} = Model.key(model, :left)
     assert Columns.focus(model) == :sidebar
-    assert lit(model, 300) == ["Tabs"]
+    # The sidebar's tab lit, the list's row quiet; no column heading names either.
+    assert selection(model, :lit, 300) == ["› Assigned to you   3"]
+    assert selection(model, :quiet, 300) == ["› W-1  Widget W-1"]
+    refute screen(model, 300) =~ "Tabs"
     assert screen(model, 300) =~ ~r/\n ↑↓ Choose · → List · \? Keys\n/u
 
     {model, [{:send, %{"op" => "open", "to" => "/_supervised"}}]} = Model.key(model, :down)

@@ -67,4 +67,50 @@ defmodule AtlasFacts.ListedVersionNativeTest do
     assert {:ok, %{properties: %{^primary => "First"}}} =
              Rela.get(rela, plural, "listed-worker")
   end
+
+  # rela lists the links that point at a fact under their relation's inverse; its single read
+  # has none of them. The fact still gets rela's version from its first single read.
+  test "a fact loaded at start that others link to gets its version", %{tmp_dir: dir} do
+    rela = start_rela(dir)
+    {:ok, description} = Rela.description(rela)
+    entities = description["entities"]
+
+    plain? = fn kind ->
+      entities[kind]["id_type"] == "manual" and
+        Enum.all?(entities[kind]["properties"], fn {_, p} ->
+          p["required"] != true or p["type"] == "string"
+        end)
+    end
+
+    # Any relation with an inverse between two kinds a test can make with plain text.
+    {relation, %{"from" => [from], "to" => [to], "inverse" => %{"id" => inverse}}} =
+      Enum.find(description["relations"], fn {_, r} ->
+        match?(%{"from" => [_], "to" => [_], "inverse" => %{"id" => _}}, r) and
+          hd(r["from"]) != hd(r["to"]) and plain?.(hd(r["from"])) and plain?.(hd(r["to"]))
+      end)
+
+    make = fn kind, targets ->
+      spec = entities[kind]
+      key = (spec["id_prefix"] || "listed-") <> "91"
+      props = for {name, %{"required" => true}} <- spec["properties"], into: %{}, do: {name, "x"}
+      assert {:ok, []} = Rela.create(rela, spec["plural"], key, props, targets)
+      key
+    end
+
+    target = make.(to, %{})
+    source = make.(from, %{relation => {to, [target]}})
+    plural = entities[to]["plural"]
+
+    cache = Cache.open(rela)
+    assert :ok = Cache.load(cache, description)
+    assert {:ok, listed} = Rela.list(rela, plural)
+
+    assert %{version: nil, links: %{^inverse => [^source]}} =
+             Enum.find(listed, &(&1.key == target))
+
+    assert {:ok, %{version: version, links: %{^inverse => [^source]}}} =
+             Rela.get(cache, plural, target)
+
+    assert is_binary(version)
+  end
 end

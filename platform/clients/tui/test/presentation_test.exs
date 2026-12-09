@@ -138,6 +138,20 @@ defmodule AtlasTui.PresentationTest do
     end
   end
 
+  test "a column without the focus draws its selection quiet: legible, grey, never bold" do
+    for theme <- [:light, :dark] do
+      {fg, bg} = Palette.colors(:selected_quiet, theme)
+      {_text, page} = Palette.colors(:plain, theme)
+      {_, lit} = Palette.colors(:selected, theme)
+      assert Palette.contrast(fg, bg) >= 4.5
+      assert bg != page and bg != lit
+      {r, g, b} = bg
+      assert r == g and g == b
+      refute IO.iodata_to_binary(Palette.ansi(:selected_quiet, theme)) =~ ~r/^\e\[0;1;/
+      assert Palette.colors({:selected_quiet, :muted}, theme) == {fg, bg}
+    end
+  end
+
   test "the header bar is primary in every environment and only a non-prod one is badged" do
     for env <- ["prod", "test"], count <- [nil, "3"], width <- [20, 60] do
       base = model()
