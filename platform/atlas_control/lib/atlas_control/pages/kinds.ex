@@ -203,7 +203,8 @@ defmodule AtlasControl.Pages.Kinds do
       only_target: nil,
       set: nil,
       remove: nil,
-      change: nil,
+      forward: nil,
+      back: nil,
       requires_completed_children: nil
     }
 
@@ -222,10 +223,6 @@ defmodule AtlasControl.Pages.Kinds do
       late: nil,
       hidden: []
     }
-
-  # The kinds a fact of `kind` may be delegated to (a Delegate's other one).
-  @doc false
-  def delegate_kinds(m, kind), do: Map.get(kind(m, kind) || %{}, :delegate_kinds, [])
 
   @doc false
   def field(k, name), do: Enum.find(k.fields, &(&1.name == name))

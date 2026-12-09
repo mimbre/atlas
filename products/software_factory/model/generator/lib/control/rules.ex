@@ -85,7 +85,7 @@ defmodule RelaDSL.Control.Rules do
   that is empty. A section shown as steps (`steps: true`) has `steps: %{from, why}` too
   (the field the section shows, and the field it shows above them as why, or nil) and
   `why`, that field's text (nil when it names none or that is empty). Each answer is `%{key, label, help, note, change, set,
-  remove, weight, hand_over, choices}`, `weight` `"main"` (exactly one), `"decline"` (at most one) or `"other"`:
+  remove, weight}`, `weight` `"main"` (exactly one), `"decline"` (at most one) or `"other"`:
   as the model declares it, else the first answer main and the first other that asks a
   note decline. `panel` is the panel the kind's `panel` annotation declares for the state the
   work is in, as written (Control fills it); nil when it declares none.
@@ -93,7 +93,11 @@ defmodule RelaDSL.Control.Rules do
   def todo(flow, fact, parts, viewer) do
     case owner_view(flow, fact, parts, viewer) do
       {written, %{"todo" => %{} = todo} = view, on_behalf} ->
-        todo = decision_todo(flow, fact, todo) |> for_whom(on_behalf)
+        todo =
+          decision_todo(flow, fact, todo)
+          |> for_whom(on_behalf)
+          |> withheld(flow, fact, written, viewer)
+
         origin = get_in(written, ["origins", flow.owner_relation]) || %{}
 
         section = shown_section(todo["section"], fact)
@@ -192,8 +196,9 @@ defmodule RelaDSL.Control.Rules do
     found =
       with %{} <- flow,
            %{"fact" => %{} = fact} <- item,
-           {_written, %{"todo" => %{} = todo}, on_behalf} <-
+           {written, %{"todo" => %{} = todo}, on_behalf} <-
              owner_view(flow, fact, item["parts"] || %{}, viewer),
+           false <- withheld?(flow, fact, written, viewer),
            %{} = answer <-
              Enum.find(
                answers(for_whom(decision_todo(flow, fact, todo), on_behalf)),
@@ -245,6 +250,51 @@ defmodule RelaDSL.Control.Rules do
       who
     else
       _ -> nil
+    end
+  end
+
+  # Its proposer holds it without it being handed to them (the kind's proposer rule, as
+  # Facts enforces it on the relation that records who decides): sent back to them with
+  # a reason, they improve it and send it on; they finish it only once it was forwarded
+  # to them on purpose, or left to them by the old delegation.
+  defp withheld(todo, flow, fact, written, viewer) do
+    if withheld?(flow, fact, written, viewer) do
+      rule = flow[:proposer]
+
+      todo
+      |> Map.put("answers", [])
+      |> Map.put(
+        "instructions",
+        Enum.join(
+          Enum.reject([todo["instructions"], sentence(rule["error"])], &(&1 in [nil, ""])),
+          "\n"
+        )
+      )
+    else
+      todo
+    end
+  end
+
+  defp sentence(nil), do: nil
+
+  defp sentence(text) do
+    {first, rest} = String.split_at(text, 1)
+    String.upcase(first) <> rest <> "."
+  end
+
+  defp withheld?(flow, fact, written, viewer) do
+    with %{"by" => by, "owner" => owner} = rule <- flow[:proposer],
+         key when is_binary(key) <- viewer && viewer[:key],
+         true <- key in List.wrap(get_in(fact, ["links", by])),
+         false <-
+           Enum.any?(List.wrap(get_in(fact, ["links", rule["delegated"] || ""])), &(&1 != key)) do
+      held = (written || %{})["links"] || %{}
+      forwarded = List.wrap(held[owner["forwarded"]])
+
+      not (key in List.wrap(held[owner["relation"]]) and forwarded != [] and key not in forwarded and
+             Enum.sort(forwarded) == Enum.sort(List.wrap(held[owner["sender"]])))
+    else
+      _ -> false
     end
   end
 
@@ -360,8 +410,7 @@ defmodule RelaDSL.Control.Rules do
 
   # A record with a single choice open to an answer: its adopt options are the answers
   # (`option`: one selects it), and after them the state's own answers but its main one
-  # (Accept, which the options stand for): Decline with an alternative, Ask, Delegate
-  # (D-0106).
+  # (Accept, which the options stand for).
   defp decision_todo(flow, fact, todo) do
     rule = flow[:decision_options]
     text = rule && get_in(fact, ["values", rule["definition"]])
@@ -448,9 +497,7 @@ defmodule RelaDSL.Control.Rules do
   end
 
   # `prompt`: the question a note it needs asks; `icon`: what it does, by name; `help`:
-  # what it does, in full; `hand_over`: it is the page's own hand-over (to someone else,
-  # D-0106), or with a change a delegation, whose form chooses between the two in the
-  # words of its `choices` (`%{change: %{label, help}, hand_over: %{label, help}}`).
+  # what it does, in full.
   defp answer_view(a),
     do: %{
       key: a["key"],
@@ -462,34 +509,17 @@ defmodule RelaDSL.Control.Rules do
       weight: a["weight"],
       change: is_map(a["change"]),
       set: if(is_binary(a["set"]), do: a["set"]),
-      remove: if(is_binary(a["remove"]), do: a["remove"]),
-      hand_over: a["hand_over"] == true,
-      choices: choices_view(a["choices"])
+      remove: if(is_binary(a["remove"]), do: a["remove"])
     }
 
-  defp choices_view(%{"change" => change, "hand_over" => hand_over}),
-    do: %{change: words_view(change), hand_over: words_view(hand_over)}
-
-  defp choices_view(_), do: nil
-
-  defp words_view(words),
-    do: %{label: words["label"], help: if(is_binary(words["help"]), do: words["help"])}
-
   # An agent answering on behalf of whom it assists gets no answer that links the one who
-  # answers: that answer is the person's own. A delegation keeps its hand-over: whom it
-  # assists may have it handed to someone else, never left to the proposer.
+  # answers: that answer is the person's own.
   defp for_whom(todo, nil), do: todo
 
   defp for_whom(todo, _person),
     do:
       Map.update(todo, "answers", [], fn answers ->
-        Enum.flat_map(answers, fn a ->
-          cond do
-            not is_binary(get_in(a, ["change", "self"])) -> [a]
-            a["hand_over"] == true -> [Map.drop(a, ["change", "choices"])]
-            true -> []
-          end
-        end)
+        Enum.reject(answers, &is_binary(get_in(&1, ["change", "self"])))
       end)
 
   # The fact the work is presented on, its presentation and whom the viewer answers for

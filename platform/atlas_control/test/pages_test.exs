@@ -1156,56 +1156,130 @@ defmodule AtlasControl.PagesTest do
     refute Enum.any?(item["fields"], &(&1["label"] =~ "Review"))
   end
 
-  # Checked by: an action that changes it whether it is set or not, asking the fact's
-  # title with it, in one change with its own cause.
+  # A widget's card is held by a member (as an Assignment is): Forward… to another member
+  # with a message and its due time, and Back to whom sent it with a reason (`Pages.Assign`).
   @handed AtlasControl.Model.catalog(Shop.Handed)
 
-  test "a change action: on the page with or without a link; its form asks its fields too" do
-    hand = %{
-      "key" => "h",
-      "label" => "Hand to…",
-      "to" => "/k/widget/W-1/links/checked_by",
-      "icon" => "hand_over",
-      # A button says nothing of the form that follows.
-      "button" => "Hand to",
-      # Without words of the model's own, its label says what it does.
-      "help" => "Hand to…"
-    }
+  defp card(links, origins),
+    do: fact("C-W-1", %{"of" => "W-1"}) |> Map.put("links", links) |> Map.put("origins", origins)
 
-    answers = fn widget ->
-      [
-        %{"fact" => widget}
-        | for(_ <- tl(Pages.reads({:item, "widget", "W-1"}, @handed)), do: %{"facts" => []})
-      ]
+  defp handed(card, route \\ {:item, "widget", "W-1"}) do
+    widget = fact("W-1", %{"title" => "One"}) |> Map.put("links", %{"card" => ["C-W-1"]})
+    members = [fact("ada", %{"name" => "Ada"}), fact("bob", %{"name" => "Bob"})]
+
+    for read <- Pages.reads(route, @handed) do
+      case read do
+        {"widget", _} -> %{"fact" => widget}
+        {"card", _} -> %{"fact" => card}
+        {"member", %{}} -> %{"facts" => members}
+        _ -> %{"facts" => []}
+      end
     end
+  end
 
-    for links <- [%{}, %{"checked_by" => ["ada"]}] do
-      widget = Map.put(fact("W-1", %{"title" => "One"}), "links", links)
+  # Every action a page offers, next steps and others, by label.
+  defp offered(page) do
+    for block <- page.blocks,
+        action <- (block["props"] || %{})["actions"] || (block["props"] || %{})["answers"] || [],
+        do: action["label"]
+  end
 
-      assert hand in more({:item, "widget", "W-1"}, @handed, answers.(widget))
+  defp as(by), do: %{by: by, by_kind: "member"}
+
+  test "its holder forwards it or sends it back to whom sent it; anyone else only forwards it" do
+    sent = %{"position" => 5}
+
+    by_bob =
+      card(%{"held_by" => ["ada"], "sent_by" => ["bob"]}, %{"held_by" => sent, "sent_by" => sent})
+
+    labels = offered(render({:item, "widget", "W-1"}, @handed, handed(by_bob), as("ada")))
+    assert "Forward…" in labels and "Back to bob…" in labels
+
+    labels = offered(render({:item, "widget", "W-1"}, @handed, handed(by_bob), as("bob")))
+    assert "Forward…" in labels
+    refute Enum.any?(labels, &String.starts_with?(&1, "Back to"))
+
+    # Moved since by someone who named no sender, or sent by its holder: nobody to go back to.
+    stale =
+      card(%{"held_by" => ["ada"], "sent_by" => ["bob"]}, %{
+        "held_by" => %{"position" => 7},
+        "sent_by" => sent
+      })
+
+    self =
+      card(%{"held_by" => ["ada"], "sent_by" => ["ada"]}, %{"held_by" => sent, "sent_by" => sent})
+
+    for card <- [stale, self] do
+      labels = offered(render({:item, "widget", "W-1"}, @handed, handed(card), as("ada")))
+      refute Enum.any?(labels, &String.starts_with?(&1, "Back to"))
     end
+  end
 
-    widget = Map.put(fact("W-1", %{"title" => "One"}), "links", %{"checked_by" => ["ada"]})
+  test "Forward… goes to another member, with its due time and a message, in one change" do
+    route = {:answer, "widget", "W-1", "_forward"}
+    held = card(%{"held_by" => ["ada"]}, %{"held_by" => %{"position" => 5}})
+    answers = handed(held, route)
 
-    members = %{"facts" => [fact("ada", %{"name" => "Ada"}), fact("bob", %{"name" => "Bob"})]}
+    %{blocks: [%{"props" => form}]} = render(route, @handed, answers, as("ada"))
+    assert Enum.map(form["inputs"], & &1["name"]) == ["to", "due", "message"]
+    assert [%{"value" => "bob"}] = hd(form["inputs"])["choices"]
 
-    %{title: title, blocks: [%{"props" => form}]} =
-      render({:links, "widget", "W-1", "checked_by"}, @handed, [
-        %{"fact" => widget},
-        members
-      ])
+    assert {:ok, "card", content, "Forwarded to bob by ada: Over to you"} =
+             Pages.Assign.change(
+               @handed,
+               route,
+               answers,
+               %{"to" => "bob", "message" => " Over to you "},
+               as("ada")
+             )
 
-    assert title == "Hand to… One"
-    assert Enum.map(form["inputs"], & &1["name"]) == ["_key", "to", "title", "note"]
-    assert %{"name" => "to", "value" => "ada"} = Enum.at(form["inputs"], 1)
-    assert %{"name" => "title", "value" => "One"} = Enum.at(form["inputs"], 2)
+    assert content["key"] == "C-W-1"
+    # Forward… hands it over on purpose: who forwarded it is recorded as such too.
+    assert content["links"] == %{
+             "held_by" => ["bob"],
+             "sent_by" => ["ada"],
+             "forwarded_by" => ["ada"]
+           }
 
-    change = Pages.Links.change_action(@handed, "checked_by")
-    assert Pages.Links.change_cause(change, ["bob"], "melle", "") == "handed to bob by melle"
-    assert Pages.Links.change_cause(change, [], "melle", "") == "handed to nobody by melle"
-    # A note says why in its own words.
-    assert Pages.Links.change_cause(change, ["bob"], "melle", "Bob builds it") == "Bob builds it"
-    assert Pages.Links.change_action(@d, "checked_by") == nil
+    assert content["was"] == %{"held_by" => ["ada"]}
+
+    assert {:error, _} = Pages.Assign.change(@handed, route, answers, %{"to" => "ada"}, as("ada"))
+  end
+
+  test "Back to its sender asks a reason, and a message for one that needs it" do
+    route = {:answer, "widget", "W-1", "_back"}
+    sent = %{"position" => 5}
+
+    by_bob =
+      card(%{"held_by" => ["ada"], "sent_by" => ["bob"]}, %{"held_by" => sent, "sent_by" => sent})
+
+    answers = handed(by_bob, route)
+
+    %{blocks: [%{"props" => form}]} = render(route, @handed, answers, as("ada"))
+    reason = Enum.find(form["inputs"], &(&1["name"] == "reason"))
+    # None of the options only while a single choice is open to an answer.
+    assert Enum.map(reason["choices"], & &1["value"]) == ["unclear", "question"]
+
+    change = &Pages.Assign.change(@handed, route, answers, &1, as("ada"))
+
+    assert {:error, "Question needs a message."} = change.(%{"reason" => "question"})
+    assert {:error, _} = change.(%{"reason" => "none", "message" => "Neither"})
+
+    assert {:ok, "card", content, "Back to bob: Question — Which one?"} =
+             change.(%{"reason" => "question", "message" => "Which one?"})
+
+    # Back hands nothing over: it clears who forwarded it.
+    assert content["links"] == %{
+             "held_by" => ["bob"],
+             "sent_by" => ["ada"],
+             "forwarded_by" => []
+           }
+
+    assert {:ok, "card", _, "Back to bob: Unclear"} = change.(%{"reason" => "unclear"})
+
+    # Only its holder sends it back.
+    assert {:error, _} =
+             Pages.Assign.change(@handed, route, answers, %{"reason" => "unclear"}, as("bob"))
   end
 
   test "a kind made by no key: its page has no actions, its entries no add" do

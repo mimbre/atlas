@@ -2,9 +2,9 @@
 
 New decisions ask a short question and offer concrete alternatives. Choosing an
 alternative makes the decision. An `adopt` option applies only its exact `rule` and
-`consequences`, using the existing decider authority. Declining selects no option
-and ends nothing (D-0106): it gives an alternative and sends the decision back to
-its proposer (see [Decline, ask, delegate](#decline-ask-delegate)).
+`consequences`, using the existing decider authority. Choosing none ends nothing
+(D-0106): its decider sends it back to its sender (None of the options, with a
+message) or forwards it (see [Forward, or back to its sender](#forward-or-back-to-its-sender)).
 Recommendations and labels never grant permission. Adoption alone starts
 existing supersession and follow-through. Classification and supersedes links on
 the decision apply to all its adopting options; author the set under that authority.
@@ -14,9 +14,10 @@ JSON; `--options-file` reads it from a file. The private example at
 `products/software_factory/e2e/fixtures/decision-options.json` shows the complete format. Each option has a
 distinct stable lowercase ID, exact text, details, effect `adopt`, rule and
 consequences. A definition holds alternatives only, at least one (one proposal, or
-alternatives), and no "no" option: Decline is always available, so a definition
-with a `decline` option is refused with "A decision has no 'no' option; Decline is
-always available". There must be one `recommended` ID, first in the options array,
+alternatives), and no "no" option: none of the options is a reason to send it back,
+so a definition with a `decline` option is refused with "A decision has no 'no'
+option; Decline is always available" (the wording predates Back to <sender>…). There
+must be one `recommended` ID, first in the options array,
 and a short `rationale`. An open decision with a legacy decline option still shows
 its question and adopting alternatives; the old decline option is never selectable.
 The complete original definition remains in the selection snapshot or offer history.
@@ -45,8 +46,8 @@ and presented authorization content, including supersedes targets. Editing an
 unanswered proposal invalidates old semantic answer calls. Facts independently
 checks snapshot membership, revision, typed effect and actor authority, including
 direct writes. An answer cannot change its offer or classification while selecting.
-A selected definition and selection cannot be rewritten. An offer back with its
-proposer (`revising`, `answering`) is unanswered: its proposer may edit it.
+A selected definition and selection cannot be rewritten. An offer sent back to its
+proposer is unanswered: its proposer may edit it.
 Accepted decisions keep the existing permitted no_work, tally and supersession
 maintenance without changing what was offered or chosen.
 
@@ -59,8 +60,8 @@ that adds an alternative, until the history is repaired. The selected snapshot i
 present on the decision itself and survives reload.
 Options are optional. A decision created without them, and every historical
 decision, keeps its existing rule and status without invented alternatives or
-selections; its decider has the same answers (Accept instead of Choose), and an
-alternative given when declining it stays in its `alternative` field only.
+selections; its decider has the same answers (Accept instead of Choose). An
+alternative given by a legacy Decline stays in its `alternative` field only.
 Decisions that ended `rejected` before D-0106 stay so.
 
 The native model's semantic answer IDs include the displayed revision and stable
@@ -68,18 +69,17 @@ option ID. Control shows the offer as a stack of simple blocks (D-0104): a
 `header` (YOUR DECISION, the key, the question), a `text` (the rationale, an intro paragraph without a label),
 then the options to adopt (contract 0.39.0). One proposal is one `option` card
 (`alone`: no answer, badge or number on it, its Rule and Consequences in full) and below it an `answers` block: Accept (`main`, the
-proposal's answer) and Decline (`decline`). Several alternatives are a card each, the
+proposal's answer). Several alternatives are a card each, the
 recommended one first: its number, its text, a badge (`★ Recommended`, or
-`melle's alternative` on one a decider added when declining), its Rule and Consequences and
-its own Choose (the recommended `main`, the rest `other`); below them Decline all
-(`decline`). Decline is always offered and asks "What is your alternative?", with
-nothing beside it. Then the quiet answers, each `other` with its `icon`: Ask
-(`question`) and Delegate (`delegate`). Every answer and action says in full what it
-does (`help`, contract 0.41.0: a client's tooltip; Ask: "Ask the proposer a
-question", Delegate: "Let someone else decide: the proposer or another person").
-Every answer sends exactly its option's answer. No Mac button says
-what follows its click (no "…", no "· note"); the TUI's key line keeps "· note"
-(`f Decline · note`). A radio, dropdown or cards renderer can use the same answers
+`melle's alternative` on one a decider added with a legacy Decline), its Rule and Consequences and
+its own Choose (the recommended `main`, the rest `other`). Accept or Choose finishes
+it; there is no Decline, Ask or Delegate any more. Beside the answers the page has
+its Assignment's actions: `f Forward…` and `B Back to <sender>…` (the reasons, with
+None of the options while the options are open). Every answer and action says in
+full what it does (`help`, contract 0.41.0: a client's tooltip; Forward…: "Forward it
+to a person or a machinery, with a message: the step stays as it is, only who holds
+it changes"). Every answer sends exactly its option's answer. No Mac button says
+what follows its click (no "…", no "· note"). A radio, dropdown or cards renderer can use the same answers
 without a model, schema or Flow change. Keyboard shortcuts are projection data.
 The TUI invokes a generic declared call and does not recognize decision kinds or
 interpret option effects. It draws each option as a filled card (rounded with
@@ -88,9 +88,8 @@ use bars ▌ and ▉ for unselected and selected). In that monochrome mode selec
 and focus are also reversed and list state tones are named. With truecolor the
 selected card has a primary-tinted surface and is marked ▸; ↑/↓ select an option, starting on the
 recommended one, and never answer; Enter answers the selected one exactly as its
-key does. The Mac shows each option as a card with its own button; Ask and Delegate
-are in the window's toolbar after Edit (Edit · Ask · Delegate), their tooltip their
-`help`.
+key does. The Mac shows each option as a card with its own button; Forward… and
+Back to <sender>… are in the window's toolbar after Edit, their tooltip their `help`.
 
 The single-choice mechanism in `products/software_factory/model/generator` (`RelaDSL.DecisionOptions`) is generic:
 it knows no decision fields, statuses or wording. A kind passes them in with its
@@ -101,9 +100,9 @@ which field: `rule` into `decision`, `consequences` into `consequences`),
 `answered_at` and `answered_by` (`decided_at` and the `decided_by` relation),
 `status` (the status field, its open and adopt values, which statuses
 may still become superseded, and `returned`: those an unanswered offer is back with
-its proposer in), `alternative` (the field whose text, written with the revising
-status, becomes a new adopt option), `delegated` (the relation naming who left the
-choice to its proposer), `content` and `content_links` (the fields and
+its proposer in, history), `alternative` (the field whose text, written with the legacy revising
+status, became a new adopt option), `delegated` (the relation naming who left the
+choice to its proposer, legacy), `content` and `content_links` (the fields and
 relations an offer revision covers), `legacy_fingerprint` (the gate fingerprint
 that decisions without options keep matching) and `errors` (the wording of the
 refusals; the DSL has neutral fallbacks).
@@ -128,48 +127,40 @@ a card, its heading in the error colour), then each answer as an `option`, the
 first recommended, with what it does (Then), and the agent's log among the other
 answers.
 
-## Decline, ask, delegate
+## Forward, or back to its sender
 
-A proposed decision's decider (D-0106) answers in one of four ways; nothing ends it
-declined.
+A proposed decision's holder (D-0106, part 2 of the Inbox design) finishes it or
+moves it; nothing ends it declined, and moving it never changes its step: the run
+keeps waiting in **Decide it**.
 
-- **Accept / Choose:** it ends `accepted`, as above.
-- **Decline:** asks "What is your alternative?" (an empty one asks again). In the
-  same Facts write the status becomes `revising`, the alternative is stored in
-  `alternative`, and it is added to the options as a new adopt option (`id`
-  `alternative`, `alternative-2`, …): its text, rule and consequences the decider's
-  words, marked as theirs (`by`). The previous offer stays in `option_history`; the
-  recommendation stays. `decided_by` names the one who declined.
-- **Ask** ("Ask the proposer a question"): asks "What do you need to know?"; the
-  status becomes `answering` with the question in `question`. The history says
-  "asked: …".
-- **Delegate** (`l`, "Let someone else decide: the proposer or another person"):
-  opens Control's form "Delegate D-NNNN to…", nothing chosen until the decider
-  chooses (its Delegate stays disabled until then, and Control refuses it without):
-  - **The proposer (<name>) — decides on your behalf** ("The proposer decides, as you
-    delegate"; not offered under a fixed person rule): sets `delegated_by` to the
-    decider and `left_to_proposer`. Only that person, from their own session, may:
-    Control refuses an agent acting on their behalf or another person, and Facts
-    refuses an agent or anyone else setting `delegated_by`. Flow asks the gate again
-    (`accept_decision` version 2: agents never decide unless the decider delegates it;
-    principles and production releases still go to a person), and the proposer
-    carries out what was delegated, recorded as "decided by coordinator on behalf of
-    ada, delegated". Its choice links `decided_by` to the proposer, even where the
-    decider is linked there already (they declined or asked first): Facts lets the one
-    the assignment names replace the decider there only while `delegated_by` names
-    exactly that decider (`only_target.delegated` on `decided_by`), and refuses anyone
-    else, saying so.
-  - **Another person**, then whom (a required choice, shown only then): the page's own
-    Hand to… of its assignment to them, "handed to … by …": they decide instead.
-  Under a fixed person rule Delegate is that Hand to… itself, on `l`.
+- **Accept / Choose:** it ends `accepted`, as above (Finished).
+- **Forward…** (`f`): to a person or a machinery, never an agent, with an optional
+  message and the deadline. Its Assignment's cause is "Forwarded to {to} by {by}:
+  <message>", with `sent_by` and `forwarded_by` you. It leaves your Inbox and lands
+  in theirs; they may decide it.
+- **Back to <sender>…** (`B`, Shift+b; only when someone else sent it to you): a
+  reason, Unclear: rewrite it · Not for me · Won't do · Question · None of the
+  options (the last only while the options are open), and a message, required for
+  Question and None of the options. The cause is "Back to {to}: {reason} —
+  <message>"; `forwarded_by` is cleared. Flow wrote the proposer (`proposed_by`) as
+  the sender of its move to the decider, so it goes back to them.
 
-A revising or answering decision goes to its proposer: `proposed_by`, the person
-who created it (set on create when a person creates it), else the coordinator,
-which answers on the decision page; never a worker agent. Revising, the proposer
-words the alternative and sets the recommendation with Update, then **Propose
-again** (`p`). Answering, they may add what answers the question to the decision,
-then **Answer** (`a`) with a note ("answered: …" in the history; stored in
-`answer`). Either sets `returned`; Flow puts it back to `proposed` and asks the gate
-again, which brings it back to whoever declined or asked (`decided_by`). A timeout
-no longer hands a decision to an agent; the answer limit (48 hours, five minutes on
-test) still asks the gate again.
+Sent back to its proposer, they hold it and improve the proposal or answer the
+question (Update: word it, add an alternative to the options), then send it back
+(`B`) or forward it (`f`). They never finish it: Control shows them no answers and
+Facts refuses `decided_by` = proposer with "its proposer decides it only once it is
+forwarded to them; sent back to them, they improve it and send it on"
+(`only_target.proposer`). A deliberate Forward hands the decision over: whoever
+holds it after a Forward may decide it, its proposer too when it was forwarded to
+them on purpose (its Assignment's `forwarded_by` equals `sent_by` and they hold it).
+The decider gate and the principle rules are unchanged.
+
+Decline, Ask and Delegate (and the proposer's Propose again and Answer, the
+`revising` and `answering` states) were the answers before part 2. A legacy
+`delegated_by` (left to its proposer, D-0106) still lets the proposer decide on the
+decider's behalf: Facts lets the one the assignment names replace the decider in
+`decided_by` only while `delegated_by` names exactly that decider
+(`only_target.delegated`), recorded as "decided by coordinator on behalf of ada,
+delegated". The old fields (`alternative`, `question`, `answer`, `delegated_by`) stay
+as history. A timeout never hands a decision to an agent; the answer limit (48
+hours, five minutes on test) still asks the gate again, and whoever holds it keeps it.

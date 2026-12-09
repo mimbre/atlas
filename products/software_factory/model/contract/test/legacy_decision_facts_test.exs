@@ -63,7 +63,13 @@ defmodule Model.LegacyDecisionFactsTest do
     {class, answer}
   end
 
-  test "Facts stores the derived legacy decline and its original revision atomically", %{
+  # The stored definition's adoption, as Control answers it.
+  defp adoption(fact) do
+    [%{"change" => %{"values" => values}}] = DecisionOptions.answers(@rule, fact)
+    Map.put(values, "decided_at", "2026-11-16T12:00:00Z")
+  end
+
+  test "Facts stores the legacy adoption and its original revision atomically", %{
     rela: rela
   } do
     assert {"answer", %{"fact" => original}} = request("read", %{"key" => "D-0105"})
@@ -85,35 +91,31 @@ defmodule Model.LegacyDecisionFactsTest do
                "op" => "change",
                "key" => "D-0105",
                "by" => "ada",
-               "values" => %{"status" => "revising", "alternative" => "Another approach"},
+               "values" => adoption(original),
                "links" => %{"decided_by" => ["ada"]}
              })
 
-    assert {"answer", %{"fact" => revised}} = request("read", %{"key" => "D-0105"})
-    values = revised["values"]
-    assert values["status"] == "revising"
-    assert values["alternative"] == "Another approach"
+    assert {"answer", %{"fact" => chosen}} = request("read", %{"key" => "D-0105"})
+    values = chosen["values"]
+    assert values["status"] == "accepted"
+    assert values["selected_option"] == "tolerant"
+    assert values["selected_definition"] == @legacy
+    # The legacy definition, its decline option too, stays as it was.
+    assert values["options"] == @legacy
 
     assert [%{"definition" => @legacy, "revision" => ^revision}] =
              JSON.decode!(values["option_history"])
 
-    assert %{
-             "options" => [
-               _,
-               %{"id" => "gate", "effect" => "decline"},
-               %{"id" => "alternative", "text" => "Another approach"}
-             ]
-           } = JSON.decode!(values["options"])
-
     assert {stored, _} = FakeRela.facts(rela)["D-0105"]
-    assert stored["options"] == values["options"]
+    assert stored["selected_option"] == values["selected_option"]
     assert stored["option_history"] == values["option_history"]
   end
 
-  test "Facts refuses a derived alternative when the old history is malformed", %{
+  test "Facts refuses the legacy adoption when the old history is malformed", %{
     rela: rela,
     server: server
   } do
+    assert {"answer", %{"fact" => original}} = request("read", %{"key" => "D-0105"})
     FakeRela.poke(rela, "D-0105", %{"option_history" => "not JSON"})
     :ok = AtlasFacts.Server.reload(server)
     {before, _} = FakeRela.facts(rela)["D-0105"]
@@ -123,7 +125,7 @@ defmodule Model.LegacyDecisionFactsTest do
                "op" => "change",
                "key" => "D-0105",
                "by" => "ada",
-               "values" => %{"status" => "revising", "alternative" => "Another approach"},
+               "values" => adoption(original),
                "links" => %{"decided_by" => ["ada"]}
              })
 

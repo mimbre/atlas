@@ -8,18 +8,17 @@ defmodule RelaDSL.DecisionOptions do
   The kind's `decision_options` annotation names everything kind-specific (`rule` below):
   the fields holding the definition, selection, snapshot, revision and history; the
   answer time field and answering relation; the status field and its values (`open`,
-  `adopt`, `superseded` and the statuses it supersedes, `replaceable`, and the
-  statuses an unanswered offer goes back to its proposer in, `returned`); the fields an
-  adopted option sets from its payload (`adopt`); the field whose text, written with the
-  status that sends the offer back to be revised, becomes a new adopt option
-  (`alternative`: `%{"field", "status"}`, D-0106); the relation to the person who left the
+  `adopt`, `superseded` and the statuses it supersedes, `replaceable`); the fields an
+  adopted option sets from its payload (`adopt`); the relation to the person who left the
   choice to its proposer (`delegated`); the content and links that make up an offer
   revision (`content`, `content_links`); the fingerprint of records without options
   (`legacy_fingerprint`); and the wording of the refusals (`errors`).
 
   New definitions hold alternatives to adopt only. Stored definitions may also contain
-  legacy decline options, which remain in snapshots and history but are never offered.
-  Declining sends an alternative back to the proposer (D-0106).
+  legacy decline options, which remain in snapshots and history but are never offered,
+  and alternatives a decider gave before (`by`), never offered until their proposer works
+  them out. None of the options is a reason to send the record back to its sender, not
+  an option.
   """
 
   def decode(rule, text), do: decode(rule, text, false)
@@ -56,7 +55,7 @@ defmodule RelaDSL.DecisionOptions do
   @errors %{
     "invalid" =>
       "a choice needs a question, rationale, distinct complete alternatives (at least one), and the recommended alternative first",
-    "no_option" => "a choice has no 'no' option; declining is always available",
+    "no_option" => "a choice has no 'no' option",
     "not_json" => "the options must be a JSON definition",
     "removed" => "options cannot be removed or answered without their definition",
     "unselected" => "select an offered option to answer",
@@ -102,8 +101,8 @@ defmodule RelaDSL.DecisionOptions do
   def open?(rule, fact),
     do: get_in(fact, ["values", status_field(rule)]) == status(rule, "open")
 
-  # The statuses an unanswered offer may hold: open, or gone back to its proposer.
-  defp unanswered(rule), do: [status(rule, "open") | List.wrap(status(rule, "returned"))]
+  # The status an unanswered offer holds.
+  defp unanswered(rule), do: [status(rule, "open")]
 
   def revision(text), do: :crypto.hash(:sha256, text) |> Base.encode16(case: :lower)
 
@@ -132,7 +131,6 @@ defmodule RelaDSL.DecisionOptions do
   def with_change(rule, %{"op" => "change"} = change, lookup) do
     current = lookup["current"].() || %{}
     text = get_in(current, ["values", rule["definition"]])
-    change = with_alternative(rule, change, current)
 
     # A malformed stored history is left as it is; `check/5` refuses the write.
     with true <- records_offer?(rule, current, change["values"] || %{}, change["links"] || %{}),
@@ -148,54 +146,6 @@ defmodule RelaDSL.DecisionOptions do
   end
 
   def with_change(_rule, change, _lookup), do: change
-
-  # A decline sends the open offer back to its proposer with the alternative of whoever
-  # declined (D-0106): the change that sets the revise status with a text in the
-  # alternative field adds that text to the definition as a new adopt option, theirs
-  # (`by`): its title only, with a note whose it is, its rule and consequences empty until
-  # the proposer works them out (it is not offered again before). The recommendation
-  # stays; the proposer sets it. A record without a definition keeps the alternative in
-  # its field only.
-  defp with_alternative(rule, change, current) do
-    values = change["values"] || %{}
-    field = get_in(rule, ["alternative", "field"])
-    alternative = String.trim(to_string(field && values[field]))
-    text = get_in(current, ["values", rule["definition"]])
-
-    with true <- alternative != "",
-         true <- values[status_field(rule)] == get_in(rule, ["alternative", "status"]),
-         true <- open?(rule, current),
-         false <- Map.has_key?(values, rule["definition"]),
-         {:ok, definition} <- decode_stored(rule, text) do
-      by = change["by"]
-      by = if is_binary(by) and by != "", do: by, else: nil
-
-      option =
-        %{
-          "id" => alternative_id(definition["options"]),
-          "text" => alternative,
-          "details" =>
-            "#{if(by, do: "#{by}'s", else: "The decider's")} alternative, to be worked out by the proposer",
-          "effect" => "adopt",
-          "rule" => "",
-          "consequences" => ""
-        }
-        |> then(&if(by, do: Map.put(&1, "by", by), else: &1))
-
-      definition = Map.update!(definition, "options", &(&1 ++ [option]))
-      put_in(change, ["values", rule["definition"]], JSON.encode!(definition))
-    else
-      _ -> change
-    end
-  end
-
-  defp alternative_id(options) do
-    ids = MapSet.new(options, & &1["id"])
-
-    Stream.iterate(1, &(&1 + 1))
-    |> Stream.map(&if(&1 == 1, do: "alternative", else: "alternative-#{&1}"))
-    |> Enum.find(&(not MapSet.member?(ids, &1)))
-  end
 
   # Whether this change answers or edits an unanswered offer, so the offer it replaces
   # is kept in the history.
@@ -243,9 +193,7 @@ defmodule RelaDSL.DecisionOptions do
     )
   end
 
-  # Return semantic answers only. Numbered keys are a separate presentation adapter. An
-  # alternative is answered by selecting it; declining is the state's own answer, with an
-  # alternative (D-0106).
+  # Return semantic answers only. Numbered keys are a separate presentation adapter.
   def answers(rule, fact) do
     text = get_in(fact, ["values", rule["definition"]])
 
@@ -291,7 +239,7 @@ defmodule RelaDSL.DecisionOptions do
           records_offer?(
             rule,
             current,
-            with_alternative(rule, %{"values" => values}, current)["values"],
+            values,
             links
           ) ->
         [

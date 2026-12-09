@@ -17,15 +17,28 @@ atlas put instruction --in PJ-04 \
 Console's product and project filter (Ctrl+P) shows its Assignment in the **Inbox**
 under that project, and its product.
 
-Hand it to a person or agent through its Assignment (`assigned_to`). Set the optional
-deadline there; the Instruction has no separate deadline. The deadline marks assigned
-work late and does not close it. Until it is handed on, the configured decider owns it.
+Its Assignment (`assigned_to`) says who holds it. Set the optional deadline there; the
+Instruction has no separate deadline. The deadline marks assigned work late and does
+not close it. Until it is assigned, the configured decider owns it.
 
-Its owner sees **Carry it out** and chooses Done (`x`) with a note on how it was carried
-out. There is no Won't do. Other actors cannot close it, and Done is not accepted
-without a note. Atlas records the note on the Instruction and as the change's cause.
-Optional evidence can hold a link or reference. There is no gate or review: Atlas
-cannot verify this work.
+Its holder sees **Carry it out** and chooses **Finished, carried out** (`x`, label
+Carried out) with a note on how it was carried out; the cause is "Finished, carried
+out: <note>". There is no Won't do answer. Other actors cannot close it, and it is not
+accepted without a note. Atlas records the note on the Instruction and as the change's
+cause. Optional evidence can hold a link or reference. There is no gate or review:
+Atlas cannot verify this work. (Before part 2 of the Inbox design this answer was
+called Done.)
+
+Instead of finishing it, its holder can move it, as on every assigned item; neither
+changes its step, only who holds it:
+
+- **Forward…** (`f`): to a person or a machinery (never an agent), with an optional
+  message and the deadline. It leaves your Inbox and lands in theirs; the cause is
+  "Forwarded to {to} by {by}: <message>", and `sent_by` and `forwarded_by` are you.
+- **Back to <sender>…** (`B`, Shift+b; `b` stays back): only when someone else sent it
+  to you (`sent_by`). A reason, Unclear: rewrite it · Not for me · Won't do ·
+  Question, and a message (required for Question). The cause is "Back to {to}:
+  {reason} — <message>"; `forwarded_by` is cleared.
 
 `done` ends the run. Putting the status back does not start another run; restarting
 requires an explicit restart.
@@ -73,8 +86,8 @@ A step has four kinds of line, shown in the order they are written:
 
 Control sends the page as a stack of simple blocks, each client stacking them as it
 likes: a `header` (its eyebrow, the key and the title), a `text` (the why and its age),
-one `instruction` per step (its number and its lines), the `answers` (Done, with a
-note), the page's other actions (`actions`, quieter), then the details. The same blocks
+one `instruction` per step (its number and its lines), the `answers` (Carried out, with
+a note), the page's other actions (`actions`, quieter: Forward…, Back to <sender>…), then the details. The same blocks
 serve other pages.
 
 In the TUI every step is open, one under the other, their numbers in one column. ↑ and
@@ -86,7 +99,9 @@ In the TUI every step is open, one under the other, their numbers in one column.
 | `c` | copies the selected command or link |
 | `y` | copies all commands of the Instruction, one per line |
 | `o` | opens the selected link in the browser |
-| `x` | Done, with a note |
+| `x` | Finished, carried out, with a note |
+| `f` | Forward… |
+| `B` | Back to <sender>… |
 
 The Mac app shows the header on the page, then each step as a card of its own, each
 command with a copy icon right after it, each link with an open icon, then the answers
@@ -103,7 +118,7 @@ or `set -g allow-passthrough on`.
 
 ## Isolated verification
 
-The model tests cover selection, the owner's Done, the required note, steps, the one
+The model tests cover selection, the holder's Finished, carried out, the required note, steps, the one
 deadline and closed imports. The native fixture uses a private Rela dataset and Facts
 process, real Flow reconciliation and projection, and a private Control listener. It
 creates work and closes it through the real agent client, and verifies the actual

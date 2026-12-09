@@ -195,12 +195,43 @@ defmodule Shop.Due do
 end
 
 defmodule Shop.Handed do
-  @moduledoc "Who checked a widget is handed on, with its title, in one change."
-  use Shop.Composition, name: "shop-handed", concepts: Shop.Base.concepts()
+  @moduledoc """
+  A widget's card is forwarded to a member with a message and its due time, or sent back
+  to whom sent it (`sent_by`) with a reason; one reason only on a single choice.
+  """
+  use Shop.Composition, name: "shop-handed", concepts: Shop.Base.concepts() ++ [Shop.Card]
 
-  extend_relation(:checked_by,
+  relation(:sent_by, label: "sent by", from: [:card], to: [:member], max_outgoing: 1)
+
+  relation(:forwarded_by,
+    label: "forwarded by",
+    from: [:card],
+    to: [:member],
+    max_outgoing: 1
+  )
+
+  extend_relation(:held_by,
     actions: [
-      change: [label: "Hand to…", key: "h", with: [:title], cause: "handed to {to} by {by}"]
+      forward: [
+        label: "Forward…",
+        key: "f",
+        to: [:member],
+        with: [:due],
+        sender: :sent_by,
+        forwarded: :forwarded_by,
+        cause: "Forwarded to {to} by {by}"
+      ],
+      back: [
+        label: "Back to {sender}…",
+        key: "B",
+        sender: :sent_by,
+        cause: "Back to {to}: {reason}",
+        reasons: [
+          [value: "unclear", label: "Unclear"],
+          [value: "question", label: "Question", message: true],
+          [value: "none", label: "None of the options", message: true, options: true]
+        ]
+      ]
     ]
   )
 end

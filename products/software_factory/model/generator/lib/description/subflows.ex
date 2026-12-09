@@ -562,6 +562,18 @@ defmodule RelaDSL.Description.Subflows do
               ],
               else: []
             ) ++
+            for(
+              {k, from} <- [sender_relation: target || kind, sender: kind],
+              projection[k] && not from?(schema, projection[k], from),
+              do:
+                at.(
+                  problem(
+                    :"projection_#{k}",
+                    [projection[k], from],
+                    "projection #{k} #{projection[k]} does not lead from #{from}"
+                  )
+                )
+            ) ++
             values(schema, kind, o[:admission], at) ++
             Enum.flat_map(
               List.wrap(o[:imports]) ++ List.wrap(o[:follow_through] && [o[:follow_through]]),

@@ -49,6 +49,12 @@ defmodule Model.Assignment do
     )
   end
 
+  # The Assignment's actions besides its step's outcomes (Finished): Forward… to any actor
+  # that listens, a person or a machinery, never an agent, with a message; and Back to
+  # <sender>…, to whom moved it to its holder (`sent_by`), with a reason and a message
+  # (required for Question and None of the options, the last only while a single choice is
+  # open to an answer). Neither changes the step: only who holds it. Both record who sent
+  # it (`sent_by`), and their reason and message in the cause of the new `assigned_to`.
   relation(:assigned_to,
     label: "assigned to",
     description:
@@ -58,13 +64,81 @@ defmodule Model.Assignment do
     max_outgoing: 1,
     inverse: {:assignments, "assignments"},
     actions: [
-      change: [
-        label: "Hand to…",
-        key: "h",
-        help: "Hand it to someone else: they are next in line to do something with it",
+      forward: [
+        label: "Forward…",
+        key: "f",
+        help:
+          "Forward it to a person or a machinery, with a message: the step stays as it is, only who holds it changes",
+        to: [:person, :machinery],
         with: [:deadline],
-        cause: "handed to {to} by {by}"
+        sender: :sent_by,
+        forwarded: :forwarded_by,
+        cause: "Forwarded to {to} by {by}"
+      ],
+      back: [
+        label: "Back to {sender}…",
+        key: "B",
+        help:
+          "Send it back to who sent it to you, with a reason: the step stays as it is, only who holds it changes",
+        sender: :sent_by,
+        cause: "Back to {to}: {reason}",
+        reasons: [
+          [value: "unclear", label: "Unclear: rewrite it"],
+          [value: "not_for_me", label: "Not for me"],
+          [value: "wont_do", label: "Won't do"],
+          [value: "question", label: "Question", message: true],
+          [
+            value: "none_of_the_options",
+            label: "None of the options",
+            message: true,
+            options: true
+          ]
+        ]
       ]
+    ]
+  )
+
+  # Who moved it to whom it is assigned to now (reply to sender): a person forwarding it
+  # or sending it back, or, for a move Flow makes, the sender Flow names (the supervisor
+  # who handed it over, else the previous holder when that is a person or a machinery,
+  # else the subject's own sender its selection names, such as a proposal's proposer).
+  # Written with the move; Back to <sender>… goes to it while it was written with the
+  # current `assigned_to` (or after it). Facts takes it only with a move of `assigned_to`:
+  # to the writer, from its current holder moving it away, or to nobody; Flow and the
+  # migration name any sender. A move that names none clears it.
+  relation(:sent_by,
+    label: "sent by",
+    description:
+      "Who moved it to whom it is assigned to now: a person who forwarded it or sent it back, or the sender of a move Flow made; at most one.",
+    from: [:assignment],
+    to: [:person, :machinery],
+    max_outgoing: 1,
+    inverse: {:sent, "sent"},
+    only_target: [
+      mover: :assigned_to,
+      also: [:flow, :migration],
+      error:
+        "sent_by names who moves it, set by its holder as they move it to someone else; nobody else"
+    ]
+  )
+
+  # Who forwarded it to whom it is assigned to now on purpose (Forward…), which hands over
+  # the decision it waits for: written with the move, as its sender; Back to <sender>…
+  # clears it. Held while it names the sender, so a later move by Flow ends it too. Guarded
+  # as sent_by: only its holder names themselves, with the move.
+  relation(:forwarded_by,
+    label: "forwarded by",
+    description:
+      "Who forwarded it on purpose to whom it is assigned to now, handing over its decision; at most one, cleared when it is sent back.",
+    from: [:assignment],
+    to: [:person],
+    max_outgoing: 1,
+    inverse: {:forwarded, "forwarded"},
+    only_target: [
+      mover: :assigned_to,
+      also: [:flow, :migration],
+      error:
+        "forwarded_by names who forwards it, set by its holder as they forward it; nobody else"
     ]
   )
 
@@ -72,7 +146,7 @@ defmodule Model.Assignment do
     title: "What to do",
     why: "Why",
     instructions: "How",
-    answers: "Answers",
+    answers: "Finished",
     restart: [label: "Restart", key: "g", help: "Start its ended run again"],
     reopened:
       "Reopened after its run ended: nothing is expected and nobody owns it until its run is restarted"
