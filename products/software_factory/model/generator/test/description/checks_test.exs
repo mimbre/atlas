@@ -154,6 +154,35 @@ defmodule RelaDSL.Description.ChecksTest do
     assert :guard_boolean in tags
   end
 
+  # An Assignment's Forward… goes to kinds its relation leads to and records its sender
+  # through a relation of the same kinds; Back… needs its reasons worded.
+  test "a relation's forward and back actions name its kinds, a sender and worded reasons" do
+    actions = fn forward, back ->
+      concept(
+        relation:
+          ~s(, actions: [forward: [key: "f", label: "Forward…", #{forward}], ) <>
+            ~s(back: [key: "B", label: "Back to {sender}…", #{back}]]),
+        concept: ~s(relation :sent_by, label: "sent by", from: [:thing], to: [:keeper])
+      )
+    end
+
+    reasons = ~s(reasons: [[value: "q", label: "Question", message: true]])
+
+    assert checked(actions.("to: [:keeper], sender: :sent_by", "sender: :sent_by, " <> reasons)) ==
+             []
+
+    assert {:action_to, ["thing"]} in checked(
+             actions.("to: [:thing], sender: :sent_by", "sender: :sent_by, " <> reasons)
+           )
+
+    assert checked(actions.("to: [:keeper], sender: :nowhere", "sender: :sent_by, " <> reasons)) !=
+             []
+
+    assert {:reason, []} in checked(
+             actions.("to: [:keeper]", ~s(sender: :sent_by, reasons: [[value: "q"]]))
+           )
+  end
+
   test "panel detail groups validate their fields and relations" do
     panel = fn groups ->
       concept(
@@ -593,6 +622,19 @@ defmodule RelaDSL.Description.ChecksTest do
         ] do
       assert [{:restart_policy, _}] = selects(select(", #{selection}"))
     end
+  end
+
+  test "a projection's sender relations lead from the fact written on and from the subject" do
+    keeps = "relation :keeps, label: \"keeps\", from: [:keeper], to: [:thing]\n"
+    projection = &"projection: [field: :expected, owner_relation: :kept_by, #{&1}]"
+    with_keeps = &concept(concept: keeps <> @subflow <> "\nselect :thing, #{projection.(&1)}")
+
+    assert selects(with_keeps.("sender_relation: :kept_by, sender: :kept_by")) == []
+
+    assert [{:projection_sender_relation, _}] =
+             selects(with_keeps.("sender_relation: :keeps"))
+
+    assert [{:projection_sender, _}] = selects(with_keeps.("sender: :keeps"))
   end
 
   test "a field's guard is true or absent" do

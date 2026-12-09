@@ -220,6 +220,54 @@ defmodule RelaDSL.Facts.GuardsTest do
              )
   end
 
+  test "only_target with proposer: its proposer takes it only once forwarded to them on purpose" do
+    only = %{
+      "proposer" => %{
+        "by" => "put_by",
+        "delegated" => "left_by",
+        "owner" => %{
+          "via" => "desk",
+          "relation" => "held_by",
+          "forwarded" => "forwarded_by",
+          "sender" => "sent_by"
+        },
+        "error" => "not before it is handed to them"
+      }
+    }
+
+    rules = %{"only_target" => %{"ruled_by" => only}}
+
+    check = fn desk, fact_links, writer ->
+      current = %{
+        "values" => %{},
+        "links" => Map.merge(%{"put_by" => ["P"], "desk" => ["D-1"]}, fact_links)
+      }
+
+      Writes.check_rules(rules, "change", "R-1", current, %{}, %{"ruled_by" => [writer]}, %{
+        "writer" => writer,
+        "links_of" => fn "desk", "D-1" -> desk end
+      })
+    end
+
+    back = %{"held_by" => ["P"], "sent_by" => ["J"], "forwarded_by" => []}
+    forwarded = %{"held_by" => ["P"], "sent_by" => ["J"], "forwarded_by" => ["J"]}
+
+    # Sent back to its proposer: they may not take it.
+    assert {:refused, ["not before it is handed to them"]} = check.(back, %{}, "P")
+    # Forwarded to them on purpose, while they hold it: they may.
+    assert :ok = check.(forwarded, %{}, "P")
+    # A forward that a later move replaced (another sender) no longer counts.
+    assert {:refused, [_]} = check.(%{forwarded | "sent_by" => ["K"]}, %{}, "P")
+    # Forwarded, but someone else holds it.
+    assert {:refused, [_]} = check.(%{forwarded | "held_by" => ["K"]}, %{}, "P")
+    # The old delegation (left to its proposer) still lets them.
+    assert :ok = check.(back, %{"left_by" => ["J"]}, "P")
+    # Anyone but its proposer is not concerned by this rule.
+    assert :ok = check.(%{back | "held_by" => ["J"]}, %{}, "J")
+    # A proposer already linked keeps it.
+    assert :ok = check.(back, %{"ruled_by" => ["P"]}, "P")
+  end
+
   test "only_target with fields: only the relation's target, as stored and after, sets them" do
     only = %{
       "error" => "only the holder sets held_by, to themselves",

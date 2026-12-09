@@ -55,7 +55,13 @@ defmodule RelaDSL.Facts.Writes do
     same links changes nothing. With `delegated: %{"by", "owner" => %{"via", "relation"}}`,
     a writer may also replace the old targets with itself when the fact as stored links
     exactly them through `by` (they left it to someone) and the writer owns the fact: the
-    fact linked through `owner.via` links the writer through `owner.relation`. With
+    fact linked through `owner.via` links the writer through `owner.relation`.
+    With `proposer: %{"by", "delegated", "owner" => %{"via", "relation", "forwarded",
+    "sender"}, "error"}`, the fact's proposer (whom `by` links) links itself only once it
+    was handed to them: the fact links someone through `delegated` (the old delegation),
+    or the fact linked through `owner.via` links the writer through `owner.relation` and
+    links the same keys, not none, through `owner.forwarded` and `owner.sender` (a
+    deliberate Forward, not yet followed by another move). With
     `fields` (properties of the kinds it starts at), a write that changes one of them is
     stored only when its writer is that relation's target too, both as stored and as the
     write leaves it, and there is one (or the writer is named in `also`): what the target
@@ -828,6 +834,7 @@ defmodule RelaDSL.Facts.Writes do
         reason <-
           target_sender(relation, rule, current, values, links, env["sender"]) ++
             target_link(relation, rule, current, links, writer, env) ++
+            target_proposer(relation, rule["proposer"], current, links, writer, env) ++
             target_fields(relation, rule, current, values, links, writer),
         do: reason
   end
@@ -917,6 +924,44 @@ defmodule RelaDSL.Facts.Writes do
   end
 
   defp handed_on?(_delegated, _current, _was, _keys, _writer, _env), do: false
+
+  # The proposer links itself only when handed it (`proposer`): its old delegation
+  # (`delegated`), or a deliberate Forward to it: the fact it is held through
+  # (`owner.via`) links it as holder (`owner.relation`), and links who forwarded it
+  # (`owner.forwarded`) as its sender (`owner.sender`). Sent back to it, it is not.
+  defp target_proposer(
+         relation,
+         %{"by" => by, "owner" => owner} = rule,
+         current,
+         links,
+         writer,
+         env
+       )
+       when is_binary(writer) do
+    fact = current || %{}
+    links_of = env["links_of"] || fn _, _ -> %{} end
+
+    handed? = fn ->
+      List.wrap(get_in(fact, ["links", rule["delegated"] || ""])) != [] or
+        Enum.any?(List.wrap(get_in(fact, ["links", owner["via"]])), fn held ->
+          held_links = links_of.(owner["via"], held)
+          forwarded = List.wrap(held_links[owner["forwarded"]])
+
+          writer in List.wrap(held_links[owner["relation"]]) and forwarded != [] and
+            Enum.sort(forwarded) == Enum.sort(List.wrap(held_links[owner["sender"]]))
+        end)
+    end
+
+    takes? =
+      writer in List.wrap(links[relation]) and
+        writer not in List.wrap(get_in(fact, ["links", relation]))
+
+    if takes? and writer in List.wrap(get_in(fact, ["links", by])) and not handed?.(),
+      do: [rule["error"] || "its proposer decides it only once it is forwarded to them"],
+      else: []
+  end
+
+  defp target_proposer(_relation, _rule, _current, _links, _writer, _env), do: []
 
   defp frozen(%{"when" => condition} = rule, op, key, %{} = current, values, links) do
     if holds?(condition, current["values"]) do

@@ -236,6 +236,31 @@ defmodule AtlasFlow.SupervisedOwnerTest do
       supervision: AtlasFlow.SupervisedOwnerTest.With.supervision()
   end
 
+  # The same, recording who sent the box to its holder (`sender_relation`).
+  defmodule Sent do
+    @moduledoc false
+    use AtlasFlow.TestModel,
+      subflows: [
+        AtlasFlow.SupervisedOwnerTest.Sort,
+        AtlasFlow.SupervisedOwnerTest.Stack,
+        AtlasFlow.SupervisedOwnerTest.Heap
+      ],
+      actors: [decider: "clerk"],
+      selection:
+        put_in(
+          AtlasFlow.SupervisedOwnerTest.With.selection(),
+          ["sort", "projection", "sender_relation"],
+          "sent_by"
+        ),
+      relations:
+        Map.put(AtlasFlow.SupervisedOwnerTest.With.relations(), "sent_by", %{
+          "from" => ["box"],
+          "to" => ["clerk"],
+          "max_outgoing" => 1
+        }),
+      supervision: AtlasFlow.SupervisedOwnerTest.With.supervision()
+  end
+
   setup do
     Application.put_env(:atlas_bus, :store, "state-#{System.unique_integer([:positive])}")
     start_supervised!(FakeFacts)
@@ -548,6 +573,21 @@ defmodule AtlasFlow.SupervisedOwnerTest do
       by_hand(box, "dee", picked + 1_000_000)
       Engine.round(engine)
       assert owner(box) == ["dee"]
+    end
+
+    test "a hand-over's supervisor is the sender, over the holder before it", %{box: box} do
+      engine = start(Sent)
+      Engine.round(engine)
+      picked = put_input(box, 1, "pickup", "sam")
+      settled(picked)
+      by_hand(box, "dee", picked)
+      Engine.round(engine)
+
+      send_input(box, 2, "hand_over", "sam", %{"hand_to" => "ada"})
+      assert owner(box) == ["ada"]
+
+      assert [%{"links" => %{"sent_by" => ["sam"]}}] =
+               Enum.filter(FakeFacts.sent(), &(&1["links"]["owned_by"] == ["ada"]))
     end
 
     test "a handed-over run that leaves its span is the state's owner's again", %{box: box} do

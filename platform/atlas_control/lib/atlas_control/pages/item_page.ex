@@ -4,6 +4,7 @@ defmodule AtlasControl.Pages.ItemPage do
   require AtlasControl.Blocks, as: Blocks
 
   alias AtlasControl.Pages.AnswerPage
+  alias AtlasControl.Pages.Assign
   alias AtlasControl.Pages.Decision
   alias AtlasControl.Pages.Frame
   alias AtlasControl.Pages.ItemDetails
@@ -415,8 +416,16 @@ defmodule AtlasControl.Pages.ItemPage do
               Decision.decision_read_blocks(k, fact, key)
               |> Frame.iconed(Kinds.kind_icon(m, kind))
 
+            # A decision its holder may not decide (sent back to its proposer): its next
+            # steps (Forward…, Back to <sender>…) stand with its other actions, not in its
+            # details.
+            {item, others} =
+              if todo != nil and is_map(Map.get(k, :decision_options)),
+                do: {put_in(item, ["props", "actions"], []), next ++ more},
+                else: {item, more}
+
             {content, markup} =
-              read_item_page(m, k, fact, item, head, others_block(more), lists, sections)
+              read_item_page(m, k, fact, item, head, others_block(others), lists, sections)
 
             # Its owner's part first: what to do (IS-Atlas-54).
             {content, markup} =
@@ -479,16 +488,16 @@ defmodule AtlasControl.Pages.ItemPage do
   end
 
   # What a fact's page offers, `{next, more}`, as the page's reads answered it (the fact's
-  # answer is not among `rest`): the flow's next step (the owner's answers, the restart,
-  # Pick up and Retry), and everything else (`others_block/1`). Nothing raw
+  # answer is not among `rest`): the flow's next step (the owner's answers, the Finished
+  # outcomes of its step, then its Assignment's Forward… and Back to <sender>…, the
+  # restart, Pick up and Retry), and everything else (`others_block/1`). Nothing raw
   # where the flow covers it: no Delete where Remove ends the run instead, no change of
   # who has a supervised flow's work while nobody picked it up (D-0099), and no Create of
   # what a flow makes under it, nor on a page its kind declares (`page`: its list's own
   # create is the only one). An action on the same key as a next step gives way to it,
   # and Pick up or Retry to an owner's answer of the same label: a state's own Retry
-  # (back to the step that failed, IS-Atlas-134) stands for the span's. An answer that
-  # hands the work over (Delegate, D-0106) stands for the page's own hand-over. The next
-  # steps include the answers the state offers the viewer as whom the fact links (`offers/4`).
+  # (back to the step that failed, IS-Atlas-134) stands for the span's. The next steps
+  # include the answers the state offers the viewer as whom the fact links (`offers/4`).
   defp offered(m, kind, k, fact, rest, form) do
     parts = AtlasControl.Pages.item_parts(m, kind, rest)
     work = Supervision.work_presentation(m, kind, fact, parts)
@@ -516,19 +525,16 @@ defmodule AtlasControl.Pages.ItemPage do
 
     span? = kind in Supervision.span_kinds(m)
 
-    handing =
+    {assigning, assigning_more} =
       if span? and Supervision.supervisor(work) == [],
-        do: [],
-        else:
-          Enum.flat_map(parts, fn {part_kind, _k, part, _made} ->
-            link_actions(m, part_kind, part, form)
-          end)
+        do: {[], []},
+        else: Assign.actions(m, kind, fact, parts, form)
 
     offered_answers = picked_up_offers(m, kind, fact, parts, form, work)
 
     answers =
-      AnswerPage.answer_actions(kind, fact, todo, handing) ++
-        AnswerPage.answer_actions(kind, fact, %{answers: offered_answers}, [])
+      AnswerPage.answer_actions(kind, fact, todo) ++
+        AnswerPage.answer_actions(kind, fact, %{answers: offered_answers}) ++ assigning
 
     answered = Enum.map(answers, & &1["label"])
 
@@ -537,14 +543,12 @@ defmodule AtlasControl.Pages.ItemPage do
         AnswerPage.restart_actions(m, kind, fact, parts, form) ++
         Enum.reject(picks, &(&1["label"] in answered))
 
-    delegating? = todo != nil and Enum.any?(todo.answers, &Map.get(&1, :hand_over))
     creates = if Map.get(k, :page), do: [], else: create_actions(m, kind, fact["key"])
 
     more =
       supervising ++
         fact_actions(m, k, fact, form, span? and is_binary(work["run"])) ++
-        link_actions(m, kind, fact, form) ++
-        if(delegating?, do: [], else: handing) ++ creates
+        link_actions(m, kind, fact, form) ++ assigning_more ++ creates
 
     keys = Enum.map(next, & &1["key"])
     {next, Enum.reject(more, &(&1["key"] in keys))}
@@ -644,15 +648,14 @@ defmodule AtlasControl.Pages.ItemPage do
   # Set or remove, as the model names them, for a client that may.
   defp link_actions(m, kind, fact, form) do
     for r <- Kinds.associations(m, kind),
-        r.set != nil or r.remove != nil or r.change != nil,
+        r.set != nil or r.remove != nil,
         Links.may_link?(m, r.name, form[:by], form[:by_kind]),
         {action, page} <-
           [
-            cond do
-              r.change != nil -> {r.change, :links}
-              (get_in(fact, ["links", r.name]) || []) == [] -> {r.set, :set}
-              true -> {r.remove, :remove}
-            end
+            if((get_in(fact, ["links", r.name]) || []) == [],
+              do: {r.set, :set},
+              else: {r.remove, :remove}
+            )
           ],
         %{label: label, key: key} <- [action],
         do:

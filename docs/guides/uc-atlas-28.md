@@ -29,8 +29,10 @@ not change inbox read state.
 | The scenes | `s` | The scenes list, with the count in the header; `esc` comes back. |
 | Open one | `↵` on a row | The fact's page (not its Assignment's), with **Assigned to** `melle` and the same since and cause. |
 | Done | accept it (`a`, `y`), or merge an issue's pull request | Gone from the list: only open facts are there. Flow also takes the owner off its Assignment (IS-Atlas-75). |
+| Forward it | on a row's page: `f Forward…`, a person or a machinery (never an agent), an optional message and deadline, `ctrl-s` | Gone from your Inbox, in theirs, with the same step: "Forwarded to <to> by melle: <message>". Its Assignment records `sent by` and `forwarded by` you. |
+| Back to its sender | on one someone else sent you: `B` (Shift+b; `b` stays back), a reason (Unclear: rewrite it · Not for me · Won't do · Question · None of the options, the last only while a proposal's options are open), a message (required for Question and None of the options), `ctrl-s` | Gone from your Inbox, back in the sender's: "Back to <to>: <reason> — <message>". The step stays as it is. Without a sender other than you, there is no `B`. |
 
-Since IS-Atlas-75 Flow writes owners itself: a use case whose issues are all done becomes yours to test, with Flow's cause, and shows here by itself.
+Since IS-Atlas-75 Flow writes owners itself: a use case whose issues are all done becomes yours to test, with Flow's cause, and shows here by itself. Since part 2 of the Inbox design Flow also writes who sent it to you (`sent_by`) with every move: the supervisor who handed it over, else the previous holder if a person or machinery, else the fact's sender (a decision's proposer). That is whom **Back to <sender>…** names. Forward… replaces the earlier Hand to….
 
 A session that is not a person (an agent on the command line, a migration) opens on the plan, as before.
 

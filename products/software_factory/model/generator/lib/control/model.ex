@@ -314,11 +314,7 @@ defmodule RelaDSL.Control.Model do
         page: if(is_map(spec["page"]), do: spec["page"]),
         hidden: state_fields(presenters, kind),
         decision_options: spec["decision_options"],
-        presented: Enum.any?(presenters, &(&1["kind"] == kind)),
-        # Whom its decider may delegate it to (a Delegate's other person): the kinds the
-        # relation its single choice names as the delegating one points at.
-        delegate_kinds:
-          get_in(relations, [get_in(spec, ["decision_options", "delegated"]) || "", "to"]) || []
+        presented: Enum.any?(presenters, &(&1["kind"] == kind))
       }
     end
   end
@@ -392,15 +388,41 @@ defmodule RelaDSL.Control.Model do
         end,
       set: if(is_map(actions), do: pair.("set")),
       remove: if(is_map(actions), do: pair.("remove")),
-      change:
-        case is_map(actions) && actions["change"] do
-          %{} = change ->
+      forward:
+        case is_map(actions) && actions["forward"] do
+          %{} = forward ->
             %{
-              label: change["label"],
-              key: change["key"],
-              help: change["help"],
-              with: List.wrap(change["with"]),
-              cause: change["cause"]
+              label: forward["label"],
+              key: forward["key"],
+              help: forward["help"],
+              to: List.wrap(forward["to"]),
+              with: List.wrap(forward["with"]),
+              sender: forward["sender"],
+              forwarded: forward["forwarded"],
+              cause: forward["cause"]
+            }
+
+          _ ->
+            nil
+        end,
+      back:
+        case is_map(actions) && actions["back"] do
+          %{} = back ->
+            %{
+              label: back["label"],
+              key: back["key"],
+              help: back["help"],
+              sender: back["sender"],
+              cause: back["cause"],
+              reasons:
+                for r <- List.wrap(back["reasons"]) do
+                  %{
+                    value: r["value"],
+                    label: r["label"],
+                    message: r["message"] == true,
+                    options: r["options"] == true
+                  }
+                end
             }
 
           _ ->
@@ -746,6 +768,12 @@ defmodule RelaDSL.Control.Model do
          restart_by: Map.new(p["flows"] || [], &{&1["name"], &1["restart_by"] || []}),
          inputs: inputs,
          decision_options: get_in(d, ["entities", p["subject"], "decision_options"]),
+         # Who decides it only once it is handed to them: its proposer (the proposer rule
+         # of the relation that records who decides, which Facts enforces).
+         proposer:
+           Enum.find_value(d["relations"] || %{}, fn {_name, r} ->
+             if p["subject"] in List.wrap(r["from"]), do: get_in(r, ["only_target", "proposer"])
+           end),
          # Per state of its work, the panel its owner decides in (`panel`), as written.
          panels: get_in(d, ["entities", p["subject"], "panel"]) || %{},
          words: %{

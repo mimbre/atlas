@@ -139,29 +139,19 @@ defmodule AtlasControl.Session.Submit do
     end
   end
 
-  # The links of one association: exactly the keys named, none removes them. Who may set
-  # them (`only_target`, `set_by`) Facts checks, by the model's rules.
+  # The links of one association: exactly the keys named, none removes them, the note its
+  # cause. Who may set them (`only_target`, `set_by`) Facts checks, by the model's rules.
   def submit({:links, kind, key, relation} = route, raw, state) do
     state = %{state | route: route, form: Map.put(state.form, :values, raw)}
-
-    keys = Pages.Links.link_keys(raw["to"])
     note = String.trim(raw["note"] || "")
-    change = Pages.Links.change_action(state.model, relation)
+    state = if note == "", do: state, else: %{state | cause: note}
 
-    state =
-      case Pages.Links.change_cause(change || %{}, keys, state.by, note) do
-        nil -> state
-        cause -> %{state | cause: cause}
-      end
-
-    # What the change also asks (`with`) goes in the same change as the link.
-    with_fields = if change, do: change.with, else: []
-
-    values =
-      Pages.Forms.values_for(Pages.Kinds.kind_view(state.model, kind), Map.take(raw, with_fields))
-
-    content = %{link(key, relation, keys) | "values" => values}
-    PendingFacts.put_fact(state, kind, content, {:item, kind, key})
+    PendingFacts.put_fact(
+      state,
+      kind,
+      link(key, relation, Pages.Links.link_keys(raw["to"])),
+      {:item, kind, key}
+    )
   end
 
   def submit({:answer, kind, key, "_restart-" <> run} = route, _raw, state) do
@@ -184,6 +174,29 @@ defmodule AtlasControl.Session.Submit do
     end
   end
 
+  # Forward… and Back to <sender>… (`Pages.Assign`): read again and checked as the page
+  # checks it, then one change of the fact's Assignment, its reason and message the cause.
+  def submit({:answer, kind, key, name} = route, raw, state)
+      when name in ["_forward", "_back"] do
+    answers = Reads.page_answers(route, state.model)
+    state = %{state | route: route, form: Map.put(state.form, :values, raw)}
+
+    viewer =
+      Map.merge(Identity.viewer(state), %{
+        by: state.by,
+        by_kind: state.by_kind,
+        values: raw
+      })
+
+    case Pages.Assign.change(state.model, route, answers, raw, viewer) do
+      {:ok, part_kind, content, cause} ->
+        PendingFacts.put_fact(%{state | cause: cause}, part_kind, content, {:item, kind, key})
+
+      {:error, why} ->
+        PendingFacts.not_sent(state, route, [why])
+    end
+  end
+
   def submit({:answer, kind, key, name} = route, raw, state) do
     answers = Reads.page_answers(route, state.model)
     item = Pages.AnswerPage.answer_item(state.model, kind, answers)
@@ -191,32 +204,8 @@ defmodule AtlasControl.Session.Submit do
     state = %{state | route: route, form: Map.put(state.form, :values, raw)}
 
     case Pages.AnswerPage.items_problem(state.model, kind, answers) do
-      nil ->
-        case Pages.AnswerPage.declared_answer(
-               state.model,
-               kind,
-               name,
-               answers,
-               Identity.viewer(state)
-             ) do
-          %{hand_over: true, choices: %{}} = answer ->
-            delegation =
-              Pages.AnswerPage.delegation(
-                state.model,
-                kind,
-                answer,
-                answers,
-                Identity.viewer(state)
-              )
-
-            delegate(delegation, route, kind, key, item, viewer, raw, state)
-
-          _ ->
-            answer(route, kind, key, name, item, viewer, raw, state)
-        end
-
-      problem ->
-        PendingFacts.not_sent(state, route, [problem])
+      nil -> answer(route, kind, key, name, item, viewer, raw, state)
+      problem -> PendingFacts.not_sent(state, route, [problem])
     end
   end
 
@@ -399,31 +388,6 @@ defmodule AtlasControl.Session.Submit do
     else
       {:refuse, why} -> PendingFacts.not_sent(state, route, [why])
       {:error, problem} -> PendingFacts.not_sent(state, route, [problem])
-    end
-  end
-
-  # Delegate (D-0106), as its form chose (`Pages.AnswerPage.delegate_submit/2`): to the proposer, the
-  # answer's own change; to someone else, the page's own hand-over of the work to them,
-  # as Hand to… gives it. Nothing is sent without a choice the form offered.
-  defp delegate(d, route, kind, key, item, viewer, raw, state) do
-    case Pages.AnswerPage.delegate_submit(d, raw) do
-      {:answer, name} ->
-        answer(route, kind, key, name, item, viewer, raw, state)
-
-      {:link, part_kind, part_key, relation, whom} ->
-        change = Pages.Links.change_action(state.model, relation)
-        cause = Pages.Links.change_cause(change || %{}, [whom], state.by, "")
-        state = if cause, do: %{state | cause: cause}, else: state
-
-        PendingFacts.put_fact(
-          state,
-          part_kind,
-          link(part_key, relation, [whom]),
-          {:item, kind, key}
-        )
-
-      {:error, why} ->
-        PendingFacts.not_sent(state, route, [why])
     end
   end
 

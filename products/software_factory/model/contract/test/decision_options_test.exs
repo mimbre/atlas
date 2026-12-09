@@ -2,7 +2,6 @@ defmodule Model.DecisionOptionsTest do
   use ExUnit.Case, async: true
   alias RelaDSL.DecisionOptions, as: Options
 
-  alias AtlasControl.Pages.AnswerPage
   @text File.read!(Path.expand("../../../e2e/fixtures/decision-options.json", __DIR__))
   @legacy File.read!(Path.expand("../../generator/test/legacy_d0105.json", __DIR__))
   @rule Model.AtlasEyra.__rela__(:description).extension["entities"]["decision"][
@@ -146,14 +145,14 @@ defmodule Model.DecisionOptionsTest do
     many = definition |> Map.put("options", alternatives) |> Map.put("recommended", "choice1")
     assert {:ok, _} = Options.decode(@rule, JSON.encode!(many))
 
-    # Two alternatives, or one proposal: declining is always the decider's own answer,
-    # with an alternative (D-0106).
+    # Two alternatives, or one proposal: none of them is a reason to send it back to its
+    # sender, the Assignment's own action.
     for options <- [definition["options"], [hd(definition["options"])]] do
       assert {:ok, _} =
                Options.decode(@rule, JSON.encode!(Map.put(definition, "options", options)))
     end
 
-    # A "no" option is none of them: the form says Decline is always there.
+    # A "no" option is none of them: the form says None of the options sends it back.
     no =
       Map.update!(definition, "options", fn options ->
         options ++
@@ -169,7 +168,7 @@ defmodule Model.DecisionOptionsTest do
           ]
       end)
 
-    why = "A decision has no 'no' option; Decline is always available"
+    why = "A decision has no 'no' option; send it back with None of the options"
     assert {:error, ^why} = Options.decode(@rule, JSON.encode!(no))
     assert {:refuse, [^why]} = check(current(), %{"options" => JSON.encode!(no)})
 
@@ -246,92 +245,10 @@ defmodule Model.DecisionOptionsTest do
     parts = %{"assignment" => %{"presentation" => presentation}}
     todo = Model.AtlasEyra.todo("decision", fact, parts, %{key: "ada", kind: "person"})
     assert todo.choice == nil
-    # Accept, Decline (with an alternative), Ask, Delegate (D-0106).
-    assert Enum.map(todo.answers, & &1.key) == ~w(a f q l)
-    assert Enum.map(todo.answers, & &1.label) == ~w(Accept Decline Ask Delegate)
-    assert Enum.map(todo.answers, & &1.weight) == ~w(main decline other other)
-  end
-
-  # D-0106: a decline is no end. Whoever declines gives an alternative; the same Facts
-  # write sends it back to its proposer (`revising`) with that alternative among its
-  # options, theirs, and keeps the declined offer in the history.
-  test "a decline sends it back to its proposer with the alternative as a new option" do
-    decline = %{
-      "op" => "change",
-      "key" => "D-private",
-      "by" => "melle",
-      "values" => %{"status" => "revising", "alternative" => "Use the database we have"},
-      "links" => %{"decided_by" => ["melle"]}
-    }
-
-    assert :ok == check(current(), decline["values"], "melle")
-
-    [own] = Model.AtlasEyra.with_change("decision", decline, %{"current" => fn -> current() end})
-    {:ok, before} = Options.decode(@rule, @text)
-    {:ok, after_decline} = Options.decode(@rule, own["values"]["options"])
-
-    # The offer as it was, then theirs: to adopt, its title only with a note whose it is,
-    # its rule and consequences empty until the proposer works them out. The
-    # recommendation stays the proposer's.
-    assert Enum.drop(after_decline["options"], -1) == before["options"]
-    assert after_decline["recommended"] == before["recommended"]
-
-    assert List.last(after_decline["options"]) == %{
-             "id" => "alternative",
-             "text" => "Use the database we have",
-             "details" => "melle's alternative, to be worked out by the proposer",
-             "effect" => "adopt",
-             "rule" => "",
-             "consequences" => "",
-             "by" => "melle"
-           }
-
-    assert [%{"definition" => @text}] = JSON.decode!(own["values"]["option_history"])
-    assert own["values"]["status"] == "revising"
-
-    # Nothing is selected: no answer is recorded, and it is no end.
-    revised = %{
-      current()
-      | "values" => Map.merge(current()["values"], Map.delete(own["values"], "option_history"))
-    }
-
-    refute Options.open?(@rule, revised)
-    assert revised["values"]["selected_option"] == nil
-
-    # Not worked out, it is not proposed again.
-    assert [why] = Options.check(@rule, "change", revised, %{"status" => "proposed"}, %{})
-    assert why =~ "rule and consequences"
-
-    # Its proposer works it out and sets the recommendation, while it is theirs.
-    reworded =
-      after_decline
-      |> Map.put("options", Enum.reverse(after_decline["options"]))
-      |> Map.put("recommended", "alternative")
-      |> put_in(["options", Access.at(0), "rule"], "Store it in the database we have")
-      |> put_in(["options", Access.at(0), "consequences"], "No second store to run")
-
-    assert :ok == check(revised, %{"options" => JSON.encode!(reworded)}, "coordinator", "agent")
-
-    assert [] ==
-             Options.check(
-               @rule,
-               "change",
-               revised,
-               %{"options" => JSON.encode!(reworded), "status" => "proposed"},
-               %{}
-             )
-
-    # A second decline adds a second alternative beside the first.
-    again =
-      Model.AtlasEyra.with_change(
-        "decision",
-        %{decline | "values" => %{decline["values"] | "alternative" => "Ask the team first"}},
-        %{"current" => fn -> put_in(current(), ["values", "options"], JSON.encode!(reworded)) end}
-      )
-
-    [%{"values" => %{"options" => twice}}] = again
-    ids = for o <- JSON.decode!(twice)["options"], do: o["id"]
-    assert "alternative" in ids and "alternative-2" in ids
+    # Accept, its one answer; the rest are the Assignment's own actions.
+    assert Enum.map(todo.answers, & &1.key) == ~w(a)
+    assert Enum.map(todo.answers, & &1.label) == ~w(Accept)
+    assert Enum.map(todo.answers, & &1.weight) == ~w(main)
   end
 
   test "a decision without options keeps the alternative in its field" do
@@ -348,12 +265,15 @@ defmodule Model.DecisionOptionsTest do
     assert own["values"] == values
   end
 
-  test "a question sends it back unanswered too; selecting stays the only answer" do
-    asked = %{"status" => "answering", "question" => "What does it cost?"}
-    assert :ok == check(current(), asked, "melle")
-
-    # A status outside the offer's own, without a selection, is refused as before.
-    assert {:refuse, _} = check(current(), %{"status" => "accepted"}, "melle")
+  test "selecting stays the only answer; a status alone leaves the offer as it is" do
+    # Sending it back with an alternative or a question is no write to the decision.
+    for values <- [
+          %{"status" => "revising", "alternative" => "Use the database we have"},
+          %{"status" => "answering", "question" => "What does it cost?"},
+          %{"status" => "accepted"}
+        ] do
+      assert {:refuse, _} = check(current(), values, "melle")
+    end
   end
 
   test "a malformed stored history refuses the write that would extend it, without a crash" do
@@ -797,40 +717,11 @@ defmodule Model.DecisionOptionsTest do
     refute by_id["todo"]
   end
 
-  # The decider's own answers below the options (D-0106), each quiet but Decline, each with
-  # what it does by name and in full: Ask, and Delegate, whose form chooses the proposer
-  # or another person.
-  defp assert_own_answers(answers) do
-    assert [
-             %{"label" => "Ask", "key" => "q", "note" => true, "weight" => "other"} = ask,
-             %{"label" => "Delegate", "key" => "l", "weight" => "other"} = delegate
-           ] = answers
-
-    assert ask["icon"] == "question"
-    assert ask["help"] == "Ask the proposer a question"
-    assert delegate["icon"] == "delegate"
-    assert delegate["help"] == "Let someone else decide: the proposer or another person"
-    assert delegate["to"] == "/k/decision/D-private/answer/l"
-    refute Map.has_key?(delegate, "note")
-    refute Map.has_key?(delegate, "submit_to")
-  end
-
   # Every action and answer a page offers explains itself (`help`, a client's tooltip):
   # the model's words for its own, Control's for the rest.
   defp assert_help(blocks) do
     assert Model.Offered.all(blocks) != []
     assert Model.Offered.unexplained(blocks) == []
-  end
-
-  defp assert_asks(note, to, prompt) do
-    assert [
-             %{
-               "type" => "form",
-               "props" => %{
-                 "inputs" => [%{"name" => "note", "required" => true, "label" => ^prompt}]
-               }
-             }
-           ] = note.(to)
   end
 
   test "a non-owner sees the actual offer without answer actions" do
@@ -892,22 +783,22 @@ defmodule Model.DecisionOptionsTest do
     assert item["props"]["title"] == ""
   end
 
-  test "alternatives: a card each with its own Choose, then Decline all with an alternative" do
-    {blocks, resolve, note} = served(@text)
+  test "alternatives: a card each with its own Choose, then the Assignment's own actions" do
+    {blocks, resolve, _note} = served(@text)
     refute Enum.any?(blocks, &(&1["id"] == "decision-offer"))
 
     refute Enum.any?(blocks, fn block ->
              Enum.any?(block["props"]["fields"] || [], &(&1["value"] == @text))
            end)
 
-    # In order: the question, why, each alternative (recommended first), the answers, the
+    # In order: the question, why, each alternative (recommended first), the actions, the
     # details.
     assert [
              %{"id" => "header", "type" => "header", "props" => header},
              %{"id" => "why", "type" => "text", "props" => why},
              %{"id" => "option-1", "type" => "option", "props" => files},
              %{"id" => "option-2", "type" => "option", "props" => memory},
-             %{"id" => "answers", "type" => "answers"}
+             %{"id" => "actions", "type" => "actions", "props" => %{"actions" => actions}}
              | rest
            ] = blocks
 
@@ -936,26 +827,17 @@ defmodule Model.DecisionOptionsTest do
     assert %{"label" => "Choose", "key" => "1", "weight" => "main"} = files["answer"]
     assert %{"label" => "Choose", "key" => "2", "weight" => "other"} = memory["answer"]
 
-    # Decline all is the decider's own decline: it asks their alternative, and says
-    # nothing beside it.
-    assert [
-             %{
-               "label" => "Decline all",
-               "key" => "f",
-               "note" => true,
-               "weight" => "decline",
-               "icon" => "decline"
-             } =
-               decline_answer
-             | own
-           ] = answers_of(blocks)
+    # Nothing to answer beside the cards: declining or letting someone else decide is
+    # the Assignment's own action, Forward… on f.
+    refute Enum.any?(blocks, &(&1["type"] == "answers"))
 
-    refute Map.has_key?(decline_answer, "detail")
-    assert_own_answers(own)
+    assert %{"label" => "Forward…", "to" => "/k/decision/D-private/answer/_forward"} =
+             Enum.find(actions, &(&1["key"] == "f"))
+
     assert_help(blocks)
 
     # Each card's own button (and key) sends exactly that option's answer; `0` the
-    # recommended one's; Decline all opens its form first, asking the alternative.
+    # recommended one's.
     for {o, id} <- [{files, "option-1"}, {memory, "option-2"}] do
       assert %{"name" => "invoke", "call" => call} = resolve.(o["answer"]["key"], id)
       assert call == o["answer"]["submit_to"]
@@ -963,20 +845,13 @@ defmodule Model.DecisionOptionsTest do
 
     refute files["answer"]["submit_to"] == memory["answer"]["submit_to"]
     assert resolve.("0", "option-1") == resolve.("1", "option-1")
-    assert %{"name" => "open", "to" => to} = resolve.("f", "answers")
-    assert to == decline_answer["to"]
-    refute Map.has_key?(decline_answer, "submit_to")
-    assert_asks(note, to, "What is your alternative?")
-
-    [ask | _] = own
-    assert_asks(note, ask["to"], "What do you need to know?")
   end
 
-  test "one proposal: its card without an answer, then Accept and Decline (asking the alternative)" do
+  test "one proposal: its card, then Accept" do
     definition = JSON.decode!(@text)
     [files, _memory] = definition["options"]
 
-    {blocks, resolve, note} = served(JSON.encode!(Map.put(definition, "options", [files])))
+    {blocks, resolve, _note} = served(JSON.encode!(Map.put(definition, "options", [files])))
 
     assert [%{"props" => card}] = Enum.filter(blocks, &(&1["type"] == "option"))
     # The only proposal: no badge (nothing to tell it from; clients show no number for
@@ -992,26 +867,15 @@ defmodule Model.DecisionOptionsTest do
 
     assert rule == files["rule"] and consequences == files["consequences"]
 
-    assert [
-             %{"label" => "Accept", "key" => "1", "weight" => "main"} = accept,
-             %{"label" => "Decline", "key" => "f", "note" => true, "weight" => "decline"} =
-               decline_answer
-             | own
-           ] = answers_of(blocks)
+    assert [%{"label" => "Accept", "key" => "1", "weight" => "main"} = accept] =
+             answers_of(blocks)
 
-    # One proposal: Decline stands as a decline next to Accept, without an icon, and
-    # says nothing beside it.
-    refute Map.has_key?(decline_answer, "icon")
-    refute Map.has_key?(decline_answer, "detail")
-
-    assert_own_answers(own)
     assert_help(blocks)
 
-    # Accept sends the proposal's own answer; Decline opens its form.
+    # Accept sends the proposal's own answer.
     assert accept["submit_to"] == card["answer"]["submit_to"]
-    assert %{"name" => "open", "to" => to} = resolve.("f", "answers")
-    assert to == decline_answer["to"]
-    assert_asks(note, to, "What is your alternative?")
+    assert %{"name" => "invoke", "call" => call} = resolve.("1", "answers")
+    assert call == accept["submit_to"]
   end
 
   test "an option added from a decline is marked as whoever gave it; not worked out, it shows no rule" do
@@ -1066,7 +930,7 @@ defmodule Model.DecisionOptionsTest do
 
     assert todo.choice["question"] == "Should a contract version difference block a client?"
     assert Enum.map(todo.choice["options"], & &1["id"]) == ["tolerant"]
-    assert Enum.map(todo.answers, & &1.key) == ~w(1 f q l)
+    assert Enum.map(todo.answers, & &1.key) == ~w(1)
     [choice | _] = todo.answers
     assert {:write, semantic} = Model.AtlasEyra.answer("decision", choice.name, item, viewer)
 
@@ -1099,25 +963,6 @@ defmodule Model.DecisionOptionsTest do
              )
 
     assert {:refuse, _} = check(fact, %{"options" => @legacy})
-
-    assert {:write, declined} = Model.AtlasEyra.answer("decision", "f", item, viewer)
-
-    assert {:ok, change, _} =
-             AtlasControl.Answers.change(
-               declined,
-               "D-0105",
-               "ada",
-               "Another approach",
-               ~U[2026-11-16 12:00:00Z]
-             )
-
-    assert :ok == check(fact, change["values"])
-    change = Map.merge(change, %{"op" => "change", "key" => "D-0105", "by" => "ada"})
-    [written] = Model.AtlasEyra.with_change("decision", change, %{"current" => fn -> fact end})
-    assert [%{"definition" => @legacy}] = JSON.decode!(written["values"]["option_history"])
-    revised = JSON.decode!(written["values"]["options"])
-    assert Enum.map(revised["options"], & &1["id"]) == ~w(tolerant gate alternative)
-    assert List.last(revised["options"])["text"] == "Another approach"
   end
 
   test "owner projection separates semantic answer identity from numeric shortcuts" do
@@ -1131,8 +976,8 @@ defmodule Model.DecisionOptionsTest do
     parts = %{"assignment" => %{"presentation" => presentation}}
     viewer = %{key: "ada", kind: "person"}
     todo = Model.AtlasEyra.todo("decision", fact, parts, viewer)
-    # The options to adopt on their numbers, then the decider's own answers on their keys.
-    assert Enum.map(todo.answers, & &1.key) == ~w(1 2 f q l)
+    # The options to adopt on their numbers, its only answers.
+    assert Enum.map(todo.answers, & &1.key) == ~w(1 2)
     assert Enum.map(todo.choice["options"], & &1["id"]) == ~w(files memory)
     assert todo.choice["recommended"] == "files"
     assert todo.choice["rationale"] != ""
@@ -1155,55 +1000,7 @@ defmodule Model.DecisionOptionsTest do
     assert content["values"]["selected_definition"] == @text
     assert content["links"]["decided_by"] == ["ada"]
 
-    # Declining asks an alternative (D-0106); without one the form asks again.
-    assert Enum.map(todo.answers, & &1.note) == [false, false, true, true, false]
-
-    assert {:write, %{"note" => true, "prompt" => "What is your alternative?"} = declined} =
-             Model.AtlasEyra.answer("decision", "f", item, viewer)
-
-    assert {:error, "What is your alternative?"} =
-             AtlasControl.Answers.change(
-               declined,
-               "D-private",
-               "ada",
-               " ",
-               ~U[2026-11-16 12:00:00Z]
-             )
-
-    assert {:ok, %{"values" => values, "links" => %{"decided_by" => ["ada"]}}, cause} =
-             AtlasControl.Answers.change(
-               declined,
-               "D-private",
-               "ada",
-               "Use the database we have",
-               ~U[2026-11-16 12:00:00Z]
-             )
-
-    assert values == %{"status" => "revising", "alternative" => "Use the database we have"}
-    assert cause == "declined, with an alternative: Use the database we have"
-
-    # Asking a question: its cause is what the history shows.
-    assert {:write, asked} = Model.AtlasEyra.answer("decision", "q", item, viewer)
-
-    assert {:ok, %{"values" => %{"status" => "answering", "question" => "Why now?"}},
-            "asked: Why now?"} =
-             AtlasControl.Answers.change(
-               asked,
-               "D-private",
-               "ada",
-               "Why now?",
-               ~U[2026-11-16 12:00:00Z]
-             )
-
-    # Delegating to the proposer links its decider as the one who delegates.
-    assert {:write, left} = Model.AtlasEyra.answer("decision", "l", item, viewer)
-
-    assert {:ok, %{"values" => %{"left_to_proposer" => true}, "links" => links}, _} =
-             AtlasControl.Answers.change(left, "D-private", "ada", "", ~U[2026-11-16 12:00:00Z])
-
-    assert links == %{"delegated_by" => ["ada"]}
-
-    # There is no Hand over of its own any more: Delegate's form hands it over too.
+    # Numeric shortcuts and other keys are no answer names.
     for shortcut <- ~w(0 1 2 3 9 h),
         do: assert({:refuse, _} = Model.AtlasEyra.answer("decision", shortcut, item, viewer))
 
@@ -1234,143 +1031,14 @@ defmodule Model.DecisionOptionsTest do
     assert todo.answers == []
   end
 
-  # D-0106: Delegate is one answer, whose form leaves nothing chosen: the proposer, who
-  # decides as the decider delegates (the answer's own change), or another person, to
-  # whom the page hands it over (they decide instead).
-  test "Delegate's form chooses the proposer or another person; each sends its own write" do
-    m = AtlasControl.Model.catalog(Model.AtlasEyra)
-    decide = Enum.find(Model.AtlasEyra.subflows(:test), &(&1.name() == "decide"))
-
-    fact =
-      current() |> Map.put("key", "D-private") |> Map.put("links", %{"proposed_by" => ["melle"]})
-
-    presentation =
-      decide.present("for_person", fact["values"])
-      |> Map.merge(%{"owner" => ["ada"], "actionable" => true})
-
-    assignment = %{"key" => "AS-D-private", "values" => %{}, "presentation" => presentation}
-    item_reads = AtlasControl.Pages.reads({:item, "decision", "D-private"}, m)
-    route = {:answer, "decision", "D-private", "l"}
-    # Its page reads whom it may be delegated to too: people.
-    assert AtlasControl.Pages.reads(route, m) == item_reads ++ [{"person", %{}}]
-    people = for key <- ~w(melle ada bob), do: %{"key" => key, "values" => %{}}
-
-    answers =
-      [%{"fact" => fact}] ++
-        for(_ <- 2..(length(item_reads) - 1)//1, do: %{"facts" => []}) ++
-        [%{"fact" => assignment}, %{"facts" => people}]
-
-    form = %{by: "ada", by_kind: "person"}
-    page = AtlasControl.Pages.render(route, m, answers, form)
-    assert page.title == "Delegate D-private to…"
-
-    assert [%{"type" => "form", "props" => %{"submit_label" => "Delegate", "inputs" => inputs}}] =
-             page.blocks
-
-    assert [to, person] = inputs
-    assert %{"name" => "to", "kind" => "choice", "required" => true} = to
-    refute Map.has_key?(to, "value")
-
-    assert to["choices"] == [
-             %{
-               "value" => "proposer",
-               "label" => "The proposer (melle) — decides on your behalf",
-               "help" => "The proposer decides, as you delegate"
-             },
-             %{
-               "value" => "other",
-               "label" => "Another person",
-               "help" => "The person you choose decides instead of you"
-             }
-           ]
-
-    assert %{
-             "name" => "whom",
-             "kind" => "choice",
-             "required" => true,
-             "shown_when" => %{"name" => "to", "value" => "other"}
-           } = person
-
-    refute Map.has_key?(person, "value")
-    # Anyone but the viewer.
-    assert Enum.map(person["choices"], & &1["value"]) == ~w(bob melle)
-
-    answer = AnswerPage.declared_answer(m, "decision", "l", answers, form)
-    d = AnswerPage.delegation(m, "decision", answer, answers, form)
-
-    # To the proposer: the answer's own change, delegated by the decider.
-    assert {:answer, "l"} = AnswerPage.delegate_submit(d, %{"to" => "proposer"})
-
-    assert {:write, %{"self" => "delegated_by", "values" => %{"left_to_proposer" => true}}} =
-             Model.AtlasEyra.answer(
-               "decision",
-               "l",
-               AnswerPage.answer_item(m, "decision", answers),
-               %{key: "ada", kind: "person"}
-             )
-
-    # To someone else: the page's own hand-over of its assignment to them.
-    assert {:link, "assignment", "AS-D-private", "assigned_to", "bob"} =
-             AnswerPage.delegate_submit(d, %{"to" => "other", "whom" => "bob"})
-
-    # Nothing without a choice the form offered.
-    for raw <- [
-          %{},
-          %{"to" => ""},
-          %{"to" => "other"},
-          %{"to" => "other", "whom" => "ada"},
-          %{"to" => "other", "whom" => "zoe"}
-        ] do
-      assert {:error, _} = AnswerPage.delegate_submit(d, raw)
-    end
-
-    # Proposed by an agent (no person linked), the proposer's choice names nobody.
-    unlinked = List.replace_at(answers, 0, %{"fact" => Map.put(fact, "links", %{})})
-    page = AtlasControl.Pages.render(route, m, unlinked, form)
-    [%{"props" => %{"inputs" => [to | _]}}] = page.blocks
-    assert hd(to["choices"])["label"] == "The proposer — decides on your behalf"
-  end
-
-  test "under a fixed person rule Delegate is the page's own hand-over, on its key" do
-    {blocks, resolve, _note} = served(@text, %{}, "for_person_always")
-
-    assert [_decline, %{"label" => "Ask"}, %{"label" => "Delegate", "key" => "l"} = delegate] =
-             answers_of(blocks)
-
-    assert delegate["to"] == "/k/assignment/AS-D-private/links/assigned_to"
-    assert delegate["help"] == "Let another person decide"
-    assert %{"name" => "open", "to" => to} = resolve.("l", "answers")
-    assert to == delegate["to"]
-    # No second Hand to… beside it.
-    refute inspect(blocks) =~ "Hand to"
-    assert_help(blocks)
-  end
-
-  # D-0106: leaving it to the proposer is its decider's own choice, made by them, in their
-  # own session; then the proposer decides on their behalf, delegated.
-  test "leaving it to the proposer is the decider's alone; the proposer then decides on their behalf" do
+  # A delegation recorded before part 2 of the Inbox design (`delegated_by`) is its
+  # decider's alone; the proposer then decides on their behalf.
+  test "a recorded delegation is the decider's alone; the proposer then decides on their behalf" do
     fact = Map.put(current(), "key", "D-private")
     decide = Enum.find(Model.AtlasEyra.subflows(:test), &(&1.name() == "decide"))
 
     waiting = fn state, values, owner ->
       decide.present(state, values) |> Map.merge(%{"owner" => [owner], "actionable" => true})
-    end
-
-    parts = %{"assignment" => %{"presentation" => waiting.("for_person", fact["values"], "ada")}}
-    item = %{"fact" => fact, "parts" => parts}
-
-    # Its decider may; an agent that assists them may not, nor anyone else.
-    assert {:write, _} =
-             Model.AtlasEyra.answer("decision", "l", item, %{key: "ada", kind: "person"})
-
-    for viewer <- [
-          %{key: "coordinator", kind: "agent", assists: "ada"},
-          %{key: "dev1", kind: "agent", assists: "ada"},
-          %{key: "bob", kind: "person"}
-        ] do
-      assert {:refuse, _} = Model.AtlasEyra.answer("decision", "l", item, viewer)
-      # Nor declining or asking, which name the decider; an assistant may hand it over.
-      assert {:refuse, _} = Model.AtlasEyra.answer("decision", "f", item, viewer)
     end
 
     # Facts refuses anyone but the delegating person setting delegated_by, to themselves.

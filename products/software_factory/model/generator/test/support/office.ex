@@ -39,7 +39,7 @@ defmodule RelaDSL.Office.Desk do
     to: [:clerk],
     max_outgoing: 1,
     inverse: {:desks, "desks"},
-    actions: [change: [key: "h", label: "Hand to…", with: [:due]]]
+    actions: [forward: [key: "f", label: "Forward…", to: [:clerk], with: [:due]]]
   )
 
   start_page(

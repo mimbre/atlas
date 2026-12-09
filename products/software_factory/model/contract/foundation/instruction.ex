@@ -18,13 +18,15 @@ defmodule Model.Instruction do
       in a person's Inbox, and in Open work (`atlas list assignment`) for an agent, which
       finds its work there; whoever is assigned (a person, an agent or a machinery) owns
       it, whoever wrote the link; while nobody is assigned, the configured decider owns it;
-    * one deadline, its Assignment's (`deadline`, set when it is handed to someone, as for
-      every assigned item); an Instruction has none of its own;
+    * one deadline, its Assignment's (`deadline`, set when it is forwarded to someone, as
+      for every assigned item); an Instruction has none of its own;
     * `open` presents "Carry it out" to its owner, with its why and its steps in full, so
       the page, the TUI and an agent's guidance carry them;
     * only that owner finishes it (the role `assignee`, made by the Assignment's
-      `assigned_to`): Done, with a note on how it was carried out. Facts refuses Done
-      without a note (`requires`), and refuses it from anyone the Assignment does not name;
+      `assigned_to`): Finished, carried out, with a note on how. Facts refuses it without
+      a note (`requires`), and refuses it from anyone the Assignment does not name; its
+      owner may forward it, or send it back to whom sent it, instead (the Assignment's
+      actions), which leaves it open;
     * no gate and no review, deliberately: Atlas cannot check the work;
     * a done one is not started again when its status is put back: only an explicit
       restart makes a new generation (`reopen: :explicit`).
@@ -112,13 +114,14 @@ defmodule Model.Instruction do
         expected: "Carry it out",
         why: "it is assigned to you",
         instructions:
-          "Carry out its steps, then finish it: Done with a note on how it was carried out (and its evidence, if any). Atlas does not check it.",
+          "Carry out its steps, then finish it: Carried out, with a note on how (and its evidence, if any). Atlas does not check it.",
         section: [field: :steps, label: "Steps", steps: true, why: :why],
         answers: [
           [
             key: "x",
-            label: "Done",
-            help: "Finish it as done, with a note on how it was carried out",
+            label: "Carried out",
+            help: "Finished: carried out, with a note on how",
+            cause: "Finished, carried out: {note}",
             note: true,
             change: %{values: %{status: :done, note: "$note"}}
           ]
@@ -141,6 +144,7 @@ defmodule Model.Instruction do
       state_field: :flow_state,
       handover_field: :handover,
       owner_relation: :assigned_to,
+      sender_relation: :sent_by,
       field: :expected
     ],
     admission: [],
