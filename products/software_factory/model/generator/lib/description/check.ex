@@ -1155,7 +1155,17 @@ defmodule RelaDSL.Description.Check do
   defp only_target(_ctx, _spec, nil, _path), do: []
 
   defp only_target(ctx, spec, only, path) do
-    keys(only, ~w(error also delegated proposer fields fields_error senders sender_error), path) ++
+    keys(
+      only,
+      ~w(error also delegated proposer mover fields fields_error senders sender_error),
+      path
+    ) ++
+      Enum.flat_map(spec["from"] || [], fn kind ->
+        case is_map(only) && only["mover"] do
+          mover when is_binary(mover) -> relation(ctx, mover, kind, path ++ ["mover"])
+          _ -> []
+        end
+      end) ++
       only_proposer(ctx, spec, is_map(only) && only["proposer"], path ++ ["proposer"]) ++
       target_fields(ctx, spec, only, path ++ ["fields"]) ++
       case is_map(only) && only["delegated"] do

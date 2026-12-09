@@ -103,7 +103,9 @@ defmodule Model.Assignment do
   # who handed it over, else the previous holder when that is a person or a machinery,
   # else the subject's own sender its selection names, such as a proposal's proposer).
   # Written with the move; Back to <sender>… goes to it while it was written with the
-  # current `assigned_to` (or after it).
+  # current `assigned_to` (or after it). Facts takes it only with a move of `assigned_to`:
+  # to the writer, from its current holder moving it away, or to nobody; Flow and the
+  # migration name any sender. A move that names none clears it.
   relation(:sent_by,
     label: "sent by",
     description:
@@ -111,12 +113,19 @@ defmodule Model.Assignment do
     from: [:assignment],
     to: [:person, :machinery],
     max_outgoing: 1,
-    inverse: {:sent, "sent"}
+    inverse: {:sent, "sent"},
+    only_target: [
+      mover: :assigned_to,
+      also: [:flow, :migration],
+      error:
+        "sent_by names who moves it, set by its holder as they move it to someone else; nobody else"
+    ]
   )
 
   # Who forwarded it to whom it is assigned to now on purpose (Forward…), which hands over
   # the decision it waits for: written with the move, as its sender; Back to <sender>…
-  # clears it. Held while it names the sender, so a later move by Flow ends it too.
+  # clears it. Held while it names the sender, so a later move by Flow ends it too. Guarded
+  # as sent_by: only its holder names themselves, with the move.
   relation(:forwarded_by,
     label: "forwarded by",
     description:
@@ -124,7 +133,13 @@ defmodule Model.Assignment do
     from: [:assignment],
     to: [:person],
     max_outgoing: 1,
-    inverse: {:forwarded, "forwarded"}
+    inverse: {:forwarded, "forwarded"},
+    only_target: [
+      mover: :assigned_to,
+      also: [:flow, :migration],
+      error:
+        "forwarded_by names who forwards it, set by its holder as they forward it; nobody else"
+    ]
   )
 
   todo_words(

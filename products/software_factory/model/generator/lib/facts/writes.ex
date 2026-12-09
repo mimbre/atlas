@@ -56,6 +56,10 @@ defmodule RelaDSL.Facts.Writes do
     a writer may also replace the old targets with itself when the fact as stored links
     exactly them through `by` (they left it to someone) and the writer owns the fact: the
     fact linked through `owner.via` links the writer through `owner.relation`.
+    With `mover` (a holder relation of the same kind) instead, the relation changes only in
+    a write that moves `mover`'s targets: to nobody, or to the writer when the writer is
+    `mover`'s only target as stored and not after (its holder, moving it away); `also`
+    writers name anyone. A move that leaves the relation out clears it (`with_change/4`).
     With `proposer: %{"by", "delegated", "owner" => %{"via", "relation", "forwarded",
     "sender"}, "error"}`, the fact's proposer (whom `by` links) links itself only once it
     was handed to them: the fact links someone through `delegated` (the old delegation),
@@ -239,9 +243,25 @@ defmodule RelaDSL.Facts.Writes do
           into: %{},
           do: {field, ""}
 
-    if cleared == %{},
-      do: change,
-      else: Map.update(change, "values", cleared, &Map.merge(cleared, &1 || %{}))
+    # A change of a holder relation clears the relations written only with a move of it
+    # (`only_target.mover`), unless the write sets them itself: no sender stays behind.
+    moved =
+      for {relation, rule} <- rules,
+          is_binary(rule["mover"]),
+          Map.has_key?(links, rule["mover"]),
+          not Map.has_key?(links, relation),
+          current = lookup["current"].() || %{},
+          Enum.sort(List.wrap(links[rule["mover"]])) !=
+            Enum.sort(List.wrap(get_in(current, ["links", rule["mover"]]))),
+          into: %{},
+          do: {relation, []}
+
+    change =
+      if cleared == %{},
+        do: change,
+        else: Map.update(change, "values", cleared, &Map.merge(cleared, &1 || %{}))
+
+    if moved == %{}, do: change, else: Map.put(change, "links", Map.merge(moved, links))
   end
 
   defp cleared_with_target(change, _d, _kind, _lookup), do: change
@@ -869,10 +889,25 @@ defmodule RelaDSL.Facts.Writes do
     if Map.has_key?(links, relation) and Enum.sort(was) != Enum.sort(keys) and
          not (is_binary(writer) and
                 (writer in List.wrap(rule["also"]) or
-                   Enum.all?(was ++ keys, &(&1 == writer)) or
-                   handed_on?(rule["delegated"], current, was, keys, writer, env))),
+                   if(is_binary(rule["mover"]),
+                     do: moves?(rule["mover"], current, links, keys, writer),
+                     else:
+                       Enum.all?(was ++ keys, &(&1 == writer)) or
+                         handed_on?(rule["delegated"], current, was, keys, writer, env)
+                   ))),
        do: [rule["error"] || "only the target sets #{relation}, to themselves"],
        else: []
+  end
+
+  # Written only with a move of the holder relation `mover`, to the writer or nobody; to
+  # the writer only by its current holder, moving it away from themselves.
+  defp moves?(mover, current, links, keys, writer) do
+    held = List.wrap(get_in(current || %{}, ["links", mover]))
+    to = List.wrap(links[mover])
+
+    Map.has_key?(links, mover) and Enum.sort(to) != Enum.sort(held) and
+      Enum.all?(keys, &(&1 == writer)) and
+      (keys == [] or (held == [writer] and writer not in to))
   end
 
   # A field only the relation's target sets: it is the target as stored and after the write.
@@ -948,6 +983,7 @@ defmodule RelaDSL.Facts.Writes do
           forwarded = List.wrap(held_links[owner["forwarded"]])
 
           writer in List.wrap(held_links[owner["relation"]]) and forwarded != [] and
+            writer not in forwarded and
             Enum.sort(forwarded) == Enum.sort(List.wrap(held_links[owner["sender"]]))
         end)
     end

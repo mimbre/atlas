@@ -290,7 +290,7 @@ defmodule RelaDSL.Control.Rules do
       held = (written || %{})["links"] || %{}
       forwarded = List.wrap(held[owner["forwarded"]])
 
-      not (key in List.wrap(held[owner["relation"]]) and forwarded != [] and
+      not (key in List.wrap(held[owner["relation"]]) and forwarded != [] and key not in forwarded and
              Enum.sort(forwarded) == Enum.sort(List.wrap(held[owner["sender"]])))
     else
       _ -> false

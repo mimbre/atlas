@@ -313,9 +313,14 @@ defmodule AtlasControl.Pages.Assign do
          {:ok, to, cause, values} <-
            chosen(name, m, %{kind: kind, fact: fact, parts: parts, rest: rest}, h, raw, form) do
       sender = (r.forward || r.back).sender
+      # Only its holder names themselves as who moved it (Facts refuses anyone else); a
+      # forward by someone else leaves no sender, so nobody may send it back or decide by it.
+      holder? = form[:by] == holder(part, r)
 
       sent_by =
-        if form[:by_kind] in (Kinds.rel(m, sender) || %{to: []}).to, do: [form[:by]], else: []
+        if holder? and form[:by_kind] in (Kinds.rel(m, sender) || %{to: []}).to,
+          do: [form[:by]],
+          else: []
 
       cause = if message == "", do: cause, else: cause <> joiner(name) <> message
 
@@ -324,7 +329,12 @@ defmodule AtlasControl.Pages.Assign do
         case r.forward && r.forward.forwarded do
           relation when is_binary(relation) ->
             to_kinds = (Kinds.rel(m, relation) || %{to: []}).to
-            by = if name == @forward and form[:by_kind] in to_kinds, do: [form[:by]], else: []
+
+            by =
+              if holder? and name == @forward and form[:by_kind] in to_kinds,
+                do: [form[:by]],
+                else: []
+
             %{relation => by}
 
           _ ->

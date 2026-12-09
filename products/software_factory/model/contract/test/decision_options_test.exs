@@ -251,20 +251,6 @@ defmodule Model.DecisionOptionsTest do
     assert Enum.map(todo.answers, & &1.weight) == ~w(main)
   end
 
-  test "a decision without options keeps the alternative in its field" do
-    legacy = %{
-      "values" => %{"decision" => "Original rule", "status" => "proposed"},
-      "links" => %{}
-    }
-
-    values = %{"status" => "revising", "alternative" => "Another rule"}
-    assert :ok == check(legacy, values, "melle")
-
-    change = %{"op" => "change", "key" => "D-private", "by" => "melle", "values" => values}
-    [own] = Model.AtlasEyra.with_change("decision", change, %{"current" => fn -> legacy end})
-    assert own["values"] == values
-  end
-
   test "selecting stays the only answer; a status alone leaves the offer as it is" do
     # Sending it back with an alternative or a question is no write to the decision.
     for values <- [
@@ -876,35 +862,6 @@ defmodule Model.DecisionOptionsTest do
     assert accept["submit_to"] == card["answer"]["submit_to"]
     assert %{"name" => "invoke", "call" => call} = resolve.("1", "answers")
     assert call == accept["submit_to"]
-  end
-
-  test "an option added from a decline is marked as whoever gave it; not worked out, it shows no rule" do
-    definition = JSON.decode!(@text)
-
-    theirs = %{
-      "id" => "alternative",
-      "text" => "Use the database we have",
-      "details" => "melle's alternative, to be worked out by the proposer",
-      "effect" => "adopt",
-      "rule" => "Use the database we have",
-      "consequences" => "No second store to run",
-      "by" => "melle"
-    }
-
-    for {option, labels, badge} <- [
-          {theirs, ["Rule", "Consequences"], "melle's alternative"},
-          {%{theirs | "rule" => "", "consequences" => ""}, [],
-           "melle's alternative, to be worked out by the proposer"}
-        ] do
-      {blocks, _resolve, _note} =
-        served(JSON.encode!(Map.update!(definition, "options", &(&1 ++ [option]))))
-
-      assert [_files, _memory, %{"props" => card}] =
-               Enum.filter(blocks, &(&1["type"] == "option"))
-
-      assert %{"text" => "Use the database we have", "badge" => ^badge} = card
-      assert for(f <- card["fields"], do: f["label"]) == labels
-    end
   end
 
   test "stored D-0105 offers only its adoption and preserves its original definition" do

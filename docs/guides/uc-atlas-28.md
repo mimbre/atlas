@@ -78,7 +78,7 @@ Nobody else sees the part. `atlas get` shows it to a client that is the owner: a
 | Step | Keys / command | What you should see |
 |---|---|---|
 | A use case to test | a use case whose issues are all done (its pull requests merged); Flow makes it yours | In the Inbox: `UC-Atlas-NN  …  Test it`. |
-| Its page | `↵` on it | **What to do: Test it** first, with Why, How (`Try the test below, then accept it, or reject it with a note.`), **Melle can test** with the text from its description, and **Answers** `a Accept   f Reject` (IS-Atlas-56). |
+| Its page | `↵` on it | **What to do: Test it** first, with Why, How, **Melle can test** with the text from its description, and **Answers** `a Accept`, then the Assignment's `f Forward…` and `B Back to <sender>…` (IS-Atlas-56; since part 2 of the Inbox design `f` is Forward…: a test that fails goes back to its sender with a reason and a message). |
 | Not yours | a fact the coordinator owns | No What to do part. |
 | An agent's | `ATLAS_AS=coordinator atlas get IS-Atlas-NN --env test` on an open issue | `What to do: Build it`, `Why: …`, `How: Build it in one pull request and get that merged; link the pull request to it.`, before the issue itself. Without `ATLAS_AS`, no such part. |
 

@@ -268,6 +268,36 @@ defmodule RelaDSL.Facts.GuardsTest do
     assert :ok = check.(back, %{"ruled_by" => ["P"]}, "P")
   end
 
+  test "only_target with mover: set only with a move, to the writer, by its current holder" do
+    rules = %{
+      "only_target" => %{
+        "sent_by" => %{"mover" => "held_by", "also" => ["flow"], "error" => "no"}
+      }
+    }
+
+    check = fn links, writer ->
+      current = %{"values" => %{}, "links" => %{"held_by" => ["P"], "sent_by" => ["J"]}}
+      Writes.check_rules(rules, "change", "C-1", current, %{}, links, %{"writer" => writer})
+    end
+
+    # Its holder names themselves as they move it away; or clears it with a move.
+    assert :ok = check.(%{"held_by" => ["K"], "sent_by" => ["P"]}, "P")
+    assert :ok = check.(%{"held_by" => ["K"], "sent_by" => []}, "K")
+    # Flow names anyone.
+    assert :ok = check.(%{"held_by" => ["K"], "sent_by" => ["J2"]}, "flow")
+
+    for {links, writer} <- [
+          # forged: someone else, without a move, keeping it, or not its holder
+          {%{"sent_by" => ["K"]}, "P"},
+          {%{"sent_by" => ["P"]}, "P"},
+          {%{"held_by" => ["P", "K"], "sent_by" => ["P"]}, "P"},
+          {%{"held_by" => ["K"], "sent_by" => ["J2"]}, "P"},
+          {%{"held_by" => ["K"], "sent_by" => ["K"]}, "K"}
+        ] do
+      assert {:refused, ["no"]} = check.(links, writer), inspect({links, writer})
+    end
+  end
+
   test "only_target with fields: only the relation's target, as stored and after, sets them" do
     only = %{
       "error" => "only the holder sets held_by, to themselves",
