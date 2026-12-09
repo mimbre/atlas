@@ -3,7 +3,6 @@ defmodule AtlasControl.Pages.Links do
 
   require AtlasControl.Blocks, as: Blocks
 
-  alias AtlasControl.Pages.Forms
   alias AtlasControl.Pages.Frame
   alias AtlasControl.Pages.Kinds
   alias AtlasControl.Pages.Values
@@ -13,12 +12,7 @@ defmodule AtlasControl.Pages.Links do
     back = AtlasControl.Pages.path({:item, kind, key})
     r = Kinds.rel(m, relation) || Kinds.missing_relation(relation)
     name = r.label
-    change = change_action(m, relation)
-
-    title =
-      if change,
-        do: "#{change.label} #{Values.label(k, fact_of(answer, key))}",
-        else: "#{String.capitalize(name)}: #{key}"
+    title = "#{String.capitalize(name)}: #{key}"
 
     case answer do
       %{"fact" => nil} ->
@@ -45,34 +39,22 @@ defmodule AtlasControl.Pages.Links do
 
           true ->
             current = Enum.join(get_in(fact, ["links", relation]) || [], ", ")
-            # The fields the change also asks (`with`), as the fact holds them.
-            with_fields = if change, do: change.with, else: []
-
-            held =
-              for name <- with_fields,
-                  into: %{},
-                  do: {name, Values.to_text(get_in(fact, ["values", name]))}
-
-            values = Map.merge(Map.put(held, "to", current), form[:values] || %{})
+            values = Map.put(form[:values] || %{}, "to", (form[:values] || %{})["to"] || current)
 
             form_block =
               Blocks.form(
                 title: title,
-                inputs:
-                  [
-                    Blocks.input(name: "_key", label: "Id", kind: "readonly", value: key),
-                    link_input(r, values["to"], targets)
-                  ] ++
-                    Forms.inputs(k, values, only: with_fields) ++
-                    [
-                      Blocks.input(
-                        name: "note",
-                        label: "Note",
-                        kind: "multiline",
-                        value: values["note"],
-                        hint: "Why; kept with the change"
-                      )
-                    ],
+                inputs: [
+                  Blocks.input(name: "_key", label: "Id", kind: "readonly", value: key),
+                  link_input(r, values["to"], targets),
+                  Blocks.input(
+                    name: "note",
+                    label: "Note",
+                    kind: "multiline",
+                    value: values["note"],
+                    hint: "Why; kept with the change"
+                  )
+                ],
                 submit_label: "Save",
                 submit_to: AtlasControl.Pages.call_to({:links, kind, key, relation}),
                 cancel_to: back,
@@ -296,32 +278,6 @@ defmodule AtlasControl.Pages.Links do
   end
 
   def self_answer(_m, _kind, _relation, _answers), do: nil
-
-  @doc """
-  The action that changes an association whether a link is there or not (`%{label, key,
-  with, cause}`), or nil.
-  """
-  def change_action(m, relation),
-    do: (Kinds.rel(m, relation) || Kinds.missing_relation(relation)).change
-
-  @doc """
-  The cause of a change made through `change_action/2`: the note, when one is given, as it
-  is given; else its `cause` with {to} (the keys, or nobody) and {by} filled in. Nil when
-  there is neither.
-  """
-  def change_cause(_change, _keys, _by, note) when is_binary(note) and note != "", do: note
-
-  def change_cause(%{cause: cause}, keys, by, _note) when is_binary(cause) do
-    to = if keys == [], do: "nobody", else: Enum.join(keys, ", ")
-    cause |> String.replace("{to}", to) |> String.replace("{by}", to_string(by))
-  end
-
-  def change_cause(_change, _keys, _by, _note), do: nil
-
-  # The fact a read answered, or one with only its key (to title a page that says it is gone).
-  defp fact_of(%{"fact" => %{} = fact}, _key), do: fact
-
-  defp fact_of(_answer, key), do: %{"key" => key, "values" => %{}}
 
   @doc "The keys a links form's `to` names; none removes the links."
   def link_keys(text) do

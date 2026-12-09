@@ -36,12 +36,13 @@ An agent that plans gets the same actions as tools: `atlas tools` lists them, ma
 
 ## A page's actions
 
-Whatever a page in the TUI offers works from the command line too, without a command of its own. `atlas actions <code>` lists the actions Control offers on its page, its answers among them (an option's Choose, Decline, Ask, Delegate, Propose again; label, key, `help` and where it goes). `atlas do <code> "<label or key>"` does one as the TUI does: it submits an answer's own call (Choose), or opens the action's page and submits its confirm, or its form with the values the form holds and those given as `--<input> <text>` (`--<input>-file <path>` and `-` read as for `put`; a Decline's alternative is `--note`). It prints the page Control shows after it, its blocks as the contract lays them out, or with `--json` the page as Control sent it. `--help` prints the action's page, with the inputs its form asks, and submits nothing; a name the form does not ask is answered with the inputs it does.
+Whatever a page in the TUI offers works from the command line too, without a command of its own. `atlas actions <code>` lists the actions Control offers on its page, its answers among them (an option's Choose, Accept, Carried out; then Forward… and Back to <sender>…; label, key, `help` and where it goes). `atlas do <code> "<label or key>"` does one as the TUI does: it submits an answer's own call (Choose), or opens the action's page and submits its confirm, or its form with the values the form holds and those given as `--<input> <text>` (`--<input>-file <path>` and `-` read as for `put`; Forward…'s are `--to` and `--message`, Back's `--reason` and `--message`). It prints the page Control shows after it, its blocks as the contract lays them out, or with `--json` the page as Control sent it. `--help` prints the action's page, with the inputs its form asks, and submits nothing; a name the form does not ask is answered with the inputs it does.
 
 ```sh
 atlas actions IS-Atlas-07
 atlas do IS-Atlas-07 "Pick up"
-atlas do IS-Atlas-07 "Hand to…" --to mac-mini
+atlas do IS-Atlas-07 "Forward…" --to melle --message "Yours to decide"
+atlas do D-0110 B --reason question --message "Which store?"
 ```
 
 `actions` and `do` without `ATLAS_AS` act as the person at the TUI (the environment's `tui_user`): the command line on Melle's own machine runs for him, so an action only a person may take, as Pick up, is his. An agent always sets `ATLAS_AS=<agent key>`; `actions` and `do` then act as that agent, and Control offers and allows what it offers and allows an agent. The other commands stay an agent's. A Runtime starts every agent with `ATLAS_AS` set to its slot, so the slots in a Runtime's `policy.json` are agent keys the environment knows and lists in `assists` (the mini's `dev1`…`dev6`).

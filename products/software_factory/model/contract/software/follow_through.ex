@@ -62,6 +62,9 @@ defmodule Model.FollowThrough do
       deadline_field: :deadline,
       handover_field: :handover,
       owner_relation: :assigned_to,
+      sender_relation: :sent_by,
+      # As decide's: the runs on a decision write its Assignment as one writer.
+      sender: :proposed_by,
       field: :expected
     ],
     admission: [status: [:accepted]],

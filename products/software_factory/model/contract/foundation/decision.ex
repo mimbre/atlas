@@ -54,19 +54,16 @@ defmodule Model.Decision do
     ]
   )
 
-  # A decision is never declined into an end (D-0106): declining gives an alternative and
-  # sends it back to its proposer (`revising`), as a question does (`answering`); both
-  # return it to its decider as `proposed`. `rejected` stays for the decisions that ended
-  # so before.
+  # A decision is never declined into an end (D-0106): its decider sends it back to its
+  # proposer with a reason (the Assignment's Back to <sender>…), and it stays proposed.
+  # `rejected` stays for the decisions that ended so before.
   type(:decision_status,
-    values: [:proposed, :accepted, :rejected, :superseded, :revising, :answering],
+    values: [:proposed, :accepted, :rejected, :superseded],
     labels: [
       proposed: "Proposed",
       accepted: "Accepted",
       rejected: "Rejected",
-      superseded: "Superseded",
-      revising: "Revising",
-      answering: "Answering a question"
+      superseded: "Superseded"
     ]
   )
 
@@ -94,7 +91,7 @@ defmodule Model.Decision do
 
     field(:options, :string,
       description:
-        "Single-choice JSON: question, alternatives only (id, text, details, effect adopt, rule, consequences; no 'no' option: Decline is always available), recommended ID and rationale",
+        "Single-choice JSON: question, alternatives only (id, text, details, effect adopt, rule, consequences; no 'no' option: None of the options is a reason to send it back), recommended ID and rationale",
       multiline: true
     )
 
@@ -140,15 +137,12 @@ defmodule Model.Decision do
         open: :proposed,
         adopt: :accepted,
         superseded: :superseded,
-        replaceable: [:accepted, :superseded],
-        # Unanswered, back with its proposer (D-0106).
-        returned: [:revising, :answering]
+        replaceable: [:accepted, :superseded]
       ],
       # An adopted option's rule and consequences become the decision's.
       adopt: [rule: :decision, consequences: :consequences],
-      # Declining gives an alternative: written with `revising`, it becomes an adopt option.
-      alternative: [field: :alternative, status: :revising],
-      # Who left it to its proposer (Delegate, to the proposer, D-0106).
+      # Who left it to its proposer (Delegate, to the proposer, D-0106, before the
+      # Assignment's actions replaced it): history, and the decider gate's evidence.
       delegated: :delegated_by,
       # What one offered revision covers, besides the definition itself.
       content: [
@@ -174,7 +168,7 @@ defmodule Model.Decision do
       errors: [
         invalid:
           "a decision needs a question, rationale, distinct complete alternatives (at least one), and the recommended alternative first",
-        no_option: "A decision has no 'no' option; Decline is always available",
+        no_option: "A decision has no 'no' option; send it back with None of the options",
         not_json: "decision options must be a JSON definition",
         removed: "decision options cannot be removed or answered without their definition",
         unselected: "select an offered option to decide this decision",
@@ -197,8 +191,7 @@ defmodule Model.Decision do
     )
 
     field(:status, :decision_status,
-      description:
-        "Proposed, accepted, superseded, back with its proposer (revising, answering a question), or rejected (before D-0106)"
+      description: "Proposed, accepted, superseded, or rejected (before D-0106)"
     )
 
     field(:decided_at, :datetime,
@@ -206,31 +199,30 @@ defmodule Model.Decision do
       label: "Decided at"
     )
 
+    # Its decider's alternative and question, its proposer's answer, and the flags of
+    # D-0106's answers: history, from before the Assignment's actions replaced them.
     field(:alternative, :string,
-      description:
-        "Its decider's alternative, given when declining (D-0106); it is among the options since",
+      description: "Its decider's alternative, given when declining (D-0106; history)",
       multiline: true
     )
 
     field(:question, :string,
-      description: "What its decider needs to know before deciding",
+      description: "What its decider asked before deciding (D-0106; history)",
       multiline: true
     )
 
     field(:answer, :string,
-      description: "Its proposer's answer to its decider's question",
+      description: "Its proposer's answer to that question (D-0106; history)",
       multiline: true
     )
 
     field(:left_to_proposer, :boolean,
-      description:
-        "Its decider left it to its proposer (Delegate, to the proposer, D-0106); Flow clears it when it asks who decides",
+      description: "Its decider left it to its proposer (D-0106; history)",
       label: "Left to its proposer"
     )
 
     field(:returned, :boolean,
-      description:
-        "Its proposer returned it to its decider, revised or answered (D-0106); Flow then proposes it again and clears it",
+      description: "Its proposer returned it to its decider (D-0106; history)",
       label: "Returned"
     )
 
@@ -356,36 +348,41 @@ defmodule Model.Decision do
     to: [:person, :agent],
     max_outgoing: 1,
     inverse: {:decided, "decided"},
-    # Its decider left it to its proposer (D-0106): the proposer it is assigned to then
-    # takes their place, deciding on their behalf (`only_target.delegated`, where the
-    # assignment is: `Model.AtlasEyra`).
+    # A person or agent takes it, to themselves, only in the write that decides it (the
+    # authority rule's `writes`): nobody holds it without deciding. A person may take it
+    # in someone else's place; an agent only while it is empty.
+    # Its proposer decides only once it was forwarded to them on purpose, or left to them
+    # by a delegation someone else recorded before part 2 of the Inbox design, never when
+    # it was sent back to them (`only_target.proposer`, where the assignment is:
+    # `Model.AtlasEyra`).
     only_target: [
       error:
-        "only the one who decides sets decided_by, to themselves; another only once its decider left it to them, its proposer",
+        "decided_by names who decides it, set to themselves in the write that accepts or rejects it",
       also: [:migration]
     ]
   )
 
+  # History of Delegate, removed in part 2 of the Inbox design: nobody writes it any more
+  # but the migration, so neither the gate's `delegated` evidence nor the proposer's old
+  # way to decide can be set by a person or an agent.
   relation(:delegated_by,
     label: "delegated by",
     description:
-      "The person who left it to its proposer (Delegate, to the proposer, D-0106), the one way an agent decides; at most one.",
+      "The person who left it to its proposer (Delegate, to the proposer, D-0106, before part 2 of the Inbox design), the one way an agent decides; at most one. History: only the migration sets it.",
     from: [:decision],
     to: [:person],
     max_outgoing: 1,
     inverse: {:delegated, "delegated"},
-    only_target: [
-      error: "only the person who delegates sets delegated_by, to themselves",
-      also: [:migration]
-    ]
+    set_by: [:migration]
   )
 
-  # Who proposed it (D-0106): the person who put it in, whom a decline or a question sends
-  # it back to; none when an agent put it in, and its coordinator answers instead.
+  # Who proposed it (D-0106): the person who put it in, the sender of its Assignment when
+  # Flow gives it to its decider (so Back to <sender>… goes to them); none when an agent
+  # put it in.
   relation(:proposed_by,
     label: "proposed by",
     description:
-      "The person who put it in, whom it goes back to when declined or asked about; none when an agent did (its coordinator then). Set by its create only.",
+      "The person who put it in, to whom its decider can send it back (the sender of its Assignment's move to its decider); none when an agent did. Set by its create only.",
     from: [:decision],
     to: [:person],
     max_outgoing: 1,
@@ -482,71 +479,16 @@ defmodule Model.Decision do
     ],
     answer_within: [test: "5m", prod: "48h"]
 
-  # Its decider's answers (D-0106), in both person states: Accept (or Choose an option),
-  # Decline with an alternative, Ask and Delegate: to another person, or, unless a fixed
-  # person rule holds, to its proposer, who then decides as they delegate. Nothing ends
-  # declined: a decline or a question goes back to its proposer (`revising`,
-  # `answering`), who returns it to its decider; the one who declined or asked is its
-  # decider then (`decided_by`).
+  # Deciding it is its step's outcome (Finished): Accept, or Choose an option. Asking,
+  # declining and letting someone else decide are the Assignment's own actions (part 2 of
+  # the Inbox design): Back to <sender>… (its proposer, with a reason: Question, None of
+  # the options, …) and Forward…; neither changes the step, so nothing ends declined.
   @accept [
     key: "a",
     label: "Accept",
     help: "Accept the decision as proposed: it becomes decided, by you",
     weight: :main,
     change: %{self: :decided_by, values: %{status: :accepted, decided_at: "$now"}}
-  ]
-
-  @decline [
-    key: "f",
-    label: "Decline",
-    help: "Decline it and give your alternative: it goes back to its proposer to work out",
-    note: true,
-    prompt: "What is your alternative?",
-    cause: "declined, with an alternative: {note}",
-    weight: :decline,
-    change: %{self: :decided_by, values: %{status: :revising, alternative: "$note"}}
-  ]
-
-  @ask [
-    key: "q",
-    label: "Ask",
-    help: "Ask the proposer a question",
-    note: true,
-    prompt: "What do you need to know?",
-    cause: "asked: {note}",
-    weight: :other,
-    icon: :question,
-    change: %{self: :decided_by, values: %{status: :answering, question: "$note"}}
-  ]
-
-  # Under a fixed person rule a person decides: Delegate only hands it to another person.
-  @hand_over [
-    key: "l",
-    label: "Delegate",
-    help: "Let another person decide",
-    hand_over: true,
-    weight: :other,
-    icon: :delegate
-  ]
-
-  # Delegate (D-0106): its form chooses the proposer, who decides as the decider delegates
-  # (`delegated_by`, recorded "on behalf of …, delegated"), or another person, to whom
-  # the page hands it over (they decide instead).
-  @delegate [
-    key: "l",
-    label: "Delegate",
-    help: "Let someone else decide: the proposer or another person",
-    weight: :other,
-    icon: :delegate,
-    hand_over: true,
-    change: %{self: :delegated_by, values: %{left_to_proposer: true}},
-    choices: [
-      change: [
-        label: "The proposer ({proposed_by}) — decides on your behalf",
-        help: "The proposer decides, as you delegate"
-      ],
-      hand_over: [label: "Another person", help: "The person you choose decides instead of you"]
-    ]
   ]
 
   # Its proposer: the person who put it in, else (an agent did, or nobody is recorded) the
@@ -560,11 +502,11 @@ defmodule Model.Decision do
     start :create
     initial :deciding
 
-    # Who decides comes from the gate, which sees a delegation; a leave is asked once. A
-    # decision its proposer returns is proposed again here (a status is its decider's
-    # choice, so Flow writes it, not the proposer).
+    # Who decides comes from the gate, which sees a delegation recorded before part 2 of
+    # the Inbox design (`delegated_by`); proposed again (a status is its decider's choice,
+    # so Flow writes it).
     state :deciding, label: "Who decides" do
-      set left_to_proposer: false, returned: false, status: :proposed
+      set status: :proposed
 
       gate :accept_decision,
         person_always: :for_person_always,
@@ -573,6 +515,11 @@ defmodule Model.Decision do
         agent_unverified: :for_agent_unverified
     end
 
+    # Its Assignment is the decider's; sent back to its proposer (Back to <sender>… with a
+    # reason), the run keeps waiting here and the proposer holds it, as a person (whom
+    # `preserve_kind` keeps, the answer limit's new round too), until they send it back or
+    # forward it. Its holder may decide it, as a person; its proposer only once it was
+    # forwarded to them on purpose (Forward…), not sent back to them.
     state :for_person_always, label: "Decide it" do
       owner via: :assignment,
             relation: :assigned_to,
@@ -583,16 +530,14 @@ defmodule Model.Decision do
         on: :status,
         reset: false,
         accepted: :accepted,
-        rejected: :rejected,
-        revising: :revising,
-        answering: :answering
+        rejected: :rejected
 
       present(
         expected: "Decide it",
-        answers: [@accept, @decline, @ask, @hand_over],
+        answers: [@accept],
         why: "a fixed person rule holds",
         instructions:
-          "A person accepts it, or declines with an alternative or asks a question: it then goes back to its proposer, and returns. Delegate hands it to another person. A principle names enforced_by. This wait never times out."
+          "A person decides it: choose an option (Finished). Unclear, a question or none of the options: send it back to its sender with that reason, or forward it to someone else; it waits here meanwhile. A principle names enforced_by. This wait never times out."
       )
     end
 
@@ -606,20 +551,17 @@ defmodule Model.Decision do
         on: :status,
         reset: false,
         accepted: :accepted,
-        rejected: :rejected,
-        revising: :revising,
-        answering: :answering
+        rejected: :rejected
 
       timer :no_answer, {:gate_limit, :accept_decision}, to: :deciding
-      branch to: :deciding, when: "entity.left_to_proposer == true"
 
       present(
         expected: "Decide it",
         deadline: :no_answer,
-        answers: [@accept, @decline, @ask, @delegate],
+        answers: [@accept],
         why: "the decider gate requires a person",
         instructions:
-          "Accept it, or decline with an alternative or ask a question: it then goes back to its proposer, and returns. Or delegate it: to its proposer, who then decides as you delegate it, or to another person, who decides instead. After the answer limit Flow asks the gate again."
+          "Choose an option (Finished). Unclear, a question or none of the options: send it back to its sender with that reason, or forward it to someone else; it waits here meanwhile. After the answer limit Flow asks the gate again; whoever holds it keeps it."
       )
     end
 
@@ -660,59 +602,6 @@ defmodule Model.Decision do
       )
     end
 
-    # Declined with an alternative: its proposer works it out among the options (its rule
-    # and consequences) and proposes it again; it returns to its decider.
-    state :revising, label: "Revise it" do
-      owner via: :assignment, relation: :assigned_to, default: @proposer
-
-      present(
-        expected: "Revise it with its decider's alternative",
-        why: "its decider declined it, with an alternative",
-        instructions:
-          "Its decider declined it and gave the alternative below; it is among its options now, as theirs, with its title only. Work it out: give it its rule and consequences (Facts refuses proposing it again before), word it as you like, and set the recommendation (the recommended option first) with Update, then propose it again: it returns to its decider.",
-        section: [field: :alternative, label: "Their alternative"],
-        answers: [
-          [
-            key: "p",
-            label: "Propose again",
-            help: "Propose it again with the alternative worked out: it returns to its decider",
-            weight: :main,
-            change: %{values: %{returned: true}}
-          ]
-        ]
-      )
-
-      branch to: :deciding, when: "entity.returned == true"
-    end
-
-    # Asked a question: its proposer answers, adding what answers it to the decision (its
-    # context, or an option's details) if they like; it returns to its decider.
-    state :answering, label: "Answer its question" do
-      owner via: :assignment, relation: :assigned_to, default: @proposer
-
-      present(
-        expected: "Answer its decider's question",
-        why: "its decider asked a question before deciding",
-        instructions:
-          "Its decider asks the question below. Add what answers it to the decision (its context, or an option's details) with Update if you like, then answer: it returns to its decider.",
-        section: [field: :question, label: "Their question"],
-        answers: [
-          [
-            key: "a",
-            label: "Answer",
-            help: "Answer its decider's question: it returns to them",
-            note: true,
-            prompt: "Your answer",
-            cause: "answered: {note}",
-            weight: :main,
-            change: %{values: %{returned: true, answer: "$note"}}
-          ]
-        ]
-      )
-
-      branch to: :deciding, when: "entity.returned == true"
-    end
-
     final :accepted, label: "Accepted"
     final :rejected, label: "Rejected"
   end
@@ -732,14 +621,14 @@ defmodule Model.Decision do
       deadline_field: :deadline,
       handover_field: :handover,
       owner_relation: :assigned_to,
+      sender_relation: :sent_by,
+      sender: :proposed_by,
       field: :expected
     ],
-    admission: [status: [:proposed, :rejected, :superseded, :revising, :answering]],
+    admission: [status: [:proposed, :rejected, :superseded]],
     imports: [
       [when: [status: [:rejected]], state: :rejected],
-      [when: [status: [:superseded]], state: :accepted],
-      [when: [status: [:revising]], state: :revising],
-      [when: [status: [:answering]], state: :answering]
+      [when: [status: [:superseded]], state: :accepted]
     ],
     verification: [
       kind: :gate_verdict,

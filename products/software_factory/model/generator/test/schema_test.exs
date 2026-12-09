@@ -1342,7 +1342,7 @@ defmodule RelaDSL.SchemaTest do
       )
     end
 
-    test "an answer's help is a text; a delegation words both its choices" do
+    test "an answer's help is a text; an answer hands nothing over" do
       assert compile!(
                presented(
                  ~s|present expected: "A", answers: [[key: "a", label: "A", help: "Does A", set: :r]]|
@@ -1355,25 +1355,14 @@ defmodule RelaDSL.SchemaTest do
         "help: a text"
       )
 
-      delegation = fn choices ->
+      # Handing the work to someone else is the Assignment's Forward…, not an answer.
+      refused(
         presented(
           ~s|present expected: "A", answers: [[key: "l", label: "Delegate", hand_over: true, | <>
-            ~s|change: %{self: :r, values: %{left: true}}#{choices}]]|
-        )
-      end
-
-      assert compile!(
-               delegation.(
-                 ~s|, choices: [change: [label: "The proposer", help: "Decides"], hand_over: [label: "Another person"]]|
-               )
-             )
-
-      refused(delegation.(""), 5, "with hand_over: true choices:")
-
-      refused(
-        delegation.(~s|, choices: [change: [label: "The proposer"]]|),
+            ~s|change: %{self: :r, values: %{left: true}}]]|
+        ),
         5,
-        "with hand_over: true choices:"
+        "must be [key:, label:"
       )
     end
 

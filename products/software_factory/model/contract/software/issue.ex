@@ -419,6 +419,7 @@ defmodule Model.Issue do
       state_field: :flow_state,
       handover_field: :handover,
       owner_relation: :assigned_to,
+      sender_relation: :sent_by,
       field: :expected
     ],
     admission: [],

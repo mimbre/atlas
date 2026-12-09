@@ -238,10 +238,13 @@ defmodule Model.Decision do
   select :decide, choices: [:status], admission: [status: [:proposed, :accepted, :rejected, :superseded]],
     imports: [[when: [status: [:accepted]], state: :accepted], ...],              # was flow-runtime.json
     projection: [on: :assignment, state_field: :flow_state, handover_field: :handover,
-                 owner_relation: :assigned_to, field: :expected]
+                 owner_relation: :assigned_to, sender_relation: :sent_by, sender: :proposed_by,
+                 field: :expected]
 
 end
 ```
+
+The projection's `sender_relation` (leading from the fact written on, like `owner_relation`) is where Flow records who moved the work to its current holder, in the same change as every owner link it writes: a pending supervisor hand-over's supervisor, else the previous holder when it is of one of the relation's `to` kinds, else whom the subject links through `sender` (a relation leading from the subject, here its proposer) when of those kinds, else nobody; never the new holder. Control offers "Back to" that sender. Without `sender_relation` Flow writes no sender.
 
 A sketch of the compiled callbacks (simplified):
 

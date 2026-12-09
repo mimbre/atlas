@@ -59,7 +59,7 @@ defmodule Model.DeciderTest do
     definition = decide(:prod)
 
     for state <- ~w(for_person for_person_always) do
-      # The configured decider, or the one who declined or asked last (D-0106).
+      # The configured decider, or the one who decided last.
       assert definition.owner(state) == %{
                "via" => "assignment",
                "relation" => "assigned_to",
@@ -71,84 +71,29 @@ defmodule Model.DeciderTest do
                "preserve_kind" => "person"
              }
 
+      # Accept is its one answer: declining, a question and letting someone else decide
+      # are the Assignment's own actions (Back to <sender>…, Forward…).
       assert [
                %{
                  "key" => "a",
+                 "label" => "Accept",
                  "weight" => "main",
                  "change" => %{
                    "self" => "decided_by",
                    "values" => %{"status" => "accepted", "decided_at" => "$now"}
                  }
-               },
-               %{
-                 "key" => "f",
-                 "label" => "Decline",
-                 "note" => true,
-                 "prompt" => "What is your alternative?",
-                 "weight" => "decline",
-                 "change" => %{
-                   "self" => "decided_by",
-                   "values" => %{"status" => "revising", "alternative" => "$note"}
-                 }
-               },
-               %{
-                 "key" => "q",
-                 "label" => "Ask",
-                 "help" => "Ask the proposer a question",
-                 "note" => true,
-                 "prompt" => "What do you need to know?",
-                 "cause" => "asked: {note}",
-                 "weight" => "other",
-                 "icon" => "question",
-                 "change" => %{
-                   "self" => "decided_by",
-                   "values" => %{"status" => "answering", "question" => "$note"}
-                 }
-               },
-               delegate
-             ] = get_in(definition.present(state, %{}), ["todo", "answers"])
-
-      # Delegate, on one key: to another person, and, unless a fixed person rule holds,
-      # to its proposer (`delegated_by`), each worded for its form.
-      assert %{
-               "key" => "l",
-               "label" => "Delegate",
-               "hand_over" => true,
-               "weight" => "other",
-               "icon" => "delegate"
-             } = delegate
-
-      if state == "for_person" do
-        assert delegate["help"] == "Let someone else decide: the proposer or another person"
-
-        assert delegate["change"] == %{
-                 "self" => "delegated_by",
-                 "values" => %{"left_to_proposer" => true}
                }
-
-        assert %{
-                 "change" => %{
-                   "label" => "The proposer ({proposed_by}) — decides on your behalf",
-                   "help" => "The proposer decides, as you delegate"
-                 },
-                 "hand_over" => %{"label" => "Another person"}
-               } = delegate["choices"]
-      else
-        assert delegate["help"] == "Let another person decide"
-        refute Map.has_key?(delegate, "change")
-      end
+             ] = get_in(definition.present(state, %{}), ["todo", "answers"])
     end
 
-    # Left to its proposer, revising or answering a question: its proposer, the person
-    # who put it in, else the coordinator (D-0106).
-    for state <- ~w(for_agent revising answering) do
-      assert definition.owner(state)["default"] == %{
-               "kind" => "agent",
-               "key" => "coordinator",
-               "producer" => "proposed_by",
-               "producer_kind" => "person"
-             }
-    end
+    # Left to its proposer (a delegation recorded before): its proposer, the person who
+    # put it in, else the coordinator (D-0106).
+    assert definition.owner("for_agent")["default"] == %{
+             "kind" => "agent",
+             "key" => "coordinator",
+             "producer" => "proposed_by",
+             "producer_kind" => "person"
+           }
 
     for state <- ~w(for_agent_unverified accepted rejected) do
       assert definition.owner(state) == definition.owner()
@@ -220,32 +165,8 @@ defmodule Model.DeciderTest do
 
     assert [%{"period" => "48h"}] = decide(:prod).timers("for_person")
 
-    # D-0106: a decline or a question is the decider's choice and goes back to the
-    # proposer; nothing ends declined by it.
-    for state <- ~w(for_person for_person_always),
-        {status, to} <- [{"revising", "revising"}, {"answering", "answering"}] do
-      [role | _] = definition.waiting_for(state)
-      input = %{roles: [role], changed: %{"status" => status}}
-      assert definition.next(state, %{"status" => status}, input) == {:to, to}
-    end
-
-    # Left to its proposer: the gate is asked again, and sees the delegation.
-    assert definition.next("for_person", %{"left_to_proposer" => true}, nil) == {:to, "deciding"}
-    assert definition.next("for_person_always", %{"left_to_proposer" => true}, nil) == :stay
-
-    # Its proposer returns it; Flow proposes it again and clears what sent it on.
-    for state <- ~w(revising answering) do
-      assert definition.next(state, %{"returned" => false}, nil) == :stay
-      assert definition.next(state, %{"returned" => true}, nil) == {:to, "deciding"}
-    end
-
     assert [{:set, set} | _] = definition.enter("deciding", %{})
-
-    assert Map.take(set, ~w(left_to_proposer returned status)) == %{
-             "left_to_proposer" => false,
-             "returned" => false,
-             "status" => "proposed"
-           }
+    assert Map.take(set, ~w(status)) == %{"status" => "proposed"}
 
     runs = Model.AtlasEyra.runs()
     assert runs["inputs"]["roles"]["decider"] == "decided_by"
@@ -268,9 +189,7 @@ defmodule Model.DeciderTest do
     assert selection["subject"] == definition.subject()
 
     # An accepted decision is follow_through's, not decide's: their admissions are disjoint.
-    assert selection["admission"] == %{
-             "status" => ["proposed", "rejected", "superseded", "revising", "answering"]
-           }
+    assert selection["admission"] == %{"status" => ["proposed", "rejected", "superseded"]}
 
     assert Model.AtlasEyra.selection("follow_through")["admission"] == %{
              "status" => ["accepted"]
@@ -283,13 +202,6 @@ defmodule Model.DeciderTest do
       assert run["status"] == "completed"
       assert run["pending"]["writes"] == []
       assert run["state"] == if(status == "rejected", do: "rejected", else: "accepted")
-    end
-
-    for status <- ~w(revising answering) do
-      subject = %{"key" => "D-back", "values" => %{"status" => status}}
-      run = Run.new("decide", definition, subject, selection["imports"], ~U[2026-11-12 00:00:00Z])
-      assert run["status"] == "active"
-      assert run["state"] == status
     end
   end
 

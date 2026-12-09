@@ -22,6 +22,12 @@ defmodule AtlasControl.Pages do
   | `/k/<kind>/<key>/links/<rel>` | form to set or remove its links of an association |
   | `/k/<kind>/<key>/set/<rel>` | confirm linking it to the client itself (Accept)  |
   | `/k/<kind>/<key>/remove/<rel>` | form, with a note, to remove that link (Reopen) |
+  | `/k/<kind>/<key>/answer/<a>` | confirm or note form of its owner's answer `a` (a Finished |
+  |                           | outcome of its step)                              |
+  | `/k/<kind>/<key>/answer/_forward` | form to forward its Assignment to someone, with a |
+  |                           | message (Forward…, `Pages.Assign`)                |
+  | `/k/<kind>/<key>/answer/_back` | form to send its Assignment back to whom sent it, with |
+  |                           | a reason and a message (Back to <sender>…)        |
   | `/_kinds`                 | every kind: what a create asks, its id, its parent, its fields, its actions |
   | `/_open`                  | Open for you: per supervised span, the flows in it that have no human |
   |                           | supervisor yet (`start_page().open_for_you`)       |
@@ -479,10 +485,9 @@ defmodule AtlasControl.Pages do
   def reads({_, kind, key}, _), do: [{kind, %{"key" => key}}]
 
   # Setting a link that needs the facts under it completed reads them, as the page does.
-  # An answer reads too whom its decider may delegate it to (a Delegate's other one),
-  # last.
-  def reads({:answer, kind, key, _}, m),
-    do: reads({:item, kind, key}, m) ++ for(to <- Kinds.delegate_kinds(m, kind), do: {to, %{}})
+  # Forward… reads too whom it may go to (`Pages.Assign.reads/3`), last.
+  def reads({:answer, kind, key, name}, m),
+    do: reads({:item, kind, key}, m) ++ AtlasControl.Pages.Assign.reads(m, kind, name)
 
   def reads({:set, kind, key, _relation}, m), do: reads({:item, kind, key}, m)
   # Removing reads as the page does too: an owner's answer may remove what is not set.

@@ -29,6 +29,18 @@ defmodule AtlasFlow.Runs.Projection do
       of a subflow a span names in its `with:`, the span of the nearest spanned run above
       its subject (`AtlasFlow.Supervision.of/3`). When Facts does not say who supervises
       such a run, nothing is written: it never falls back to the decider.
+
+  The sender: with a `sender_relation` in the projection, every owner link the projection
+  writes carries, in the same change, whom that relation links to: who moved the work to
+  its new holder. It is the first of these that is not the new holder itself:
+
+    * the supervisor of a pending hand-over (its `from`);
+    * the previous holder, when it is a fact of one of the `sender_relation`'s `to` kinds;
+    * whom the subject links to through the projection's `sender` relation, when that is
+      a fact of one of those kinds;
+    * nobody (`[]`), which is also the sender when the owner link is cleared.
+
+  When Facts does not say whether a candidate is such a fact, nothing is written.
   """
 
   require Logger
@@ -115,7 +127,8 @@ defmodule AtlasFlow.Runs.Projection do
           "owner" => holder,
           "preserve_kind" => nil,
           "why" => "handed over#{by}",
-          "handed" => h["position"]
+          "handed" => h["position"],
+          "handed_from" => h["from"]
         })
 
       _ ->
@@ -265,7 +278,7 @@ defmodule AtlasFlow.Runs.Projection do
   defp move(runner, kind, {name, projection}, fact, current) do
     case written(runner.relations, projection, kind, fact) do
       {:ok, kind, target} ->
-        write(runner, fact["key"], name, projection, kind, target, current)
+        write(runner, fact, name, projection, kind, target, current)
 
       {:missing, relation} ->
         Logger.warning("flow #{name}: #{fact["key"]} has no #{relation} to write on; tried again")
@@ -292,7 +305,8 @@ defmodule AtlasFlow.Runs.Projection do
 
   defp written(_relations, _projection, kind, fact), do: {:ok, kind, fact}
 
-  defp write(runner, subject, name, projection, kind, fact, current) do
+  defp write(runner, source, name, projection, kind, fact, current) do
+    subject = source["key"]
     expected = if current["done"] == true, do: nil, else: current["expected"] || ""
     field = projection["field"]
 
@@ -346,6 +360,18 @@ defmodule AtlasFlow.Runs.Projection do
 
     links = if owner? == :yes and not hold?, do: %{relation => List.wrap(owner)}, else: %{}
 
+    # Who sent it, written with every owner link (`[]` when nobody did), never alone.
+    sent =
+      if links != %{} and is_binary(projection["sender_relation"]),
+        do: sender(runner, projection, source, current, owners, owner),
+        else: {:ok, nil}
+
+    links =
+      case sent do
+        {:ok, keys} when is_list(keys) -> Map.put(links, projection["sender_relation"], keys)
+        _ -> links
+      end
+
     held_value =
       if hold? or (wanted? and deferred? and owner? != :yes),
         do: JSON.encode!(%{"from" => owners, "position" => origin}),
@@ -381,6 +407,10 @@ defmodule AtlasFlow.Runs.Projection do
 
         running == :unknown ->
           {:error, :turn_unavailable}
+
+        sent == :unknown ->
+          Logger.warning("flow #{name}: #{subject} not moved: Facts did not answer; tried again")
+          {:error, :sender_unavailable}
 
         values != %{} or links != %{} ->
           # By flow: Flow passes over the hints of its own writes, on whichever fact.
@@ -426,6 +456,47 @@ defmodule AtlasFlow.Runs.Projection do
   defp preserve_owner(current, fact, relation) do
     AtlasFlow.Ownership.resolve(current, get_in(fact, ["links", relation]) || [], fn kind, key ->
       Talk.read(kind, %{"key" => key, "plain" => true})
+    end)
+  end
+
+  # Who moved the work to `owner` (see the moduledoc): `{:ok, keys}` or :unknown.
+  defp sender(_runner, _projection, _subject, _current, _owners, nil), do: {:ok, []}
+
+  defp sender(runner, projection, subject, current, owners, owner) do
+    from = current["handed_from"]
+
+    if is_binary(from) and from not in ["", owner] do
+      {:ok, [from]}
+    else
+      kinds = get_in(runner.relations, [projection["sender_relation"], "to"]) || []
+
+      proposed =
+        case projection["sender"] do
+          relation when is_binary(relation) -> List.wrap(get_in(subject, ["links", relation]))
+          _ -> []
+        end
+
+      (owners ++ proposed)
+      |> Enum.filter(&(is_binary(&1) and &1 not in ["", owner]))
+      |> Enum.uniq()
+      |> Enum.reduce_while({:ok, []}, fn key, none ->
+        case of_kinds(kinds, key) do
+          :yes -> {:halt, {:ok, [key]}}
+          :no -> {:cont, none}
+          :unknown -> {:halt, :unknown}
+        end
+      end)
+    end
+  end
+
+  # Whether `key` is a fact of one of `kinds`: :yes, :no or :unknown (no answer).
+  defp of_kinds(kinds, key) do
+    Enum.reduce_while(kinds, :no, fn kind, no ->
+      case Talk.read(kind, %{"key" => key, "plain" => true}) do
+        %{"fact" => %{}} -> {:halt, :yes}
+        %{"fact" => nil} -> {:cont, no}
+        _ -> {:halt, :unknown}
+      end
     end)
   end
 

@@ -97,7 +97,7 @@ defmodule RelaDSL.DecisionOptionsTest do
              Enum.map(Options.answers(@rule, fact()), & &1["change"])
   end
 
-  test "a definition holds alternatives only: a no option is refused, Decline is always there" do
+  test "a definition holds alternatives only: a no option is refused" do
     assert {:error, "no no_option"} = Options.decode(@rule, menu([@soup, @none]))
     assert {:error, "no invalid"} = Options.decode(@rule, menu([]))
 

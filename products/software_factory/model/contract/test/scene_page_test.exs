@@ -261,7 +261,12 @@ defmodule Model.ScenePageTest do
            } =
              block(page, "section-questions")["props"]
 
-    assert labels(page) == [{"Answered", "main"}, {"Suggest a use case", "other"}]
+    # Its holder may forward it too (the Assignment's own action); Back needs a sender.
+    assert labels(page) == [
+             {"Answered", "main"},
+             {"Suggest a use case", "other"},
+             {"Forward…", "other"}
+           ]
   end
 
   test "its use cases being built: its producer's Suggest a use case" do

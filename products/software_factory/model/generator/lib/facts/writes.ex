@@ -55,7 +55,22 @@ defmodule RelaDSL.Facts.Writes do
     same links changes nothing. With `delegated: %{"by", "owner" => %{"via", "relation"}}`,
     a writer may also replace the old targets with itself when the fact as stored links
     exactly them through `by` (they left it to someone) and the writer owns the fact: the
-    fact linked through `owner.via` links the writer through `owner.relation`. With
+    fact linked through `owner.via` links the writer through `owner.relation`.
+    With `mover` (a holder relation of the same kind) instead, the relation changes only in
+    a write that moves `mover`'s targets: to nobody, or to the writer when the writer is
+    `mover`'s only target as stored and not after (its holder, moving it away); `also`
+    writers name anyone. A move that leaves the relation out clears it (`with_change/4`).
+    The relation the kind's `authority` names (`by`, who decides) is taken by a writer,
+    to themselves, only in a write that decides (sets a value of its `writes`); in
+    someone else's place only by a writer of the authority's `kind`; its old target may
+    let go of it. The `proposer` rule below then holds for every write that decides, also
+    when the proposer was linked before.
+    With `proposer: %{"by", "delegated", "owner" => %{"via", "relation", "forwarded",
+    "sender"}, "error"}`, the fact's proposer (whom `by` links) links itself only once it
+    was handed to them: the fact links someone through `delegated` (the old delegation),
+    or the fact linked through `owner.via` links the writer through `owner.relation` and
+    links the same keys, not none, through `owner.forwarded` and `owner.sender` (a
+    deliberate Forward, not yet followed by another move). With
     `fields` (properties of the kinds it starts at), a write that changes one of them is
     stored only when its writer is that relation's target too, both as stored and as the
     write leaves it, and there is one (or the writer is named in `also`): what the target
@@ -233,9 +248,25 @@ defmodule RelaDSL.Facts.Writes do
           into: %{},
           do: {field, ""}
 
-    if cleared == %{},
-      do: change,
-      else: Map.update(change, "values", cleared, &Map.merge(cleared, &1 || %{}))
+    # A change of a holder relation clears the relations written only with a move of it
+    # (`only_target.mover`), unless the write sets them itself: no sender stays behind.
+    moved =
+      for {relation, rule} <- rules,
+          is_binary(rule["mover"]),
+          Map.has_key?(links, rule["mover"]),
+          not Map.has_key?(links, relation),
+          current = lookup["current"].() || %{},
+          Enum.sort(List.wrap(links[rule["mover"]])) !=
+            Enum.sort(List.wrap(get_in(current, ["links", rule["mover"]]))),
+          into: %{},
+          do: {relation, []}
+
+    change =
+      if cleared == %{},
+        do: change,
+        else: Map.update(change, "values", cleared, &Map.merge(cleared, &1 || %{}))
+
+    if moved == %{}, do: change, else: Map.put(change, "links", Map.merge(moved, links))
   end
 
   defp cleared_with_target(change, _d, _kind, _lookup), do: change
@@ -755,7 +786,13 @@ defmodule RelaDSL.Facts.Writes do
 
         reasons =
           RelaDSL.DecisionOptions.check(rules["decision_options"], op, current, values, links) ++
-            only_target(rules["only_target"], current, values, links, env) ++
+            only_target(
+              rules["only_target"],
+              current,
+              values,
+              links,
+              deciding(env, authority_rule, current, values)
+            ) ++
             requires(rules["requires"], fact) ++
             authority_reasons ++
             decides(authority_rule, current, values, fact, env["writer"], kind_of) ++
@@ -828,6 +865,7 @@ defmodule RelaDSL.Facts.Writes do
         reason <-
           target_sender(relation, rule, current, values, links, env["sender"]) ++
             target_link(relation, rule, current, links, writer, env) ++
+            target_proposer(relation, rule["proposer"], current, links, writer, env) ++
             target_fields(relation, rule, current, values, links, writer),
         do: reason
   end
@@ -858,14 +896,79 @@ defmodule RelaDSL.Facts.Writes do
   defp target_link(relation, rule, current, links, writer, env) do
     was = List.wrap(get_in(current || %{}, ["links", relation]))
     keys = List.wrap(links[relation])
+    mover = rule["mover"]
 
-    if Map.has_key?(links, relation) and Enum.sort(was) != Enum.sort(keys) and
+    # A relation written with a move is checked on every move that names it, even when
+    # it names the same keys: nobody re-sends a sender that is not theirs.
+    touched? =
+      Map.has_key?(links, relation) and
+        (Enum.sort(was) != Enum.sort(keys) or
+           (is_binary(mover) and Map.has_key?(links, mover) and
+              Enum.sort(List.wrap(links[mover])) !=
+                Enum.sort(List.wrap(get_in(current || %{}, ["links", mover])))))
+
+    if touched? and
          not (is_binary(writer) and
                 (writer in List.wrap(rule["also"]) or
-                   Enum.all?(was ++ keys, &(&1 == writer)) or
-                   handed_on?(rule["delegated"], current, was, keys, writer, env))),
+                   (cond do
+                      is_binary(mover) ->
+                        moves?(mover, current, links, keys, writer)
+
+                      relation == env["decider_relation"] ->
+                        takes_decider?(relation, was, keys, writer, env)
+
+                      true ->
+                        Enum.all?(was ++ keys, &(&1 == writer)) or
+                          handed_on?(rule["delegated"], current, was, keys, writer, env)
+                    end))),
        do: [rule["error"] || "only the target sets #{relation}, to themselves"],
        else: []
+  end
+
+  # The relation that names who decides: a writer takes it, to themselves, only in a write
+  # that decides; in someone else's place only when the writer is of the authority's
+  # `kind` (a person; an agent sets it only while it is empty or its own). Who may decide
+  # is `decides`' and the proposer rule's to check; its old target may let go of it.
+  defp takes_decider?(relation, was, keys, writer, env) do
+    kind_of = env["kind_of"] || fn _, _ -> nil end
+
+    (keys == [] and Enum.all?(was, &(&1 == writer))) or
+      (env["deciding"] == relation and keys == [writer] and
+         (Enum.all?(was, &(&1 == writer)) or kind_of.(relation, writer) == env["decider_kind"]))
+  end
+
+  # What the authority rule lets a write decide: `"decider_relation"` (its `by`), its
+  # `"decider_kind"`, and `"deciding"` (that relation, when this write sets one of its
+  # `writes` values).
+  defp deciding(env, %{"by" => by} = rule, current, values) do
+    env
+    |> Map.put("decider_relation", by)
+    |> Map.put("decider_kind", rule["kind"])
+    |> Map.put("deciding", if(sets_writes?(rule, current, values), do: by))
+  end
+
+  defp deciding(env, _rule, _current, _values), do: env
+
+  defp sets_writes?(%{"writes" => writes}, current, values) when is_map(writes) do
+    old = (current || %{})["values"] || %{}
+
+    Enum.any?(writes, fn {name, allowed} ->
+      Map.has_key?(values, name) and loose(values[name]) != loose(old[name]) and
+        loose(values[name]) in loose_all(allowed)
+    end)
+  end
+
+  defp sets_writes?(_rule, _current, _values), do: false
+
+  # Written only with a move of the holder relation `mover`, to the writer or nobody; to
+  # the writer only by its current holder, moving it away from themselves.
+  defp moves?(mover, current, links, keys, writer) do
+    held = List.wrap(get_in(current || %{}, ["links", mover]))
+    to = List.wrap(links[mover])
+
+    Map.has_key?(links, mover) and Enum.sort(to) != Enum.sort(held) and
+      Enum.all?(keys, &(&1 == writer)) and
+      (keys == [] or (held == [writer] and writer not in to))
   end
 
   # A field only the relation's target sets: it is the target as stored and after the write.
@@ -917,6 +1020,53 @@ defmodule RelaDSL.Facts.Writes do
   end
 
   defp handed_on?(_delegated, _current, _was, _keys, _writer, _env), do: false
+
+  # The proposer links itself only when handed it (`proposer`): its old delegation
+  # (`delegated`), or a deliberate Forward to it: the fact it is held through
+  # (`owner.via`) links it as holder (`owner.relation`), and links who forwarded it
+  # (`owner.forwarded`) as its sender (`owner.sender`). Sent back to it, it is not.
+  defp target_proposer(
+         relation,
+         %{"by" => by, "owner" => owner} = rule,
+         current,
+         links,
+         writer,
+         env
+       )
+       when is_binary(writer) do
+    fact = current || %{}
+    links_of = env["links_of"] || fn _, _ -> %{} end
+
+    handed? = fn ->
+      # The old delegation counts only from someone else than the writer.
+      Enum.any?(List.wrap(get_in(fact, ["links", rule["delegated"] || ""])), &(&1 != writer)) or
+        Enum.any?(List.wrap(get_in(fact, ["links", owner["via"]])), fn held ->
+          held_links = links_of.(owner["via"], held)
+          forwarded = List.wrap(held_links[owner["forwarded"]])
+
+          writer in List.wrap(held_links[owner["relation"]]) and forwarded != [] and
+            writer not in forwarded and
+            Enum.sort(forwarded) == Enum.sort(List.wrap(held_links[owner["sender"]]))
+        end)
+    end
+
+    # Every write that decides is checked, not only one that newly links the proposer.
+    after_write =
+      if Map.has_key?(links, relation),
+        do: links[relation],
+        else: get_in(fact, ["links", relation])
+
+    takes? =
+      writer in List.wrap(after_write) and
+        (writer not in List.wrap(get_in(fact, ["links", relation])) or
+           env["deciding"] == relation)
+
+    if takes? and writer in List.wrap(get_in(fact, ["links", by])) and not handed?.(),
+      do: [rule["error"] || "its proposer decides it only once it is forwarded to them"],
+      else: []
+  end
+
+  defp target_proposer(_relation, _rule, _current, _links, _writer, _env), do: []
 
   defp frozen(%{"when" => condition} = rule, op, key, %{} = current, values, links) do
     if holds?(condition, current["values"]) do
@@ -1037,13 +1187,7 @@ defmodule RelaDSL.Facts.Writes do
   # A write that decides (sets a value of `writes`) comes from the one who decides.
   defp decides(%{"writes" => writes} = rule, current, values, fact, writer, kind_of)
        when is_map(writes) do
-    old = (current || %{})["values"] || %{}
-
-    sets? =
-      Enum.any?(writes, fn {name, allowed} ->
-        Map.has_key?(values, name) and loose(values[name]) != loose(old[name]) and
-          loose(values[name]) in loose_all(allowed)
-      end)
+    sets? = sets_writes?(rule, current, values)
 
     decider = List.wrap(get_in(fact, ["links", rule["by"]]))
 

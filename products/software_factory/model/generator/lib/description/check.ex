@@ -664,7 +664,7 @@ defmodule RelaDSL.Description.Check do
     keys(
       rule,
       names ++
-        ~w(answered_at answered_by status adopt alternative delegated content content_links legacy_fingerprint errors details),
+        ~w(answered_at answered_by status adopt delegated content content_links legacy_fingerprint errors details),
       path
     ) ++
       Enum.flat_map(names, &field(ctx, kind, rule[&1], path)) ++
@@ -682,19 +682,10 @@ defmodule RelaDSL.Description.Check do
       relation(ctx, rule["answered_by"], kind, path ++ ["answered_by"]) ++
       keys(
         status,
-        ~w(field open adopt superseded replaceable returned),
+        ~w(field open adopt superseded replaceable),
         path ++ ["status"]
       ) ++
       if(is_map(status), do: field(ctx, kind, status["field"], path), else: []) ++
-      if(rule["alternative"] == nil,
-        do: [],
-        else:
-          keys(rule["alternative"], ~w(field status), path ++ ["alternative"]) ++
-            if(is_map(rule["alternative"]),
-              do: field(ctx, kind, rule["alternative"]["field"], path),
-              else: []
-            )
-      ) ++
       if(rule["delegated"] == nil,
         do: [],
         else: relation(ctx, rule["delegated"], kind, path ++ ["delegated"])
@@ -1164,7 +1155,18 @@ defmodule RelaDSL.Description.Check do
   defp only_target(_ctx, _spec, nil, _path), do: []
 
   defp only_target(ctx, spec, only, path) do
-    keys(only, ~w(error also delegated fields fields_error senders sender_error), path) ++
+    keys(
+      only,
+      ~w(error also delegated proposer mover fields fields_error senders sender_error),
+      path
+    ) ++
+      Enum.flat_map(spec["from"] || [], fn kind ->
+        case is_map(only) && only["mover"] do
+          mover when is_binary(mover) -> relation(ctx, mover, kind, path ++ ["mover"])
+          _ -> []
+        end
+      end) ++
+      only_proposer(ctx, spec, is_map(only) && only["proposer"], path ++ ["proposer"]) ++
       target_fields(ctx, spec, only, path ++ ["fields"]) ++
       case is_map(only) && only["delegated"] do
         nil ->
@@ -1196,6 +1198,38 @@ defmodule RelaDSL.Description.Check do
       end
   end
 
+  # The proposer takes the relation only when handed it: `by` (the proposer relation, from
+  # the kinds the relation starts at), `delegated` (the old delegation, same kinds),
+  # `owner` (`via` from those kinds; `relation`, the holder, `forwarded` and `sender` from
+  # where `via` leads), `error`.
+  defp only_proposer(_ctx, _spec, falsy, _path) when falsy in [nil, false], do: []
+
+  defp only_proposer(ctx, spec, %{"owner" => %{} = owner} = rule, path) do
+    keys(rule, ~w(by delegated owner error), path) ++
+      keys(owner, ~w(via relation forwarded sender), path ++ ["owner"]) ++
+      Enum.flat_map(spec["from"] || [], fn kind ->
+        Enum.flat_map(
+          Enum.reject([rule["by"], rule["delegated"], owner["via"]], &is_nil/1),
+          &relation(ctx, &1, kind, path)
+        )
+      end) ++
+      Enum.flat_map((rel(ctx, owner["via"]) || %{})["to"] || [], fn kind ->
+        Enum.flat_map(
+          [owner["relation"], owner["forwarded"], owner["sender"]],
+          &relation(ctx, &1, kind, path ++ ["owner"])
+        )
+      end)
+  end
+
+  defp only_proposer(_ctx, _spec, _rule, path),
+    do:
+      p(
+        path,
+        :only_target_proposer,
+        path,
+        "#{Enum.join(path, ".")}: needs by and owner (via, relation, forwarded, sender)"
+      )
+
   # The fields only the target sets are fields of the kinds the relation starts at.
   defp target_fields(ctx, spec, %{"fields" => fields}, path) do
     for name <- List.wrap(fields),
@@ -1206,16 +1240,51 @@ defmodule RelaDSL.Description.Check do
 
   defp target_fields(_ctx, _spec, _only, _path), do: []
 
+  # A relation's page actions: `set`, `remove` (label, key, help), and on an assignment's
+  # holder relation `forward` (to whom: `to`, kinds it leads to; `with` fields of the kinds
+  # it starts at; `sender`, the relation from those kinds that records who moved it) and
+  # `back` (to that `sender`, with `reasons`, each a `value` and `label`, `message: true`
+  # when one is required, `options: true` when offered only on a single choice open to an
+  # answer).
   defp actions(ctx, spec, actions, path) do
-    keys(actions, ~w(set remove change), path) ++
+    keys(actions, ~w(set remove forward back), path) ++
       Enum.flat_map(if(is_map(actions), do: actions, else: %{}), fn {action_name, action} ->
-        keys(action, ~w(key label with cause help), path ++ [action_name]) ++
-          for prop <- List.wrap(is_map(action) && action["with"]),
-              kind <- spec["from"] || [],
-              problem <- field(ctx, kind, prop, path),
-              do: problem
+        at = path ++ [action_name]
+
+        keys(action, action_keys(action_name), at) ++
+          for(
+            prop <- List.wrap(is_map(action) && action["with"]),
+            kind <- spec["from"] || [],
+            problem <- field(ctx, kind, prop, path),
+            do: problem
+          ) ++
+          for(
+            to <- List.wrap(is_map(action) && action["to"]),
+            to not in (spec["to"] || []),
+            problem <- p(at, :action_to, [to], "#{to} is not a kind the relation leads to"),
+            do: problem
+          ) ++
+          for(
+            sender <-
+              List.wrap(is_map(action) && action["sender"]) ++
+                List.wrap(is_map(action) && action["forwarded"]),
+            kind <- spec["from"] || [],
+            problem <- relation(ctx, sender, kind, at),
+            do: problem
+          ) ++
+          Enum.flat_map(List.wrap(is_map(action) && action["reasons"]), fn reason ->
+            keys(reason, ~w(value label message options), at ++ ["reasons"]) ++
+              if(is_map(reason) and text?(reason["value"]) and text?(reason["label"]),
+                do: [],
+                else: p(at, :reason, [], "a reason needs a value and a label")
+              )
+          end)
       end)
   end
+
+  defp action_keys("forward"), do: ~w(key label to with sender forwarded cause help)
+  defp action_keys("back"), do: ~w(key label sender reasons cause help)
+  defp action_keys(_), do: ~w(key label help)
 
   defp progress(%{x: %{"progress" => progress}} = ctx) do
     path = ["progress"]

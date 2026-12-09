@@ -152,7 +152,39 @@ defmodule RelaDSL.Facts.GuardsTest do
                check.(nil, ["J-1"], "C-1")
 
       assert {:refused, [_]} = check.(nil, ["J-1"], nil)
-      assert :ok = check.(nil, ["J-1"], "J-1")
+      # Who decides (the authority's `by`) takes it only in a write that decides.
+      if relation == "ruled_by" do
+        assert {:refused, [_]} = check.(nil, ["J-1"], "J-1")
+
+        decide = fn stored, writer_kind ->
+          Writes.check_rules(
+            rules,
+            "change",
+            "R-2",
+            %{"values" => %{"state" => "draft"}, "links" => %{"ruled_by" => stored}},
+            %{"state" => "dropped"},
+            %{"ruled_by" => ["J-1"]},
+            %{"writer" => "J-1", "kind_of" => fn _, _ -> writer_kind end}
+          )
+        end
+
+        # Of the authority's kind (a person), in anyone's place, even one who claimed it
+        # without deciding.
+        assert decide.(["C-9"], "judge") == :ok
+
+        # Of another kind (an agent): never in someone else's place; while it is empty,
+        # this rule lets it (who may decide is the authority's to say).
+        assert {:refused, reasons} = decide.(["C-9"], "clerk")
+        assert "only the delegator sets under, to themselves" in reasons
+
+        case decide.([], "clerk") do
+          :ok -> :ok
+          {:refused, reasons} -> refute "only the delegator sets under, to themselves" in reasons
+        end
+      else
+        assert :ok = check.(nil, ["J-1"], "J-1")
+      end
+
       assert {:refused, [_]} = check.(nil, ["J-2"], "J-1")
       assert :ok = check.(nil, ["J-1"], "importer")
 
@@ -218,6 +250,86 @@ defmodule RelaDSL.Facts.GuardsTest do
                },
                %{"writer" => "C-1", "links_of" => fn _, desk -> desks[desk] end}
              )
+  end
+
+  test "only_target with proposer: its proposer takes it only once forwarded to them on purpose" do
+    only = %{
+      "proposer" => %{
+        "by" => "put_by",
+        "delegated" => "left_by",
+        "owner" => %{
+          "via" => "desk",
+          "relation" => "held_by",
+          "forwarded" => "forwarded_by",
+          "sender" => "sent_by"
+        },
+        "error" => "not before it is handed to them"
+      }
+    }
+
+    rules = %{"only_target" => %{"ruled_by" => only}}
+
+    check = fn desk, fact_links, writer ->
+      current = %{
+        "values" => %{},
+        "links" => Map.merge(%{"put_by" => ["P"], "desk" => ["D-1"]}, fact_links)
+      }
+
+      Writes.check_rules(rules, "change", "R-1", current, %{}, %{"ruled_by" => [writer]}, %{
+        "writer" => writer,
+        "links_of" => fn "desk", "D-1" -> desk end
+      })
+    end
+
+    back = %{"held_by" => ["P"], "sent_by" => ["J"], "forwarded_by" => []}
+    forwarded = %{"held_by" => ["P"], "sent_by" => ["J"], "forwarded_by" => ["J"]}
+
+    # Sent back to its proposer: they may not take it.
+    assert {:refused, ["not before it is handed to them"]} = check.(back, %{}, "P")
+    # Forwarded to them on purpose, while they hold it: they may.
+    assert :ok = check.(forwarded, %{}, "P")
+    # A forward that a later move replaced (another sender) no longer counts.
+    assert {:refused, [_]} = check.(%{forwarded | "sent_by" => ["K"]}, %{}, "P")
+    # Forwarded, but someone else holds it.
+    assert {:refused, [_]} = check.(%{forwarded | "held_by" => ["K"]}, %{}, "P")
+    # The old delegation (left to its proposer) still lets them.
+    assert :ok = check.(back, %{"left_by" => ["J"]}, "P")
+    # Anyone but its proposer is not concerned by this rule.
+    assert :ok = check.(%{back | "held_by" => ["J"]}, %{}, "J")
+    # A proposer already linked keeps it.
+    assert :ok = check.(back, %{"ruled_by" => ["P"]}, "P")
+  end
+
+  test "only_target with mover: set only with a move, to the writer, by its current holder" do
+    rules = %{
+      "only_target" => %{
+        "sent_by" => %{"mover" => "held_by", "also" => ["flow"], "error" => "no"}
+      }
+    }
+
+    check = fn links, writer ->
+      current = %{"values" => %{}, "links" => %{"held_by" => ["P"], "sent_by" => ["J"]}}
+      Writes.check_rules(rules, "change", "C-1", current, %{}, links, %{"writer" => writer})
+    end
+
+    # Its holder names themselves as they move it away; or clears it with a move.
+    assert :ok = check.(%{"held_by" => ["K"], "sent_by" => ["P"]}, "P")
+    assert :ok = check.(%{"held_by" => ["K"], "sent_by" => []}, "K")
+    # Flow names anyone.
+    assert :ok = check.(%{"held_by" => ["K"], "sent_by" => ["J2"]}, "flow")
+
+    for {links, writer} <- [
+          # forged: someone else, without a move, keeping it, or not its holder
+          {%{"sent_by" => ["K"]}, "P"},
+          {%{"sent_by" => ["P"]}, "P"},
+          {%{"held_by" => ["P", "K"], "sent_by" => ["P"]}, "P"},
+          {%{"held_by" => ["K"], "sent_by" => ["J2"]}, "P"},
+          {%{"held_by" => ["K"], "sent_by" => ["K"]}, "K"},
+          # re-sending the sender it has, with a move, is checked too
+          {%{"held_by" => ["K"], "sent_by" => ["J"]}, "P"}
+        ] do
+      assert {:refused, ["no"]} = check.(links, writer), inspect({links, writer})
+    end
   end
 
   test "only_target with fields: only the relation's target, as stored and after, sets them" do

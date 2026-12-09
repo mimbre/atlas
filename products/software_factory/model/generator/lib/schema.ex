@@ -512,8 +512,7 @@ defmodule RelaDSL.Schema do
   under that heading; or `[field:, label:]`, the whole field under that label; either
   with `steps: true` when the field is shown as its numbered steps, and then `why: field`
   for the field that says why, shown above them) and
-  `answers:` (each `[key:, label:, set: relation]` or `remove: relation`, or `change:`,
-  or `hand_over: true`: the page's own hand-over action, as an answer).
+  `answers:` (each `[key:, label:, set: relation]` or `remove: relation`, or `change:`).
   An answer may say its weight: `weight: :main` (the positive one), `weight: :decline` (the
   declining one) or `weight: :other`; else the first answer is the main one and the first
   other that asks a note the decline. `icon:` names what it does (a client's symbol);
@@ -524,10 +523,6 @@ defmodule RelaDSL.Schema do
   answer `by:` a relation is not the owner's: it is offered to the one the fact links
   through it (its producer, `by: :produced_by`), whoever has the work, in that state.
   `fallback: :decider` offers it to the configured decider only when that relation is empty.
-  A change with `hand_over: true` is a delegation: its form chooses between the change (to
-  whom the change leaves it) and handing it over to someone else, in its `choices:` words
-  (`[change: [label:, help:], hand_over: [label:, help:]]`; `{relation}` in a label is the
-  keys the fact links through it).
   """
   defmacro present(opts), do: item(:present, [opts])
 
@@ -1638,10 +1633,9 @@ defmodule RelaDSL.Schema do
           do:
             "present's answer #{inspect(Map.to_list(a))} must be [key:, label:, " <>
               "and set: or remove: a relation, or change: %{values:, self:, append:}], " <>
-              "or [key:, label:, hand_over: true], with weight: :main, :decline or :other or " <>
+              "with weight: :main, :decline or :other or " <>
               "none, icon: a name, help: a text, by: a relation, fallback: :decider, and for a change cause: a text, " <>
-              "note: true with prompt: a text (append needs it), and with hand_over: true " <>
-              "choices: [change: [label:, help:], hand_over: [label:, help:]]"
+              "note: true with prompt: a text (append needs it)"
   end
 
   # A change writes values, or adds a line to fields (`append`, the note `{note}` in it,
@@ -1657,7 +1651,7 @@ defmodule RelaDSL.Schema do
       (append == %{} or a[:note] == true) and is_atom(change[:self]) and
       Map.keys(change) -- [:values, :self, :append] == [] and
       a[:note] in [nil, true] and (a[:prompt] == nil or (a[:note] == true and text?.(a[:prompt]))) and
-      (a[:cause] == nil or text?.(a[:cause])) and look?(a, text?) and delegation?(a, text?) and
+      (a[:cause] == nil or text?.(a[:cause])) and look?(a, text?) and
       (a[:by] == nil or (is_atom(a[:by]) and valid_name?(a[:by]))) and
       (a[:fallback] == nil or (a[:fallback] == :decider and a[:by] != nil)) and
       Map.keys(a) --
@@ -1671,18 +1665,10 @@ defmodule RelaDSL.Schema do
           :weight,
           :icon,
           :help,
-          :hand_over,
-          :choices,
           :by,
           :fallback
         ] ==
         []
-  end
-
-  # Hand over: the page's own hand-over of the work to someone else, as an answer.
-  defp answer?(%{hand_over: true} = a, text?) do
-    text?.(a[:key]) and text?.(a[:label]) and look?(a, text?) and
-      Map.keys(a) -- [:key, :label, :hand_over, :weight, :icon, :help] == []
   end
 
   defp answer?(a, text?) do
@@ -1702,33 +1688,7 @@ defmodule RelaDSL.Schema do
         (a[:icon] == nil or (is_atom(a[:icon]) and valid_name?(a[:icon]))) and
         (a[:help] == nil or text?.(a[:help]))
 
-  # A change that may hand the work over instead (a delegation) words both in `choices`;
-  # any other change has neither.
-  defp delegation?(%{hand_over: true, choices: %{} = choices}, text?) do
-    Enum.sort(Map.keys(choices)) == [:change, :hand_over] and
-      Enum.all?(choices, fn {_, words} ->
-        is_map(words) and text?.(words[:label]) and
-          (words[:help] == nil or text?.(words[:help])) and
-          Map.keys(words) -- [:label, :help] == []
-      end)
-  end
-
-  defp delegation?(a, _text?), do: a[:hand_over] == nil and a[:choices] == nil
-
-  # An answer as a map; a delegation's `choices` words as maps too (they go to JSON).
-  defp answer_map(a) do
-    a = Map.new(List.wrap(a))
-
-    case a[:choices] do
-      [_ | _] = choices ->
-        if Keyword.keyword?(choices) and Enum.all?(choices, fn {_, w} -> Keyword.keyword?(w) end),
-          do: %{a | choices: Map.new(choices, fn {k, w} -> {k, Map.new(w)} end)},
-          else: a
-
-      _ ->
-        a
-    end
-  end
+  defp answer_map(a), do: Map.new(List.wrap(a))
 
   defp put_set(s, props) do
     twice = for {k, _} <- props, Keyword.has_key?(s.set, k), do: "sets #{k} twice"
