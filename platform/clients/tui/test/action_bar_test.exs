@@ -80,9 +80,9 @@ defmodule AtlasTui.ActionBarTest do
     ])
   end
 
-  # A scene to accept: its use cases in a panel with Accept and Not accepted, Suggest
+  # Something to accept: what it is made of in a panel with Accept and Not accepted, Suggest
   # among its answers, Forward and Back to its sender.
-  defp scene do
+  defp to_accept do
     panel =
       PanelFixture.page(:accept)["blocks"]
       |> hd()
@@ -92,7 +92,7 @@ defmodule AtlasTui.ActionBarTest do
       |> put_in(["props", "actions"], [])
 
     page([
-      header("SCENE", "A newcomer finds their way", "frame", "Accept its use cases"),
+      header("TO ACCEPT", "A newcomer finds their way", "frame", "Accept the proposals"),
       panel,
       %{
         "id" => "answers",
@@ -152,7 +152,7 @@ defmodule AtlasTui.ActionBarTest do
     end
 
     page([
-      header("ISSUE", "Build", "ticket", "Decide what to do with it"),
+      header("WIDGET", "Build", "ticket", "Decide what to do with it"),
       # Control's Retry is on `r`, which takes Refresh's key; the fixture keeps Refresh.
       option.(1, "Retry", "t", "main"),
       option.(2, "Close it", "c", "other"),
@@ -200,11 +200,11 @@ defmodule AtlasTui.ActionBarTest do
     assert style(segments, "?") == [:key]
   end
 
-  test "a scene to accept: Accept, Not accepted and Suggest are its outcomes" do
-    bar = scene() |> PanelFixture.projected() |> bottom(190)
+  test "something to accept: Accept, Not accepted and Suggest are its outcomes" do
+    bar = to_accept() |> PanelFixture.projected() |> bottom(190)
 
     assert bar =~
-             ~r/^ ▰ Accept its use cases   a Accept   n Not accepted   s Suggest   │   f Forward   B Back to bo +\? Keys$/
+             ~r/^ ▰ Accept the proposals   a Accept   n Not accepted   s Suggest   │   f Forward   B Back to bo +\? Keys$/
   end
 
   test "a proposal: its card is the answers' Accept, then Decline" do
@@ -251,16 +251,16 @@ defmodule AtlasTui.ActionBarTest do
   end
 
   test "narrower: passing on gives way first, from its right, then the outcomes; never wraps" do
-    model = scene() |> PanelFixture.projected()
+    model = to_accept() |> PanelFixture.projected()
 
     assert bottom(model, 100) =~
-             ~r/^ ▰ Accept its use cases   a Accept   n Not accepted   s Suggest   │   f Forward   … +\? Keys$/
+             ~r/^ ▰ Accept the proposals   a Accept   n Not accepted   s Suggest   │   f Forward   … +\? Keys$/
 
     assert bottom(model, 80) =~
-             ~r/^ ▰ Accept its use cases   a Accept   n Not accepted   s Suggest   … +\? Keys$/
+             ~r/^ ▰ Accept the proposals   a Accept   n Not accepted   s Suggest   … +\? Keys$/
 
-    assert bottom(model, 60) =~ ~r/^ ▰ Accept its use cases   a Accept   … +\? Keys$/
-    assert bottom(model, 40) =~ ~r/^ ▰ Accept its use cases   … +\? Keys$/
+    assert bottom(model, 60) =~ ~r/^ ▰ Accept the proposals   a Accept   … +\? Keys$/
+    assert bottom(model, 40) =~ ~r/^ ▰ Accept the proposals   … +\? Keys$/
 
     for width <- [100, 80, 60, 40, 30, 20] do
       assert String.length(bottom(model, width)) == width, inspect(width)
@@ -269,7 +269,7 @@ defmodule AtlasTui.ActionBarTest do
   end
 
   test "only the step left and still too wide: the step is cut" do
-    model = scene() |> PanelFixture.projected()
+    model = to_accept() |> PanelFixture.projected()
     assert bottom(model, 24) =~ ~r/^ ▰ Accept[^…]*…   … +\? Keys$/
   end
 
@@ -348,20 +348,20 @@ defmodule AtlasTui.ActionBarTest do
   end
 
   test "in columns, with the focus on the list: the bar of the item open beside it" do
-    model = columns(190, scene())
+    model = columns(190, to_accept())
     assert AtlasTui.Columns.focus(model) == :list
 
     assert bottom(model, 190) =~
-             ~r/^ ▰ Accept its use cases   a Accept   n Not accepted   s Suggest   │   f Forward   B Back to bo +\? Keys$/
+             ~r/^ ▰ Accept the proposals   a Accept   n Not accepted   s Suggest   │   f Forward   B Back to bo +\? Keys$/
 
     # The same with the focus on the page.
     {model, []} = Model.key(model, :right)
     assert AtlasTui.Columns.focus(model) == :page
-    assert bottom(model, 190) =~ ~r/^ ▰ Accept its use cases   a Accept/
+    assert bottom(model, 190) =~ ~r/^ ▰ Accept the proposals   a Accept/
   end
 
   test "in columns, its keys act on the item from the list" do
-    model = columns(190, scene())
+    model = columns(190, to_accept())
     assert AtlasTui.Columns.focus(model) == :list
 
     {_model, effects} = Model.key(model, {:char, "a"})
