@@ -2403,12 +2403,13 @@ defmodule AtlasControl.PagesTest do
 
     blocks = by_id(page)
 
-    # The header carries the icon of the fact's kind, as its rows do.
+    # The header carries the icon of the fact's kind, as its rows do, and its owner's step.
     assert blocks["header"] == %{
              "eyebrow" => "CARRY IT OUT",
              "key" => "W-1",
              "title" => "Rotate the key",
-             "icon" => "widget"
+             "icon" => "widget",
+             "step" => "Do it"
            }
 
     # The intro paragraph has no label: nothing on the page says "Why:".

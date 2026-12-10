@@ -4,7 +4,7 @@ defmodule AtlasTui.View.ActionBar do
   `header`'s `step`, their Assignment's expected text), in one column or beside the list,
   whichever column has the focus; its keys act on that item from either.
 
-       ◆ Accept its use cases   a Accept   n Not accepted   s Suggest   │   f Forward     ? Keys
+       ■ Carry it out   x Carried out   │   f Forward   B Back to bo                ? Keys
 
   Left the step, with its kind's icon; then its Finished outcomes (answers and actions of
   role `outcome`) in the answers' style; a separator; then passing it on (role `pass_on`:
