@@ -100,6 +100,10 @@ if caches.size == 2
 elsif caches.size == 1
   FileUtils.cp(caches.first, target)
 end
+# Hex 2.7 keeps its registry cache in cache.bin and no longer updates cache.ets; without a copy of
+# it, offline resolution misses every entry added since the upgrade.
+machine_bin = File.join(ENV['HEX_HOME'] || File.join(Dir.home, '.hex'), 'cache.bin')
+FileUtils.cp(machine_bin, File.join(hex_home, 'cache.bin')) if File.exist?(machine_bin)
 # The machine's package cache too, read-only, so a checkout whose dependencies are not fetched yet
 # (not a base Code prepared) fetches them offline from it.
 packages = File.join(ENV['HEX_HOME'] || File.join(Dir.home, '.hex'), 'packages')
