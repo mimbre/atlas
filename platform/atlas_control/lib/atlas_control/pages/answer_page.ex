@@ -6,7 +6,6 @@ defmodule AtlasControl.Pages.AnswerPage do
   alias AtlasControl.Pages.Assign
   alias AtlasControl.Pages.Frame
   alias AtlasControl.Pages.Kinds
-  alias AtlasControl.Pages.Supervision
 
   @doc false
   def page({:answer, kind, _key, name} = route, kind, _k, m, answers, form)
@@ -192,7 +191,6 @@ defmodule AtlasControl.Pages.AnswerPage do
             label: offer.label,
             key: offer.key,
             to: AtlasControl.Pages.path({:answer, kind, fact["key"], "_restart-" <> offer.run}),
-            button: Supervision.button(offer.label),
             help: Map.get(offer, :help) || offer.label
           )
         ]
@@ -226,7 +224,7 @@ defmodule AtlasControl.Pages.AnswerPage do
           # `0` is the recommended choice 1 again: the same page, call and note.
           changes ++
             [
-              Map.merge(Map.delete(first, "button"), %{
+              Map.merge(first, %{
                 "label" => "Recommended: " <> label,
                 "key" => "0"
               })
@@ -245,8 +243,8 @@ defmodule AtlasControl.Pages.AnswerPage do
               label: a.label,
               key: a.key,
               to: AtlasControl.Pages.path({op, kind, fact["key"], relation}),
-              button: Supervision.button(a.label),
-              help: Map.get(a, :help) || a.label
+              help: Map.get(a, :help) || a.label,
+              role: "outcome"
             )
   end
 
@@ -256,9 +254,9 @@ defmodule AtlasControl.Pages.AnswerPage do
         label: a.label,
         key: a.key,
         to: AtlasControl.Pages.path({:answer, kind, fact["key"], Map.get(a, :name) || a.key}),
-        button: Supervision.button(a.label),
         icon: Map.get(a, :icon),
         help: Map.get(a, :help) || if(!a[:name], do: a.label),
+        role: "outcome",
         # One that needs a note (a decline) opens its form to ask for it first.
         submit_to:
           if(a[:name] && !a.note,

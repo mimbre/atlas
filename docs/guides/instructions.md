@@ -32,10 +32,10 @@ called Done.)
 Instead of finishing it, its holder can move it, as on every assigned item; neither
 changes its step, only who holds it:
 
-- **Forward…** (`f`): to a person or a machinery (never an agent), with an optional
+- **Forward** (`f`): to a person or a machinery (never an agent), with an optional
   message and the deadline. It leaves your Inbox and lands in theirs; the cause is
   "Forwarded to {to} by {by}: <message>", and `sent_by` and `forwarded_by` are you.
-- **Back to <sender>…** (`B`, Shift+b; `b` stays back): only when someone else sent it
+- **Back to <sender>** (`B`, Shift+b; `b` stays back): only when someone else sent it
   to you (`sent_by`). A reason, Unclear: rewrite it · Not for me · Won't do ·
   Question, and a message (required for Question). The cause is "Back to {to}:
   {reason} — <message>"; `forwarded_by` is cleared.
@@ -87,7 +87,7 @@ A step has four kinds of line, shown in the order they are written:
 Control sends the page as a stack of simple blocks, each client stacking them as it
 likes: a `header` (its eyebrow, the key and the title), a `text` (the why and its age),
 one `instruction` per step (its number and its lines), the `answers` (Carried out, with
-a note), the page's other actions (`actions`, quieter: Forward…, Back to <sender>…), then the details. The same blocks
+a note), the page's other actions (`actions`, quieter: Forward, Back to <sender>), then the details. The same blocks
 serve other pages.
 
 In the TUI every step is open, one under the other, their numbers in one column. ↑ and
@@ -100,8 +100,13 @@ In the TUI every step is open, one under the other, their numbers in one column.
 | `y` | copies all commands of the Instruction, one per line |
 | `o` | opens the selected link in the browser |
 | `x` | Finished, carried out, with a note |
-| `f` | Forward… |
-| `B` | Back to <sender>… |
+| `f` | Forward |
+| `B` | Back to <sender> |
+
+The TUI's bottom line is the Instruction's action bar while it is open, beside the
+Inbox or on its own, whichever column has the focus, and its keys act on it from the list
+too: `■ Carry it out   x Carried out   │   f Forward   B Back to <sender>   ? Keys`.
+Update and Delete stay under `?` (docs/design/clients.md §7).
 
 The Mac app shows the header on the page, then each step as a card of its own, each
 command with a copy icon right after it, each link with an open icon, then the answers

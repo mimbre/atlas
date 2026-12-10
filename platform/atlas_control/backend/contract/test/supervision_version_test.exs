@@ -1,7 +1,7 @@
 defmodule AtlasBFFContract.SupervisionVersionTest do
   @moduledoc """
   Contract 0.18.0 (work acquisition decision 2026-11-17, §5.8; M3b P3): the supervision
-  pages Open for you and Supervised by you, and Pick up and Hand over… on a fact, each
+  pages Open for you and Supervised by you, and Pick up and Hand over on a fact, each
   with its submit. An older client cannot render them, so they need the version. The
 
   tests assert structure: names, parameters and paths, never wording.
@@ -40,7 +40,7 @@ defmodule AtlasBFFContract.SupervisionVersionTest do
     end
   end
 
-  test "Pick up and Hand over… each submit at their page's path, with its parameters" do
+  test "Pick up and Hand over each submit at their page's path, with its parameters" do
     for name <- @actions do
       page = Enum.find(@schema.pages, &(&1.name == name))
       endpoint = Enum.find(@schema.endpoints, &(&1.name == name and &1.call == :submit))

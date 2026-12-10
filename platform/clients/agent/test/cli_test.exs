@@ -143,13 +143,13 @@ defmodule AtlasAgent.CLITest do
           "badge" => "Decline · note",
           "tone" => "warning",
           "fields" => [%{"label" => "Details", "value" => "Each page its own."}],
-          "answer" => Map.put(answer.("2", "Decline…"), "note", true)
+          "answer" => Map.put(answer.("2", "Decline"), "note", true)
         }
       },
       %{
         "id" => "answers",
         "type" => "answers",
-        "props" => %{"answers" => [answer.("v", "Hand over…")]}
+        "props" => %{"answers" => [answer.("v", "Hand over")]}
       },
       %{"id" => "panel", "type" => "panel", "props" => %{"part" => nil, "lines" => [[1, 2]]}}
     ])
@@ -162,7 +162,7 @@ defmodule AtlasAgent.CLITest do
           Consequences: Clients stack them.
       2 Compound blocks (Decline · note)
           Details: Each page its own.
-      v Hand over…
+      v Hand over
 
     Widget WI-01: A decision
       Title: A decision

@@ -51,7 +51,7 @@ defmodule AtlasControl.Session.Routing do
       else: :home
   end
 
-  # The supervision screens and Hand over… read for the client too (its running work).
+  # The supervision screens and Hand over read for the client too (its running work).
   def start({screen, _by}, state) when screen in [:open_for_you, :supervised_by_you],
     do: {screen, state.by}
 

@@ -55,7 +55,7 @@ defmodule Model.Decision do
   )
 
   # A decision is never declined into an end (D-0106): its decider sends it back to its
-  # proposer with a reason (the Assignment's Back to <sender>…), and it stays proposed.
+  # proposer with a reason (the Assignment's Back to <sender>), and it stays proposed.
   # `rejected` stays for the decisions that ended so before.
   type(:decision_status,
     values: [:proposed, :accepted, :rejected, :superseded],
@@ -377,7 +377,7 @@ defmodule Model.Decision do
   )
 
   # Who proposed it (D-0106): the person who put it in, the sender of its Assignment when
-  # Flow gives it to its decider (so Back to <sender>… goes to them); none when an agent
+  # Flow gives it to its decider (so Back to <sender> goes to them); none when an agent
   # put it in.
   relation(:proposed_by,
     label: "proposed by",
@@ -481,8 +481,8 @@ defmodule Model.Decision do
 
   # Deciding it is its step's outcome (Finished): Accept, or Choose an option. Asking,
   # declining and letting someone else decide are the Assignment's own actions (part 2 of
-  # the Inbox design): Back to <sender>… (its proposer, with a reason: Question, None of
-  # the options, …) and Forward…; neither changes the step, so nothing ends declined.
+  # the Inbox design): Back to <sender> (its proposer, with a reason: Question, None of
+  # the options, …) and Forward; neither changes the step, so nothing ends declined.
   @accept [
     key: "a",
     label: "Accept",
@@ -515,11 +515,11 @@ defmodule Model.Decision do
         agent_unverified: :for_agent_unverified
     end
 
-    # Its Assignment is the decider's; sent back to its proposer (Back to <sender>… with a
+    # Its Assignment is the decider's; sent back to its proposer (Back to <sender> with a
     # reason), the run keeps waiting here and the proposer holds it, as a person (whom
     # `preserve_kind` keeps, the answer limit's new round too), until they send it back or
     # forward it. Its holder may decide it, as a person; its proposer only once it was
-    # forwarded to them on purpose (Forward…), not sent back to them.
+    # forwarded to them on purpose (Forward), not sent back to them.
     state :for_person_always, label: "Decide it" do
       owner via: :assignment,
             relation: :assigned_to,

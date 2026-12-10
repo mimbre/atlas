@@ -819,10 +819,10 @@ defmodule Model.DecisionOptionsTest do
     assert %{"label" => "Choose", "key" => "2", "weight" => "other"} = memory["answer"]
 
     # Nothing to answer beside the cards: declining or letting someone else decide is
-    # the Assignment's own action, Forward… on f.
+    # the Assignment's own action, Forward on f.
     refute Enum.any?(blocks, &(&1["type"] == "answers"))
 
-    assert %{"label" => "Forward…", "to" => "/k/decision/D-private/answer/_forward"} =
+    assert %{"label" => "Forward", "to" => "/k/decision/D-private/answer/_forward"} =
              Enum.find(actions, &(&1["key"] == "f"))
 
     assert_help(blocks)

@@ -5,12 +5,12 @@ import XCTest
 /// A form as Control sends it since contract 0.41.0: an input with `shown_when` is shown,
 /// required and sent only while the input it names holds that value; Save waits until every
 /// shown required input has a value; a required choice without a value starts with none
-/// chosen (radio buttons). Delegate D-7 to… is one: `to` (the proposer or someone else,
+/// chosen (radio buttons). Delegate D-7 to is one: `to` (the proposer or someone else,
 /// `other`), and `whom` only for someone else.
 @MainActor
 final class FormViewTests: XCTestCase {
     private static let delegate = FormBlock(
-        title: "Delegate D-7 to…",
+        title: "Delegate D-7 to",
         inputs: [
             InputModel(name: "to", label: "To", kind: "choice", required: true, choices: [
                 ChoiceModel(value: "proposer", label: "The proposer (ada) — decides on your behalf",

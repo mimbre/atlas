@@ -90,7 +90,7 @@ defmodule AtlasAgent.ActionsTest do
     form = %{
       "type" => "form",
       "props" => %{
-        "title" => "Hand to…",
+        "title" => "Hand to",
         "submit_label" => "Save",
         "submit_to" => call,
         "inputs" => [
@@ -107,7 +107,7 @@ defmodule AtlasAgent.ActionsTest do
         assert %{"to" => "/k/_/W-1"} = receive_line(socket)
 
         page(socket, "open", "/k/widget/W-1", [
-          put_in(@item["props"]["actions"], [%{"label" => "Hand to…", "key" => "h", "to" => "/h"}])
+          put_in(@item["props"]["actions"], [%{"label" => "Hand to", "key" => "h", "to" => "/h"}])
         ])
 
         assert %{"to" => "/h"} = receive_line(socket)

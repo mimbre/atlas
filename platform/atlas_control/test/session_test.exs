@@ -595,15 +595,14 @@ defmodule AtlasControl.SessionTest do
     home = next(a, "page")
     next(b, "page")
 
-    # `! Failures…` on a browsing page: none of its own actions (those stand out), but what
+    # `! Failures` on a browsing page: none of its own actions (those stand out), but what
     # else can be done there, an icon (`faults`); in an `actions` block of its own when the
     # page has none, last in the one it has.
     failures = %{
       "key" => "!",
-      "label" => "Failures…",
+      "label" => "Failures",
       "to" => "/faults",
       "icon" => "faults",
-      "button" => "Failures",
       "help" => "Cause a failure here, to see how it is shown (test only)"
     }
 
@@ -1740,7 +1739,7 @@ defmodule AtlasControl.SessionTest do
     a = client(port)
     next(a, "page")
 
-    # Update is under the page's More…; there is no Delete.
+    # Update is under the page's More; there is no Delete.
     put(a, %{"op" => "open", "to" => "/k/widget/W-1/more"})
     %{"blocks" => [%{"props" => %{"actions" => actions}} | _]} = next(a, "page")
     assert Enum.any?(actions, &(&1["to"] == "/k/widget/W-1/edit"))
@@ -2755,7 +2754,7 @@ defmodule AtlasControl.SessionTest do
       refute Enum.any?(notices, &(&1["text"] =~ "try again in a moment"))
     end
 
-    test "Hand over… sends exactly a hand-over input to someone else; never to itself" do
+    test "Hand over sends exactly a hand-over input to someone else; never to itself" do
       port = supervised_shop(["ada"])
       tui = hello_as(port, "tui")
 
@@ -2824,7 +2823,7 @@ defmodule AtlasControl.SessionTest do
       assert supervision_inputs() == []
     end
 
-    test "Hand over… opened by its supervisor lists the client's own running work that stops" do
+    test "Hand over opened by its supervisor lists the client's own running work that stops" do
       port = supervised_shop(["ada"])
 
       job = fn key, of, by ->

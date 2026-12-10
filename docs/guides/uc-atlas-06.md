@@ -22,7 +22,7 @@ In test (`atlas tui --env test`):
 | Assign a scene to Ada | `atlas set SC-Atlas-NN assigned_to=ada --cause "handed to Ada" --env test` | Ada's row shows `1 assigned` at once, in every open TUI |
 | What is assigned | `enter` on Ada | **Agent ada: Ada**, with the scene's Assignment under **Assignments** |
 
-Since IS-Atlas-83 a fact can be handed over at once: Flow's first look on a new fact writes what is expected and leaves an owner set by hand. Today **Forward…** (`f`) sets the holder and a deadline in one action (it replaced Hand to…, below).
+Since IS-Atlas-83 a fact can be handed over at once: Flow's first look on a new fact writes what is expected and leaves an owner set by hand. Today **Forward** (`f`) sets the holder and a deadline in one action (it replaced Hand to, below).
 
 In prod the coordinator's count includes the facts that were done before IS-Atlas-75. They kept the owner the IS-Atlas-52 migration gave them. Flow leaves a fact that becomes done from now on with no owner.
 
@@ -56,13 +56,13 @@ In test, with the scene from IS-Atlas-17 assigned to Ada:
 | By hand in the TUI | `enter` on the Assignment, `u` | **Update AS-SC-Atlas-NN** with **Deadline** (`2026-11-04 17:00`, UTC). Empty removes it. No `d`: an Assignment goes with its fact. |
 | Done | accept the scene | Not late any more: nothing is expected once it is done. |
 
-A page that is open when the deadline passes shows late from its next read: `r`, a hint, or the reconcile. Forward… (once Hand to…, IS-Atlas-83) sets the holder and the deadline in one action.
+A page that is open when the deadline passes shows late from its next read: `r`, a hint, or the reconcile. Forward (once Hand to, IS-Atlas-83) sets the holder and the deadline in one action.
 
-## IS-Atlas-83: Hand to…, the owner and a deadline in one action
+## IS-Atlas-83: Hand to, the owner and a deadline in one action
 
-> **Replaced by Forward… (part 2 of the Inbox design).** Hand to… (`h`) no longer exists. Every holder of an Assignment now has **Forward…** (`f`): to a person or a machinery, never an agent, with an optional message and the deadline; the cause is "Forwarded to {to} by {by}: <message>", and it records `sent_by` and `forwarded_by`. Beside it, **Back to <sender>…** (`B`) sends it back with a reason. Neither changes the step. See [instructions.md](instructions.md) and [decision-answers.md](decision-answers.md). The rest of this section describes IS-Atlas-83 as it was.
+> **Replaced by Forward (part 2 of the Inbox design).** Hand to (`h`) no longer exists. Every holder of an Assignment now has **Forward** (`f`): to a person or a machinery, never an agent, with an optional message and the deadline; the cause is "Forwarded to {to} by {by}: <message>", and it records `sent_by` and `forwarded_by`. Beside it, **Back to <sender>** (`B`) sends it back with a reason. Neither changes the step. See [instructions.md](instructions.md) and [decision-answers.md](decision-answers.md). The rest of this section describes IS-Atlas-83 as it was.
 
-Every assignable fact (scene, use case, issue, pull request) had `h Hand to…`. It opened one form:
+Every assignable fact (scene, use case, issue, pull request) had `h Hand to`. It opened one form:
 - **To:** an agent or a person, `←→` to choose;
 - **Deadline:** optional, `2026-11-04 17:00`, UTC;
 - **Note:** optional.
@@ -74,20 +74,20 @@ Flow keeps that owner while the state holds (IS-Atlas-75). A brand-new fact can 
 It is description, plus one general rule in Control. The association `assigned_to` has
 
 ```json
-"actions": { "change": { "label": "Hand to…", "key": "h", "with": ["deadline"], "cause": "handed to {to} by {by}" } }
+"actions": { "change": { "label": "Hand to", "key": "h", "with": ["deadline"], "cause": "handed to {to} by {by}" } }
 ```
 
 - **`change`:** an action shown whether a link is there or not.
 - **`with`:** the fields of the fact that holds the link (the Assignment) that the form also asks.
 - **`cause`:** used when the note is empty. A note is the cause as it is given, so `atlas set … assigned_to=… --cause …` keeps its own words.
 
-### Try (now with Forward…)
+### Try (now with Forward)
 
 Use an existing test project linked to a product and a program for the new scene.
 
 | Step | Keys | What you should see |
 |---|---|---|
-| A new scene | `c` on the scenes list, a title and the project, `ctrl-s` | the scene's page, with `f Forward…` |
+| A new scene | `c` on the scenes list, a title and the project, `ctrl-s` | the scene's page, with `f Forward` |
 | Forward it at once | `f`, `→` until **To** is a person (say `melle`), a message, `2099-03-04 09:30` as the deadline, `ctrl-s` | the Assignment's page: **Assigned to** `melle` (Forwarded to melle by …: <message>), **Deadline** `2099-03-04 09:30 UTC` |
 | Flow leaves it | wait a moment, `r` on the scene | **Expected** `Build it`, **Assigned to** still `melle` |
 | Not to an agent | `f` again | **To** offers persons and machineries only, never an agent such as `ada` |
@@ -98,7 +98,7 @@ Use an existing test project linked to a product and a program for the new scene
 
 A scene with no use cases is in the scene flow's new first open state, `break_down`. It stays there until something comes under it:
 - **Expected:** "Break it down into use cases and issues".
-- **Owner:** whoever it was handed to (Hand to…, now Forward…), else the coordinator.
+- **Owner:** whoever it was handed to (Hand to, now Forward), else the coordinator.
 
 This is "the state its process records" in UC-Atlas-06. Once a use case is under it, the scene is in `building` ("Build it"). A new state moves the owner, so the owner becomes the coordinator. What happens in between (the agent breaking it down) is UC-Atlas-08.
 

@@ -33,15 +33,24 @@ defmodule AtlasTui.View.Footer do
   def footer_help(%Model{ask: text}) when is_binary(text),
     do: [[{:bold, " Request "}, {:plain, text}, {:cursor, " "}]]
 
-  # In columns, the keys of the column with the focus, and the legend's own key.
+  # The action bar while an item the viewer has a step on is open (`View.ActionBar`), from
+  # whichever column; else in columns the keys of the column with the focus, and the
+  # legend's own key.
   def footer_help(model) when is_map(model) do
-    if Columns.narrow_preview?(model) do
-      [
-        [{:dim, " "}, {:key, "Enter"}, {:dim, " Open preview"}] ++
-          List.flatten(AtlasTui.LegendView.affordance(model))
-      ]
-    else
-      column_footer_help(model)
+    {width, _height} = model.console.viewport
+
+    cond do
+      Columns.narrow_preview?(model) ->
+        [
+          [{:dim, " "}, {:key, "Enter"}, {:dim, " Open preview"}] ++
+            List.flatten(AtlasTui.LegendView.affordance(model))
+        ]
+
+      bar = AtlasTui.View.ActionBar.line(model, width) ->
+        [bar]
+
+      true ->
+        column_footer_help(model)
     end
   end
 

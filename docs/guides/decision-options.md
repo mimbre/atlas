@@ -16,7 +16,7 @@ distinct stable lowercase ID, exact text, details, effect `adopt`, rule and
 consequences. A definition holds alternatives only, at least one (one proposal, or
 alternatives), and no "no" option: none of the options is a reason to send it back,
 so a definition with a `decline` option is refused with "A decision has no 'no'
-option; Decline is always available" (the wording predates Back to <sender>…). There
+option; Decline is always available" (the wording predates Back to <sender>). There
 must be one `recommended` ID, first in the options array,
 and a short `rationale`. An open decision with a legacy decline option still shows
 its question and adopting alternatives; the old decline option is never selectable.
@@ -74,9 +74,9 @@ recommended one first: its number, its text, a badge (`★ Recommended`, or
 `melle's alternative` on one a decider added with a legacy Decline), its Rule and Consequences and
 its own Choose (the recommended `main`, the rest `other`). Accept or Choose finishes
 it; there is no Decline, Ask or Delegate any more. Beside the answers the page has
-its Assignment's actions: `f Forward…` and `B Back to <sender>…` (the reasons, with
+its Assignment's actions: `f Forward` and `B Back to <sender>` (the reasons, with
 None of the options while the options are open). Every answer and action says in
-full what it does (`help`, contract 0.41.0: a client's tooltip; Forward…: "Forward it
+full what it does (`help`, contract 0.41.0: a client's tooltip; Forward: "Forward it
 to a person or a machinery, with a message: the step stays as it is, only who holds
 it changes"). Every answer sends exactly its option's answer. No Mac button says
 what follows its click (no "…", no "· note"). A radio, dropdown or cards renderer can use the same answers
@@ -88,8 +88,8 @@ use bars ▌ and ▉ for unselected and selected). In that monochrome mode selec
 and focus are also reversed and list state tones are named. With truecolor the
 selected card has a primary-tinted surface and is marked ▸; ↑/↓ select an option, starting on the
 recommended one, and never answer; Enter answers the selected one exactly as its
-key does. The Mac shows each option as a card with its own button; Forward… and
-Back to <sender>… are in the window's toolbar after Edit, their tooltip their `help`.
+key does. The Mac shows each option as a card with its own button; Forward and
+Back to <sender> are in the window's toolbar after Edit, their tooltip their `help`.
 
 The single-choice mechanism in `products/software_factory/model/generator` (`RelaDSL.DecisionOptions`) is generic:
 it knows no decision fields, statuses or wording. A kind passes them in with its
@@ -134,11 +134,11 @@ moves it; nothing ends it declined, and moving it never changes its step: the ru
 keeps waiting in **Decide it**.
 
 - **Accept / Choose:** it ends `accepted`, as above (Finished).
-- **Forward…** (`f`): to a person or a machinery, never an agent, with an optional
+- **Forward** (`f`): to a person or a machinery, never an agent, with an optional
   message and the deadline. Its Assignment's cause is "Forwarded to {to} by {by}:
   <message>", with `sent_by` and `forwarded_by` you. It leaves your Inbox and lands
   in theirs; they may decide it.
-- **Back to <sender>…** (`B`, Shift+b; only when someone else sent it to you): a
+- **Back to <sender>** (`B`, Shift+b; only when someone else sent it to you): a
   reason, Unclear: rewrite it · Not for me · Won't do · Question · None of the
   options (the last only while the options are open), and a message, required for
   Question and None of the options. The cause is "Back to {to}: {reason} —

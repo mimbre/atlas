@@ -14,6 +14,22 @@ defmodule AtlasControl.Pages.Frame do
     end)
   end
 
+  # A page's header with the viewer's step on its subject: what their to-do expects of them
+  # (`todo.expected`), which a client shows with the step's outcomes and passing on (the
+  # answers' and actions' `role`); the page as it is when they have no to-do on it.
+  @doc false
+  def stepped(page, %{expected: step}) when is_binary(step) and step != "" do
+    blocks =
+      Enum.map(page.blocks, fn
+        %{"type" => "header"} = header -> put_in(header, ["props", "step"], step)
+        block -> block
+      end)
+
+    %{page | blocks: blocks}
+  end
+
+  def stepped(page, _todo), do: page
+
   # The view model of a page. A block without an id of its own is named by its type; a
   # page holds at most one such block of each type. A list's title that only repeats the
   # page's is not sent: the page's title says it.

@@ -48,10 +48,13 @@ defmodule AtlasBFFContract.Models.Presentation do
   # its block's; a client shows it with the page's title, not under the block. `icon`: what
   # kind of thing the action does, by name (edit, delete, hand_over, create, open), which a
   # client may show as an icon; one it does not know it shows without. `button`: what a
-  # client that shows it as a button says on it, when that is not its `label` (`Hand to`
-  # for `Hand to…`): a button says nothing of what follows its click. `help` (since
+  # client that shows it as a button says on it, when that is not its `label` (`Update`
+  # for `Update decision`; labels carry no `…`). `help` (since
   # 0.41.0): what the action does, in full, which a client shows as its tooltip (without
-  # it, its label).
+  # it, its label). `role` (since 0.55.0): what it does with the viewer's step on the
+  # page's subject: `outcome` (Finished: it ends the step with this outcome, a flow's
+  # answer) or `pass_on` (it passes the step on to someone else: Forward, Back to
+  # <sender>); without it (or one a client does not know) neither: an edit or other action.
   defmodel :action do
     field :label, :string, intent: :label, required: true
     field :key, :string, required: true
@@ -61,6 +64,7 @@ defmodule AtlasBFFContract.Models.Presentation do
     field :icon, :string
     field :button, :string, intent: :label
     field :help, :string, intent: :body
+    field :role, :string
   end
 
   # A line of an `instruction` block, in order: `kind` `text` (its `text`, the lines
@@ -116,12 +120,12 @@ defmodule AtlasBFFContract.Models.Presentation do
   # (the declining one, at most one: Won't do, Decline, Decline all; `no` before 0.38.0,
   # deprecated: a client takes it as `decline`) or `other`; a client styles an answer by
   # it, never by `note`. `button`: what a client that shows it as a button says on it,
-  # when that is not its `label` (no `…`); a note it asks opens on the click, the button
+  # when that is not its `label` (labels carry no `…`); a note it asks opens on the click, the button
   # does not say so. `detail`: a short explanation shown with it (Decline: what declining
   # keeps). `icon` (since 0.39.0): what it does, by name (question, hand_over, delegate, decline),
   # which a client may show as an icon; one it does not know it shows without. `help`
   # (since 0.41.0): what the answer does, in full, which a client shows as its tooltip
-  # (without it, its label).
+  # (without it, its label). `role` (since 0.55.0): as an `action`'s.
   defmodel :panel_answer do
     field :label, :string, intent: :label, required: true
     field :key, :string, required: true
@@ -133,6 +137,7 @@ defmodule AtlasBFFContract.Models.Presentation do
     field :detail, :string, intent: :body
     field :icon, :string
     field :help, :string, intent: :body
+    field :role, :string
   end
 
   # A web address the user can open outside the client, in a browser: `url`. `key` is

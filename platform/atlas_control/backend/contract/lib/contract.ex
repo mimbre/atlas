@@ -32,7 +32,7 @@ defmodule AtlasBFFContract.Contract do
   # collapsible sections (the worker page's Details); a 0.15.0 client refuses actions with it.
   # 0.17.0: a projected action may invoke its declared submit call directly.
   # 0.18.0: supervision (work acquisition decision 2026-11-17, §5.8): the pages Open for
-  # you and Supervised by you, and Pick up and Hand over… on a fact, with their submits.
+  # you and Supervised by you, and Pick up and Hand over on a fact, with their submits.
   # 0.19.0: a page may declare the groups its items fall into (`groups`), each a filter of
   # the page; Open for you per group (`/_open/:subflow/:span`).
   # 0.20.0: each shell tab names its icon (a semantic name, `icon`) and its groups
@@ -40,7 +40,7 @@ defmodule AtlasBFFContract.Contract do
   # (`/_supervised/:subflow/:span`, `/_assigned/:kind`).
   # 0.21.0: boot's tabs with groups carry their counts (`count` on the tab, its All, and on
   # each group), so a client shows them before the tab is opened.
-  # 0.22.0: a fact's page offers the flow's next step and one More… action, which opens
+  # 0.22.0: a fact's page offers the flow's next step and one More action, which opens
   # the fact's secondary menu (`/k/:kind/:key/more`) with everything else.
   # 0.23.0: each shell tab names its `section` ("work" or "browse"); a browse tab may have
   # its own `key`, a two-key sequence ("g s"), which a console action opens it with. A
@@ -68,7 +68,7 @@ defmodule AtlasBFFContract.Contract do
   # client of any version (its welcome says Control's); `bye`'s `reason` and `spec` are
   # deprecated, never sent. A change is additive; what goes is deprecated first.
   # 0.34.0: a fact's page shows everything it offers besides the flow's next step directly,
-  # in an `actions` block below its answers; no More… action. The `more` page is
+  # in an `actions` block below its answers; no More action. The `more` page is
   # deprecated: Control links to it no more.
   # 0.35.0: a list row names the kind of what it opens in plain words (`kind`, "Decision"),
   # so a client can say what each row is.
@@ -111,7 +111,11 @@ defmodule AtlasBFFContract.Contract do
   # 0.53.0: an instruction line may be a link (`instruction_line` kind `link`, its `text`
   # an http or https address); an older client shows it as text.
   # 0.54.0: optional context options at boot, scope selection and a page scope label.
-  version "0.54.0"
+  # 0.55.0: the viewer's step on an item (`header`'s `step`, their Assignment's expected
+  # text) and what each answer and action does with it (`role` on an `action` and a
+  # `panel_answer`: `outcome` or `pass_on`), which a client shows as its action bar; an
+  # older client ignores both.
+  version "0.55.0"
 
   use AtlasBFFContract.Blocks
   use AtlasBFFContract.Markup

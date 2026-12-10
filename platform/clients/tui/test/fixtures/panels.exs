@@ -300,7 +300,10 @@ defmodule AtlasTui.PanelFixture do
   # Control's actions for what the viewer can answer: a panel's or an answers block's
   # answers, an option's own answer (the recommended one, tone success, on 0 too; the
   # only proposal's, `alone`, on 0 only: its key is the answers' Accept).
-  def projected(page) do
+  def projected(page), do: ConsoleProjectionFixture.projected(page, message(page))
+
+  @doc "The message Control sends for `page`: its blocks with these actions."
+  def message(page) do
     projected = ConsoleProjectionFixture.project(page)
 
     scope = %{
@@ -353,11 +356,8 @@ defmodule AtlasTui.PanelFixture do
             "props" => %{"title" => "Answers", "context" => "browse"}
           }
 
-    message =
-      projected
-      |> Map.update!("blocks", &(&1 ++ actions))
-      |> Map.update!("markup", &(&1 ++ legend))
-
-    ConsoleProjectionFixture.projected(page, message)
+    projected
+    |> Map.update!("blocks", &(&1 ++ actions))
+    |> Map.update!("markup", &(&1 ++ legend))
   end
 end

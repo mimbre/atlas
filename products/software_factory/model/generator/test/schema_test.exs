@@ -1355,7 +1355,7 @@ defmodule RelaDSL.SchemaTest do
         "help: a text"
       )
 
-      # Handing the work to someone else is the Assignment's Forward…, not an answer.
+      # Handing the work to someone else is the Assignment's Forward, not an answer.
       refused(
         presented(
           ~s|present expected: "A", answers: [[key: "l", label: "Delegate", hand_over: true, | <>

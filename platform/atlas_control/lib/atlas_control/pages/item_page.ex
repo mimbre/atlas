@@ -417,7 +417,7 @@ defmodule AtlasControl.Pages.ItemPage do
               |> Frame.iconed(Kinds.kind_icon(m, kind))
 
             # A decision its holder may not decide (sent back to its proposer): its next
-            # steps (Forward…, Back to <sender>…) stand with its other actions, not in its
+            # steps (Forward, Back to <sender>) stand with its other actions, not in its
             # details.
             {item, others} =
               if todo != nil and is_map(Map.get(k, :decision_options)),
@@ -440,6 +440,7 @@ defmodule AtlasControl.Pages.ItemPage do
 
             Frame.page("#{k.label} #{key}", back, content, markup)
         end
+        |> Frame.stepped(todo)
 
       %{"error" => _} = failed ->
         Frame.unavailable(failed, AtlasControl.Pages.path({:list, kind}))
@@ -449,7 +450,7 @@ defmodule AtlasControl.Pages.ItemPage do
   # Deprecated (contract 0.34.0, no page links here): a fact's secondary menu, what its
   # page offers besides the flow's next step, which the page now shows itself.
   def page({:more, kind, key}, kind, k, m, [answer | rest], form) do
-    title = "More… #{key}"
+    title = "More #{key}"
 
     case answer do
       %{"fact" => nil} ->
@@ -489,7 +490,7 @@ defmodule AtlasControl.Pages.ItemPage do
 
   # What a fact's page offers, `{next, more}`, as the page's reads answered it (the fact's
   # answer is not among `rest`): the flow's next step (the owner's answers, the Finished
-  # outcomes of its step, then its Assignment's Forward… and Back to <sender>…, the
+  # outcomes of its step, then its Assignment's Forward and Back to <sender>, the
   # restart, Pick up and Retry), and everything else (`others_block/1`). Nothing raw
   # where the flow covers it: no Delete where Remove ends the run instead, no change of
   # who has a supervised flow's work while nobody picked it up (D-0099), and no Create of
@@ -611,7 +612,6 @@ defmodule AtlasControl.Pages.ItemPage do
             key: key,
             to: to,
             icon: "open",
-            button: Supervision.button(label),
             help: a[:help] || label
           )
       end
@@ -664,7 +664,6 @@ defmodule AtlasControl.Pages.ItemPage do
             key: key,
             to: AtlasControl.Pages.path({page, kind, fact["key"], r.name}),
             icon: "hand_over",
-            button: Supervision.button(label),
             help: action[:help] || label
           )
   end
