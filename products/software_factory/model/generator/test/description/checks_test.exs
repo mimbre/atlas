@@ -154,14 +154,14 @@ defmodule RelaDSL.Description.ChecksTest do
     assert :guard_boolean in tags
   end
 
-  # An Assignment's Forward… goes to kinds its relation leads to and records its sender
-  # through a relation of the same kinds; Back… needs its reasons worded.
+  # An Assignment's Forward goes to kinds its relation leads to and records its sender
+  # through a relation of the same kinds; Back needs its reasons worded.
   test "a relation's forward and back actions name its kinds, a sender and worded reasons" do
     actions = fn forward, back ->
       concept(
         relation:
-          ~s(, actions: [forward: [key: "f", label: "Forward…", #{forward}], ) <>
-            ~s(back: [key: "B", label: "Back to {sender}…", #{back}]]),
+          ~s(, actions: [forward: [key: "f", label: "Forward", #{forward}], ) <>
+            ~s(back: [key: "B", label: "Back to {sender}", #{back}]]),
         concept: ~s(relation :sent_by, label: "sent by", from: [:thing], to: [:keeper])
       )
     end

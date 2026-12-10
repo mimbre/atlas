@@ -41,6 +41,9 @@ defmodule AtlasBFFContract.Blocks do
 
       # A page's heading: its eyebrow, key, icon and title, with an optional state
       # detail and its ISO 8601 UTC timestamp for a current age beneath the title.
+      # `step` (since 0.55.0): the viewer's step on the page's subject, what their
+      # Assignment expects of them ("Accept its use cases"), which a client may show with
+      # the step's outcomes and passing on (the answers' and actions' `role`).
       defblock :header do
         field :title, :string, intent: :title, required: true
         field :eyebrow, :string, intent: :label
@@ -48,6 +51,7 @@ defmodule AtlasBFFContract.Blocks do
         field :icon, :string
         field :detail, :string, intent: :body
         field :since, :string
+        field :step, :string, intent: :label
       end
 
       # A paragraph: its `text`, after its `label` when it has one (an intro paragraph has

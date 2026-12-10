@@ -442,7 +442,8 @@ defmodule AtlasControl.Pages.Decision do
         note: if(o.answer.note, do: true),
         weight: weight,
         icon: icon,
-        help: action["help"] || help
+        help: action["help"] || help,
+        role: action["role"]
       )
     end
 

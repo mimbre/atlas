@@ -11,7 +11,7 @@ final class ActionTests: XCTestCase {
     static let moreTo = "/k/widget/W-01/more"
     static let removeTo = "/k/widget/W-01/remove_item/r1"
     static let pickUp = ActionModel(label: "Pick up", key: "p", to: pickUpTo)
-    static let more = ActionModel(label: "More…", key: "m", to: moreTo)
+    static let more = ActionModel(label: "More", key: "m", to: moreTo)
     static let remove = ActionModel(label: "Remove", key: "m", to: removeTo)
     static let call = ["endpoint": "pick_up", "params": ["kind": "widget", "key": "W-01", "run": "r1"]] as [String: Any]
 
@@ -24,7 +24,7 @@ final class ActionTests: XCTestCase {
 
     static let item: [String: Any] = ["id": "item", "type": "item", "props": [
         "title": "Widget W-01", "fields": [],
-        "actions": [["label": "Pick up", "key": "p", "to": pickUpTo], ["label": "More…", "key": "m", "to": moreTo]],
+        "actions": [["label": "Pick up", "key": "p", "to": pickUpTo], ["label": "More", "key": "m", "to": moreTo]],
     ]]
 
     /// On the widget list, with W-01 opened.

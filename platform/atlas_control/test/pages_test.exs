@@ -1156,7 +1156,7 @@ defmodule AtlasControl.PagesTest do
     refute Enum.any?(item["fields"], &(&1["label"] =~ "Review"))
   end
 
-  # A widget's card is held by a member (as an Assignment is): Forward… to another member
+  # A widget's card is held by a member (as an Assignment is): Forward to another member
   # with a message and its due time, and Back to whom sent it with a reason (`Pages.Assign`).
   @handed AtlasControl.Model.catalog(Shop.Handed)
 
@@ -1193,10 +1193,10 @@ defmodule AtlasControl.PagesTest do
       card(%{"held_by" => ["ada"], "sent_by" => ["bob"]}, %{"held_by" => sent, "sent_by" => sent})
 
     labels = offered(render({:item, "widget", "W-1"}, @handed, handed(by_bob), as("ada")))
-    assert "Forward…" in labels and "Back to bob…" in labels
+    assert "Forward" in labels and "Back to bob" in labels
 
     labels = offered(render({:item, "widget", "W-1"}, @handed, handed(by_bob), as("bob")))
-    assert "Forward…" in labels
+    assert "Forward" in labels
     refute Enum.any?(labels, &String.starts_with?(&1, "Back to"))
 
     # Moved since by someone who named no sender, or sent by its holder: nobody to go back to.
@@ -1215,7 +1215,27 @@ defmodule AtlasControl.PagesTest do
     end
   end
 
-  test "Forward… goes to another member, with its due time and a message, in one change" do
+  test "Forward and Back pass it on (`role` pass_on); the page's edits have no role" do
+    sent = %{"position" => 5}
+
+    by_bob =
+      card(%{"held_by" => ["ada"], "sent_by" => ["bob"]}, %{"held_by" => sent, "sent_by" => sent})
+
+    page = render({:item, "widget", "W-1"}, @handed, handed(by_bob), as("ada"))
+
+    roles =
+      for block <- page.blocks,
+          action <-
+            (block["props"] || %{})["actions"] || (block["props"] || %{})["answers"] || [],
+          into: %{},
+          do: {action["label"], action["role"]}
+
+    assert roles["Forward"] == "pass_on"
+    assert roles["Back to bob"] == "pass_on"
+    assert roles |> Map.drop(["Forward", "Back to bob"]) |> Map.values() |> Enum.all?(&is_nil/1)
+  end
+
+  test "Forward goes to another member, with its due time and a message, in one change" do
     route = {:answer, "widget", "W-1", "_forward"}
     held = card(%{"held_by" => ["ada"]}, %{"held_by" => %{"position" => 5}})
     answers = handed(held, route)
@@ -1234,7 +1254,7 @@ defmodule AtlasControl.PagesTest do
              )
 
     assert content["key"] == "C-W-1"
-    # Forward… hands it over on purpose: who forwarded it is recorded as such too.
+    # Forward hands it over on purpose: who forwarded it is recorded as such too.
     assert content["links"] == %{
              "held_by" => ["bob"],
              "sent_by" => ["ada"],

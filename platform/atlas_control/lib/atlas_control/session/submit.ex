@@ -174,7 +174,7 @@ defmodule AtlasControl.Session.Submit do
     end
   end
 
-  # Forward… and Back to <sender>… (`Pages.Assign`): read again and checked as the page
+  # Forward and Back to <sender> (`Pages.Assign`): read again and checked as the page
   # checks it, then one change of the fact's Assignment, its reason and message the cause.
   def submit({:answer, kind, key, name} = route, raw, state)
       when name in ["_forward", "_back"] do
@@ -283,7 +283,7 @@ defmodule AtlasControl.Session.Submit do
     end
   end
 
-  # Hand over… (decision 4; Q14): only the flow's supervisor at the TUI, to someone else,
+  # Hand over (decision 4; Q14): only the flow's supervisor at the TUI, to someone else,
   # never to itself; read again and checked as the page checks it, then sent as an input
   # of the flow (`hand_over`, with `hand_to`). No note.
   def submit({:hand_over, kind, key, run}, raw, state) do

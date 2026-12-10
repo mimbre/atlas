@@ -713,7 +713,7 @@ defmodule AtlasTuiTest do
   # A Delegate's form (D-0106): nothing chosen until the user chooses; whom only once
   # "Someone else" is chosen; nothing sent until each shown required input has a value.
   @delegate_form put_in(@form, ["blocks", Access.at(0), "props"], %{
-                   "title" => "Delegate D-1 to…",
+                   "title" => "Delegate D-1 to",
                    "submit_label" => "Delegate",
                    "submit_to" => %{
                      "endpoint" => "answer",
@@ -1185,7 +1185,7 @@ defmodule AtlasTuiTest do
               %{"label" => "Accept", "key" => "a", "to" => "/k/thing/T-1/answer/a"},
               %{"label" => "Reject", "key" => "f", "to" => "/k/thing/T-1/answer/f"},
               %{"label" => "Update", "key" => "u", "to" => "/k/thing/T-1/edit"},
-              %{"label" => "Hand to…", "key" => "h", "to" => "/k/thing/T-1/links/assigned_to"}
+              %{"label" => "Hand to", "key" => "h", "to" => "/k/thing/T-1/links/assigned_to"}
             ]
           }
         }

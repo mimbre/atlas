@@ -340,8 +340,8 @@ public enum AnswerLook {
         Tooltip.of(help: answer.help, label: answer.label)
     }
 
-    /// An action's button label: what Control says a button shows (`button`, "Hand to" for
-    /// "Hand to…"), else its label.
+    /// An action's button label: what Control says a button shows (`button`, "Update" for
+    /// "Update decision"), else its label.
     public static func label(_ action: ActionModel) -> String {
         action.button ?? action.label ?? ""
     }

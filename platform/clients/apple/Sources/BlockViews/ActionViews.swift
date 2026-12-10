@@ -70,7 +70,7 @@ public enum PageActions {
     }
 
     /// What else can be done with the page's subject: the actions of its `actions` blocks,
-    /// in Control's order (Update, Hand to, Failures…, Delete). The opened item's go in the
+    /// in Control's order (Update, Hand to, Failures, Delete). The opened item's go in the
     /// window's toolbar, its context menu and the Actions menu, not on the page.
     public static func others(_ page: PageMessage?) -> [ActionModel] {
         (page?.blocks ?? []).flatMap { block -> [ActionModel] in

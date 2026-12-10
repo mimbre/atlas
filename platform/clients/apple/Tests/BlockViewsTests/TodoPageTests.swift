@@ -109,7 +109,7 @@ final class TodoPageTests: XCTestCase {
         blocks[actions] = ["id": "actions", "type": "actions", "props": ["actions": [
             ["label": "Update chore", "key": "u", "to": "/k/chore/TD-12/edit", "icon": "edit", "button": "Update"],
             ["label": "Delete chore", "key": "d", "to": "/k/chore/TD-12/delete", "icon": "delete", "button": "Delete"],
-            ["label": "Hand to…", "key": "t", "to": "/k/chore/TD-12/links/assigned_to", "icon": "hand_over", "button": "Hand to"],
+            ["label": "Hand to", "key": "t", "to": "/k/chore/TD-12/links/assigned_to", "icon": "hand_over"],
         ]]]
         let page = try Self.page(blocks)
         let answers = try XCTUnwrap(PagePresentation(page).entries.lazy.compactMap { entry -> AnswersBlock? in

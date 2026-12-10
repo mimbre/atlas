@@ -161,7 +161,7 @@ final class DecisionPageTests: XCTestCase {
     }
 
     /// The opened item's other actions (its `actions` blocks) are the toolbar's, its context
-    /// menu's and the Actions menu's, not the page's own: Failures… (icon `faults`) among
+    /// menu's and the Actions menu's, not the page's own: Failures (icon `faults`) among
     /// them, never a primary button under the title; Delete last, apart; each its label as
     /// its tooltip (no `help` sent).
     func testTheItemsActionsAreTheToolbarsWithDeleteLastAndFailuresAmongThem() throws {
@@ -171,8 +171,8 @@ final class DecisionPageTests: XCTestCase {
                 ["label": "Update decision", "key": "u", "to": "/k/decision/D-7/edit", "icon": "edit", "button": "Update"],
                 ["label": "Delete decision", "key": "d", "to": "/k/decision/D-7/delete", "icon": "delete", "button": "Delete"],
                 ["label": "Remove", "key": "m", "to": "/k/decision/D-7/remove_item/R-1", "icon": "remove", "help": "Remove it from its flow: its run ends"],
-                ["label": "Hand to…", "key": "h", "to": "/k/decision/D-7/links/owner", "icon": "hand_over", "button": "Hand to"],
-                ["label": "Failures…", "key": "!", "to": "/k/decision/D-7/faults", "icon": "faults", "button": "Failures"],
+                ["label": "Hand to", "key": "h", "to": "/k/decision/D-7/links/owner", "icon": "hand_over"],
+                ["label": "Failures", "key": "!", "to": "/k/decision/D-7/faults", "icon": "faults"],
             ]]]
         }
         let page = try Self.page("/k/decision/D-7", blocks)
@@ -183,7 +183,7 @@ final class DecisionPageTests: XCTestCase {
         XCTAssertEqual(delete?.key, "d")
         XCTAssertEqual(rest.map { ActionIcon.symbol($0.icon) },
                        ["pencil", "trash", "person.and.arrow.left.and.arrow.right", "exclamationmark.triangle"])
-        XCTAssertEqual(rest.map(PageActions.tooltip), ["Update decision", "Remove it from its flow: its run ends", "Hand to…", "Failures…"])
+        XCTAssertEqual(rest.map(PageActions.tooltip), ["Update decision", "Remove it from its flow: its run ends", "Hand to", "Failures"])
         XCTAssertTrue(PageActions.others(nil).isEmpty, "nothing open, no toolbar actions")
     }
 

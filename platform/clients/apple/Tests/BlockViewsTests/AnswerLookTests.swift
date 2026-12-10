@@ -73,9 +73,9 @@ final class AnswerLookTests: XCTestCase {
         XCTAssertEqual(AnswerLook.label(answer("Won't do", weight: "decline", note: true)), "Won't do")
         XCTAssertEqual(AnswerLook.label(answer("Decline", weight: "decline", note: true)), "Decline")
         XCTAssertEqual(AnswerLook.label(answer("Accept", weight: "main")), "Accept")
-        XCTAssertEqual(AnswerLook.label(answer("Retry…", weight: "other", button: "Retry")), "Retry", "Control's button")
-        XCTAssertEqual(AnswerLook.label(ActionModel(label: "Hand to…", key: "h", to: "/k/x/X-1/links/o", button: "Hand to")),
-                       "Hand to")
+        XCTAssertEqual(AnswerLook.label(answer("Retry the step", weight: "other", button: "Retry")), "Retry", "Control's button")
+        XCTAssertEqual(AnswerLook.label(ActionModel(label: "Update decision", key: "u", to: "/k/x/X-1/edit", button: "Update")),
+                       "Update")
         XCTAssertEqual(AnswerLook.label(ActionModel(label: "Update to-do", key: "u", to: "/k/x/X-1/edit")), "Update to-do")
     }
 

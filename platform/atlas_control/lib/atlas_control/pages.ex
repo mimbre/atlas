@@ -25,9 +25,9 @@ defmodule AtlasControl.Pages do
   | `/k/<kind>/<key>/answer/<a>` | confirm or note form of its owner's answer `a` (a Finished |
   |                           | outcome of its step)                              |
   | `/k/<kind>/<key>/answer/_forward` | form to forward its Assignment to someone, with a |
-  |                           | message (Forward…, `Pages.Assign`)                |
+  |                           | message (Forward, `Pages.Assign`)                |
   | `/k/<kind>/<key>/answer/_back` | form to send its Assignment back to whom sent it, with |
-  |                           | a reason and a message (Back to <sender>…)        |
+  |                           | a reason and a message (Back to <sender>)        |
   | `/_kinds`                 | every kind: what a create asks, its id, its parent, its fields, its actions |
   | `/_open`                  | Open for you: per supervised span, the flows in it that have no human |
   |                           | supervisor yet (`start_page().open_for_you`)       |
@@ -35,7 +35,7 @@ defmodule AtlasControl.Pages do
   |                           | with a quiet count of its running work            |
   | `/k/<kind>/<key>/pick_up/<run>` | confirm becoming the supervisor of `run` (Pick up) |
   | `/k/<kind>/<key>/hand_over/<run>` | form to hand `run` over to someone else, with the |
-  |                           | running work that will stop (Hand over…)          |
+  |                           | running work that will stop (Hand over)          |
   | `/k/<kind>/<key>/retry/<run>` | confirm taking `run` back to the start of its span (Retry) |
   | `/k/<kind>/<key>/remove_item/<run>` | confirm deleting the fact with the work Flow made |
   |                           | for it, which ends `run` (Remove)                 |
@@ -43,7 +43,7 @@ defmodule AtlasControl.Pages do
   Supervision (work acquisition decision 2026-11-17, §5.6–5.8, M3b): which flows are
   supervised, in which states (spans), by which relation, and what a supervisor's running
   work is, all come from the model's start page (`open_for_you`, `supervised_by_you`);
-  who supervises a run, from Facts' presentation (`supervisor`). Pick up and Hand over…
+  who supervises a run, from Facts' presentation (`supervisor`). Pick up and Hand over
   are sent as inputs of the flow (`pickup`, `hand_over`), only from a TUI session, as the
   client it is; Flow checks them again and sets the supervisor. Retry is sent the same way
   (`retry`), and Flow takes the run back to the first state of its span (IS-Atlas-09).
@@ -423,7 +423,7 @@ defmodule AtlasControl.Pages do
     rows ++ Supervision.work_reads(m, by) ++ lookups
   end
 
-  # Pick up reads as the fact's page does; Hand over… too, and the facts of the span's
+  # Pick up reads as the fact's page does; Hand over too, and the facts of the span's
   # `with:` subjects that point at it, and the client's running work: what will stop.
   def reads({page, kind, key, _run}, m) when page in [:pick_up, :retry, :remove_item],
     do: reads({:item, kind, key}, m)
@@ -485,7 +485,7 @@ defmodule AtlasControl.Pages do
   def reads({_, kind, key}, _), do: [{kind, %{"key" => key}}]
 
   # Setting a link that needs the facts under it completed reads them, as the page does.
-  # Forward… reads too whom it may go to (`Pages.Assign.reads/3`), last.
+  # Forward reads too whom it may go to (`Pages.Assign.reads/3`), last.
   def reads({:answer, kind, key, name}, m),
     do: reads({:item, kind, key}, m) ++ AtlasControl.Pages.Assign.reads(m, kind, name)
 
@@ -578,7 +578,7 @@ defmodule AtlasControl.Pages do
 
   @doc """
   `actions` as the page's rather than their block's (`page`, contract 0.24.0): what is
-  done with the page's subject (create one, the fact's next step and More…, a way to
+  done with the page's subject (create one, the fact's next step and More, a way to
   another list), which a client shows with the page's title, not under the block.
   """
   def page_actions(actions), do: Enum.map(actions, &Map.put(&1, "page", true))

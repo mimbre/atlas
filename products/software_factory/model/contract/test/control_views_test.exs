@@ -667,6 +667,23 @@ defmodule Model.ControlViewsTest do
     end
   end
 
+  # The action bar's words (contract 0.55.0): its owner's step on the headers; Retry and
+  # Close it (each option's Choose) finish it; Update is neither.
+  test "a stuck issue's page marks its step and its outcomes for its owner" do
+    page = issue_page(%{"title" => "Build", "task_failure" => "The agent failed"}, "ada", "stuck")
+    blocks = Map.new(page.blocks, &{&1["id"], &1["props"]})
+
+    assert blocks["header"]["step"] == "Decide what to do with it"
+
+    assert for(%{"type" => "option", "props" => p} <- page.blocks, do: p["answer"]["role"]) ==
+             ["outcome", "outcome"]
+
+    assert Enum.all?(blocks["actions"]["actions"], &(&1["role"] == nil))
+
+    other = issue_page(%{"title" => "Build"}, "other", "stuck")
+    refute Enum.any?(other.blocks, &(&1["type"] == "header" and &1["props"]["step"]))
+  end
+
   test "sparse issue pages and failed work reads remain distinguishable" do
     for viewer <- ["ada", "other"] do
       page = issue_page(%{"title" => "Sparse"}, viewer, "working", %{"facts" => []})

@@ -1,6 +1,6 @@
 defmodule AtlasE2E.Pull.Console do
   @moduledoc """
-  The TUI as melle, for what only a TUI session does: Pick up and Hand over… (only a TUI
+  The TUI as melle, for what only a TUI session does: Pick up and Hand over (only a TUI
   session sets supervision, `AtlasControl.Session`). One real TUI in tmux
   (`AtlasE2E.Tui`, its socket under `<run>/tmp` through `TMPDIR`), and a tmux control-mode
   client (`tmux -C attach`) as a `Reader`: each `%output` line is a `:console` event, which
@@ -197,7 +197,7 @@ defmodule AtlasE2E.Pull.Console do
   @doc """
   Hand the issue `subject` over to `to` (its display name) from its page (`v`), reached
   from Supervised by you (Control's `/_supervised`), where an issue melle picked up is.
-  Control's Hand over… page is a form (a choice of who), so it submits with
+  Control's Hand over page is a form (a choice of who), so it submits with
   `submit_key(:form)`.
   """
   def hand_over(c, subject, to) do
