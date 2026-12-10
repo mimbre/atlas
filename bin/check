@@ -83,26 +83,30 @@ abort "bin/check: unknown job(s): #{unknown.join(', ')} (see bin/check --list)" 
 # prepared carries the registry entries of its locked packages in .atlas/hex/cache.ets
 # (AtlasCode.Dependencies, IS-Atlas-13), so a package the lockfile pins resolves on a machine
 # whose own cache never saw it. The copy is that registry, with the entries only the machine's
-# cache has added (for a lockfile the work changed); either alone when the other is missing.
+# cache has added (for a lockfile the work changed). Hex keeps the machine's cache in cache.bin
+# (a header, a CRC and the entries as one term) and reads cache.ets only while cache.bin is
+# missing, so the copy is one cache.ets: the shipped entries first, then the machine's.
 work = Dir.mktmpdir('atlas-check')
 hex_home = File.join(work, 'hex')
 FileUtils.mkdir_p(hex_home)
 target = File.join(hex_home, 'cache.ets')
-machine = File.join(ENV['HEX_HOME'] || File.join(Dir.home, '.hex'), 'cache.ets')
-shipped = File.join(root, '.atlas/hex/cache.ets')
-caches = [shipped, machine].select { |cache| File.exist?(cache) }
-if caches.size == 2
-  merge = '[S, M, T] = init:get_plain_arguments(), {ok, A} = ets:file2tab(S), ' \
-          '{ok, B} = ets:file2tab(M), ets:foldl(fun(O, _) -> ets:insert_new(A, O) end, ok, B), ' \
+machine_home = ENV['HEX_HOME'] || File.join(Dir.home, '.hex')
+caches = [File.join(root, '.atlas/hex/cache.ets'), File.join(machine_home, 'cache.bin'),
+          File.join(machine_home, 'cache.ets')].select { |cache| File.exist?(cache) }
+unless caches.empty?
+  merge = '[T | S] = lists:reverse(init:get_plain_arguments()), A = ets:new(cache, [set, public]), ' \
+          'Entries = fun(F) -> case filename:extension(F) of ' \
+          '".bin" -> {ok, <<"HEX REGISTRY CACHE 1", _:32, B/binary>>} = file:read_file(F), binary_to_term(B); ' \
+          '_ -> {ok, E} = ets:file2tab(F), ets:tab2list(E) end end, ' \
+          'lists:foreach(fun(F) -> try lists:foreach(fun(O) -> ets:insert_new(A, O) end, Entries(F)) ' \
+          'catch _:_ -> ok end end, lists:reverse(S)), ' \
           'ok = ets:tab2file(A, T), halt().'
   _, status = Open3.capture2e('erl', '-noshell', '-eval', merge, '-extra', *caches, target)
-  FileUtils.cp(shipped, target) unless status.success?
-elsif caches.size == 1
-  FileUtils.cp(caches.first, target)
+  abort "bin/check: could not merge the Hex registry caches (#{caches.join(', ')})" unless status.success?
 end
 # The machine's package cache too, read-only, so a checkout whose dependencies are not fetched yet
 # (not a base Code prepared) fetches them offline from it.
-packages = File.join(ENV['HEX_HOME'] || File.join(Dir.home, '.hex'), 'packages')
+packages = File.join(machine_home, 'packages')
 File.symlink(packages, File.join(hex_home, 'packages')) if File.directory?(packages)
 # MIX_ENV is the job's; HEX_HOME and HEX_OFFLINE hold for every step.
 offline = { 'HEX_OFFLINE' => '1', 'HEX_HOME' => hex_home }

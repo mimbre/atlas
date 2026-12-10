@@ -10,10 +10,10 @@ defmodule AtlasControl.Pages.Supervision do
   alias AtlasControl.Pages.WorkScreens
   # Supervision's two generic verbs and their keys (M3b plan Q9): supervision is the
   # platform's, so they sit beside the operations. `h` is not free: a model's change
-  # action may take it on the same page (an Assignment's Hand to…), so Hand over… is `v`.
+  # action may take it on the same page (an Assignment's Hand to), so Hand over is `v`.
   @supervision %{
     pick_up: {"Pick up", "p"},
-    hand_over: {"Hand over…", "v"},
+    hand_over: {"Hand over", "v"},
     retry: {"Retry", "y"},
     remove_item: {"Remove", "m"}
   }
@@ -449,10 +449,10 @@ defmodule AtlasControl.Pages.Supervision do
     )
   end
 
-  # Pick up, Hand over…, Retry and Remove on a fact's page, `{next, more}`: Pick up and
-  # Retry are the flow's next step, Hand over… and Remove are among its other actions. Pick up for one
+  # Pick up, Hand over, Retry and Remove on a fact's page, `{next, more}`: Pick up and
+  # Retry are the flow's next step, Hand over and Remove are among its other actions. Pick up for one
   # who may supervise, at the TUI, while the presenting run is active in a span with no
-  # supervisor; Hand over… for its supervisor at the TUI while someone else could take
+  # supervisor; Hand over for its supervisor at the TUI while someone else could take
   # it; Retry and Remove as `may_retry?/4` and `may_remove?/4` say.
   @doc false
   def supervision_actions(m, kind, fact, p, candidates, form) do
@@ -484,22 +484,9 @@ defmodule AtlasControl.Pages.Supervision do
       key: key,
       icon: if(verb == :remove_item, do: "remove"),
       to: AtlasControl.Pages.path(route),
-      button: button(label),
       help: @supervision_help[verb]
     )
   end
-
-  @doc """
-  What a button says for an action or answer labelled `label`, when that is not `label`:
-  the label without its `…` (Hand to for Hand to…), since a button says nothing of what
-  its click opens; nil when it is the label.
-  """
-  def button(label) when is_binary(label) do
-    plain = String.trim_trailing(label, "…")
-    if plain != label, do: plain
-  end
-
-  def button(_label), do: nil
 
   # The run's supervisor on a span subject's page, keys only, by the relation's label,
   # with the fact that set it when Facts knows it (who picked it up, on whose behalf).

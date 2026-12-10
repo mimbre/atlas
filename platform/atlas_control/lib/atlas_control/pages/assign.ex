@@ -1,16 +1,16 @@
 defmodule AtlasControl.Pages.Assign do
   @moduledoc """
   The Assignment's own actions on its subject's page, besides its step's outcomes
-  (Finished): Forward… and Back to <sender>…, as the model declares them on the holder
+  (Finished): Forward and Back to <sender>, as the model declares them on the holder
   relation of the fact's component (`forward`, `back`). Neither changes the step, only who
   holds it; both record who moved it (the action's `sender` relation) and say why in the
   cause of the new link, the reason and the message included.
 
-  - **Forward…** (`/k/<kind>/<key>/answer/_forward`): to a fact of the kinds its `to`
+  - **Forward** (`/k/<kind>/<key>/answer/_forward`): to a fact of the kinds its `to`
     names, never the holder itself, with the fields its `with`
     names and a message. Offered to whoever may set the link: on the subject's next steps
     for its holder, among its other actions for anyone else.
-  - **Back to <sender>…** (`/k/<kind>/<key>/answer/_back`): to whom its `sender` relation
+  - **Back to <sender>** (`/k/<kind>/<key>/answer/_back`): to whom its `sender` relation
     links, while that was written with the holder link or after it (`sender/2`), with a
     reason and a message, required for a reason that says so. A reason marked `options` is
     offered only while the viewer's to-do holds a single choice open to an answer. Offered
@@ -23,7 +23,6 @@ defmodule AtlasControl.Pages.Assign do
   alias AtlasControl.Pages.Frame
   alias AtlasControl.Pages.Kinds
   alias AtlasControl.Pages.Links
-  alias AtlasControl.Pages.Supervision
   alias AtlasControl.Pages.Values
 
   @forward "_forward"
@@ -33,8 +32,8 @@ defmodule AtlasControl.Pages.Assign do
   def name?(name), do: name in [@forward, @back]
 
   @doc """
-  The Forward… and Back to <sender>… of the fact's component, as page actions:
-  `{next, more}`, both on the holder's next steps, Forward… among anyone else's other
+  The Forward and Back to <sender> of the fact's component, as page actions:
+  `{next, more}`, both on the holder's next steps, Forward among anyone else's other
   actions. `parts` as `AtlasControl.Pages.item_parts/3` gives them.
   """
   def actions(m, kind, fact, parts, form) do
@@ -72,15 +71,15 @@ defmodule AtlasControl.Pages.Assign do
         key: declared.key,
         to: AtlasControl.Pages.path({:answer, kind, fact["key"], name}),
         icon: "hand_over",
-        button: Supervision.button(label),
-        help: declared.help || label
+        help: declared.help || label,
+        role: "pass_on"
       )
 
   defp back_label(back, sender), do: String.replace(back.label, "{sender}", sender)
 
   @doc """
   The component that holds the fact's Assignment and its holder relation, `%{kind, k,
-  part, r}`: the first part with an association that declares Forward… or Back…; nil.
+  part, r}`: the first part with an association that declares Forward or Back; nil.
   """
   def holding(m, parts) do
     Enum.find_value(parts, fn {part_kind, k, part, _made} ->
@@ -112,7 +111,7 @@ defmodule AtlasControl.Pages.Assign do
   end
 
   @doc """
-  What the page of `name` reads besides the fact's own page: for Forward…, every fact of
+  What the page of `name` reads besides the fact's own page: for Forward, every fact of
   each kind it may go to, last.
   """
   def reads(m, kind, @forward) do
@@ -161,7 +160,7 @@ defmodule AtlasControl.Pages.Assign do
     end
   end
 
-  # The form of Forward… or Back…, from fresh reads, or why it is not offered.
+  # The form of Forward or Back, from fresh reads, or why it is not offered.
   defp offer(m, name, kind, fact, rest, form) do
     parts = AtlasControl.Pages.item_parts(m, kind, rest)
 
@@ -175,7 +174,7 @@ defmodule AtlasControl.Pages.Assign do
 
   defp offer_for(@forward, m, s, %{part: part, r: r} = h, form) do
     with %{} = forward <- r.forward || {:error, "It is not forwarded here."} do
-      label = Supervision.button(forward.label)
+      label = forward.label
       held = for name <- forward.with, do: {name, Values.to_text(part["values"][name])}
       values = Map.merge(Map.new(held), form[:values] || %{})
 
@@ -226,7 +225,7 @@ defmodule AtlasControl.Pages.Assign do
          true <-
            sender != by ||
              {:error, "You sent it to yourself: there is nobody to send it back to."} do
-      label = Supervision.button(back_label(back, sender))
+      label = back_label(back, sender)
       reasons = reasons(m, s, back, form)
 
       {:ok,
@@ -301,7 +300,7 @@ defmodule AtlasControl.Pages.Assign do
   defp target_label(k, target), do: "#{target["key"]}: #{Values.label(k, target)}"
 
   @doc """
-  The change Forward… or Back… writes on the component, from fresh reads of its page and
+  The change Forward or Back writes on the component, from fresh reads of its page and
   what its form sends: `{:ok, part_kind, content, cause}`, or `{:error, why}`.
   """
   def change(m, {:answer, kind, _key, name}, [%{"fact" => %{} = fact} | rest], raw, form) do
@@ -324,7 +323,7 @@ defmodule AtlasControl.Pages.Assign do
 
       cause = if message == "", do: cause, else: cause <> joiner(name) <> message
 
-      # Forward… hands its decision over: who forwarded it, as its sender; Back clears it.
+      # Forward hands its decision over: who forwarded it, as its sender; Back clears it.
       forwarded =
         case r.forward && r.forward.forwarded do
           relation when is_binary(relation) ->

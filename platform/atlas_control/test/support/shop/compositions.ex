@@ -213,7 +213,7 @@ defmodule Shop.Handed do
   extend_relation(:held_by,
     actions: [
       forward: [
-        label: "Forward…",
+        label: "Forward",
         key: "f",
         to: [:member],
         with: [:due],
@@ -222,7 +222,7 @@ defmodule Shop.Handed do
         cause: "Forwarded to {to} by {by}"
       ],
       back: [
-        label: "Back to {sender}…",
+        label: "Back to {sender}",
         key: "B",
         sender: :sent_by,
         cause: "Back to {to}: {reason}",

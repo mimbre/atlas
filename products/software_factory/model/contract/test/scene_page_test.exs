@@ -215,6 +215,42 @@ defmodule Model.ScenePageTest do
              ["a", "n"]
   end
 
+  # The action bar's words (contract 0.55.0): the header says its supervisor's step, the
+  # Assignment's expected text; the panel's answers and Suggest finish it (`outcome`),
+  # Forward passes it on (`pass_on`); its supervisor's Retry, Update and Delete are neither.
+  test "Design's proposal ready: its step on the header, its outcomes and passing on marked" do
+    fact = scene()
+
+    shown =
+      work("break_down_scene", "accepting", fact["values"], %{
+        "owner" => ["melle"],
+        "supervisor" => ["melle"]
+      })
+
+    {page, _, _} =
+      page(fact, assignment(shown, ["melle"]), "melle",
+        use_cases: [use_case("UC-Atlas-91", "design")]
+      )
+
+    assert block(page, "header")["props"]["step"] == shown["expected"]
+    assert is_binary(shown["expected"]) and shown["expected"] != ""
+
+    assert Enum.map(block(page, "panel")["props"]["answers"], &{&1["label"], &1["role"]}) ==
+             [{"Accept", "outcome"}, {"Not accepted", "outcome"}]
+
+    assert Enum.map(answers(page), &{&1["label"], &1["role"]}) == [
+             {"Suggest a use case", "outcome"},
+             {"Forward", "pass_on"},
+             {"Retry", nil}
+           ]
+
+    assert Enum.all?(block(page, "actions")["props"]["actions"], &(&1["role"] == nil))
+
+    # Whoever has no step on it sees no step.
+    {page, _, _} = page(fact, assignment(shown, ["melle"]), "bo")
+    refute block(page, "header")["props"]["step"]
+  end
+
   test "while a proposal awaits acceptance its producer can suggest, including when supervising" do
     fact = scene()
 
@@ -265,7 +301,7 @@ defmodule Model.ScenePageTest do
     assert labels(page) == [
              {"Answered", "main"},
              {"Suggest a use case", "other"},
-             {"Forward…", "other"}
+             {"Forward", "other"}
            ]
   end
 

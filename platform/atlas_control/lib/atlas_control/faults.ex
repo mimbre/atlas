@@ -3,7 +3,7 @@ defmodule AtlasControl.Faults do
   Failure actions, in the test environment only (IS-Atlas-23): what can be made to fail,
   so that each recovery can be seen in a client.
 
-  On a browsing page (the start page, a list, a fact) Control offers `! Failures…`, a page
+  On a browsing page (the start page, a list, a fact) Control offers `! Failures`, a page
   of what can fail there. Control asks the layers over the Bus what they offer for the fact
   (class `fault`, which a prod Bus refuses), and adds what it causes itself:
 
@@ -205,7 +205,7 @@ defmodule AtlasControl.Faults do
   def after_run(nil), do: :home
 
   @doc """
-  A browsing page with `! Failures…` added (test only): last in its `actions` block, what
+  A browsing page with `! Failures` added (test only): last in its `actions` block, what
   else can be done with the page's subject (icon `faults`), or in one of its own at the
   page's end when it has none. Never one of the page's own actions: those stand out, and
   a failure to cause is no next step. A page that shows no list or item (Facts did not
@@ -227,11 +227,10 @@ defmodule AtlasControl.Faults do
     if offered?() and to != nil and Enum.any?(page.blocks, &(&1["type"] in ["list", "item"])) do
       action =
         Blocks.action(
-          label: "Failures…",
+          label: "Failures",
           key: "!",
           to: to,
           icon: "faults",
-          button: "Failures",
           help: "Cause a failure here, to see how it is shown (test only)"
         )
 

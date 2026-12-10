@@ -2,7 +2,7 @@ defmodule Model.ProposerHandOverTest do
   @moduledoc """
   Who finishes a proposal's Decide step depends on how its holder got it (part 2 of the
   Inbox design): sent back to its proposer with a reason, they improve it and send it on,
-  never decide it; forwarded to them on purpose (Forward…, `forwarded_by` as its sender),
+  never decide it; forwarded to them on purpose (Forward, `forwarded_by` as its sender),
   they may. Control offers it so, and Facts enforces it on `decided_by`.
   """
   use ExUnit.Case, async: true

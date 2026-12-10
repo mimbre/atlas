@@ -126,7 +126,7 @@ Where the rule lives: `AtlasTui.Columns` (applied by `AtlasTui.View` and
 | Step (`instruction`) | A calm card per step, number in a badge, lines in order | A filled card per step, numbers aligned, lines in order; text bold |
 | Command (in a step) | A light inset with a copy icon right after the command, in the primary colour at the action icons' 16pt; after a copy a brief ✓, also primary | Plain behind a bar; the selected one highlighted (`c` copies, `y`) |
 | Route (in a step) | Muted ⌘, parts as small labels with › between; wrap long parts within the available width | Muted ⌘, parts bold in the route colour |
-| Answers (`answers`) | A Prism button per answer in Control's order by its weight: `main` `primary`, `decline` `secondary`; labels say nothing of what follows (no `…`, no `· note`); a `detail` small under the buttons. On the opened item the page's bottom keeps only these (a Choose per card, Accept, Carried out; Decline and Done were these answers before part 2 of the Inbox design): its `other` answers and the Assignment's Forward… and Back to <sender>… are in the window's toolbar (below); in a sheet they stay `plain` buttons with their icon | The key line: each answer on its key, the main one and the decline in the primary colour, without a `· note` suffix; a `detail` dim under it |
+| Answers (`answers`) | A Prism button per answer in Control's order by its weight: `main` `primary`, `decline` `secondary`; labels say nothing of what follows (no `…`, no `· note`); a `detail` small under the buttons. On the opened item the page's bottom keeps only these (a Choose per card, Accept, Carried out; Decline and Done were these answers before part 2 of the Inbox design): its `other` answers and the Assignment's Forward and Back to <sender> are in the window's toolbar (below); in a sheet they stay `plain` buttons with their icon | The key line: each answer on its key, the main one and the decline in the primary colour, without a `· note` suffix; a `detail` dim under it. The step's outcomes and passing on are in the action bar too (§7) |
 | Other actions (`actions`) | The opened item's in the window's toolbar at the left, never on the page, in this order at the same spacing: its actions (Update first), then its `other` answers in Control's order (each taken as its key takes it: its call, else its page or note form), then Delete last; each its SF Symbol (edit `pencil`, question `questionmark.bubble`, hand_over `person.and.arrow.left.and.arrow.right`, delegate `arrow.uturn.backward`, faults `exclamationmark.triangle`, …) in the primary colour, Delete's red; each is icon-only, whatever the toolbar's display setting; its tooltip Control's `help`, else its label. The same in the page's context menu and the Actions menu; none when nothing is open. Elsewhere (a sheet) one row of quiet icon buttons. A dangerous one opens Control's confirm | In the answers' key line, muted, after the answers (else a key line of its own) |
 | What went wrong (`text` role `error`) | Prism's `MessageBar` in danger: label as heading, text under it | A card, label as a heading in the error colour over its text |
 | Details (part `details`/`related`) | Own column, or a recessed card (grey5) under the page | Own column, or a compact card under its heading at the page's end |
@@ -188,15 +188,24 @@ Delete each shim when Prism ships the token.
 
 ## 7. Actions
 
-Control sends each action's **label**, its **weight** and its **key**; a client decides
-nothing about an action, only how it is triggered.
+Control sends each action's **label**, its **weight** and its **key**, and (contract 0.55.0)
+its **role**: `outcome` (Finished: a flow's answer that ends the viewer's step with it) or
+`pass_on` (Forward, Back to <sender>: it passes the step on); without one it is an edit or
+other action. An item the viewer has a step on says the step on its `header` (`step`, the
+Assignment's expected text). A client decides nothing about an action, only how it is
+triggered.
+
+**Labels.** Action labels never end in an ellipsis (…), even when the action opens a form or
+asks for more: `Forward`, `Back to <sender>`, `Not accepted`, `Suggest`, `Hand over`
+(Melle, 2026-12-10, repeated request). Progress texts (`Sending…`) and a cut text's `…` are
+no labels.
 
 | Weight | What it is | Mac | TUI |
 |---|---|---|---|
 | Main answer | the first of `answers` (or an option's Choose): the next step | `primary` button (success) | key in green |
-| Decline | weight `decline` (`no`, deprecated): no decision or Instruction answer has it since part 2 of the Inbox design (Decline, Decline all and Won't do became Back to <sender>… with a reason); other pages' no answers keep it | `secondary` button; one with `note` opens the note form on click, its label unchanged | key in the primary colour; its label stays unchanged when a note is needed |
-| Other answer | weight `other`: a non-recommended Choose, Pick up (Ask and Delegate were these on a decision before part 2; Forward… and Back to <sender>… replace them as the Assignment's actions) | the opened item's in the window's toolbar after its actions, its icon and short label; in a sheet a `plain` button with its icon | in the key line, in order |
-| Other action | the `actions` block: Forward… and Back to <sender>… (which replaced the change action Hand to…), hand over, delete, create under, Failures… (test only) | the opened item's in the window's toolbar, never a button on the page; its icon in the primary colour (dark: PrismDarkGap's readable primary), Delete red and last, Remove red with a trash icon | muted in the key line |
+| Decline | weight `decline` (`no`, deprecated): no decision or Instruction answer has it since part 2 of the Inbox design (Decline, Decline all and Won't do became Back to <sender> with a reason); other pages' no answers keep it | `secondary` button; one with `note` opens the note form on click, its label unchanged | key in the primary colour; its label stays unchanged when a note is needed |
+| Other answer | weight `other`: a non-recommended Choose, Pick up (Ask and Delegate were these on a decision before part 2; Forward and Back to <sender> replace them as the Assignment's actions) | the opened item's in the window's toolbar after its actions, its icon and short label; in a sheet a `plain` button with its icon | in the key line, in order |
+| Other action | the `actions` block: Forward and Back to <sender> (which replaced the change action Hand to), hand over, delete, create under, Failures (test only) | the opened item's in the window's toolbar, never a button on the page; its icon in the primary colour (dark: PrismDarkGap's readable primary), Delete red and last, Remove red with a trash icon | muted in the key line |
 
 - **Mac**: the main answer and the decline as buttons at the page's bottom; everything
   else for the opened item (its actions and `other` answers) in the window's toolbar at the
@@ -212,3 +221,21 @@ nothing about an action, only how it is triggered.
   every shown required input has a value.
 - **TUI**: the **key line** under the page names each action on its key, in Control's
   order, with the keys of the column that has the focus.
+- **TUI action bar**: while an item the viewer has a step on is open (in one column, or
+  beside the list, whichever column has the focus), the bottom line is its action bar, one
+  line that never wraps (`AtlasTui.View.ActionBar`):
+
+  ```
+   ▰ Accept its use cases   a Accept   n Not accepted   s Suggest   │   f Forward   B Back to bo      ? Keys
+  ```
+
+  the step with its kind's icon; the Finished outcomes (role `outcome`) in the answers'
+  primary colour, in Control's order (an option's Choose says its option: `r Retry   c Close
+  it`; the only proposal's card is the answers' Accept); a separator; passing on (role
+  `pass_on`) muted; `? Keys` at the right. Only actions Control projects on a key the viewer
+  can press now; edits (Update, Remove, Delete, Hand over, Failures) stay in `? Keys`. When
+  it does not fit, passing on gives way from its right, then the outcomes from theirs, `…`
+  where something went; the step keeps a third of the line until only it is left, then it
+  is cut. Its keys act on the open item from the list column too (`AtlasTui.Columns`).
+  Without such an item (a list with nothing open beside it, a browse page) the bottom line
+  is the column's navigation keys and `? Keys`, as before.

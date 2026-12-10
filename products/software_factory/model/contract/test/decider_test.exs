@@ -72,7 +72,7 @@ defmodule Model.DeciderTest do
              }
 
       # Accept is its one answer: declining, a question and letting someone else decide
-      # are the Assignment's own actions (Back to <sender>…, Forward…).
+      # are the Assignment's own actions (Back to <sender>, Forward).
       assert [
                %{
                  "key" => "a",

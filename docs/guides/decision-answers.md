@@ -5,7 +5,7 @@ selecting an option, and `0` aliases recommended choice `1`. This guide describe
 answers of a decision without options: one created without them, or a historical
 one. Existing records are not rewritten to manufacture alternatives or selections.
 Both are decided the same way (part 2 of the Inbox design): Accept, or Choose an
-option, finishes it; Forward… and Back to <sender>… only move who holds it. Nothing
+option, finishes it; Forward and Back to <sender> only move who holds it. Nothing
 ends declined.
 The page presents its title, context, rule and consequences before its answers.
 
@@ -16,7 +16,7 @@ raised in ([Placement](#placement) below). Its page shows the decision's questio
 options and offers the answers. The answers come from the flow definition, as for use
 cases (IS-Atlas-56, [UC-Atlas-29](uc-atlas-29.md)): actions on the page and in the `?`
 legend, for its holder only, and every answer is written on the decision, as you.
-Forward… and Back to <sender>… are the Assignment's own actions, which every assigned
+Forward and Back to <sender> are the Assignment's own actions, which every assigned
 item has (see [instructions.md](instructions.md)).
 
 ## Start
@@ -29,22 +29,22 @@ atlas tui --env test
 
 | Step | Keys | What you should see |
 |---|---|---|
-| A decision for a person | in the **Inbox**: `D-NNNN  <title>  Decide it`, `↵` | **What to do: Decide it**, with **Answers** `a Accept`, and the instruction "Choose an option (Finished). Unclear, a question or none of the options: send it back to its sender with that reason, or forward it to someone else; it waits here meanwhile." Besides them `f Forward…`, `B Back to <sender>…` (when someone else sent it to you) and `u Update`; there is no `d Delete`. **Deadline** is the time the answer limit ends (`for_person` only). `?` lists the same; the Mac shows each one's `help` as its tooltip. |
+| A decision for a person | in the **Inbox**: `D-NNNN  <title>  Decide it`, `↵` | **What to do: Decide it**, with **Answers** `a Accept`, and the instruction "Choose an option (Finished). Unclear, a question or none of the options: send it back to its sender with that reason, or forward it to someone else; it waits here meanwhile." Besides them `f Forward`, `B Back to <sender>` (when someone else sent it to you) and `u Update`; there is no `d Delete`. The TUI's bottom line, from the Inbox list too, is its action bar: `◆ Decide it   a Accept   │   f Forward   B Back to <sender>   ? Keys` (Update under `?`). **Deadline** is the time the answer limit ends (`for_person` only). `?` lists the same; the Mac shows each one's `help` as its tooltip. |
 | Accept | `a`, `y` | Stored as one change: `status` accepted, `decided_by` you, `decided_at` now, on the decision. Flow moves it to accepted and it leaves your Inbox. |
-| Forward… | on another one: `f`, a person or a machinery (never an agent) with ←/→, an optional message and deadline, `ctrl-s` | Its Assignment is theirs: "Forwarded to <to> by <you>: <message>", `sent_by` and `forwarded_by` you. It leaves your Inbox and lands in theirs, still **Decide it**: they may decide it. |
-| Back to <sender>… | `B` (Shift+b; `b` stays back), a reason, a message, `ctrl-s` | Reasons: **Unclear: rewrite it**, **Not for me**, **Won't do**, **Question**, **None of the options** (the last only while a proposal's options are open). Question and None of the options need a message. Its Assignment goes to who sent it to you (`sent_by`), with "Back to <to>: <reason> — <message>"; `forwarded_by` is cleared. The run keeps waiting in **Decide it**. |
+| Forward | on another one: `f`, a person or a machinery (never an agent) with ←/→, an optional message and deadline, `ctrl-s` | Its Assignment is theirs: "Forwarded to <to> by <you>: <message>", `sent_by` and `forwarded_by` you. It leaves your Inbox and lands in theirs, still **Decide it**: they may decide it. |
+| Back to <sender> | `B` (Shift+b; `b` stays back), a reason, a message, `ctrl-s` | Reasons: **Unclear: rewrite it**, **Not for me**, **Won't do**, **Question**, **None of the options** (the last only while a proposal's options are open). Question and None of the options need a message. Its Assignment goes to who sent it to you (`sent_by`), with "Back to <to>: <reason> — <message>"; `forwarded_by` is cleared. The run keeps waiting in **Decide it**. |
 | Its proposer improves it | as the proposer, in the **Inbox**: the decision, `↵` | No answers: sent back, they may not finish it. They improve it with `u Update` (word the proposal, add the options or the answer to the question), then `B` to send it back to its decider, or `f` to forward it to someone who decides. Finishing it anyway (an `atlas set … status=accepted`) is refused: "its proposer decides it only once it is forwarded to them; sent back to them, they improve it and send it on". |
 | Forwarded to its proposer | the decider: `f`, the proposer, `ctrl-s` | Handed over on purpose (`forwarded_by` equals `sent_by`, and they hold it): now the proposer may decide it, with **Accept**. |
 | Update instead | `u`, set Status to accepted, save | Also accepted: setting a deciding status through Update names you as `decided_by` in the same change. Fill **Decided at** yourself there. The proposer rule above applies here too. |
-| Not yours | a decision an agent owns (`for_agent`), or one that is someone else's | None of these answers, and no Forward… or Back; Update stays. |
+| Not yours | a decision an agent owns (`for_agent`), or one that is someone else's | None of these answers, and no Forward or Back; Update stays. |
 | Delete anyway | a client that submits to `/k/decision/D-NNNN/delete` | Not sent; Facts refuses any delete too: "Decisions are an append-only ledger; a decision is never deleted. Record a new one that supersedes it instead." |
 
 A refusal is said in words, for example "It changed since you opened it; open it
 again and retry." or "Only the one its decided_by names may make this choice; …".
 
 Decline, Ask and Delegate, the proposer's Propose again and Answer, the `revising` and
-`answering` states and the page's Hand to… are gone: Back to <sender>… with a reason
-replaces Decline and Ask, Forward… replaces Delegate and Hand to…. The old fields
+`answering` states and the page's Hand to are gone: Back to <sender> with a reason
+replaces Decline and Ask, Forward replaces Delegate and Hand to. The old fields
 (`alternative`, `question`, `answer`, `delegated_by`, `left_to_proposer`, `returned`)
 stay on the decisions that have them, as history.
 
@@ -65,7 +65,7 @@ stay on the decisions that have them, as history.
 
 Flow writes `sent_by` on every move it makes: the supervisor who handed it over, else
 the previous holder if a person or machinery, else the decision's proposer
-(`proposed_by`). So the decider's **Back to <sender>…** goes to its proposer.
+(`proposed_by`). So the decider's **Back to <sender>** goes to its proposer.
 
 ## Who may decide
 
@@ -112,7 +112,7 @@ decision record is `decision_for_project` or `decision_for_product`, as before.
 - A decision raised nowhere, or in an item in no project, is still in its holder's Inbox,
   under no project.
 - Its Assignment is the one item in the Inbox for every state of the decide run: it
-  expects Decide it, whoever holds it; Forward… and Back to <sender>… move it on.
+  expects Decide it, whoever holds it; Forward and Back to <sender> move it on.
 
 ## Deadline
 
@@ -136,8 +136,8 @@ no deadline.
   its `reasons`, `message: true` on Question and None of the options, `options: true`
   on the last).
 - **Control** (`platform/atlas_control/lib/atlas_control/pages/assign.ex`): an answer is
-  `/k/:kind/:key/answer/:answer`, a confirm or a note form; Forward… and Back to
-  <sender>… are the Assignment's forms. Submitting reads the fact again and checks that
+  `/k/:kind/:key/answer/:answer`, a confirm or a note form; Forward and Back to
+  <sender> are the Assignment's forms. Submitting reads the fact again and checks that
   you still hold it in that state. The proposer holding it sent back gets no answers.
 - **Facts:** a kind with `delete_error` (here `decision`, declared in
   `products/software_factory/model/contract/foundation/decision.ex` and generated into `products/software_factory/model/targets/rela/atlas.json`) refuses every delete with that sentence.

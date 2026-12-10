@@ -2,7 +2,7 @@ defmodule AtlasControl.SupervisionTest do
   @moduledoc """
   Supervision's pages (work acquisition decision 2026-11-17, §5.6–5.8; M3b P4), from a
   neutral model with one supervised span: Open for you, Supervised by you, Pick up and
-  Hand over… on a fact's page, and their confirm and form. Each runs on both ways Facts
+  Hand over on a fact's page, and their confirm and form. Each runs on both ways Facts
   may present the work: on the span's subject itself (`AtlasControl.Shop.Supervised`), and
   on the component it is written on, the widget's card (`AtlasControl.Shop.SupervisedOnCard`),
   as a model whose work is written on an Assignment.
@@ -126,7 +126,7 @@ defmodule AtlasControl.SupervisionTest do
 
   defp block(page, id), do: Enum.find(page.blocks, &(&1["id"] == id))
 
-  # The `to`s of the Pick up, Hand over…, Retry and Remove actions in the page's blocks
+  # The `to`s of the Pick up, Hand over, Retry and Remove actions in the page's blocks
   # of `ids`.
   defp supervision_tos(page, ids \\ ["item"]) do
     for id <- ids,
@@ -370,7 +370,7 @@ defmodule AtlasControl.SupervisionTest do
     end
   end
 
-  test "Pick up, Hand over…, Retry and Remove: offered exactly to whom the rules say" do
+  test "Pick up, Hand over, Retry and Remove: offered exactly to whom the rules say" do
     for m <- @models do
       open = work(m, "W-1", presented())
       mine = work(m, "W-1", presented(supervisor: ["ada"]))
@@ -380,7 +380,7 @@ defmodule AtlasControl.SupervisionTest do
       retry = Pages.path({:retry, "widget", "W-1", "R-1"})
       remove = Pages.path({:remove_item, "widget", "W-1", "R-1"})
 
-      # Pick up and Retry are the flow's next step; Hand over… and Remove are under More….
+      # Pick up and Retry are the flow's next step; Hand over and Remove are under More.
       cases = [
         {open, ada_bob, @tui_ada, {[pick], []}},
         {open, ada_bob, @tui_nobody, {[], []}},
@@ -561,7 +561,7 @@ defmodule AtlasControl.SupervisionTest do
     answers ++ [%{"facts" => parts}, %{"facts" => jobs}]
   end
 
-  test "the Hand over… page: one choice of the members but the client, and the work that stops" do
+  test "the Hand over page: one choice of the members but the client, and the work that stops" do
     for m <- @models do
       route = {:hand_over, "widget", "W-1", "R-1", "ada"}
       item = work(m, "W-1", presented(supervisor: ["ada"]))

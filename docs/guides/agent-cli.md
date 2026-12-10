@@ -36,12 +36,12 @@ An agent that plans gets the same actions as tools: `atlas tools` lists them, ma
 
 ## A page's actions
 
-Whatever a page in the TUI offers works from the command line too, without a command of its own. `atlas actions <code>` lists the actions Control offers on its page, its answers among them (an option's Choose, Accept, Carried out; then Forward… and Back to <sender>…; label, key, `help` and where it goes). `atlas do <code> "<label or key>"` does one as the TUI does: it submits an answer's own call (Choose), or opens the action's page and submits its confirm, or its form with the values the form holds and those given as `--<input> <text>` (`--<input>-file <path>` and `-` read as for `put`; Forward…'s are `--to` and `--message`, Back's `--reason` and `--message`). It prints the page Control shows after it, its blocks as the contract lays them out, or with `--json` the page as Control sent it. `--help` prints the action's page, with the inputs its form asks, and submits nothing; a name the form does not ask is answered with the inputs it does.
+Whatever a page in the TUI offers works from the command line too, without a command of its own. `atlas actions <code>` lists the actions Control offers on its page, its answers among them (an option's Choose, Accept, Carried out; then Forward and Back to <sender>; label, key, `help` and where it goes). `atlas do <code> "<label or key>"` does one as the TUI does: it submits an answer's own call (Choose), or opens the action's page and submits its confirm, or its form with the values the form holds and those given as `--<input> <text>` (`--<input>-file <path>` and `-` read as for `put`; Forward's are `--to` and `--message`, Back's `--reason` and `--message`). It prints the page Control shows after it, its blocks as the contract lays them out, or with `--json` the page as Control sent it. `--help` prints the action's page, with the inputs its form asks, and submits nothing; a name the form does not ask is answered with the inputs it does.
 
 ```sh
 atlas actions IS-Atlas-07
 atlas do IS-Atlas-07 "Pick up"
-atlas do IS-Atlas-07 "Forward…" --to melle --message "Yours to decide"
+atlas do IS-Atlas-07 "Forward" --to melle --message "Yours to decide"
 atlas do D-0110 B --reason question --message "Which store?"
 ```
 
@@ -55,7 +55,7 @@ atlas get IS-Atlas-07
 #   Supervised by: melle (since …, by flow: Picked up by coordinator on behalf of melle)
 ```
 
-Hand over… stays the supervisor's own; an agent that assists nobody picks nothing up. A hand-over clears the run's supervisor and moves the item's Assignment to whom it was handed (`Flow <flow>: handed over by <from> → <to>`), so it is in their Inbox; it stays there, whatever state the run is in within its span, until someone picks the run up from the item's page or the run leaves the span. Nothing else is made for it.
+Hand over stays the supervisor's own; an agent that assists nobody picks nothing up. A hand-over clears the run's supervisor and moves the item's Assignment to whom it was handed (`Flow <flow>: handed over by <from> → <to>`), so it is in their Inbox; it stays there, whatever state the run is in within its span, until someone picks the run up from the item's page or the run leaves the span. Nothing else is made for it.
 
 The scene pipeline's flows a person picks up are **Design** (Scene → Use cases), **Plan** (Use case → Issues) and **Build** (Issue → Pull request): each is a group of Open for you and of Supervised by you. A use case is design (D-0099): Design makes it with its Design part, and there is no design step or design status after it. A use case has no Accept of its own: it is accepted by itself once all its issues are done. **Accept** (Accept the scene) goes to the scene's producer once all its use cases are accepted. What Flow writes names the flow so too: `Assigned to: melle (since …, by flow: Flow Design: its agent's break-down is done → melle)`.
 

@@ -52,7 +52,7 @@ ps -A -o pid=,command= | grep '/tmp/pe\.' | grep -v grep               # expect 
 | `lib/atlas_e2e/pull/core.ex`, `seed.ex` | the instance's settings (D6 timing, #342 Code), credentials, rela + seed, core restart/stop |
 | `lib/atlas_e2e/pull/runtime.ex` | Runtime homes by name, policy/token/CA (D5), PATH check, start/stop/crash, events |
 | `lib/atlas_e2e/pull/stub.ex`, `reader.ex` | the stub's build, wrappers, FIFO reader and gate |
-| `lib/atlas_e2e/pull/console.ex` | the TUI as melle: Pick up, Hand over… |
+| `lib/atlas_e2e/pull/console.ex` | the TUI as melle: Pick up, Hand over |
 | `lib/atlas_e2e/pull/facts.ex` | reads: rela's stored facts, Flow's result store |
 | `lib/atlas_e2e/pull/fixture.ex` | xorshift blobs, the edge's test CA, the fixture remote |
 | `lib/atlas_e2e/pull/needs.ex` | the F2/F3 seam (needs) and tree requirements (D2) |

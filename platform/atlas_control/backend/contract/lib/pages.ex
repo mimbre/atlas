@@ -49,7 +49,7 @@ defmodule AtlasBFFContract.Pages do
       defpage(:answer, "/k/:kind/:key/answer/:answer")
       defpage(:remove, "/k/:kind/:key/remove/:relation")
       # Become the supervisor of the run `run` presents on the fact (Pick up), or hand it
-      # over to someone else (Hand over…); `run` pins the run the page was made for.
+      # over to someone else (Hand over); `run` pins the run the page was made for.
       defpage(:pick_up, "/k/:kind/:key/pick_up/:run")
       defpage(:hand_over, "/k/:kind/:key/hand_over/:run")
       # Its supervisor takes the run back to the start of its span (Retry), or deletes the

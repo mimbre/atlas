@@ -505,7 +505,8 @@ defmodule AtlasTui.Columns do
   # What the column keys say, by the column with the focus.
   @doc """
   The bottom key line for the column with the focus, as `[{key, label}]`: how the focus
-  moves, then (in the page) the open item's own actions.
+  moves, then (in the page) the open item's own actions. While the open item has a step on
+  it for the viewer, the action bar (`AtlasTui.View.ActionBar`) stands there instead.
   """
   def keys(model) do
     related? = related(model) != []
