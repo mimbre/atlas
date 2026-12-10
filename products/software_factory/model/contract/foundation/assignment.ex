@@ -51,7 +51,7 @@ defmodule Model.Assignment do
 
   # The Assignment's actions besides its step's outcomes (Finished): Forward to any actor
   # that listens, a person or a machinery, never an agent, with a message; and Back to
-  # <sender>…, to whom moved it to its holder (`sent_by`), with a reason and a message
+  # <sender>, to whom moved it to its holder (`sent_by`), with a reason and a message
   # (required for Question and None of the options, the last only while a single choice is
   # open to an answer). Neither changes the step: only who holds it. Both record who sent
   # it (`sent_by`), and their reason and message in the cause of the new `assigned_to`.

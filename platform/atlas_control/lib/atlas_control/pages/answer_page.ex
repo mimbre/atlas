@@ -224,7 +224,7 @@ defmodule AtlasControl.Pages.AnswerPage do
           # `0` is the recommended choice 1 again: the same page, call and note.
           changes ++
             [
-              Map.merge(Map.delete(first, "button"), %{
+              Map.merge(first, %{
                 "label" => "Recommended: " <> label,
                 "key" => "0"
               })

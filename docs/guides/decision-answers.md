@@ -137,7 +137,7 @@ no deadline.
   on the last).
 - **Control** (`platform/atlas_control/lib/atlas_control/pages/assign.ex`): an answer is
   `/k/:kind/:key/answer/:answer`, a confirm or a note form; Forward and Back to
-  <sender>… are the Assignment's forms. Submitting reads the fact again and checks that
+  <sender> are the Assignment's forms. Submitting reads the fact again and checks that
   you still hold it in that state. The proposer holding it sent back gets no answers.
 - **Facts:** a kind with `delete_error` (here `decision`, declared in
   `products/software_factory/model/contract/foundation/decision.ex` and generated into `products/software_factory/model/targets/rela/atlas.json`) refuses every delete with that sentence.
